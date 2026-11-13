@@ -2,7 +2,7 @@
 
 > 教师粘贴课程大纲，流式生成可发布的测验或问卷；学生手机作答；客观题自动判分，教师看板与 CSV 一目了然。
 
-2026 第九届「传智杯」AI 创新应用挑战赛（赛道 10039）参赛作品。教师端（生成、发布、看板）与学生端（`/f/:slug` 手机填写）在同一个前端里；服务端是零框架的 `node:http`，数据落在 SQLite，模型调用只发生在服务端。
+教师端（生成、发布、看板）与学生端（`/f/:slug` 手机填写）在同一个前端里；服务端是零框架的 `node:http`，数据落在 SQLite，模型调用只发生在服务端。
 
 ## 目录
 
@@ -49,19 +49,21 @@
 
 | 能力 | 说明 |
 |---|---|
-| 流式生成 | SSE 逐字段上屏，生成过程可观察（阶段、思考、逐题、修复、用量），前端实时渲染 |
-| 题目配图 | 教师可为任意题目上传 PNG / JPEG / WebP（5 MiB），学生页、打印卷与 Word 导出都带图；版本只存资产 id，图片按表单归属鉴权 |
-| 两阶段生成 | 先出结构蓝图（题量/题型/分值/知识点/难度四档），确认后再生成整表；可上传 Word / PDF 参考试卷提炼结构（不复用原题）；偏离蓝图可量化 |
+| 流式生成 | SSE 逐字段上屏，生成过程可观察（阶段、思考、逐题、修复、用量），前端实时渲染；失败且可重试时时间线底部提供「重试这次生成」 |
+| 题目配图 | 教师可为任意题目上传 PNG / JPEG / WebP（≤5 MiB）；学生页与打印卷都显示，PNG / JPEG 会嵌进 Word 导出（WebP 导出时跳过）；版本只存资产 id，图片按表单归属鉴权 |
+| 两阶段生成 | 先出结构蓝图（题量/题型/分值/知识点/难度四档），确认后再生成整表；可上传 Word / PDF 参考试卷（≤10 MiB，提取文本 ≤20000 字）提炼结构（不复用原题）；偏离蓝图可量化 |
+| 联网参考 | 只有 `live` 模式且教师勾选、且配置了搜索端点与 Key 时，蓝图阶段才调用搜索，结果只取标题/摘要作结构与风格参考；`mock`/`replay`/`record` 零外呼，搜索失败按不联网继续，不阻断规划 |
 | 意图澄清 | 需求缺槽位（场景、题量、分值、题型、知识点）时先追问 1–3 条，补答并入同一条生成链路 |
 | 结构强约束 | Zod Schema + 规则 R1–R8（id 唯一、答案须在选项内、分值合计、LaTeX 可解析、知识点须声明等） |
 | 自动修复环 | 逐行校验出错时只回喂出错字段，最多 2 轮；错误集不减少即终止，不静默重试 |
 | 发布快照 | 版本追加式写入、写后不改；发布 = 指向某个版本；改草稿不影响已发布卷子与历史提交 |
-| 受限修改 | 十一种操作（改题干/选项/分值/属性，加、删、移题等）+ 通用 JSON Patch（落库前翻译回受限 op）+ 撤销/重做；一句话改题先给建议、确认后才落库 |
-| 作答与收集 | 学生手机端零登录作答；问卷（survey）走收集页闭环，测验（quiz）走自动判分 |
+| 删除表单 | 逻辑删除（写 tombstone，不删版本与提交）：列表、详情、学生短链、提交统计同时下线，重复删除 404 |
+| 受限修改 | 十二种操作（改题干/选项/分值/答案/解析/必答/教学标注/字数上限/配图，加、删、移题等）+ 通用 JSON Patch（落库前翻译回受限 op）+ 撤销/重做；一句话改题先给建议、确认后才落库 |
+| 作答与收集 | 学生手机端零登录作答（页面明确标注匿名边界）；问卷（survey）走收集页闭环，测验（quiz）走自动判分 |
 | 判分与统计 | 客观题服务端判分；简答题人工批改；每题正确率、得分分布、覆盖矩阵；CSV 导出 |
-| 出卷与回看 | 打印版考卷（可含答案）；教师可开启「提交后展示答案解析」，答案只随那次提交返回 |
+| 出卷与回看 | 打印版考卷（可含答案，可切「当前草稿 / 已发布版」，并可下载 Word）；教师可开启「提交后展示答案解析」，答案只随那次提交返回 |
 | 生成页直接编辑 | 蓝图可改题量/题型/分值/知识点；生成后的预览卡也能就地改题干、选项、答案，发布用的就是改过的版本 |
-| 模型设置 | 登录后可在网页切换 `live` / `record` / `replay` / `mock`、改 API 端点与模型名、填 API Key；只对当前进程生效，Key 不回显 |
+| 模型设置 | 登录后可在网页切换 `live` / `record` / `replay` / `mock`、改 API 端点与模型名、填 API Key，并可配置联网参考的搜索端点与搜索 Key；只对当前进程生效，Key 不回显（只回 `hasApiKey` / `hasSearchKey`） |
 | 可复现 | `live` / `record` / `replay` / `mock` 四种模式；默认回放，无需 API Key 即可跑通完整闭环 |
 
 ## 技术栈与架构
@@ -70,7 +72,7 @@
 |---|---|
 | 运行时 | Node 20 LTS（`>=20.11.0`，靠 `--experimental-strip-types` 直跑 TS）、pnpm（`>=9`） |
 | 语言 | TypeScript 全栈，`strict` + `noUncheckedIndexedAccess` + `exactOptionalPropertyTypes` |
-| 前端 | React 18 + Vite 5 + Tailwind 3 + KaTeX（系统字体栈，KaTeX 字体随包发布，不引外部 CDN） |
+| 前端 | React 18 + Vite 5 + Tailwind 3 + KaTeX（系统字体栈，KaTeX 字体随包发布，不引外部 CDN）；生产构建把 KaTeX 拆成独立 chunk（主入口 426.78 kB，低于 500 kB 警告线） |
 | 服务端 | 零框架 `node:http` + better-sqlite3（只用预编译语句）+ Zod + `@node-rs/argon2` |
 | 模型 | OpenAI 兼容协议，上游 SSE 手写 `fetch` 流式读取，不引任何厂商 SDK |
 
@@ -83,7 +85,7 @@ server            node:http 服务：鉴权、CSRF、限流、发布快照、提
 web               React 18 + Vite：三栏生成页、字段渲染（edit/fill 两态）、时间线、看板、学生页
 scripts           verify.mjs（HTTP 闭环）、browser-closed-loop.mjs（浏览器闭环）、secret-scan
 fixtures/replays  回放录像（ndjson + meta.json）与格式约定
-eval              整份需求达标率评测（30 条需求集 + 判定器）
+eval              整份需求达标率评测（30 条需求集：28 条可判定 + 2 条澄清探针；含判定器）
 docs              证据、留痕、交付文档
 ```
 
@@ -112,7 +114,7 @@ pnpm dev:web                  # http://127.0.0.1:5173
 
 四步就够，**不需要 `.env`**：默认 `LLM_MODE=replay`，一个 Key 都不用填。
 
-浏览器打开 **http://127.0.0.1:5173**（不要用 `localhost`：服务端按 `APP_ORIGIN` 校验来源，默认写死的是 `127.0.0.1:5173`）。
+浏览器打开 **http://127.0.0.1:5173**。服务端不自动读 `.env`；不设 `APP_ORIGIN` 时按请求 Host 推断同源，此时 `127.0.0.1` 与 `localhost` 都能过。若按 `.env.example` 显式加载（`--env-file`），模板把 `APP_ORIGIN` 定为 `http://127.0.0.1:5173`，那时必须用 `127.0.0.1` 打开。
 
 演示账号由 `pnpm seed` 打印，默认：
 
@@ -157,10 +159,12 @@ LLM_MODE=live LLM_API_KEY=sk-... pnpm dev:server
 | 想干什么 | 怎么走 |
 |---|---|
 | 只看生成效果 | 先登录（未登录打开任何教师页都会先看到登录表单）→ 在首页点一个预置需求（初二数学 / 高一英语 / 高二生物）→ 开始生成。中栏逐字段出现，右栏时间线同步推进 |
-| 改模型模式或填 Key | 登录后点顶栏「模型设置」→ 选模式、填端点/模型名/Key → 保存，下一条模型请求立即生效；重启后回到 `.env` 的启动配置 |
+| 改模型模式或填 Key | 登录后点顶栏「模型设置」→ 选模式、填端点/模型名/Key → 保存，下一条模型请求立即生效；重启后回到启动命令注入的配置 |
+| 试联网参考（需要搜索端点 + Key） | 登录 →「模型设置」填搜索端点与搜索 Key → 模式切到 `live` → 生成页勾选「联网参考」→ 蓝图回执显示搜到几条；未配置或离线时回执明确写「未启用」 |
 | 走完整的发布闭环 | 生成完成后点「保存并发布」→ 拿到 `/f/xxxxxxxx` 学生短链 → 手机视口打开作答 → 提交 → 回 `/dashboard` 看这条提交与 CSV |
 | 改一份已发布的表单 | `/dashboard` → 选中表单 →「编辑这份表单的题目与分值」→ 在顶部写一句话（例：把第一题题干改短一点）→「生成改动建议」→ 看人话差异 →「采用并保存」→ 需要时点「撤销上一步」 |
 | 看问卷收集页 | 首页把表单类型切到「问卷」→ 生成 → 发布 → 学生端填写 → 看板按字段回收统计（不出现平均分、满分；单选/多选/量表附各选项计数与占比） |
+| 删掉一份表单 | `/dashboard` 选中表单 →「删除表单」→ 就地二次确认；列表、学生短链与提交统计一起下线，历史版本与提交仍保留（逻辑删除） |
 | 只玩数据（不看生成） | `pnpm seed` 后登录 → `/dashboard`，已有 2 份表单与 30 条提交 |
 
 前端路由共七条：`/`（生成页）、`/login`、`/dashboard`（可带表单 id）、`/forms/:id/edit`、`/forms/:id/print`（打印版考卷）、`/settings`（模型设置）、`/f/:slug`（学生收集页）。教师页统一先确认登录；`/f/:slug` 保持匿名可填。
@@ -171,14 +175,14 @@ LLM_MODE=live LLM_API_KEY=sk-... pnpm dev:server
 
 | 模式 | 行为 | 需要 Key |
 |---|---|---|
-| `replay`（默认） | 按「规范化需求 + 模型 + prompt 版本 + schema 版本」的哈希命中 `fixtures/replays/`，逐 chunk 重放 | 否 |
+| `replay`（默认） | 按「规范化需求 + 参考试卷 refHash（有参考卷时）+ 模型 + prompt 版本 + schema 版本」的哈希命中 `fixtures/replays/`，逐 chunk 重放 | 否 |
 | `mock` | 内置确定性脚本，不出网；含一条故意写坏再被修复的题，用于演示修复环 | 否 |
 | `live` | 真实调用上游模型 | 是（`LLM_API_KEY`） |
 | `record` | 真实调用并把上游 chunk 录成新 fixture（唯一会写 `fixtures/replays/` 的模式） | 是 |
 
 回放节奏由 `LLM_REPLAY_SPEED` 控制：`1x`（录制视频用）/ `2x` / `instant`（CI 与 `pnpm verify` 用）。
 
-登录后可在网页「模型设置」里临时改模式、端点、模型名和 Key。这类修改**只存当前进程内存**，不写 `.env`、不落库：重启后回到启动配置，部署事实仍以环境变量为准。Key 只提交给服务端，任何响应只返回 `hasApiKey`；留空表示保持原 Key。
+登录后可在网页「模型设置」里临时改模式、端点、模型名、模型 Key，以及联网参考的搜索端点与搜索 Key。这类修改**只存当前进程内存**，不写 `.env`、不落库：重启后回到启动配置，部署事实仍以环境变量为准。Key 只提交给服务端，任何响应只返回 `hasApiKey` / `hasSearchKey`；留空表示保持原 Key。
 
 `replay` 模式下游输入**未命中**时明确报错，不回落 mock：服务端返回 `llm_config` 与 `REPLAY_MISS_HINT`，界面提示两条出路（切 `LLM_MODE=mock` 并标注「演示数据」，或切 `record` 录一条）。回放未命中静默降级成假数据是明确禁止的。
 
@@ -189,18 +193,18 @@ pnpm install --frozen-lockfile
 pnpm check                      # = lint + typecheck + test
 node scripts/secret-scan.mjs    # 工作区密钥扫描
 node scripts/secret-scan.mjs --history   # 全历史扫描
-pnpm verify                     # = node scripts/verify.mjs，VC1–VC17
+pnpm verify                     # = node scripts/verify.mjs，VC1–VC18
 node scripts/browser-closed-loop.mjs     # 生产构建 + 真浏览器闭环
-pnpm eval                       # 整份需求达标率（默认 replay，不用 Key）
+pnpm eval                       # 整份需求达标率（模式随 LLM_MODE；未设置时为 mock，replay/mock 不用 Key）
 ```
 
 | 命令 | 覆盖范围 |
 |---|---|
 | `pnpm typecheck` | 四个包全量类型检查 |
-| `pnpm test` | 92 个测试文件 / 1054 条用例（oxlint `--deny-warnings`、Vitest） |
+| `pnpm test` | 92 个测试文件 / 1055 条用例（oxlint `--deny-warnings`、Vitest） |
 | `node scripts/verify.mjs` | HTTP 语义闭环 VC1–VC18；自起临时服务与临时库，不碰 `data/intentform.db` |
-| `node scripts/browser-closed-loop.mjs` | 先构建生产前端、再由同源 Node 托管，用 headless Chrome 点完二十一步（含登录优先、蓝图与预览就地编辑、打印版 PDF 与 Word、答案解析、暗色模式、跳过蓝图直生成、单题编辑与撤销/重做、覆盖矩阵补题、AI 辅助评分、模型设置填 Key 不回显、上传参考试卷与难度分布、题目配图上传→发布→学生页/Word）并写截图到 `docs/evidence/`；同时断言首页 CSP 响应头 |
-| `pnpm eval` | 30 条需求集的整份达标率，报告写入 `eval/runs/<runId>/` 并更新 `eval/runs/latest.json` |
+| `node scripts/browser-closed-loop.mjs` | 先构建生产前端、再由同源 Node 托管，用 headless Chrome 点完二十一步（登录优先、流式生成与蓝图/预览就地编辑、保存草稿→编辑器发布、学生页作答与提交、看板、教师批改、一句话改/撤销/重做、意图澄清、收集页问卷闭环、打印版 PDF 与 Word、答案解析、暗色模式、跳过蓝图直生成、单题编辑、覆盖矩阵补题、AI 辅助评分、模型设置填 Key 不回显、上传参考试卷与难度分布、删除表单二次确认、题目配图上传→发布→学生页/Word）并写截图到 `docs/evidence/`；同时断言首页 CSP 响应头 |
+| `pnpm eval` | 30 条需求集（28 条可判定需求 + 2 条澄清探针）的整份达标率，报告写入 `eval/runs/<runId>/` 并更新 `eval/runs/latest.json`；`latest.json` 记录最近一次运行，任何模式都会覆盖它（可能指向 mock/replay，不保证是 live） |
 
 浏览器闭环需要本机 Chrome（`CHROME_PATH` 可指定；找不到会 `exit 2` 而不是静默跳过）。
 
@@ -224,7 +228,8 @@ pnpm eval                       # 整份需求达标率（默认 replay，不用
 [verify] VC15 覆盖矩阵补题：按知识点×层级回一题、不写库、越界 422 … 通过
 [verify] VC16 AI 辅助评分：默认关闭、只回建议、不写人工分 … 通过
 [verify] VC17 模型运行设置：登录后可改、立即生效、Key 只回 hasApiKey … 通过
-[verify] 全部通过（17/17）
+[verify] VC18 删除表单：列表/详情/学生短链/提交统计同时下线，重复删除 404 … 通过
+[verify] 全部通过（18/18）
 ```
 
 `pnpm verify` 证明的是 HTTP 语义闭环，不是浏览器里的真实操作；后者归 `browser-closed-loop.mjs`。两条证据链互不替代。
@@ -238,16 +243,20 @@ pnpm eval                       # 整份需求达标率（默认 replay，不用
 | `POST` | `/api/auth/login` | 教师登录（argon2 校验，下发 session cookie） |
 | `POST` | `/api/auth/logout` | 退出 |
 | `GET` | `/api/auth/me` | 当前登录身份 |
-| `GET` / `POST` | `/api/settings/llm` | 当前进程的模型模式/端点/模型名；可提交 Key（只存内存、只回 `hasApiKey`）；`ADMIN_EMAIL` 限定可写人 |
+| `GET` / `POST` | `/api/settings/llm` | 当前进程的模型模式/端点/模型名，以及联网参考的搜索端点；可提交模型 Key 与搜索 Key（只存内存、只回 `hasApiKey` / `hasSearchKey`）；`ADMIN_EMAIL` 限定可写人 |
 | `POST` | `/api/generate` | 流式生成（SSE），限流 |
 | `POST` | `/api/clarify` | 意图澄清：只回追问，不调模型、不写库，限流 |
-| `POST` | `/api/plan` | 两阶段蓝图：只回结构，不写库，限流 |
+| `POST` | `/api/plan` | 两阶段蓝图：只回结构（可带参考试卷与联网参考），不写库，限流 |
+| `POST` | `/api/reference/extract` | 参考试卷解析：base64 JSON 上传 DOCX / PDF（≤10 MiB），返回提取文本、字数与截断标记；不调模型、不落盘，限流 |
 | `POST` | `/api/forms` | 保存草稿（新建） |
 | `GET` | `/api/forms` | 列出当前教师的表单 |
-| `GET` | `/api/forms/:id` | 表单详情（含版本信息） |
+| `GET` | `/api/forms/:id` | 表单详情（含版本信息）；可带 `?versionId=` 读取指定版本（缺省为当前草稿，打印发布版走这条） |
+| `POST` | `/api/forms/:id/assets` | 上传题目配图（PNG / JPEG / WebP，≤5 MiB），返回 assetId；限流 |
+| `GET` | `/api/assets/:id` | 读取题目配图：已发布表单匿名可读，草稿仅 owner（否则 404） |
+| `DELETE` | `/api/forms/:id` | 逻辑删除表单：写 tombstone，版本与历史提交保留；列表、短链、提交统计同时下线 |
 | `POST` | `/api/forms/:id/publish` | 发布指定版本快照 |
 | `GET` / `POST` | `/api/forms/:id/settings` | 表单设置（提交后展示答案解析、AI 辅助评分；均默认关闭） |
-| `PATCH` | `/api/forms/:id` | 受限修改：十一种 op，或 RFC 6902 `jsonPatch`（翻译回受限 op 后落库）；追加草稿版本，旧 `baseVersionId` 返回 409 |
+| `PATCH` | `/api/forms/:id` | 受限修改：十二种 op（含配图 `setImage`），或 RFC 6902 `jsonPatch`（翻译回受限 op 后落库）；追加草稿版本，旧 `baseVersionId` 返回 409 |
 | `POST` | `/api/forms/:id/undo` | 撤销一步（当前版本压入重做栈，草稿指针退回父版本） |
 | `POST` | `/api/forms/:id/redo` | 重做一步（按 LIFO 弹栈；撤销后又改则栈清空） |
 | `POST` | `/api/forms/:id/suggest` | 一句话改题 → 操作集建议；可带 `targetItemId` 限定单题；不写库，限流 |
@@ -255,10 +264,11 @@ pnpm eval                       # 整份需求达标率（默认 replay，不用
 | `GET` | `/api/forms/:id/submissions` | 提交列表与统计（得分分布、每题正确率、覆盖矩阵） |
 | `GET` | `/api/forms/:id/submissions.csv` | 导出 CSV |
 | `POST` | `/api/forms/:id/submissions/:submissionId/grades` | 简答题人工批改 |
-| `POST` | `/api/forms/:id/submissions/:submissionId/ai-grade` | AI 辅助评分：仅简答、仅开关开启时；只回建议分，不落库 |
+| `POST` | `/api/forms/:id/submissions/:submissionId/ai-grade` | AI 辅助评分：仅简答、仅开关开启时；只回建议分，不落库，限流 |
 | `POST` | `/api/submissions` | 学生提交（匿名，限流） |
 | `GET` | `/f/:slug` | 学生收集页（HTML 壳或公开视图 JSON） |
 | `GET` | `/healthz` | 健康检查 |
+| `OPTIONS` | `/api/*` | CORS 预检（204） |
 
 学生端接口只经 `publicView(schema)` 输出：响应里不含 `answer`、`explanation` 等教师侧字段；提交响应默认只含得分；未发布的表单返回 404。唯一例外：教师在该表单上打开「提交后展示答案解析」后，`POST /api/submissions` 的**那一次成功响应**会带 `review`（对错、正确答案、解析）；`GET /f/:slug` 在任何情况下都不含答案。
 
@@ -266,7 +276,7 @@ AI 辅助评分（A-23）是**教师侧**的另一个数据出口：只有教师
 
 ## 配置
 
-全部走环境变量，模板见 `.env.example`（服务端只读模板里列出的变量）。
+全部走环境变量，模板见 `.env.example`。服务端**实际读取**的变量以下表为准；`RATE_SUGGEST_PER_MIN` 与 `LLM_LOG_VERBOSE` 尚未登记进模板，需在启动命令前缀显式传入；标注「模板占位」的变量当前不会被代码读取。
 
 **运行与存储**
 
@@ -274,9 +284,9 @@ AI 辅助评分（A-23）是**教师侧**的另一个数据出口：只有教师
 |---|---|---|
 | `LLM_MODE` | `replay` | `live` / `record` / `replay` / `mock` |
 | `PORT` | `8787` | 服务端口 |
-| `APP_ORIGIN` | `http://127.0.0.1:5173` | 允许的跨站写来源（CORS + CSRF）；生产同源部署留空，按 Host 推断 |
+| `APP_ORIGIN` | 空 | 允许的跨站写来源（CORS + CSRF）；空 = 按请求 Host 推断同源（生产同源部署留空）。`.env.example` 模板里预填 `http://127.0.0.1:5173`，显式加载模板时按该值校验 |
 | `DATABASE_PATH` | `./data/intentform.db` | SQLite 文件；`pnpm seed` 会重建 |
-| `WEB_INDEX_HTML` | 空 | 指向 `web/dist/index.html` 时由后端同源托管前端；不配只提供 API |
+| `WEB_INDEX_HTML` | 空 | 指向 `web/dist/index.html` 时由后端同源托管前端与 `/assets/*`；留空时 `/f/:slug` 的 HTML 请求仍会探测 `web/dist/index.html`，其余 SPA 路由（`/`、`/dashboard` 等）需要显式配置 |
 
 **模型**
 
@@ -285,11 +295,14 @@ AI 辅助评分（A-23）是**教师侧**的另一个数据出口：只有教师
 | `LLM_BASE_URL` | `https://api.deepseek.com/v1` | OpenAI 兼容端点 |
 | `LLM_API_KEY` | 空 | 仅服务端；`live` / `record` 缺 Key 启动即报错 |
 | `LLM_CHAT_MODEL` | `deepseek-chat` | 生成模型 |
-| `LLM_REASONING_MODEL` | `deepseek-reasoner` | 思考可视化用的推理模型 |
+| `LLM_REASONING_MODEL` | `deepseek-reasoner` | 模板占位：当前代码不读取；思考文本来自 `LLM_CHAT_MODEL` 上游返回的 `reasoning_content` |
 | `LLM_TIMEOUT_MS` | `180000` | 单次上游超时（长卷需要更长的存活时间） |
 | `LLM_MAX_TOKENS` | `16384` | 单次输出上限；达到上限会以 `llm_invalid_output` 明确报错，不静默落库 |
-| `LLM_TEMPERATURE` | `0` | 生成链路固定 0；确定性靠 record/replay，不靠采样参数 |
+| `LLM_TEMPERATURE` | `0` | 采样温度（可配 0–2）；默认 0，确定性仍靠 record/replay，不靠采样参数 |
 | `LLM_SEED` | 空 | 上游支持固定 seed 时填写 |
+| `SEARCH_BASE_URL` | 空 | 联网参考搜索端点：`POST {query, limit}` → `{results:[{title,snippet,url}]}`；空 = 不启用；只有 `live` 模式且教师勾选时才外呼 |
+| `SEARCH_API_KEY` | 空 | 搜索 Key；只存服务端、响应只回 `hasSearchKey`，不进日志；离线模式零外呼 |
+| `LLM_LOG_VERBOSE` | 空 | `1` 时打印上游事件日志（排查用；模板未列） |
 | `LLM_REPLAY_SPEED` | `instant` | `1x` / `2x` / `instant` |
 
 **鉴权与限流**
@@ -301,25 +314,27 @@ AI 辅助评分（A-23）是**教师侧**的另一个数据出口：只有教师
 | `COOKIE_SECURE` | `false` | 仅 HTTPS 部署开启；本地 `http://127.0.0.1` 必须关闭 |
 | `ARGON2_MEMORY_KIB` | `65536` | argon2id 内存成本，下限 8192 |
 | `ADMIN_EMAIL` | 空 | 允许在网页「模型设置」里改全局模型配置的教师邮箱；空 = 任意已登录教师可改（单教师演示），生产建议填写 |
-| `RATE_GENERATE_PER_MIN` | `10` | 生成/澄清/规划的每分钟配额（按来源 IP 哈希） |
+| `RATE_GENERATE_PER_MIN` | `10` | 生成 / 澄清 / 规划 / 参考试卷解析的每分钟配额（按来源 IP 哈希） |
 | `RATE_SUBMIT_PER_MIN` | `30` | 学生提交每分钟配额 |
-| `RATE_SUGGEST_PER_MIN` | `10` | 一句话改题的每分钟配额（服务端识别，模板未列） |
+| `RATE_SUGGEST_PER_MIN` | `10` | 一句话改题 / 覆盖矩阵补题 / AI 辅助评分 / 配图上传的每分钟配额（服务端识别，模板未列） |
 
 **上限与评测**
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `DAILY_TOKEN_BUDGET` | `2000000` | 每日 token 预算 |
-| `REQUIREMENT_MAX_CHARS` | `4000` | 需求文本上限 |
-| `SUBMISSION_MAX_KB` | `64` | 单次提交体积上限 |
-| `FIELDS_MAX` | `100` | 单表字段数上限（与 `LIMITS` 同源） |
+| `DAILY_TOKEN_BUDGET` | `2000000` | 每日 token 预算（模板占位，当前未被代码读取） |
+| `REQUIREMENT_MAX_CHARS` | `4000` | 需求文本上限（模板占位；实际上限由 `LIMITS.requirementMaxChars` 固定） |
+| `SUBMISSION_MAX_KB` | `64` | 单次提交体积上限（模板占位；实际上限由 `LIMITS.submissionMaxBytes` 固定） |
+| `FIELDS_MAX` | `100` | 单表字段数上限（模板占位；实际上限由 `LIMITS.fieldsMax` 固定） |
 | `EVAL_REPORT_DIR` | `./eval/reports` | 模板占位：当前 `pnpm eval` 按 `--out` 写报告，默认目录是 `eval/runs/`，该变量尚未被代码读取 |
+
+模板占位的完整清单：`LLM_REASONING_MODEL`、`DAILY_TOKEN_BUDGET`、`REQUIREMENT_MAX_CHARS`、`SUBMISSION_MAX_KB`、`FIELDS_MAX`、`EVAL_REPORT_DIR`——这六项当前都不会被服务端读取。上限类变量（需求 4000 字符 / 提交 64 KiB / 字段 100）的真实来源是 `packages/schema` 的 `LIMITS` 常量，改环境变量不生效；要改上限必须改常量并同步模板。每日 token 预算尚未实现强制（`usage_daily` 只有定义、没有调用方，不存在因预算超限返回 429 的代码路径）。
 
 ## 安全设计
 
 | 项 | 做法 |
 |---|---|
-| 密钥 | 启动时只从服务端环境变量读取；`.env` 永不入库，只提交 `.env.example`。网页「模型设置」可提交 Key（A-24）：只存当前进程内存、不写盘、不进日志、响应只回 `hasApiKey`；`ADMIN_EMAIL` 限制可写人 |
+| 密钥 | 启动时只从服务端环境变量读取；`.env` 永不入库，只提交 `.env.example`。网页「模型设置」可提交模型 Key（A-24）与搜索 Key（P24）：只存当前进程内存、不写盘、不进日志、响应只回 `hasApiKey` / `hasSearchKey`；`ADMIN_EMAIL` 限制可写人 |
 | 密码 | `@node-rs/argon2`（预编译二进制，免 node-gyp），成本可配 |
 | SQL | better-sqlite3 预编译语句，禁止字符串拼接 |
 | XSS | 禁止 `dangerouslySetInnerHTML`；唯一例外是 KaTeX 输出（`trust:false`、`strict`） |
@@ -328,7 +343,7 @@ AI 辅助评分（A-23）是**教师侧**的另一个数据出口：只有教师
 | 归属 | 每个资源读写都校验 owner，越权返回 403 |
 | 发布快照 | `form_versions` 追加式写入、写后不改；提交记录 `form_version_id`，历史判分不受后续修改影响 |
 | CSRF | 修改类请求校验 `Origin` + 自定义头；`GET` 一律不拦 |
-| 限流 | 生成、澄清、规划、提交、改题建议分窗口计数；超限 429 + `Retry-After` |
+| 限流 | 生成、澄清、规划、参考试卷解析、提交、改题建议、补题、AI 辅助评分、配图上传分窗口计数；超限 429 + `Retry-After` |
 | CSP | 只在生产构建下发：`script-src 'self'`；KaTeX 内联样式用 `style-src-attr 'unsafe-inline'` 单独放行 |
 | 日志 | 不记录 Key、密码、`Authorization`、完整答卷 |
 | 脱敏 | 仓库内不含真实姓名、手机号、学校名、邮箱；导出文件按占位符替换 |
@@ -337,22 +352,25 @@ AI 辅助评分（A-23）是**教师侧**的另一个数据出口：只有教师
 
 ## 已知限制
 
-- 改表单支持十一种受限操作、通用 JSON Patch（落库前翻译回受限 op）与撤销/重做；「一句话改题」只给建议，落库仍走同一套操作集。
+- 改表单支持十二种受限操作、通用 JSON Patch（落库前翻译回受限 op）与撤销/重做；「一句话改题」只给建议，落库仍走同一套操作集。
+- 「一句话改题」的提示词覆盖 11 种 op（含增/删/移题，不含 `setImage`）；通用 JSON Patch 落库前只翻译 8 种字段类 op，结构变更仍必须走受限 op。
 - 版本冲突只有 HTTP 层自动化证据（VC2/VC6），浏览器里没有真实多窗口并发点击的截图证据。
-- `replay` / `mock` 模式证明的是链路通电与确定性，不证明模型输出质量；模型能力以 `eval/runs/latest.json` 指向的 live 报告为准。
+- 打印页的「当前草稿 / 已发布版」切换只有 HTTP 用例与组件代码证据，浏览器闭环尚未覆盖该步。
+- `replay` / `mock` 模式证明的是链路通电与确定性，不证明模型输出质量；模型能力以 `docs/evidence/eval/live-quality-summary-2026-11-12.md` 与 `eval/runs/latest.json` 指向的 live 报告为准（`latest.json` 只是最近一次运行，任何模式都会覆盖它）。
 - 浏览器闭环目前只在 Windows + Chrome 156 上验证过；其他平台未取得实测证据。
 - 学生端作答为匿名短链，不含账号体系与防刷除限流之外的措施。
 - 「提交后展示答案解析」开启后，交过一次的学生可以把答案转给别人；这是该功能的固有代价，所以默认关闭、由教师逐表单开启。
-- 打印版打的是当前草稿版；要打发布版，先发布。
+- 打印版默认打当前草稿；表单已发布时可在打印页显式选择已发布版（未发布时该选项禁用）。
 - 暗色模式会同步覆盖 KaTeX 公式与错误降级文本的颜色；复杂公式仍应在目标浏览器中目视复核。
-- 完整缺口清单见 `docs/deliverables/作品介绍-意卷IntentForm-v1.pdf` 附录 A。
+- 联网参考依赖教师自备的搜索端点（仓库不绑定任何搜索供应商）：端点不通、结果为空或格式不符时只会降级为不搜索，搜索质量不构成出题质量结论。
+- 完整缺口清单以本节为准；交付物、导出与复现说明见 `docs/deliverables/README.md`。
 
 ## 文档与留痕
 
 - `AGENTS.md` —— 模块边界、类型契约、提交纪律、安全红线（改代码前先读）
-- `docs/evidence/README.md` —— 两种证据的边界、怎么重跑、最近一次运行的 commit 戳
+- `docs/evidence/README.md` —— 两种证据的边界、怎么重跑、最近一次运行的 commit 指针
 - `docs/evidence/video-script.md` —— 七段演示视频的录制清单
 - `docs/evidence/eval/live-quality-summary-2026-11-12.md` —— 历史 live 评测 + 本轮 live 主生成/对抗的单页摘要（含来源、样本、tokens 与口径边界）
-- `docs/prompt-log/` —— 每个迭代的提问记录与 summary（含被否决的 AI 建议、真实 bug、偏离计划项）
-- `docs/deliverables/` —— 作品介绍 PDF（23 页）与生成脚本
+- `docs/prompt-log/` —— 每个迭代的提问记录与 summary（P00–P41，含被否决的 AI 建议、真实 bug、偏离计划项）
+- `docs/deliverables/` —— 作品介绍 v2（6 页 `作品介绍-意卷IntentForm-v2.docx`，生成脚本 `build_intro_v2.py`）；PDF 导出与提交口径见该目录 `README.md`
 - `fixtures/replays/README.md` —— 回放文件格式与录制约定
