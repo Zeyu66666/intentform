@@ -17,6 +17,7 @@ import {
   kindLabel,
   gradeInputValue,
   needsGrading,
+  parseGradeDrafts,
   parseGradeInput,
   pendingText,
   pickInitialForm,
@@ -224,6 +225,32 @@ describe("待批改（R-02）", () => {
     expect(parseGradeInput("6", 5).ok).toBe(false);
     expect(parseGradeInput(" 5 ", 5)).toEqual({ ok: true, score: 5 });
     expect(parseGradeInput("0", 5)).toEqual({ ok: true, score: 0 });
+  });
+
+  it("parseGradeDrafts 按顺序指出第一处空/越界，整批通过时返回全部分值", () => {
+    const items = [
+      { itemId: "q03", score: 5 },
+      { itemId: "q04", score: 10 },
+    ];
+    const all = parseGradeDrafts({ q03: "4", q04: "8" }, items);
+    expect(all.ok).toBe(true);
+    if (all.ok) expect([...all.scores.entries()]).toEqual([
+      ["q03", 4],
+      ["q04", 8],
+    ]);
+
+    expect(parseGradeDrafts({ q03: "", q04: "8" }, items)).toMatchObject({
+      ok: false,
+      itemId: "q03",
+    });
+    expect(parseGradeDrafts({ q03: "4", q04: "" }, items)).toMatchObject({
+      ok: false,
+      itemId: "q04",
+    });
+    expect(parseGradeDrafts({ q03: "4", q04: "11" }, items)).toMatchObject({
+      ok: false,
+      itemId: "q04",
+    });
   });
 
   it("ungradedCount 与 pendingScore 对账：两者不能各算一套", () => {

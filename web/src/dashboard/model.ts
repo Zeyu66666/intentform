@@ -212,6 +212,29 @@ export function parseGradeInput(raw: string, maxScore: number): GradeInputResult
   return { ok: true, score };
 }
 
+export type GradeDraftsResult =
+  | { readonly ok: true; readonly scores: ReadonlyMap<string, number> }
+  | { readonly ok: false; readonly itemId: string; readonly reason: string };
+
+/**
+ * 一次批完整条提交时的整批校验：返回**第一处**不合格的题与原因。
+ *
+ * 顺序扫描而不是先收集全部错误：界面只能把一处滚到眼前，跳三次反而让人不知道
+ * 该先改哪题；把第一个空/越界指出来，改完再点保存，下一次自然会指向下一处。
+ */
+export function parseGradeDrafts(
+  values: Readonly<Record<string, string>>,
+  shortItems: readonly { readonly itemId: string; readonly score: number }[],
+): GradeDraftsResult {
+  const scores = new Map<string, number>();
+  for (const item of shortItems) {
+    const parsed = parseGradeInput(values[item.itemId] ?? "", item.score);
+    if (!parsed.ok) return { ok: false, itemId: item.itemId, reason: parsed.reason };
+    scores.set(item.itemId, parsed.score);
+  }
+  return { ok: true, scores };
+}
+
 /** 还有几道简答没批（按题目清单与已录分值算，不看 pendingScore，两者互为校验）。 */
 export function ungradedCount(
   row: SubmissionRow,

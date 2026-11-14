@@ -17,7 +17,7 @@
  * 再看提交数与平均分，最后才逐题、逐提交地读。设置项排在数据之后，避免和数字抢视线。
  */
 
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   BLOOM_LEVELS,
@@ -91,6 +91,8 @@ export function DashboardPage({ formId }: { readonly formId: string | null }): J
   const [gradingId, setGradingId] = useState<string | null>(null);
   /** 批完一题就 +1，触发提交记录重新拉取：均分与待批数都只有服务端算得对。 */
   const [reloadToken, setReloadToken] = useState(0);
+  /** 当前提交记录属于哪个表单；同表单刷新时不把表格换成 loading（否则滚动会跳回顶部）。 */
+  const loadedSubmissionsFormRef = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -114,11 +116,17 @@ export function DashboardPage({ formId }: { readonly formId: string | null }): J
 
   useEffect(() => {
     if (selectedId === null) {
+      loadedSubmissionsFormRef.current = null;
       setSubmissionsState({ status: "idle" });
       return;
     }
     let cancelled = false;
-    setSubmissionsState({ status: "loading" });
+    // 只有换表单才显示 loading。批改后的刷新沿用当前表格：否则整张表被卸载，
+    // 浏览器会把滚动位置丢回页面顶部——教师刚填的分就在眼前消失。
+    if (loadedSubmissionsFormRef.current !== selectedId) {
+      loadedSubmissionsFormRef.current = selectedId;
+      setSubmissionsState({ status: "loading" });
+    }
     void api.submissions(selectedId).then((outcome) => {
       if (cancelled) return;
       setSubmissionsState(
@@ -998,73 +1006,61 @@ function bloomLabel(bloom: (typeof BLOOM_LEVELS)[number]): string {
   return BLOOM_LABELS[bloom];
 }
 
-/** 覆盖矩阵默认收在 `<details>` 里：它有用，但不是每天第一眼要看的东西。 */
+/**
+ * 覆盖缺口：只列「哪个知识点还缺哪一层」，不再画整张矩阵。
+ *
+ * 矩阵把六个层级都摆出来，教师先要自己算「哪格是 0」才知道该做什么；这里直接
+ * 把缺口做成可点的层级标签——点一下就是「为这个知识点补一道这个层级的题」。
+ * 没有缺口时整张卡不出现，避免变成一块只证明“都覆盖了”的摆设。
+ */
 function CoverageCard({
   formId,
   rows,
 }: {
   readonly formId: string;
   readonly rows: SubmissionsResponse["coverageMatrix"]["rows"];
-}): JSX.Element {
-  return (
-    <details className="group rounded-md border border-line bg-surface" data-testid="dash-coverage">
-      <summary
-        className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-3 transition-colors hover:bg-bg [&::-webkit-details-marker]:hidden"
-        data-testid="dash-coverage-toggle"
-      >
-        <h2 className="m-0 text-base font-semibold text-ink">教学覆盖分析</h2>
-        <span aria-hidden="true" className="text-lg leading-none text-muted">
-          <span className="group-open:hidden">+</span>
-          <span className="hidden group-open:inline">−</span>
-        </span>
-      </summary>
+}): JSX.Element | null {
+  const gaps = rows
+    .map((row) => {
+      const missing = BLOOM_LEVELS.filter((bloom) => row.counts[bloom] === 0);
+      const total = BLOOM_LEVELS.reduce((sum, bloom) => sum + row.counts[bloom], 0);
+      return { row, missing, total };
+    })
+    .filter((gap) => gap.missing.length > 0);
 
-      <div className="border-t border-line p-3" data-testid="dash-coverage-matrix">
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[560px] border-collapse text-sm">
-            <caption className="sr-only">知识点 × 认知层次覆盖矩阵</caption>
-            <thead>
-              <tr className="border-b border-line bg-bg text-left text-xs text-muted">
-                <th scope="col" className="px-2 py-2 font-medium">
-                  知识点
-                </th>
-                {BLOOM_LEVELS.map((bloom) => (
-                  <th key={bloom} scope="col" className="px-2 py-2 text-center font-medium">
-                    {bloomLabel(bloom)}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr
-                  key={row.objectiveId}
-                  className="border-b border-line last:border-0 transition-colors hover:bg-bg"
+  if (gaps.length === 0) return null;
+
+  return (
+    <section className="rounded-md border border-line bg-surface" data-testid="dash-coverage">
+      <SectionHeader title="覆盖缺口" />
+      <ul className="m-0 flex list-none flex-col divide-y divide-line" data-testid="dash-coverage-gaps">
+        {gaps.map(({ row, missing, total }) => (
+          <li
+            key={row.objectiveId}
+            className="flex flex-wrap items-center gap-2 px-3 py-2"
+            data-testid={`coverage-gap-${row.objectiveId}`}
+          >
+            <span className="text-sm font-medium text-ink">{row.objectiveName}</span>
+            <span className="text-xs text-muted">{total === 0 ? "全部层级待补" : "缺"}</span>
+            <div className="ml-auto flex flex-wrap gap-1">
+              {/* 与旧矩阵共用 testid：补题入口的链接形状不变，只是从“格子里的数字”
+                  变成“层级名字”。 */}
+              {missing.map((bloom) => (
+                <Link
+                  key={bloom}
+                  href={editorAddItemPath(formId, row.objectiveId, bloom)}
+                  data-testid={`coverage-cell-${row.objectiveId}-${bloom}`}
+                  aria-label={`为${row.objectiveName}补一道${bloomLabel(bloom)}题`}
+                  className="inline-flex min-h-[32px] items-center rounded-sm border border-line px-2 text-xs text-accent transition-colors hover:border-accent hover:bg-bg"
                 >
-                  <th scope="row" className="px-2 py-2 text-left font-medium text-ink">
-                    {row.objectiveName}
-                  </th>
-                  {BLOOM_LEVELS.map((bloom) => (
-                    <td key={bloom} className="px-1 py-1 text-center tabular-nums text-ink">
-                      {/* 点击任一格进入补题：预填这一行的知识点与这一列的层级。
-                          0 与已有覆盖都允许再补，矩阵不替教师判断「够了」。 */}
-                      <Link
-                        href={editorAddItemPath(formId, row.objectiveId, bloom)}
-                        data-testid={`coverage-cell-${row.objectiveId}-${bloom}`}
-                        aria-label={`为${row.objectiveName}补一道${bloomLabel(bloom)}题`}
-                        className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded-sm text-accent underline decoration-dotted underline-offset-2 transition-colors hover:bg-bg"
-                      >
-                        {String(row.counts[bloom])}
-                      </Link>
-                    </td>
-                  ))}
-                </tr>
+                  {bloomLabel(bloom)}
+                </Link>
               ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </details>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
