@@ -726,31 +726,6 @@ async function collectionStatRows(page) {
   );
 }
 
-/** 看板「知识点 × 认知层次」矩阵的行文本（R-07）。 */
-async function coverageMatrixRows(page) {
-  return page.evaluate(
-    "var table = document.querySelector('[data-testid=dash-coverage-matrix]'); return table === null ? [] : Array.prototype.map.call(table.querySelectorAll('tbody tr'), function (tr) { return Array.prototype.map.call(tr.querySelectorAll('th,td'), function (cell) { return cell.textContent.trim(); }); });",
-  );
-}
-
-/**
- * 覆盖矩阵默认收在 `<details>` 里（2026-11-03 起）：DOM 一直在，但格子不可见，
- * 可信点击会因 0×0 失败。要补题先像真人一样点开摘要。
- */
-async function openCoverage(page) {
-  const opened = await page.evaluate(
-    "var d = byTestId('dash-coverage'); return d !== null && d.open === true;",
-  );
-  if (opened) return;
-  const toggled = await page.tap('[data-testid="dash-coverage-toggle"]');
-  must(toggled.ok === true, `点不到覆盖分析展开按钮：${JSON.stringify(toggled)}`);
-  await waitFor(
-    async () =>
-      (await page.evaluate("var d = byTestId('dash-coverage'); return d !== null && d.open === true;")),
-    "覆盖分析展开",
-    10_000,
-  );
-}
 
 const steps = [];
 const artifacts = [];
@@ -1331,17 +1306,23 @@ async function main() {
         emptyStats.every((cells) => cells[3] === "—"),
         `零提交时正确率应显示 —（不是 0%），实际 ${JSON.stringify(emptyStats)}`,
       );
+      // 覆盖缺口：只列知识点缺哪些层级，每个层级是可点的补题入口。
       const emptyCoverage = await waitFor(
         async () => {
-          const rows = await coverageMatrixRows(page);
-          return rows.length > 0 ? rows : null;
+          const gaps = await page.evaluate(
+            "return document.querySelectorAll('[data-testid^=coverage-gap-]').length",
+          );
+          const cells = await page.evaluate(
+            "return document.querySelectorAll('[data-testid^=coverage-cell-]').length",
+          );
+          return gaps > 0 && cells > 0 ? { gaps, cells } : null;
         },
-        "看板出现「知识点 × 布鲁姆覆盖」区块",
+        "看板出现「覆盖缺口」清单",
         10_000,
       );
       must(
-        emptyCoverage.every((cells) => cells.length === 7 && cells.slice(1).every((cell) => /^\d+$/.test(cell))),
-        `零提交时覆盖矩阵应保留六个数值单元格，实际 ${JSON.stringify(emptyCoverage)}`,
+        (await page.evaluate("return document.querySelector('[data-testid=dash-coverage-matrix]') === null")),
+        "旧的六列覆盖矩阵不应再出现",
       );
       artifacts.push(await page.screenshot("03b-published-dashboard.png"));
       return {
@@ -1350,6 +1331,7 @@ async function main() {
         versionId,
         slug,
         emptyStatRows: emptyStats,
+        coverageGaps: emptyCoverage,
         buttonLabels: await page.evaluate("return buttonLabels()"),
       };
     });
@@ -1503,11 +1485,17 @@ async function main() {
       must(itemMath.hasKatex === true, `每题正确率的题干没有渲染 KaTeX：${JSON.stringify(itemMath)}`);
       must(itemMath.rawDollar === false, `每题正确率仍显示 $...$ 源码：${JSON.stringify(itemMath)}`);
       must(itemMath.rawBlank === false, `公式里的填空横线仍显示 ___：${JSON.stringify(itemMath)}`);
-      const coverage = await coverageMatrixRows(page);
-      must(coverage.length > 0, "看板上没有覆盖矩阵行");
+      const coverage = await page.evaluate(`
+        return {
+          gaps: document.querySelectorAll('[data-testid^=coverage-gap-]').length,
+          cells: document.querySelectorAll('[data-testid^=coverage-cell-]').length,
+          texts: Array.prototype.map.call(document.querySelectorAll('[data-testid^=coverage-cell-]'), function (el) { return (el.textContent || '').trim(); })
+        };
+      `);
+      must(coverage.gaps > 0 && coverage.cells > 0, `看板上没有覆盖缺口清单：${JSON.stringify(coverage)}`);
       must(
-        coverage.some((cells) => cells.slice(1).some((cell) => cell !== "0")),
-        `覆盖矩阵没有渲染实际题目标注，实际 ${JSON.stringify(coverage)}`,
+        coverage.texts.every((text) => text !== "" && text !== "0"),
+        `覆盖缺口的层级标签不应是数字：${JSON.stringify(coverage.texts)}`,
       );
       const stats = await page.text();
       return {
@@ -1553,12 +1541,43 @@ async function main() {
         `批改面板里要能看到学生写的原文，实际 ${JSON.stringify(answerText)}`,
       );
 
+      // 没填分就点保存：不能只报一句“未填”，要把那一题滚到眼前并聚焦输入框。
+      const emptySave = await page.tap('[data-testid="grade-save-all"]');
+      must(emptySave.ok === true, `点不到保存批改：${JSON.stringify(emptySave)}`);
+      await waitFor(
+        async () => {
+          const state = await page.evaluate(`
+            var error = byTestId('grade-error');
+            var focused = document.activeElement;
+            return {
+              error: error === null ? null : error.textContent.trim(),
+              focused: focused === null ? null : (focused.getAttribute('data-testid') || '')
+            };
+          `);
+          return state.error !== null && state.error.includes("请填写") &&
+            state.focused !== null && state.focused.indexOf("grade-input") === 0
+            ? state
+            : null;
+        },
+        "空分保存跳到未填题的输入框",
+        10_000,
+      );
+
       const filled = await page.evaluate(
         "var input = document.querySelector('[data-testid^=grade-input]'); if (input === null) return { ok: false }; var setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; setter.call(input, '4'); input.dispatchEvent(new Event('input', { bubbles: true })); return { ok: true, value: input.value };",
       );
       must(filled.ok === true && filled.value === "4", `批改输入框没写进 4 分：${JSON.stringify(filled)}`);
 
-      const save = await page.tap('[data-testid^="grade-save"]');
+      // 每个简答题旁边不再有独立保存按钮：整条提交只在底部有一个。
+      const saveButtons = await page.evaluate(
+        "return document.querySelectorAll('[data-testid^=grade-save]').length",
+      );
+      must(saveButtons === 1, `批改面板应只有一个保存按钮，实际 ${String(saveButtons)} 个`);
+
+      const scrollBeforeSave = await page.evaluate(
+        "var b = byTestId('grade-save-all'); if (b === null) return -1; b.scrollIntoView({ block: 'center' }); return window.scrollY;",
+      );
+      const save = await page.tap('[data-testid="grade-save-all"]');
       must(save.ok === true, `点不到保存按钮：${JSON.stringify(save)}`);
 
       // 批 4 分：客观 20 + 人工 4 = 24，满分 25 不变；批完这条不再有待批改。
@@ -1577,6 +1596,12 @@ async function main() {
       must(
         !cells.some((cell) => cell.includes("待批改")),
         `批完之后不应再有待批改提示，实际 ${JSON.stringify(cells)}`,
+      );
+      // 保存后的刷新不能卸载表格，否则浏览器会把滚动位置丢回页面顶部。
+      const scrollAfterSave = await page.evaluate("return window.scrollY");
+      must(
+        scrollBeforeSave < 0 || scrollAfterSave >= scrollBeforeSave - 60,
+        `保存批改后页面跳回顶部：before=${String(scrollBeforeSave)} after=${String(scrollAfterSave)}`,
       );
       artifacts.push(await page.screenshot("08-graded.png"));
       return { gradedScore: 4, firstRowCells: cells, answerSeen: answerText.length };
@@ -2263,25 +2288,24 @@ async function main() {
       };
     });
 
-    // 16) 覆盖矩阵点击补题（2026-11-03）：
-    // 点矩阵格 → 编辑页出现「补题」面板 → 模型生成候选题 → 加入草稿并保存；
-    // 再从矩阵点另一格走手动路径，确认模板题带上了知识点与层级。
-    const supplement = await step("覆盖矩阵点击补题：模型生成 + 手动模板", async () => {
+    // 16) 覆盖缺口点击补题（原覆盖矩阵，2026-11-03）：
+    // 点缺口里的层级标签 → 编辑页出现「补题」面板 → 模型生成候选题 → 加入草稿并保存；
+    // 再从另一个缺口走手动路径，确认模板题带上了知识点与层级。
+    const supplement = await step("覆盖缺口点击补题：模型生成 + 手动模板", async () => {
       await page.viewport(DESKTOP_VIEWPORT);
       await page.goto(`${webBase}/dashboard/${publish.formId}`);
       await waitFor(
         async () =>
           (await page.evaluate("return document.querySelectorAll('[data-testid^=\"coverage-cell-\"]').length > 1")),
-        "覆盖矩阵渲染出可点击单元格",
+        "覆盖缺口渲染出可点击层级",
         20_000,
       );
-      await openCoverage(page);
       const cell = await page.evaluate(`
         var el = document.querySelector('[data-testid^="coverage-cell-"]');
         if (el === null) return null;
         return { testid: el.getAttribute('data-testid'), label: el.getAttribute('aria-label') };
       `);
-      must(cell !== null && cell.testid !== null, `取不到覆盖矩阵单元格：${JSON.stringify(cell)}`);
+      must(cell !== null && cell.testid !== null, `取不到覆盖缺口标签：${JSON.stringify(cell)}`);
       const prefix = "coverage-cell-";
       const rest = cell.testid.slice(prefix.length);
       const lastDash = rest.lastIndexOf("-");
@@ -2338,23 +2362,22 @@ async function main() {
       );
       must(added.length >= 1, `保存后应有一道题落在 ${knowledgePoint} × ${bloom}`);
 
-      // 手动路径：同一矩阵的另一格，只到「加题进草稿」为止，不保存。
+      // 手动路径：同一知识点的另一个缺口层级，只到「加题进草稿」为止，不保存。
       await page.goto(`${webBase}/dashboard/${publish.formId}`);
       await waitFor(
         async () =>
           (await page.evaluate("return document.querySelectorAll('[data-testid^=\"coverage-cell-\"]').length > 1")),
-        "矩阵再次渲染",
+        "覆盖缺口再次渲染",
         20_000,
       );
-      await openCoverage(page);
       const second = await page.evaluate(`
         var all = document.querySelectorAll('[data-testid^="coverage-cell-"]');
         var el = all.length > 1 ? all[all.length - 1] : null;
         return el === null ? null : el.getAttribute('data-testid');
       `);
-      must(second !== null && second !== cell.testid, "应能点到另一个矩阵格");
+      must(second !== null && second !== cell.testid, "应能点到另一个缺口层级");
       const clickedSecond = await page.tap(`[data-testid="${second}"]`);
-      must(clickedSecond.ok === true, `点不到第二个矩阵格：${JSON.stringify(clickedSecond)}`);
+      must(clickedSecond.ok === true, `点不到第二个缺口层级：${JSON.stringify(clickedSecond)}`);
       await waitFor(
         async () => (await page.evaluate("return byTestId('edit-supplement-manual') !== null")),
         "第二个补题面板渲染",
