@@ -21,7 +21,7 @@ import {
   type CreateFormRequest,
   type FormItem,
   type FormKind,
-  type ScoredField,
+  type Objective,
   type SchemaError,
 } from "@intentform/schema";
 
@@ -36,10 +36,12 @@ const MAX_SHOWN_ERRORS = 3;
 
 /** 请求体里 `items` 的元素类型：来自冻结契约，不另写一份。 */
 type WireItem = CreateFormRequest["schema"]["items"][number];
+/** 能带分值/教学标注的五种题型（简答由人工判分，也在内）。 */
+type MetadataField = Extract<FormItem, { type: "single" | "multi" | "fill" | "number" | "short" }>;
 /** 判分型字段的公共可选元数据。 */
 type Extras = {
   readonly score?: number;
-  readonly bloom?: NonNullable<ScoredField["bloom"]>;
+  readonly bloom?: NonNullable<MetadataField["bloom"]>;
   readonly knowledgePoint?: string;
   readonly explanation?: string;
 };
@@ -131,9 +133,8 @@ function knowledgePointOf(item: FormItem): string | undefined {
     case "multi":
     case "fill":
     case "number":
-      return item.knowledgePoint;
-    // short/scale 的结构里没有 knowledgePoint（它们不判分），section 更没有。
     case "short":
+      return item.knowledgePoint;
     case "scale":
     case "section":
       return undefined;
@@ -147,22 +148,26 @@ type WireObjective = CreateFormRequest["schema"]["meta"]["objectives"][number];
  * 把题目引用到的知识点登记成 `objectives`。
  *
  * 生成流没有 objectives 事件，而 R8 要求引用必须能解析——不登记，草稿一定被门禁挡下。
- * `name` 暂时等于 id：这是唯一能拿到的可读文本，不编造教学目标的措辞。
+ * 名字优先取教师确认过的蓝图；跳过蓝图时没有第二份可读文本，才退回 id。
  */
-function collectObjectives(fields: readonly FormItem[]): WireObjective[] {
+function collectObjectives(
+  fields: readonly FormItem[],
+  planned: readonly Objective[],
+): WireObjective[] {
+  const names = new Map(planned.map((objective) => [objective.id, objective.name]));
   const seen = new Set<string>();
   const objectives: WireObjective[] = [];
   for (const item of fields) {
     const id = knowledgePointOf(item);
     if (id === undefined || seen.has(id)) continue;
     seen.add(id);
-    objectives.push({ id, name: id });
+    objectives.push({ id, name: names.get(id) ?? id });
   }
   return objectives;
 }
 
 /** 问卷剥掉分值；quiz 原样带分。两者都保留 bloom/知识点/解析（门禁只禁 score 与 answer）。 */
-function scoredExtras(item: ScoredField, kind: FormKind): Extras {
+function scoredExtras(item: MetadataField, kind: FormKind): Extras {
   const shared: Extras = {
     ...(item.bloom === undefined ? {} : { bloom: item.bloom }),
     ...(item.knowledgePoint === undefined ? {} : { knowledgePoint: item.knowledgePoint }),
@@ -240,7 +245,7 @@ function toWireItem(item: FormItem, kind: FormKind): WireItem {
         id: item.id,
         title: item.title,
         required: item.required,
-        ...(quiz && item.score !== undefined ? { score: item.score } : {}),
+        ...scoredExtras(item, kind),
         maxLength: item.maxLength,
       };
     case "scale":
@@ -280,6 +285,7 @@ export function buildPublishDraft(
   fields: readonly FormItem[],
   requirementText: string,
   kind: FormKind,
+  plannedObjectives: readonly Objective[] = [],
 ): PublishDraftResult {
   if (fields.length === 0) {
     return {
@@ -296,7 +302,7 @@ export function buildPublishDraft(
     version: SCHEMA_VERSION,
     kind,
     title: deriveMetaTitle(requirementText),
-    objectives: collectObjectives(fields),
+    objectives: collectObjectives(fields, plannedObjectives),
     // 问卷绝不能带 totalScore（R6：`E_SCORE_SUM@meta.totalScore`）。
     ...(kind === "quiz" ? { totalScore: scoreSum } : {}),
   };

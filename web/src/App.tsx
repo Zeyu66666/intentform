@@ -551,6 +551,7 @@ export function App(): JSX.Element {
               fields={fieldNodes}
               requirementText={requirement}
               kind={kind}
+              objectives={objectives}
               api={api}
               saved={saved}
               onSaved={setSaved}

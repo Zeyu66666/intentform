@@ -16,7 +16,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import type { CreateFormResponse, FormItem, FormKind } from "@intentform/schema";
+import type { CreateFormResponse, FormItem, FormKind, Objective } from "@intentform/schema";
 
 import type { TeacherApi } from "../api/teacher";
 import { FORM_KIND_LABELS } from "../dashboard/model";
@@ -35,6 +35,8 @@ export interface SaveDraftPanelProps {
   /** 需求原文：标题从它派生。 */
   readonly requirementText: string;
   readonly kind: FormKind;
+  /** 教师确认过的蓝图知识点：保存时把中文名一起带进 meta.objectives。 */
+  readonly objectives: readonly Objective[];
   /** 面板只调 `createForm`；收窄依赖便于单测注入桩。 */
   readonly api: Pick<TeacherApi, "createForm">;
   /** 已保存的草稿由 `App` 持有：生成页重渲染不丢「去编辑」的入口。 */
@@ -46,6 +48,7 @@ export function SaveDraftPanel({
   fields,
   requirementText,
   kind,
+  objectives,
   api,
   saved,
   onSaved,
@@ -65,14 +68,14 @@ export function SaveDraftPanel({
 
   // 每次渲染都重算：本组件只在 `status === "done"` 之后挂载，
   // 渲染次数与"用户点了几个按钮"同级，为它加 memo 反而要维护一个不稳定的依赖数组。
-  const draft = buildPublishDraft(fields, requirementText, kind);
+  const draft = buildPublishDraft(fields, requirementText, kind, objectives);
   const blocked = draft.ok ? null : describeDraftFailure(draft);
 
   async function handleSave(): Promise<void> {
     if (saving) return;
     setFailure(null);
 
-    const current = buildPublishDraft(fields, requirementText, kind);
+    const current = buildPublishDraft(fields, requirementText, kind, objectives);
     if (!current.ok) {
       setFailure(describeDraftFailure(current));
       return;

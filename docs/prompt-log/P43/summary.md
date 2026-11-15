@@ -2,7 +2,7 @@
 
 - 迭代：界面词表 · 日期：`2026-11-15` · 涉及模块：`web`、`packages/llm`、`scripts`
 - 会话导出：本轮未导出原始会话；本文件按实际修改与命令结果整理
-- 提交边界：代码与词表一条提交，蓝图录像重录一条提交
+- 提交边界：代码与词表一条提交，蓝图录像重录一条提交，保存草稿修复一条提交
 
 ## 开工前写清的四件事（纪律 4.0 第 1 条）
 
@@ -46,3 +46,14 @@
 - 做法：用一张只做 `id → 中文名` 的小提示再问一次（`REPAIR_NAMES_PROMPT`，不驮 11 条结构规则），把返回的 JSON 映射合并回蓝图；返回里仍不是中文就保留原样。
 - 边界：`replay` 模式直接跳过（录像逐字一致，绝不追加请求）；请求失败或返回不是 JSON 对象一律吞掉、不做出题失败——名字只是显示，题型/题量/判分全靠 id。
 - 测试：`plan.test.ts` 新增 4 个（代号 → 修复成中文、修复也只回代号 → 保留且不再重试、已是中文不多发请求、`needsChineseName` 两种代号形态）。
+
+## 追加：保存草稿时丢失中文点名与简答解析
+
+负责人实测「生成时看着正常，保存草稿后知识点又变英文、简答解析消失」。根因不在模型，而在 `web/src/publish/build-draft.ts` 的序列化：`collectObjectives` 把每个知识点写成 `{ id, name: id }`，覆盖了蓝图中文名；`toWireItem` 的 `short` 分支只保留 `score/maxLength`，把 `bloom/knowledgePoint/explanation` 丢在 `POST /api/forms` 之前。
+
+- `buildPublishDraft` 新增 `plannedObjectives` 参数，`SaveDraftPanel` 从 `App` 接收教师确认过的蓝图知识点并传入；保存时按 id 沿用蓝图 name，跳过蓝图时才退回 id。
+- `short` 与其他判分题一样走 `scoredExtras`：quiz 保留分值、考什么、知识点与解析，survey 仍按 R6 剥掉分值。
+- 回归测试：`build-draft.test.ts` 新增「简答的 bloom、知识点与解析一起保存，知识点名沿用蓝图中文名」。
+- 真 Chrome + live 端到端：生成 2 题小卷（1 单选 + 1 简答），蓝图显示「开口方向」；保存得到 `f_1d6d1bd168399fb0`，`POST /api/forms` 201。数据库 v1 的 objectives 为 `{ id: "kp_open_direction", name: "开口方向" }`，简答 `q02` 的 `bloom:"understand"`、`knowledgePoint:"kp_open_direction"` 与完整参考答案均在；编辑页 `edit-explanation-q02` 实际显示该解析，知识点下拉显示「开口方向」。
+- 存量表 `f_759f3cfdd4d9f1af`、`f_53823258b070d39c` 已用一次性脚本追加 repair 版本，把 name 改回中文；它们保存时已经丢掉的简答解析不在任何旧版本中，无法凭空恢复，需重新生成或手补。
+- 本轮校验：`pnpm check` 为 `93 files / 1077 tests` 全绿；`node scripts/secret-scan.mjs` 与 `--history` 均 0 命中。

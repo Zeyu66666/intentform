@@ -278,6 +278,31 @@ describe("buildPublishDraft — 简答分值（省赛 R-01/R-02）", () => {
     expect(short).toMatchObject({ type: "short", score: 6 });
   });
 
+  it("简答的 bloom、知识点与解析一起保存，知识点名沿用蓝图中文名", () => {
+    const annotated: FormItem = {
+      ...SCORED_SHORT,
+      bloom: "analyze",
+      knowledgePoint: "kp-proof",
+      explanation: "参考答案：先配方，再比较判别式；两步各 3 分。",
+    };
+    const result = buildPublishDraft([SINGLE, annotated], REQUIREMENT, "quiz", [
+      { id: "kp-parabola", name: "抛物线开口" },
+      { id: "kp-proof", name: "证明与推理" },
+    ]);
+    if (!result.ok) throw new Error(`草稿应通过预检，实际 ${result.message}`);
+    expect(result.request.schema.items.find((item) => item.id === "q-open")).toMatchObject({
+      type: "short",
+      score: 6,
+      bloom: "analyze",
+      knowledgePoint: "kp-proof",
+      explanation: "参考答案：先配方，再比较判别式；两步各 3 分。",
+    });
+    expect(result.request.schema.meta.objectives).toEqual([
+      { id: "kp-parabola", name: "抛物线开口" },
+      { id: "kp-proof", name: "证明与推理" },
+    ]);
+  });
+
   it("问卷里简答仍然不许带 score（R6：survey 没有分值语义）", () => {
     const result = buildPublishDraft(FIELDS, REQUIREMENT, "survey");
     if (!result.ok) throw new Error(`问卷草稿应通过预检，实际 ${result.message}`);
