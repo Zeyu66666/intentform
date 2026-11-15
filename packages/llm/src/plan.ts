@@ -144,6 +144,106 @@ function withKind(blueprint: FormBlueprint, kind: FormKind | undefined): FormBlu
   return { ...blueprint, kind: resolved, totalScore: resolved === "survey" ? 0 : blueprint.totalScore };
 }
 
+/** 看起来就是机器代号的名字：等于 id，或整串只有 ASCII 标识符字符。 */
+const ID_LIKE_NAME = /^[a-z0-9][a-z0-9_-]*$/iu;
+/** 含一个汉字才算"人话名字"。 */
+const CJK_CHAR = /[\u3400-\u9fff]/u;
+
+/** 单个知识点：名字是不是"其实就是代号"。 */
+function isIdName(point: FormBlueprint["knowledgePoints"][number]): boolean {
+  const name = point.name.trim();
+  return name === point.id || ID_LIKE_NAME.test(name);
+}
+
+/** 这批知识点里还有没有"名字其实是代号"的——看板整列英文 id 就是从这来的。 */
+export function needsChineseName(points: readonly FormBlueprint["knowledgePoints"][number][]): boolean {
+  return points.some(isIdName);
+}
+
+const REPAIR_NAMES_PROMPT = [
+  "你是「意卷 IntentForm」的教研员。",
+  "任务：把这些知识点的**机器代号**改写成教师会念出来的中文考点名。",
+  "要求：4–12 个汉字；是老师点名就能对上教材的说法（例「直线斜率」「椭圆性质」）；",
+  "不得等于代号、不得写拼音、不得带编号。",
+  "只输出**一行 JSON 对象**：键是知识点 id，值是中文名，",
+  '例如 {"kp_line_slope":"直线斜率","kp_circle_eq":"圆的方程"}。不要数组、不要解释、不要代码围栏。',
+].join("\n");
+
+function repairMessages(
+  requirement: string,
+  points: FormBlueprint["knowledgePoints"],
+): readonly ChatMessage[] {
+  const payload = points.map((point) => ({ id: point.id, 代号: point.name }));
+  return [
+    { role: "system", content: REPAIR_NAMES_PROMPT },
+    {
+      role: "user",
+      content: [
+        `${REQUIREMENT_OPEN}`,
+        requirement.trim(),
+        REQUIREMENT_CLOSE,
+        "",
+        "要改写的知识点（JSON）：",
+        JSON.stringify(payload),
+      ].join("\n"),
+    },
+  ];
+}
+
+async function withChineseNames(
+  deps: PlanDeps,
+  source: DeltaSource,
+  blueprint: FormBlueprint,
+  options: PlanOptions,
+  clock: Clock,
+): Promise<FormBlueprint> {
+  const points = blueprint.knowledgePoints;
+  if (!needsChineseName(points)) return blueprint;
+  if (deps.config.mode === "replay") return blueprint;
+
+  const logger = deps.logger ?? silentLogger;
+  logger("warn", `plan 知识点 name 是机器代号：${points.filter(isIdName).map((p) => p.id).join("、")}；尝试点名修复`);
+
+  let raw = "";
+  try {
+    for await (const delta of source.stream({
+      requirement: options.requirement,
+      startedAt: clock(),
+      promptVersion: PLAN_PROMPT_VERSION,
+      messages: repairMessages(options.requirement, points),
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    })) {
+      if (delta.kind === "content") raw += delta.delta;
+    }
+  } catch (error) {
+    logger("warn", `plan 点名修复请求失败，保留原 name：${String(error)}`);
+    return blueprint;
+  }
+
+  const mapped = extractPlanJson(raw);
+  if (mapped === undefined || typeof mapped !== "object" || mapped === null || Array.isArray(mapped)) {
+    logger("warn", "plan 点名修复没给出 JSON 对象，保留原 name");
+    return blueprint;
+  }
+
+  const record = mapped as Record<string, unknown>;
+  let repaired = 0;
+  const fixed = points.map((point) => {
+    const value = record[point.id];
+    if (typeof value !== "string") return point;
+    const name = value.trim().slice(0, 64);
+    if (name === "" || name === point.id || !CJK_CHAR.test(name)) return point;
+    repaired += 1;
+    return { ...point, name };
+  });
+  if (repaired === 0) {
+    logger("warn", "plan 点名修复也没给出中文名，保留原 name");
+    return blueprint;
+  }
+  logger("info", `plan 点名修复：${String(repaired)} 个知识点换成中文考点名`);
+  return { ...blueprint, knowledgePoints: fixed };
+}
+
 export async function planForm(deps: PlanDeps, options: PlanOptions): Promise<FormBlueprint> {
   const clock = deps.clock ?? Date.now;
   // mock 不调模型，也不用生成脚本那几条"字段行"——蓝图有自己的确定性实现。
@@ -170,7 +270,10 @@ export async function planForm(deps: PlanDeps, options: PlanOptions): Promise<Fo
       if (delta.kind === "content") raw += delta.delta;
     }
     const parsed = parseBlueprint(extractPlanJson(raw));
-    if (parsed.ok) return withKind(parsed.blueprint, options.kind);
+    if (parsed.ok) {
+      const blueprint = await withChineseNames(deps, source, parsed.blueprint, options, clock);
+      return withKind(blueprint, options.kind);
+    }
     lastMessage = parsed.message;
     // 失败时把原文前 300 字打进日志：不打印就没法判断是"围栏""散文开场"还是双编码。
     (deps.logger ?? silentLogger)(

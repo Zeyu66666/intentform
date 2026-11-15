@@ -11,7 +11,7 @@ import { LIMITS, parseBlueprint } from "@intentform/schema";
 
 import { resolveLlmRuntimeConfig } from "./config.ts";
 import { LlmError } from "./errors.ts";
-import { PLAN_PROMPT_VERSION, buildPlanMessages, buildPlanSystemPrompt, planForm } from "./plan.ts";
+import { PLAN_PROMPT_VERSION, buildPlanMessages, buildPlanSystemPrompt, needsChineseName, planForm } from "./plan.ts";
 import type { DeltaSource } from "./sources.ts";
 
 const MOCK_CONFIG = resolveLlmRuntimeConfig("mock", {}, {});
@@ -82,8 +82,53 @@ describe("planForm", () => {
     expect(blueprint.knowledgePoints).toEqual([{ id: "kp_vertex", name: "顶点坐标" }]);
   });
 
-  it("模型加了代码围栏也能读（容错但不放宽校验）", async () => {
-    const fenced = ["```json", GOOD_BLUEPRINT, "```"].join("\n");
+  it("name 是机器代号 → 额外一次点名修复，换成中文考点名", async () => {
+    // 回归：模型曾把 kp_line_slope 原样写进 name，教师看板整列英文 id。
+    const idNamed = JSON.stringify({
+      ...JSON.parse(GOOD_BLUEPRINT),
+      knowledgePoints: [{ id: "kp_line_slope", name: "kp_line_slope" }],
+    });
+    const calls = { count: 0 };
+    const blueprint = await planForm(
+      { config: MOCK_CONFIG, source: scripted([idNamed, JSON.stringify({ kp_line_slope: "直线斜率" })], calls) },
+      { requirement: "出 5 道单选题" },
+    );
+    expect(calls.count).toBe(2);
+    expect(blueprint.knowledgePoints).toEqual([{ id: "kp_line_slope", name: "直线斜率" }]);
+  });
+
+  it("点名修复也只回代号 → 保留原样，不无限重试，也不让出题失败", async () => {
+    const idNamed = JSON.stringify({
+      ...JSON.parse(GOOD_BLUEPRINT),
+      knowledgePoints: [{ id: "kp_line_slope", name: "kp_line_slope" }],
+    });
+    const calls = { count: 0 };
+    const blueprint = await planForm(
+      {
+        config: MOCK_CONFIG,
+        source: scripted([idNamed, JSON.stringify({ kp_line_slope: "kp_line_slope" })], calls),
+      },
+      { requirement: "出 5 道单选题" },
+    );
+    expect(calls.count).toBe(2);
+    expect(blueprint.knowledgePoints[0]).toEqual({ id: "kp_line_slope", name: "kp_line_slope" });
+  });
+
+  it("名字已经是中文时不多发请求（不为什么都没问题的情况付一次调用）", async () => {
+    const calls = { count: 0 };
+    await planForm({ config: MOCK_CONFIG, source: scripted([GOOD_BLUEPRINT], calls) }, {
+      requirement: "出 5 道单选题",
+    });
+    expect(calls.count).toBe(1);
+  });
+
+  it("needsChineseName 认得出「等于 id」和「纯 ASCII 标识符」两种代号名", () => {
+    expect(needsChineseName([{ id: "kp_vertex", name: "顶点坐标" }])).toBe(false);
+    expect(needsChineseName([{ id: "kp_vertex", name: "kp_vertex" }])).toBe(true);
+    expect(needsChineseName([{ id: "kp_vertex", name: "vertex" }])).toBe(true);
+  });
+
+  it("模型加了代码围栏也能读（容错但不放宽校验）", async () => {    const fenced = ["```json", GOOD_BLUEPRINT, "```"].join("\n");
     const blueprint = await planForm(
       { config: MOCK_CONFIG, source: scripted([fenced]) },
       { requirement: "出 5 道单选题" },

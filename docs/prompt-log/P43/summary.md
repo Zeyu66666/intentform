@@ -33,7 +33,16 @@
 
 ## 命令与结果
 
-- `pnpm check`：oxlint 0 warning、typecheck 通过、vitest `93 files / 1072 tests` 全绿（新增 16 个：`web/src/bloom.test.ts` 11 个、`model.test.ts` 覆盖缺口 4 个、`plan.test.ts` 提示词 1 个）
+- `pnpm check`：oxlint 0 warning、typecheck 通过、vitest `93 files / 1076 tests` 全绿（新增 20 个：`web/src/bloom.test.ts` 11 个、`model.test.ts` 覆盖缺口 4 个、`plan.test.ts` 提示词 1 个）
 - `node packages/llm/src/check-fixtures.ts`：`全部通过（6 条 fixture）`（3 条 `plan.v3` + 3 条 `generate.v7`，`mode=record`、`upstream=openai-compatible:api.deepseek.com`）
 - `node scripts/secret-scan.mjs`、`node scripts/secret-scan.mjs --history`：0 命中
 - `node --check scripts/browser-closed-loop.mjs`：通过（该脚本不在 CI，未跑真 Chrome 全流程）
+
+## 追加：蓝图 name 出英文代号时的点名修复
+
+升版后的提示词只是「提高概率」——实测仍有需求（如「出一份高二数学试卷 难度中等偏上」）会让模型把 `kp_line_slope` 这种自造 id 原样写进 `name`，看板照样整列英文。所以补一步**点名修复**（`packages/llm/src/plan.ts` 的 `withChineseNames`）：
+
+- 触发条件：`name` 等于 `id`，或整串只有 ASCII 标识符字符（`needsChineseName`）；名字已含汉字就不发第二次请求。
+- 做法：用一张只做 `id → 中文名` 的小提示再问一次（`REPAIR_NAMES_PROMPT`，不驮 11 条结构规则），把返回的 JSON 映射合并回蓝图；返回里仍不是中文就保留原样。
+- 边界：`replay` 模式直接跳过（录像逐字一致，绝不追加请求）；请求失败或返回不是 JSON 对象一律吞掉、不做出题失败——名字只是显示，题型/题量/判分全靠 id。
+- 测试：`plan.test.ts` 新增 4 个（代号 → 修复成中文、修复也只回代号 → 保留且不再重试、已是中文不多发请求、`needsChineseName` 两种代号形态）。
