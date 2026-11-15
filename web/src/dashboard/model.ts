@@ -10,6 +10,7 @@
  */
 
 import type {
+  BloomLevel,
   CollectionStat,
   FormKind,
   FormStatus,
@@ -17,8 +18,10 @@ import type {
   ItemStat,
   SubmissionRow,
   SubmissionSummary,
+  SubmissionsResponse,
 } from "@intentform/schema";
 
+import { BLOOM_TIERS, bloomToAdd, missingBloomLabels, tierIsMissing } from "../bloom";
 import { formatScoreNumber } from "../format";
 import { FILL_PATH_PREFIX } from "../router";
 
@@ -241,4 +244,45 @@ export function ungradedCount(
   shortItems: readonly { readonly itemId: string; readonly score: number }[],
 ): number {
   return shortItems.filter((item) => row.manualScores[item.itemId] === undefined).length;
+}
+
+/** 覆盖矩阵的一行。取 `SubmissionsResponse` 里的形状，避免再手抄一遍字段。 */
+type CoverageRow = SubmissionsResponse["coverageMatrix"]["rows"][number];
+
+/** 缺口的五档入口之一：这一档还缺题，`bloom` 是点下去真正要补的那一层。 */
+export interface CoverageTierEntry {
+  readonly id: string;
+  readonly title: string;
+  readonly bloom: BloomLevel;
+}
+
+export interface CoverageGap {
+  readonly objectiveId: string;
+  readonly objectiveName: string;
+  /** 行内那句现状：`["背诵", "拆解"]`。 */
+  readonly missingLabels: readonly string[];
+  /** 面板里列出的档位；已经盖上题的档不出现。 */
+  readonly tiers: readonly CoverageTierEntry[];
+}
+
+/**
+ * 覆盖缺口：从矩阵行算出「这一行还缺哪些层、面板该给哪几档」。
+ *
+ * 两层一档的档位（背诵+套用）只留一个入口，落在还缺的那一层——所以在档位上
+ * 显示的不是层级名，而是「这一档」这句话本身；具体补哪层由这里决定。
+ * 六层齐了的知识点不再是缺口，整行消失。
+ */
+export function coverageGapsOf(rows: readonly CoverageRow[]): readonly CoverageGap[] {
+  return rows
+    .map((row) => ({
+      objectiveId: row.objectiveId,
+      objectiveName: row.objectiveName,
+      missingLabels: missingBloomLabels(row.counts),
+      tiers: BLOOM_TIERS.filter((tier) => tierIsMissing(tier, row.counts)).map((tier) => ({
+        id: tier.id,
+        title: tier.title,
+        bloom: bloomToAdd(tier, row.counts),
+      })),
+    }))
+    .filter((gap) => gap.missingLabels.length > 0);
 }

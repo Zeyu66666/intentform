@@ -11,8 +11,9 @@
  * 分派处是穷举 `switch` + `assertNever`，没有 `default: return null` 这种静默漏渲染。
  */
 
-import { BLOOM_LEVELS, type FormItem } from "@intentform/schema";
+import { type FormItem } from "@intentform/schema";
 
+import { BLOOM_LABELS } from "../bloom";
 import { MathText } from "./Latex";
 import { QuestionImage } from "./QuestionImage";
 import {
@@ -22,16 +23,6 @@ import {
   type FillPlanOf,
   type FillRenderPlan,
 } from "./fill-plan";
-
-/** 与 `BLOOM_LEVELS` 一一对应；漏一个键编译不过。 */
-const BLOOM_LABELS: Record<(typeof BLOOM_LEVELS)[number], string> = {
-  remember: "记忆",
-  understand: "理解",
-  apply: "应用",
-  analyze: "分析",
-  evaluate: "评价",
-  create: "创造",
-};
 
 export const TYPE_LABELS: Record<FormItem["type"], string> = {
   single: "单选",

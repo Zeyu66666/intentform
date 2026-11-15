@@ -30,20 +30,12 @@ import {
 } from "@intentform/schema";
 
 import type { TeacherApi } from "../api/teacher";
+import { BLOOM_LABELS } from "../bloom";
 import { TYPE_LABELS } from "../render/FieldRegistry";
 import { ItemImageEditor } from "./ItemImageEditor";
 import { MathText } from "../render/Latex";
 import type { AnswerDraft } from "./answer-input";
 import { scoreOfItem, type ItemDraft } from "./patch-plan";
-
-export const BLOOM_LABELS: Readonly<Record<BloomLevel, string>> = {
-  remember: "记忆",
-  understand: "理解",
-  apply: "应用",
-  analyze: "分析",
-  evaluate: "评价",
-  create: "创造",
-};
 
 const FIELD =
   "min-h-[44px] w-full rounded-sm border border-line bg-surface px-2 py-2 text-base text-ink transition-colors focus:border-accent";
@@ -383,7 +375,7 @@ export function ItemEditor({
           {item.type === "scale" || item.type === "section" ? null : (
             <>
               <label className="flex flex-col gap-1">
-                <span className={LABEL}>认知层次</span>
+                <span className={LABEL}>考什么</span>
                 <select
                   data-testid="edit-bloom"
                   value={draft.bloom ?? ""}

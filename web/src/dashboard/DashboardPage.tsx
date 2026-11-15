@@ -20,7 +20,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 
 import {
-  BLOOM_LEVELS,
   type CollectionStat,
   type FormSummary,
   type ItemStat,
@@ -40,6 +39,7 @@ import {
   collectionRateBarWidth,
   collectionRateText,
   correctRateText,
+  coverageGapsOf,
   ratePercentText,
   formOptionLabel,
   isPublished,
@@ -993,25 +993,15 @@ function RecordsCard({
   );
 }
 
-const BLOOM_LABELS = {
-  remember: "记忆",
-  understand: "理解",
-  apply: "应用",
-  analyze: "分析",
-  evaluate: "评价",
-  create: "创造",
-} as const;
-
-function bloomLabel(bloom: (typeof BLOOM_LEVELS)[number]): string {
-  return BLOOM_LABELS[bloom];
-}
-
 /**
- * 覆盖缺口：只列「哪个知识点还缺哪一层」，不再画整张矩阵。
+ * 覆盖缺口：一行一个知识点，右侧一个「增加题目」按钮，点开才展开五档面板。
  *
- * 矩阵把六个层级都摆出来，教师先要自己算「哪格是 0」才知道该做什么；这里直接
- * 把缺口做成可点的层级标签——点一下就是「为这个知识点补一道这个层级的题」。
- * 没有缺口时整张卡不出现，避免变成一块只证明“都覆盖了”的摆设。
+ * 原来把六个层级全摆成按钮：一屏十个知识点就是六十个只差两个字的标签，教师还得
+ * 自己数「哪一层是 0」才知道下一步做什么。现在行上只说一句现状（「还缺 背诵、拆解」），
+ * 面板里是五档「考什么」——每档是一句人话而不是一个术语；点哪一档就进补题流程，
+ * 落到该档里还缺的那一层。
+ *
+ * 没有缺口时整张卡不出现，避免变成一块只证明"都覆盖了"的摆设。
  */
 function CoverageCard({
   formId,
@@ -1020,13 +1010,9 @@ function CoverageCard({
   readonly formId: string;
   readonly rows: SubmissionsResponse["coverageMatrix"]["rows"];
 }): JSX.Element | null {
-  const gaps = rows
-    .map((row) => {
-      const missing = BLOOM_LEVELS.filter((bloom) => row.counts[bloom] === 0);
-      const total = BLOOM_LEVELS.reduce((sum, bloom) => sum + row.counts[bloom], 0);
-      return { row, missing, total };
-    })
-    .filter((gap) => gap.missing.length > 0);
+  const [openId, setOpenId] = useState<string | null>(null);
+
+  const gaps = coverageGapsOf(rows);
 
   if (gaps.length === 0) return null;
 
@@ -1034,31 +1020,52 @@ function CoverageCard({
     <section className="rounded-md border border-line bg-surface" data-testid="dash-coverage">
       <SectionHeader title="覆盖缺口" />
       <ul className="m-0 flex list-none flex-col divide-y divide-line" data-testid="dash-coverage-gaps">
-        {gaps.map(({ row, missing, total }) => (
-          <li
-            key={row.objectiveId}
-            className="flex flex-wrap items-center gap-2 px-3 py-2"
-            data-testid={`coverage-gap-${row.objectiveId}`}
-          >
-            <span className="text-sm font-medium text-ink">{row.objectiveName}</span>
-            <span className="text-xs text-muted">{total === 0 ? "全部层级待补" : "缺"}</span>
-            <div className="ml-auto flex flex-wrap gap-1">
-              {/* 与旧矩阵共用 testid：补题入口的链接形状不变，只是从“格子里的数字”
-                  变成“层级名字”。 */}
-              {missing.map((bloom) => (
-                <Link
-                  key={bloom}
-                  href={editorAddItemPath(formId, row.objectiveId, bloom)}
-                  data-testid={`coverage-cell-${row.objectiveId}-${bloom}`}
-                  aria-label={`为${row.objectiveName}补一道${bloomLabel(bloom)}题`}
-                  className="inline-flex min-h-[32px] items-center rounded-sm border border-line px-2 text-xs text-accent transition-colors hover:border-accent hover:bg-bg"
+        {gaps.map((gap) => {
+          const open = openId === gap.objectiveId;
+          const panelId = `coverage-panel-${gap.objectiveId}`;
+          return (
+            <li key={gap.objectiveId} className="flex flex-col" data-testid={`coverage-gap-${gap.objectiveId}`}>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2">
+                <span className="text-sm font-medium text-ink">{gap.objectiveName}</span>
+                <span className="text-xs text-muted">{`还缺 ${gap.missingLabels.join("、")}`}</span>
+                <button
+                  type="button"
+                  data-testid={`coverage-add-${gap.objectiveId}`}
+                  aria-expanded={open}
+                  aria-controls={panelId}
+                  className="ml-auto inline-flex min-h-[36px] items-center rounded-sm border border-line px-2 text-xs text-accent transition-colors hover:border-accent"
+                  onClick={() => {
+                    setOpenId(open ? null : gap.objectiveId);
+                  }}
                 >
-                  {bloomLabel(bloom)}
-                </Link>
-              ))}
-            </div>
-          </li>
-        ))}
+                  增加题目
+                </button>
+              </div>
+              {open ? (
+                <ul
+                  id={panelId}
+                  data-testid={panelId}
+                  className="m-0 flex list-none flex-col border-t border-line bg-bg"
+                >
+                  {gap.tiers.map((tier, index) => (
+                    <li key={tier.id} className="px-3">
+                      <Link
+                        href={editorAddItemPath(formId, gap.objectiveId, tier.bloom)}
+                        data-testid={`coverage-tier-${gap.objectiveId}-${tier.bloom}`}
+                        aria-label={`为${gap.objectiveName}补一道「${tier.title}」题`}
+                        className={`flex min-h-[36px] items-center text-sm text-accent underline-offset-2 hover:underline ${
+                          index === 0 ? "" : "border-t border-line"
+                        }`}
+                      >
+                        {tier.title}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </li>
+          );
+        })}
       </ul>
     </section>
   );

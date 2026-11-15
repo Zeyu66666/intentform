@@ -61,6 +61,14 @@ describe("buildPlanSystemPrompt", () => {
   it(`知识点要求 id + name（题目里的 knowledgePoint 用的就是这些 id）`, () => {
     expect(buildPlanSystemPrompt()).toContain('"knowledgePoints":[{"id"');
   });
+
+  it("提示词要求 name 是中文考点名，且显式禁止把 id 抄进 name", () => {
+    // 回归：模型曾把 kp_set_logic 原样写进 name，教师看板整列显示英文 id。
+    const prompt = buildPlanSystemPrompt();
+    expect(prompt).toContain("中文考点名");
+    expect(prompt).toContain("不得等于 id");
+    expect(prompt).toContain("不得写拼音或英文标识符");
+  });
 });
 
 describe("planForm", () => {

@@ -2,7 +2,7 @@
  * 两阶段蓝图的**第一阶段**：让模型先把结构说清楚（省赛 R-06）。
  *
  * 两个刻意的设计：
- * 1. **独立 prompt 版本 `plan.v2`**：它与生成是两条提示词，回放键因此也是两个。
+ * 1. **独立 prompt 版本 `plan.v3`**：它与生成是两条提示词，回放键因此也是两个。
  *    合用一个版本号会让"蓝图改了"和"生成改了"共用一次换键，录像互相覆盖。
  * 2. **不合法就重试一次，再不行明确报错**。绝不降级成"没有蓝图也生成"——
  *    那会让两阶段在失败时静默退化成单阶段，证据链就断在这里。
@@ -28,7 +28,7 @@ import type { ChatMessage } from "./provider.ts";
 import { resolveSource } from "./generate.ts";
 import type { Clock, DeltaSource } from "./sources.ts";
 
-export const PLAN_PROMPT_VERSION = "plan.v2";
+export const PLAN_PROMPT_VERSION = "plan.v3";
 
 /** 参考卷定界块：只进规划，不进生成。 */
 export const REFERENCE_OPEN = "<<<REFERENCE";
@@ -64,7 +64,10 @@ export function buildPlanSystemPrompt(promptVersion: string = PLAN_PROMPT_VERSIO
     "5. typeMix 是题型分布，键只能是 single/multi/fill/number/short/scale；**之和必须等于 totalCount**。",
     "6. totalCount 是题目数，**不含分节**，且不超过 " + String(LIMITS.fieldsMax) + "。",
     '7. knowledgePoints 是数组，每项 {"id","name"}：id 只能用小写字母/数字/下划线/连字符（3–32 位），',
-    "   name 是人话名称；**题目里的 knowledgePoint 必须用这些 id**，否则没法判断覆盖没覆盖。最多 20 个。",
+    "   name 是**教师会念出来的中文考点名**（4–12 个汉字，例「顶点坐标」「数列通项」）；",
+    "   **不得等于 id、不得写拼音或英文标识符、不得写成「知识点1」这类占位名，同一份里不得重名**——",
+    "   教师看板上看到的就是 name，写成 id 等于让他看一串看不见意思的代号。",
+    "   **题目里的 knowledgePoint 必须用这些 id**，否则没法判断覆盖没覆盖。最多 20 个。",
     "8. difficultyMix 是难度分区，键只能是 basic/standard/comprehensive/advanced；**四档之和必须等于 totalCount**。",
     "   整卷必须体现递进：基础巩固 → 多步提升 → 综合应用 → 压轴讨论；不要把整卷都放在 basic。",
     "9. styleNotes 是 ≤500 字的命题风格备注（例如「压轴以参数讨论为主，选择题偏多步计算」）；没有参考材料时可以省略。",

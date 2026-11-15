@@ -5,7 +5,7 @@
  * 还没落库的生成结果，`保存为草稿` 时才一次性提交。所以它只做一件事：
  * 把一张题目卡改成可编辑的受控表单。
  *
- * 教学标注（认知层次/知识点）默认折叠：它们是分析口径，不是每题必填项。
+ * 教学标注（考什么/知识点）默认折叠：它们是分析口径，不是每题必填项。
  */
 
 import { useState } from "react";
@@ -19,7 +19,7 @@ import {
   type Objective,
 } from "@intentform/schema";
 
-import { BLOOM_LABELS } from "../edit/ItemEditor";
+import { BLOOM_LABELS } from "../bloom";
 
 export interface GeneratedItemEditorProps {
   readonly item: FormItem;
@@ -420,7 +420,7 @@ export function GeneratedItemEditor({ item, objectives, onChange }: GeneratedIte
           <summary className="cursor-pointer text-xs text-muted">教学标注（可选）</summary>
           <div className="mt-2 flex flex-wrap gap-2">
             <label className="flex flex-col gap-1 text-xs text-muted">
-              认知层次
+              考什么
               <select
                 className={INPUT}
                 value={draft.bloom}

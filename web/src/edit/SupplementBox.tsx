@@ -14,6 +14,7 @@ import type { BloomLevel, FormItem, SupplementItemResponse } from "@intentform/s
 
 import { describeFailure } from "../api/failures";
 import type { TeacherApi } from "../api/teacher";
+import { bloomLabel } from "../bloom";
 import { TYPE_LABELS } from "../render/FieldRegistry";
 
 export interface SupplementBoxProps {
@@ -67,7 +68,7 @@ export function SupplementBox({
       <div className="flex flex-wrap items-baseline gap-2">
         <h3 className="m-0 text-sm font-semibold text-ink">补题</h3>
         <p className="m-0 text-xs text-muted" data-testid="edit-supplement-scope">
-          {`${objectiveName} · ${bloom}`}
+          {`${objectiveName} · ${bloomLabel(bloom)}`}
         </p>
       </div>
       <p className="m-0 mt-1 text-xs text-muted">

@@ -9,6 +9,7 @@ import {
   collectionRateBarWidth,
   collectionRateText,
   correctRateText,
+  coverageGapsOf,
   ratePercentText,
   rateBarWidth,
   UNPUBLISHED_TEXT,
@@ -296,5 +297,69 @@ describe("rateBarWidth", () => {
   it("按百分比四舍五入成 0..100 的整数", () => {
     expect(rateBarWidth(stat({ itemId: "q1", total: 3, rate: 0.3333 }))).toBe(33);
     expect(rateBarWidth(stat({ itemId: "q1", total: 3, rate: 1 }))).toBe(100);
+  });
+});
+
+/* ------------------------------ 覆盖缺口 ------------------------------ */
+
+type CoverageRows = Parameters<typeof coverageGapsOf>[0];
+
+function coverageRow(
+  counts: Partial<Record<"remember" | "understand" | "apply" | "analyze" | "evaluate" | "create", number>> = {},
+): CoverageRows[number] {
+  return {
+    objectiveId: "kp_set_logic",
+    objectiveName: "集合逻辑",
+    counts: {
+      remember: counts.remember ?? 0,
+      understand: counts.understand ?? 0,
+      apply: counts.apply ?? 0,
+      analyze: counts.analyze ?? 0,
+      evaluate: counts.evaluate ?? 0,
+      create: counts.create ?? 0,
+    },
+  };
+}
+
+describe("coverageGapsOf", () => {
+  it("一笔没有时六层全缺，面板给五档", () => {
+    const gap = coverageGapsOf([coverageRow()])[0];
+    expect(gap?.missingLabels).toEqual(["背诵", "解释", "套用", "拆解", "判断", "设计"]);
+    expect(gap?.tiers.map((tier) => tier.title)).toEqual([
+      "基础识记与直接套用",
+      "理解与单一知识点变式",
+      "综合应用与多知识点整合",
+      "迁移探究与开放性题",
+      "竞赛/拔尖与深度洞察",
+    ]);
+  });
+
+  it("档内的两层只留一个入口，落在还缺的那一层", () => {
+    // 背诵已有题、套用还没有 → 「基础识记与直接套用」这一档点下去补的是套用。
+    const gap = coverageGapsOf([coverageRow({ remember: 2, understand: 1, analyze: 1, evaluate: 1, create: 1 })]);
+    expect(gap[0]?.tiers).toEqual([{ id: "basic", title: "基础识记与直接套用", bloom: "apply" }]);
+    expect(gap[0]?.missingLabels).toEqual(["套用"]);
+  });
+
+  it("六层齐了的知识点不是缺口，整行不出现", () => {
+    const full = coverageRow({ remember: 1, understand: 1, apply: 1, analyze: 1, evaluate: 1, create: 1 });
+    expect(coverageGapsOf([full])).toEqual([]);
+  });
+
+  it("顺序沿用矩阵行序，只看缺口的那几行", () => {
+    const rows: CoverageRows = [
+      coverageRow(),
+      {
+        objectiveId: "kp_vertex",
+        objectiveName: "顶点坐标",
+        counts: { remember: 1, understand: 1, apply: 1, analyze: 1, evaluate: 1, create: 1 },
+      },
+      {
+        objectiveId: "kp_seq",
+        objectiveName: "数列",
+        counts: { remember: 0, understand: 1, apply: 1, analyze: 1, evaluate: 1, create: 1 },
+      },
+    ];
+    expect(coverageGapsOf(rows).map((gap) => gap.objectiveId)).toEqual(["kp_set_logic", "kp_seq"]);
   });
 });
