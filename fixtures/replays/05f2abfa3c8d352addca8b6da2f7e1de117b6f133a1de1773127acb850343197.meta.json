@@ -1,15 +1,15 @@
 {
-  "recordedAt": "2026-11-05T06:20:15.742Z",
+  "recordedAt": "2026-11-15T06:45:36.942Z",
   "model": "deepseek-chat",
-  "promptVersion": "plan.v2",
+  "promptVersion": "plan.v3",
   "schemaVersion": 1,
-  "requirementHash": "9fce011e1938908de327b5250390b93e19c999e59d31dddb2adbbc1f363a32e8",
+  "requirementHash": "05f2abfa3c8d352addca8b6da2f7e1de117b6f133a1de1773127acb850343197",
   "requirementPreview": "出一份初二数学《二次函数》的入门测验，8 道题：4 道单选、2 道填空、2 道简答，覆盖开口方向、顶点坐标、对称轴三个知识点，难度偏基础，每题 5 分。",
-  "chunks": 183,
-  "totalMs": 1792,
+  "chunks": 172,
+  "totalMs": 1427,
   "usage": {
-    "promptTokens": 761,
-    "completionTokens": 183
+    "promptTokens": 839,
+    "completionTokens": 172
   },
   "upstream": "openai-compatible:api.deepseek.com",
   "mode": "record"

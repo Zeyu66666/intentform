@@ -28,11 +28,12 @@
 
 ## 两处必须交代的代价
 
-1. **三条 `plan.v2` 蓝图录像因升版作废**，用负责人系统变量里的 `LLM_API_KEY` 以 `plan.v3` 重录（本次已重录，见下一条提交）。重录脚本只跑蓝图、不动 `generate.v7` 那三条。
+1. **三条 `plan.v2` 蓝图录像因升版作废**，用负责人系统变量里的 `LLM_API_KEY` 以 `plan.v3` 重录，旧的 `plan.v2` 三条已删。只跑蓝图、不动 `generate.v7` 那三条，用 `packages/llm/src/testing/record-plan-only.ts`（`record-fixtures.ts` 会把六条一起重录，而这次生成提示词一个字没改）。录出来的知识点名恰好证明了提示词改动生效：`kp_open_direction→开口方向`、`kp_vertex→顶点坐标`、`kp_axis→对称轴`、`kp_verb_phrase→动词短语搭配`、`kp_confusion→学习困惑点`、`kp_experiment→实验探究兴趣`。
 2. **两份被修表单各有一条历史提交挂在 v1**：看板只统计「发布版本」，UI 没有版本切换器，所以它们的提交数从 1 变 0。这不是丢数据，是既定语义「发布后再改 Schema 不影响历史提交，历史提交留在旧版本」的直接结果；备份留在 `data/intentform.db.bak`。
 
 ## 命令与结果
 
 - `pnpm check`：oxlint 0 warning、typecheck 通过、vitest `93 files / 1072 tests` 全绿（新增 16 个：`web/src/bloom.test.ts` 11 个、`model.test.ts` 覆盖缺口 4 个、`plan.test.ts` 提示词 1 个）
+- `node packages/llm/src/check-fixtures.ts`：`全部通过（6 条 fixture）`（3 条 `plan.v3` + 3 条 `generate.v7`，`mode=record`、`upstream=openai-compatible:api.deepseek.com`）
 - `node scripts/secret-scan.mjs`、`node scripts/secret-scan.mjs --history`：0 命中
 - `node --check scripts/browser-closed-loop.mjs`：通过（该脚本不在 CI，未跑真 Chrome 全流程）

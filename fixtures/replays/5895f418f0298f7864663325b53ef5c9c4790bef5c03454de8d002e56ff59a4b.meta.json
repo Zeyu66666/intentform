@@ -1,15 +1,15 @@
 {
-  "recordedAt": "2026-11-05T06:20:35.625Z",
+  "recordedAt": "2026-11-15T06:45:40.076Z",
   "model": "deepseek-chat",
-  "promptVersion": "plan.v2",
+  "promptVersion": "plan.v3",
   "schemaVersion": 1,
-  "requirementHash": "3eb1efe00857cda7aa686f230054870d57d9cf3677ecaaa61f5c7f66f0bb5c65",
+  "requirementHash": "5895f418f0298f7864663325b53ef5c9c4790bef5c03454de8d002e56ff59a4b",
   "requirementPreview": "做一个高二生物的课前学情调查问卷，8 道题：3 道单选了解预习情况、2 道量表题了解学习信心、2 道填空题收集具体困惑、1 道简答题让学生写出最想搞懂的实验。这",
-  "chunks": 213,
-  "totalMs": 2014,
+  "chunks": 205,
+  "totalMs": 1685,
   "usage": {
-    "promptTokens": 768,
-    "completionTokens": 213
+    "promptTokens": 846,
+    "completionTokens": 205
   },
   "upstream": "openai-compatible:api.deepseek.com",
   "mode": "record"
