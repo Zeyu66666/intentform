@@ -281,7 +281,7 @@ table([
     ["HTTP 验收", "18 条 VC 语义闭环", "scripts/verify.mjs"],
     ["浏览器验收", "21 步真实 Chrome 闭环与截图", "scripts/browser-closed-loop.mjs / docs/evidence"],
 ], [3.0, 7.0, 6.2], 8.6)
-para("提交前注意：现有 PDF/DOCX 是旧版快照。请运行 python docs/deliverables/build_intro_v2.py 重新生成 DOCX，再用文档技能渲染并逐页检查；未重新导出前不要上传旧版 PDF。", 9.5, True, MUTED)
+
 
 doc.core_properties.title = "意卷 IntentForm 项目介绍文档"
 doc.core_properties.subject = "传智杯 AI 创新应用挑战赛赛道 10039"
