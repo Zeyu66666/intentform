@@ -31,7 +31,7 @@
  * 退出码：四条全过 0；任何一条失败非 0，并打印失败原因。
  */
 
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -1620,6 +1620,51 @@ async function vc18DeleteForm(request, ctx) {
   must(again.status === 404, `VC18 重复删除应 404，实际 ${String(again.status)}`);
 }
 
+/**
+ * VC19：规范化回放一致性（N-04）。
+ *
+ * 通过子进程运行 `scripts/replay-canonical.mjs --json`，让它自起独立的
+ * `LLM_MODE=replay` 临时服务（不干扰 VC1–VC18 使用的 `LLM_MODE=mock` 服务），
+ * 对 `math-quadratic` 预置需求连续生成两次并断言规范化 SSE 逐字节与 SHA-256 一致。
+ */
+async function vc19CanonicalReplay() {
+  const scriptPath = join(ROOT, "scripts", "replay-canonical.mjs");
+  const { stdout, stderr } = await new Promise((done, fail) => {
+    execFile(
+      process.execPath,
+      [scriptPath, "--json"],
+      { cwd: ROOT, timeout: 30_000, maxBuffer: 4 * 1024 * 1024 },
+      (error, out, err) => {
+        if (error !== null) {
+          fail(new CheckFailure(`VC19 子进程失败：${firstLine(err || out || error.message)}`));
+          return;
+        }
+        done({ stdout: out, stderr: err });
+      },
+    );
+  });
+
+  let parsed;
+  try {
+    parsed = JSON.parse(stdout.trim());
+  } catch {
+    throw new CheckFailure(`VC19 输出不是合法 JSON：${firstLine(stdout || stderr)}`);
+  }
+  must(parsed.ok === true, `VC19 ok 应为 true，实际 ${JSON.stringify(parsed)}`);
+  must(
+    typeof parsed.sha256 === "string" && /^[0-9a-f]{64}$/.test(parsed.sha256),
+    `VC19 sha256 应为 64 位小写十六进制，实际 ${String(parsed.sha256)}`,
+  );
+  must(
+    typeof parsed.events === "number" && Number.isInteger(parsed.events) && parsed.events > 0,
+    `VC19 events 应为正整数，实际 ${String(parsed.events)}`,
+  );
+  must(
+    typeof parsed.bytes === "number" && Number.isInteger(parsed.bytes) && parsed.bytes > 0,
+    `VC19 bytes 应为正整数，实际 ${String(parsed.bytes)}`,
+  );
+}
+
 // ── 主流程 ────────────────────────────────────────────────────────────────
 const CHECKS = [
   ["VC1 发布快照：改草稿不影响已发布版本的收集页", vc1Snapshot],
@@ -1640,6 +1685,7 @@ const CHECKS = [
   ["VC16 AI 辅助评分：默认关闭、只回建议、不写人工分", vc16AiGrade],
   ["VC17 模型运行设置：登录后可改、立即生效、Key 只回 hasApiKey", vc17LlmSettings],
   ["VC18 删除表单：列表/详情/学生短链/提交统计同时下线，重复删除 404", vc18DeleteForm],
+  ["VC19 规范化回放一致性：同需求两次 replay SSE 规范化输出逐字节与 SHA-256 一致", vc19CanonicalReplay],
 ];
 
 async function main() {
