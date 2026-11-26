@@ -20,7 +20,16 @@
  * - `score` 只累加四种自动判分题型。简答恒不计分——它没有标准答案可比。
  */
 
-import { assertNever, type FormItem, type FormSchema, type ShortField } from "@intentform/schema";
+import {
+  assertNever,
+  compareFillAnswer,
+  compareMultiAnswer,
+  compareNumberAnswer,
+  compareSingleAnswer,
+  type FormItem,
+  type FormSchema,
+  type ShortField,
+} from "@intentform/schema";
 
 /**
  * 契约里 `answers` 的值类型。判分与统计都只读，所以数组是 `readonly`：
@@ -143,10 +152,6 @@ export function applyManualGrades(
   return { manualScore, pendingScore };
 }
 
-function normalizeText(value: string): string {
-  return value.trim().toLowerCase();
-}
-
 /** 把 `string | string[]` 统一成段数组；空串/全空白的单项视为「没作答」。 */
 function toSegments(value: AnswerValue): readonly string[] {
   return Array.isArray(value) ? value : [value];
@@ -169,63 +174,23 @@ function hasDuplicate(segments: readonly string[]): boolean {
 }
 
 function gradeSingle(item: Extract<FormItem, { type: "single" }>, value: AnswerValue): boolean {
-  const segments = toSegments(value);
-  if (segments.length !== 1) return false;
-  const given = segments[0];
-  if (given === undefined) return false;
-  const answer = item.answer;
-  if (answer === undefined) return false;
-  return given.trim() === answer;
+  if (item.answer === undefined) return false;
+  return compareSingleAnswer(item.answer, value);
 }
 
 function gradeMulti(item: Extract<FormItem, { type: "multi" }>, value: AnswerValue): boolean {
-  const segments = toSegments(value);
-  const answer = item.answer;
-  if (answer === undefined) return false;
-  // 顺序无关：两边都排序后逐项比。
-  const given = [...segments].map((entry) => entry.trim()).sort();
-  const wanted = [...answer].map((entry) => entry.trim()).sort();
-  if (given.length !== wanted.length) return false;
-  return given.every((entry, index) => entry === wanted[index]);
-}
-
-/**
- * 把 `string` 形态的填空拆成段。
- *
- * 分隔符同时接受全角「／」与半角 `/`：中文输入法下敲出来的是全角，从聊天框/文档
- * 粘贴过来的是半角，只认一种会让另一种整题 0 分**且不报错**（fill-ui 联调时真实
- * 踩到过）。但当这题**只有一个空**时不拆——`1/2`、`(a+b)/2` 这种答案里的斜杠是
- * 内容的一部分，按斜杠拆会把正确答案判错。
- */
-function splitFillInput(text: string, blanks: number): readonly string[] {
-  if (blanks <= 1) return [text];
-  return text.split(/[／/]/);
+  if (item.answer === undefined) return false;
+  return compareMultiAnswer(item.answer, value);
 }
 
 function gradeFill(item: Extract<FormItem, { type: "fill" }>, value: AnswerValue): boolean {
-  const answer = item.answer;
-  if (answer === undefined || answer.length === 0) return false;
-  const raw = typeof value === "string" ? splitFillInput(value, answer.length) : value;
-  if (raw.length !== answer.length) return false;
-  return raw.every((entry, index) => {
-    const expected = answer[index];
-    if (expected === undefined) return false;
-    return normalizeText(entry) === normalizeText(expected);
-  });
+  if (item.answer === undefined) return false;
+  return compareFillAnswer(item.answer, value);
 }
 
 function gradeNumber(item: Extract<FormItem, { type: "number" }>, value: AnswerValue): boolean {
-  const answer = item.answer;
-  if (answer === undefined) return false;
-  const segments = toSegments(value);
-  if (segments.length !== 1) return false;
-  const given = segments[0];
-  if (given === undefined) return false;
-  const text = given.trim();
-  if (text === "") return false;
-  const parsed = Number(text);
-  if (!Number.isFinite(parsed)) return false;
-  return Math.abs(parsed - answer.value) <= answer.tolerance;
+  if (item.answer === undefined) return false;
+  return compareNumberAnswer(item.answer, value);
 }
 
 /**
