@@ -48,32 +48,10 @@ import { PreviewPanel, type PreviewMode } from "./panels/PreviewPanel";
 import { TimelinePanel } from "./panels/TimelinePanel";
 import { SaveDraftPanel } from "./publish/SaveDraftPanel";
 import { readWebConfig } from "./config";
-import { selectPreviewFields, selectUnresolvedErrors, type RunStatus } from "./stream/generate-machine";
+import { selectPreviewFields, selectUnresolvedErrors } from "./stream/generate-machine";
 import { createDemoStreamSource, DEMO_NOTICE } from "./stream/demo-source";
 import { createFetchStreamSource, selectStreamMode, type StreamSource } from "./stream/source";
 import { useGenerateStream } from "./stream/useGenerateStream";
-
-const TERMINAL_TEXT: Record<RunStatus, string | null> = {
-  idle: null,
-  streaming: null,
-  done: "生成完成",
-  error: "生成失败：见右侧时间线",
-  cancelled: "已取消：上游请求已中断，不当作错误",
-};
-
-/** 上游模式的中文说法。未知就写未知，不猜。 */
-const UPSTREAM_MODE_LABELS: Readonly<Record<string, string>> = {
-  live: "真实上游",
-  record: "录制上游",
-  replay: "回放录像（不调模型）",
-  mock: "内置假数据",
-};
-
-function describeSource(streamMode: "live" | "fixture", upstreamMode: string | null): string {
-  if (streamMode === "fixture") return "假帧（未联调）";
-  if (upstreamMode === null) return "未知（等待响应头回执）";
-  return UPSTREAM_MODE_LABELS[upstreamMode] ?? `未知模式 ${upstreamMode}`;
-}
 
 /**
  * 澄清的四个状态（R-05）。
@@ -127,20 +105,11 @@ export function App(): JSX.Element {
   const config = useMemo(() => readWebConfig({ VITE_API_BASE: import.meta.env.VITE_API_BASE }), []);
   const mode = useMemo(() => selectStreamMode(window.location.search, import.meta.env.DEV), []);
 
-  // 上游模式来自服务端响应头（`x-intentform-llm-mode`）：回放与真实上游在事件流上
-  // 完全一样，只有服务端知道自己在哪个模式，界面必须如实显示，不能让演示"看起来在调模型"。
-  const [upstreamMode, setUpstreamMode] = useState<string | null>(null);
-
   const source = useMemo<StreamSource>(
     () =>
       mode === "fixture"
         ? createDemoStreamSource()
-        : createFetchStreamSource({
-            apiBase: config.apiBase,
-            onUpstreamMode: (value) => {
-              setUpstreamMode(value);
-            },
-          }),
+        : createFetchStreamSource({ apiBase: config.apiBase }),
     [mode, config.apiBase],
   );
 
@@ -484,26 +453,8 @@ export function App(): JSX.Element {
         ? "未读到服务端运行模式：联网参考只在 live 模式可用，暂不可勾选。"
         : "当前为离线演示模式，联网参考不会生效。";
 
-  const terminalText = TERMINAL_TEXT[state.status];
-  const terminalTone =
-    state.status === "error" ? "text-danger" : state.status === "done" ? "text-success" : "text-muted";
-
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex flex-wrap items-baseline gap-2 border-b border-line bg-surface px-2 py-1">
-        {/* 品牌与主导航在登录后的顶栏里，这里只留本页的运行状态，避免两行重复的站名。 */}
-        <div className="ml-auto flex min-w-0 flex-wrap items-baseline justify-end gap-2">
-          {terminalText === null ? null : (
-            <span className={`text-xs ${terminalTone}`} aria-live="polite">
-              {terminalText}
-            </span>
-          )}
-          <span className="text-xs text-muted" data-testid="data-source">
-            数据源：{describeSource(mode, upstreamMode)} · {config.apiBase}/generate
-          </span>
-        </div>
-      </header>
-
       <main className="grid min-h-0 flex-1 grid-cols-1 gap-[var(--layout-gap)] overflow-y-auto p-2 xl:grid-cols-[var(--layout-left)_minmax(0,1fr)_var(--layout-right)] xl:overflow-hidden">
         <section
           aria-label="需求输入"

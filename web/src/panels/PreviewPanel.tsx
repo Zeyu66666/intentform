@@ -33,14 +33,6 @@ const MODE_LABEL: Record<PreviewMode, string> = {
   fill: "学生视角",
 };
 
-const STATUS_TIP: Record<RunStatus, string> = {
-  idle: "点左侧「生成表单」开始。",
-  streaming: "正在逐字段生成，出现即渲染。",
-  done: "生成完成，可以切到学生视角检查有没有漏答案。",
-  error: "生成中断，右侧时间线里有失败原因。",
-  cancelled: "已取消，已生成的部分保留在预览里。",
-};
-
 export function PreviewPanel({
   fields,
   errors,
@@ -83,12 +75,6 @@ export function PreviewPanel({
         </div>
       </header>
 
-      <p className="m-0 border-b border-line bg-bg px-2 py-1 text-xs text-muted">
-        {mode === "fill"
-          ? "学生视角：答案、解析与分值都不渲染（接口层还有 publicView 兜底）。"
-          : STATUS_TIP[status]}
-      </p>
-
       {/* aria-live：逐字段追加时屏幕阅读器能跟上，而不是等整张表单生成完。 */}
       <div
         aria-live="polite"
@@ -96,7 +82,7 @@ export function PreviewPanel({
         className="min-h-0 flex-1 overflow-y-auto px-2 py-2"
       >
         {fields.length === 0 ? (
-          <p className="text-sm text-muted">还没有字段。{STATUS_TIP[status]}</p>
+          <p className="text-sm text-muted">暂无题目</p>
         ) : (
           <div className="flex flex-col gap-2">
             {fields.map((entry) => {

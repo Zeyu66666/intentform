@@ -5,11 +5,27 @@
  * 具体操作（编辑、发布、批改）留在各自页面里，不把顶栏做成第二套导航。
  */
 
+import { useEffect, useState } from "react";
+
 import type { TeacherIdentity } from "@intentform/schema";
 
+import { readRuntimeMode } from "../api/runtime";
 import { Link } from "../Link";
 import { DASHBOARD_PATH, SETTINGS_PATH } from "../router";
 import { ThemeToggle } from "../theme/ThemeToggle";
+
+const RUNTIME_MODE_LABELS: Readonly<Record<string, string>> = {
+  replay: "回放",
+  mock: "演示",
+  live: "实时",
+  record: "录制",
+};
+
+/** 将 `/healthz` 的运行模式转成简洁角标文案（不含技术前缀与路径）。 */
+export function formatRuntimeModeBadge(mode: string | null): string | null {
+  if (mode === null) return null;
+  return RUNTIME_MODE_LABELS[mode] ?? mode;
+}
 
 export interface AppHeaderProps {
   readonly teacher: TeacherIdentity;
@@ -25,6 +41,19 @@ function tabClass(active: boolean): string {
 }
 
 export function AppHeader({ teacher, pathname, busy, onLogout }: AppHeaderProps): JSX.Element {
+  const [runtimeMode, setRuntimeMode] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void readRuntimeMode().then((mode) => {
+      if (!cancelled) setRuntimeMode(mode);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const modeBadge = formatRuntimeModeBadge(runtimeMode);
   const onGenerate = pathname === "/";
   const onDashboard = pathname.startsWith(DASHBOARD_PATH);
   return (
@@ -45,6 +74,14 @@ export function AppHeader({ teacher, pathname, busy, onLogout }: AppHeaderProps)
           </Link>
         </nav>
         <div className="ml-auto flex items-center gap-2">
+          {modeBadge === null ? null : (
+            <span
+              className="rounded-sm border border-line px-1 py-[2px] text-xs text-muted"
+              data-testid="data-source"
+            >
+              {modeBadge}
+            </span>
+          )}
           <span className="hidden text-xs text-muted sm:inline" data-testid="auth-email">
             {teacher.email}
           </span>
