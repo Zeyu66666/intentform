@@ -54,6 +54,8 @@ export interface StreamInput {
   readonly messages?: readonly ChatMessage[];
   /** 参考卷原文（只有规划链路会带）；进回放键，避免带参考与不带参考命中同一录像。 */
   readonly reference?: string | undefined;
+  /** P45 答案独立核对开关：仅 mock 模式用来追加 1 道可复现的核对争议题，不进回放键。 */
+  readonly verifyAnswers?: boolean;
 }
 
 export interface DeltaSource {
@@ -272,7 +274,22 @@ export function createReplaySource(
  */
 export const MOCK_BROKEN_LINE_ID = "q_repair_demo";
 
-export function mockLines(requirement: string, kind: "quiz" | "survey" = "quiz"): readonly string[] {
+/**
+ * mock 内置脚本里只在 `verifyAnswers: true` 时追加的**答案争议示例题** id（P45）。
+ *
+ * 默认不追加，保证未开启核对时 mock 输出与历史版本逐字节一致（VC4 与浏览器闭环不受影响）。
+ */
+export const MOCK_DISPUTED_LINE_ID = "q_verify_demo";
+
+export interface MockLinesOptions {
+  readonly verifyAnswers?: boolean;
+}
+
+export function mockLines(
+  requirement: string,
+  kind: "quiz" | "survey" = "quiz",
+  options?: MockLinesOptions,
+): readonly string[] {
   const title = requirement.trim().slice(0, 12).replace(/\s+/g, " ") || "未命名需求";
   if (kind === "survey") {
     const lines = [
@@ -354,6 +371,25 @@ export function mockLines(requirement: string, kind: "quiz" | "survey" = "quiz")
       required: false,
       score: 5,
     },
+    ...(options?.verifyAnswers === true
+      ? [
+          {
+            type: "single",
+            id: MOCK_DISPUTED_LINE_ID,
+            title: "示例核对题：$3\\times 4$ 等于几？",
+            required: true,
+            score: 5,
+            bloom: "apply",
+            knowledgePoint: "kp_basic",
+            options: [
+              { id: "a", text: "12" },
+              { id: "b", text: "7" },
+            ],
+            answer: "b",
+            explanation: "故意写错为 7 以验证独立核对",
+          },
+        ]
+      : []),
   ];
   return lines.map((line) => `${JSON.stringify(line)}\n`);
 }
@@ -372,7 +408,11 @@ export function createMockSource(options: MockSourceOptions = {}): DeltaSource {
   return {
     label: "mock",
     async *stream(input: StreamInput): AsyncGenerator<SourceDelta, void, undefined> {
-      const lines = mockLines(input.requirement, input.kind ?? "quiz");
+      const lines = mockLines(
+        input.requirement,
+        input.kind ?? "quiz",
+        input.verifyAnswers === true ? { verifyAnswers: true } : undefined,
+      );
       let elapsed = 0;
       for (const line of lines) {
         if (chunkDelayMs > 0) await sleep(chunkDelayMs, input.signal, clock);

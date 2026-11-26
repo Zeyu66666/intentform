@@ -1,14 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { formItemSchema } from "@intentform/schema";
+import { formItemSchema, parseDisputePayload, parseVerifySummary } from "@intentform/schema";
 import type { SseEventBody } from "@intentform/schema";
 
+import { LlmError } from "./errors.ts";
 import { REPLAY_MISS_HINT } from "./fixtures.ts";
 import { generateForm, inferFormKind, placeholderVersionId } from "./generate.ts";
 import type { LlmRuntimeConfig } from "./config.ts";
 import { resolveLlmRuntimeConfig } from "./config.ts";
 import type { DeltaSource, SourceDelta, SourceLabel } from "./sources.ts";
-import { MOCK_BROKEN_LINE_ID, mockLines } from "./sources.ts";
+import { MOCK_BROKEN_LINE_ID, MOCK_DISPUTED_LINE_ID, mockLines } from "./sources.ts";
 
 const MOCK_CONFIG: LlmRuntimeConfig = resolveLlmRuntimeConfig("mock", {}, {});
 
@@ -453,5 +454,193 @@ describe("generateForm · 蓝图阶段（R-06）", () => {
     expect(
       bodies.some((body) => body.type === "thinking" && body.delta.includes("蓝图")),
     ).toBe(false);
+  });
+});
+
+describe("generateForm · P45 答案独立核对", () => {
+  it("mockLines 在 verifyAnswers 缺省或 false 时逐字节不变，仅 quiz + true 时追加 q_verify_demo", () => {
+    const baseQuiz = mockLines("初二数学测验", "quiz");
+    const falseQuiz = mockLines("初二数学测验", "quiz", { verifyAnswers: false });
+    const verifyQuiz = mockLines("初二数学测验", "quiz", { verifyAnswers: true });
+    expect(falseQuiz).toEqual(baseQuiz);
+    expect(baseQuiz.some((line) => line.includes(MOCK_DISPUTED_LINE_ID))).toBe(false);
+    expect(verifyQuiz.length).toBe(baseQuiz.length + 1);
+    expect(verifyQuiz.slice(0, baseQuiz.length)).toEqual(baseQuiz);
+    expect(verifyQuiz.at(-1)).toContain(MOCK_DISPUTED_LINE_ID);
+
+    const baseSurvey = mockLines("课堂问卷", "survey");
+    const verifySurvey = mockLines("课堂问卷", "survey", { verifyAnswers: true });
+    expect(verifySurvey).toEqual(baseSurvey);
+  });
+
+  it("mock 模式开启 verifyAnswers：发 phase=verify、E_ANSWER_DISPUTED 争议载荷、核对摘要，且不阻塞 done", async () => {
+    const bodies: SseEventBody[] = [];
+    for await (const body of generateForm(
+      { config: MOCK_CONFIG },
+      { requirement: "出一份初二数学测验", verifyAnswers: true },
+    )) {
+      bodies.push(body);
+    }
+
+    const phases = bodies
+      .filter((body): body is Extract<SseEventBody, { type: "phase" }> => body.type === "phase")
+      .map((body) => body.phase);
+    expect(phases).toEqual(["understand", "generate", "validate", "repair", "verify", "done"]);
+
+    const fields = bodies.filter(
+      (body): body is Extract<SseEventBody, { type: "field" }> => body.type === "field",
+    );
+    const demoField = fields.find((field) => field.node.id === MOCK_DISPUTED_LINE_ID);
+    expect(demoField).toBeDefined();
+
+    const disputedErrors = bodies.filter(
+      (body): body is Extract<SseEventBody, { type: "field_error" }> =>
+        body.type === "field_error" && body.codes.includes("E_ANSWER_DISPUTED"),
+    );
+    expect(disputedErrors).toHaveLength(1);
+    expect(disputedErrors[0]?.id).toBe(MOCK_DISPUTED_LINE_ID);
+    expect(disputedErrors[0]?.index).toBe(demoField?.index);
+    expect(parseDisputePayload(disputedErrors[0]?.raw ?? "")).toEqual({
+      itemType: "single",
+      verdict: "disagree",
+      suggestedAnswer: "a",
+      reason: "3×4=12，应选选项 a",
+    });
+
+    const summaryThinking = bodies.find(
+      (body): body is Extract<SseEventBody, { type: "thinking" }> =>
+        body.type === "thinking" && body.kind === "summary" && parseVerifySummary(body.delta) !== null,
+    );
+    expect(summaryThinking).toBeDefined();
+    expect(parseVerifySummary(summaryThinking?.delta ?? "")).toEqual({
+      total: 5,
+      agree: 4,
+      disagree: 1,
+      unsure: 0,
+    });
+    expect(bodies.at(-1)).toMatchObject({ type: "done", stats: { errors: 0, repairs: 1 } });
+  });
+
+  it("number 题争议使用 number 类型的 suggestedAnswer（符合 numberDisputePayloadSchema）", async () => {
+    const bodies: SseEventBody[] = [];
+    for await (const body of generateForm(
+      {
+        config: MOCK_CONFIG,
+        verify: async () => ({
+          results: [
+            {
+              id: "q_number",
+              itemType: "number",
+              verdict: "disagree",
+              suggestedAnswer: 8,
+              reason: "验算结果为 8",
+            },
+          ],
+          summary: { total: 4, agree: 3, disagree: 1, unsure: 0 },
+        }),
+      },
+      { requirement: "出一份初二数学测验", verifyAnswers: true },
+    )) {
+      bodies.push(body);
+    }
+
+    const disputed = bodies.find(
+      (body): body is Extract<SseEventBody, { type: "field_error" }> =>
+        body.type === "field_error" && body.codes.includes("E_ANSWER_DISPUTED"),
+    );
+    expect(disputed?.id).toBe("q_number");
+    const payload = parseDisputePayload(disputed?.raw ?? "");
+    expect(payload).toEqual({
+      itemType: "number",
+      verdict: "disagree",
+      suggestedAnswer: 8,
+      reason: "验算结果为 8",
+    });
+    expect(bodies.at(-1)).toMatchObject({ type: "done" });
+  });
+
+  it("survey 即使传 verifyAnswers=true 也不进入 verify 阶段", async () => {
+    let called = false;
+    const bodies: SseEventBody[] = [];
+    for await (const body of generateForm(
+      {
+        config: MOCK_CONFIG,
+        verify: async () => {
+          called = true;
+          return { results: [], summary: { total: 0, agree: 0, disagree: 0, unsure: 0 } };
+        },
+      },
+      { requirement: "收集课堂反馈", kind: "survey", verifyAnswers: true },
+    )) {
+      bodies.push(body);
+    }
+    expect(called).toBe(false);
+    expect(bodies.some((body) => body.type === "phase" && body.phase === "verify")).toBe(false);
+    expect(bodies.at(-1)).toMatchObject({ type: "done" });
+  });
+
+  it("replay 模式下 verify fixture 未命中时必须显式报错 llm_config，绝不静默成功", async () => {
+    const replayConfig = resolveLlmRuntimeConfig(
+      "replay",
+      { LLM_REPLAY_SPEED: "instant" },
+      { fixtureDir: "./fixtures/replays-does-not-exist" },
+    );
+    const singleLine = `${JSON.stringify({
+      type: "single",
+      id: "q_replay_v",
+      title: "回放核对题",
+      required: true,
+      score: 5,
+      bloom: "remember",
+      knowledgePoint: "kp_basic",
+      options: [
+        { id: "a", text: "1" },
+        { id: "b", text: "2" },
+      ],
+      answer: "a",
+    })}\n`;
+    const bodies: SseEventBody[] = [];
+    for await (const body of generateForm(
+      { config: replayConfig, source: scriptedSource([singleLine], "replay") },
+      { requirement: "回放核对测试", verifyAnswers: true },
+    )) {
+      bodies.push(body);
+    }
+
+    expect(bodies.some((body) => body.type === "phase" && body.phase === "verify")).toBe(true);
+    expect(bodies.some((body) => body.type === "done")).toBe(false);
+    const last = bodies.at(-1);
+    expect(last?.type).toBe("error");
+    if (last?.type === "error") {
+      expect(last.code).toBe("llm_config");
+      expect(last.message).toContain("回放未命中");
+    }
+  });
+
+  it("非配置类异常（如上游抖动）降级为全部 unsure 摘要，且不阻塞 done", async () => {
+    const bodies: SseEventBody[] = [];
+    for await (const body of generateForm(
+      {
+        config: MOCK_CONFIG,
+        verify: async () => {
+          throw new LlmError("llm_upstream", "上游临时超时");
+        },
+      },
+      { requirement: "出一份初二数学测验", verifyAnswers: true },
+    )) {
+      bodies.push(body);
+    }
+
+    const summaryThinking = bodies.find(
+      (body): body is Extract<SseEventBody, { type: "thinking" }> =>
+        body.type === "thinking" && body.kind === "summary" && parseVerifySummary(body.delta) !== null,
+    );
+    expect(parseVerifySummary(summaryThinking?.delta ?? "")).toEqual({
+      total: 5,
+      agree: 0,
+      disagree: 0,
+      unsure: 5,
+    });
+    expect(bodies.at(-1)).toMatchObject({ type: "done" });
   });
 });

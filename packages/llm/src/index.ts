@@ -75,3 +75,4 @@ export * from "./sources.ts";
 export * from "./supplement.ts";
 export * from "./sse-writer.ts";
 export * from "./validate-line.ts";
+export * from "./verify.ts";
