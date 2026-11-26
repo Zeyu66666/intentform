@@ -20,6 +20,7 @@ import { VERSION_CONFLICT_MESSAGE } from "@intentform/schema";
 import { createFillApi } from "../api/fill";
 import { createHttpClient } from "../api/http";
 import { Link } from "../Link";
+import { ThemeToggle } from "../theme/ThemeToggle";
 import { answerReducer, EMPTY_ANSWERS } from "./answers";
 import { mapFillLoad, type FillLoad } from "./errors";
 import {
@@ -39,6 +40,14 @@ import {
 } from "./submit";
 
 const MAX_WIDTH = "mx-auto w-full max-w-2xl px-2 py-3";
+
+function InlineThemeBar(): JSX.Element {
+  return (
+    <div className="mb-2 flex justify-end">
+      <ThemeToggle variant="inline" />
+    </div>
+  );
+}
 
 export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
   // 一个客户端一个实例：`createHttpClient()` 里只有 fetch，没有可变状态，
@@ -81,6 +90,7 @@ export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
   if (load === null) {
     return (
       <main className={MAX_WIDTH}>
+        <InlineThemeBar />
         <p className="text-sm text-muted">正在加载表单…</p>
       </main>
     );
@@ -89,6 +99,7 @@ export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
   if (load.kind === "error") {
     return (
       <main className={MAX_WIDTH}>
+        <InlineThemeBar />
         <section className="rounded-md border border-line bg-surface p-3">
           <p className="m-0 text-base text-danger" role="alert">
             {load.message}
@@ -115,6 +126,7 @@ export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
     const review = submit.success.review;
     return (
       <main className={MAX_WIDTH}>
+        <InlineThemeBar />
         <section className="rounded-md border border-success bg-surface p-3 text-center">
           <p className="m-0 text-sm text-muted">{view === null ? "" : view.form.meta.title}</p>
           {/* 只有这一句：得分 / 满分（quiz）或「已提交」（survey）。 */}
@@ -168,6 +180,7 @@ export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
     // 理论不可达：`load.kind === "ready"` 时 view 必非 null。留着是为了让类型收敛。
     return (
       <main className={MAX_WIDTH}>
+        <InlineThemeBar />
         <p className="text-sm text-muted">表单数据异常，请刷新页面。</p>
       </main>
     );
@@ -180,7 +193,12 @@ export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
   return (
     <main className={MAX_WIDTH}>
       <header className="mb-2">
-        <h1 className="m-0 text-lg font-semibold text-ink">{meta.title}</h1>
+        <div className="flex items-start gap-2">
+          <h1 className="m-0 min-w-0 flex-1 text-lg font-semibold text-ink">{meta.title}</h1>
+          <div className="shrink-0">
+            <ThemeToggle variant="inline" />
+          </div>
+        </div>
         <p className="m-0 mt-1 text-xs text-muted">
           {meta.kind === "quiz"
             ? meta.totalScore === undefined
