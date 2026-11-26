@@ -1,5 +1,6 @@
 """Build the competition-ready IntentForm project introduction DOCX."""
 
+import json
 from pathlib import Path
 
 from docx import Document
@@ -11,12 +12,29 @@ from docx.shared import Cm, Pt, RGBColor
 
 ROOT = Path(__file__).resolve().parents[2]
 EVIDENCE = ROOT / "docs" / "evidence"
-OUT = ROOT / "docs" / "deliverables" / "作品介绍-意卷IntentForm-v2.docx"
+METRICS_PATH = EVIDENCE / "metrics.json"
+OUT = ROOT / "docs" / "deliverables" / "作品介绍-意卷IntentForm.docx"
 INK = RGBColor(0x1F, 0x23, 0x28)
 MUTED = RGBColor(0x5B, 0x63, 0x6B)
 BLUE = RGBColor(0x1D, 0x4E, 0xD8)
 CJK = "Microsoft YaHei"
 LATIN = "Segoe UI"
+
+
+def load_metrics(path: Path) -> dict:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for key in ("generatedAt", "testFiles", "tests", "vcCount", "vcRange"):
+        if key not in data:
+            raise KeyError(f"metrics.json missing required field: {key}")
+    return data
+
+
+METRICS = load_metrics(METRICS_PATH)
+TEST_FILES = int(METRICS["testFiles"])
+TESTS = int(METRICS["tests"])
+VC_COUNT = int(METRICS["vcCount"])
+VC_RANGE = str(METRICS["vcRange"])
+GENERATED_DATE = str(METRICS["generatedAt"])[:10]
 
 
 def set_font(run, size=10, bold=False, color=INK):
@@ -178,7 +196,7 @@ add_footer(section)
 para("意卷 IntentForm", 30, True, BLUE, 2)
 para("自然语言驱动的智能表单与试卷生成引擎", 14, True, MUTED, 14)
 para("项目介绍文档", 15, True, INK, 3)
-para("传智杯 · AI 创新应用挑战赛 · 赛道 10039", 10, False, MUTED, 20)
+para(f"传智杯 · AI 创新应用挑战赛 · 赛道 10039 · {GENERATED_DATE}", 10, False, MUTED, 20)
 table([
     ["项目", "意卷 IntentForm"],
     ["一句话定位", "教师用一句话描述课程需求，系统生成可填写、可判分、可发布的表单或试卷"],
@@ -216,11 +234,11 @@ table([
 
 page_break()
 heading("3 AI 测试技术落地使用情况概述")
-para("AI 在本项目测试中的角色是扩展用例、提出假设和帮助定位，不是替人宣布通过。每个数字都保留来源；历史交付快照与本轮复验分开记录。")
+para(f"AI 在本项目测试中的角色是扩展用例、提出假设和帮助定位，不是替人宣布通过。每个数字都保留来源；历史交付快照与本轮复验分开记录（本轮指标由 docs/evidence/metrics.json 动态注入，更新日期 {GENERATED_DATE}）。")
 table([
     ["口径", "结果", "复核方式"],
-    ["本轮测试", "92 个测试文件 / 1055 条用例通过", "pnpm test"],
-    ["本轮 HTTP", "VC1–VC18 全部通过", "pnpm verify"],
+    ["本轮测试", f"{TEST_FILES} 个测试文件 / {TESTS} 条用例通过", "pnpm test"],
+    ["本轮 HTTP", f"{VC_RANGE} 全部通过（{VC_COUNT}/{VC_COUNT}）", "pnpm verify"],
     ["本轮浏览器", "21 步闭环全绿", "node scripts/browser-closed-loop.mjs"],
     ["本轮安全", "工作区与全历史 0 命中", "pnpm secret-scan；pnpm secret-scan:history"],
     ["历史 live 评测", "28/28 结构达标；澄清 2/2；计划结构 21/28", "live-quality-summary-2026-11-12.md"],
@@ -278,7 +296,7 @@ table([
     ["README", "环境变量、启动、四种模式和限制", "README.md"],
     ["Prompt 归档", "每轮提问、AI 建议、Bug 引导、结果", "docs/prompt-log/P00–P40"],
     ["live 摘要", "历史 live 与本轮 live 调用分开说明", "docs/evidence/eval/live-quality-summary-2026-11-12.md"],
-    ["HTTP 验收", "18 条 VC 语义闭环", "scripts/verify.mjs"],
+    ["HTTP 验收", f"{VC_COUNT} 条 VC 语义闭环（{VC_RANGE}）", "scripts/verify.mjs"],
     ["浏览器验收", "21 步真实 Chrome 闭环与截图", "scripts/browser-closed-loop.mjs / docs/evidence"],
 ], [3.0, 7.0, 6.2], 8.6)
 

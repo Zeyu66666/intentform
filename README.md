@@ -188,12 +188,18 @@ LLM_MODE=live LLM_API_KEY=sk-... pnpm dev:server
 
 ## 验证与质量
 
+<!-- metrics:start -->
+> 指标单一事实源：[`docs/evidence/metrics.json`](docs/evidence/metrics.json)（更新于 2026-11-26 · 92 个测试文件 / 1056 条用例 · HTTP 闭环 VC1–VC19，由 `node scripts/metrics.mjs --sync` 同步）。
+<!-- metrics:end -->
+
 ```bash
 pnpm install --frozen-lockfile
 pnpm check                      # = lint + typecheck + test
 node scripts/secret-scan.mjs    # 工作区密钥扫描
 node scripts/secret-scan.mjs --history   # 全历史扫描
-pnpm verify                     # = node scripts/verify.mjs，VC1–VC18
+pnpm verify                     # = node scripts/verify.mjs，VC1–VC19
+pnpm replay:canonical           # 规范化回放一致性校验（同需求两次 replay SHA-256 一致）
+node scripts/metrics.mjs --check         # 校验 metrics.json 与文档指标一致
 node scripts/browser-closed-loop.mjs     # 生产构建 + 真浏览器闭环
 pnpm eval                       # 整份需求达标率（模式随 LLM_MODE；未设置时为 mock，replay/mock 不用 Key）
 ```
@@ -202,7 +208,9 @@ pnpm eval                       # 整份需求达标率（模式随 LLM_MODE；�
 |---|---|
 | `pnpm typecheck` | 四个包全量类型检查 |
 | `pnpm test` | 92 个测试文件 / 1056 条用例（oxlint `--deny-warnings`、Vitest） |
-| `node scripts/verify.mjs` | HTTP 语义闭环 VC1–VC18；自起临时服务与临时库，不碰 `data/intentform.db` |
+| `node scripts/verify.mjs` | HTTP 语义闭环 VC1–VC19；自起临时服务与临时库，不碰 `data/intentform.db` |
+| `node scripts/replay-canonical.mjs --json` | 规范化回放一致性校验：独立起 `LLM_MODE=replay` 临时服务，两次生成同一预置需求并断言去挥发字段后的规范化 SSE 逐字节与 SHA-256 一致 |
+| `node scripts/metrics.mjs --check` | 快速只读校验 `docs/evidence/metrics.json` 与 `README.md`、`docs/deliverables/README.md` 指标一致（`--sync` 实跑采集并写回） |
 | `node scripts/browser-closed-loop.mjs` | 先构建生产前端、再由同源 Node 托管，用 headless Chrome 点完二十一步（登录优先、流式生成与蓝图/预览就地编辑、保存草稿→编辑器发布、学生页作答与提交、看板、教师批改、一句话改/撤销/重做、意图澄清、收集页问卷闭环、打印版 PDF 与 Word、答案解析、暗色模式、跳过蓝图直生成、单题编辑、覆盖缺口补题、AI 辅助评分、模型设置填 Key 不回显、上传参考试卷与难度分布、删除表单二次确认、题目配图上传→发布→学生页/Word）并写截图到 `docs/evidence/`；同时断言首页 CSP 响应头 |
 | `pnpm eval` | 30 条需求集（28 条可判定需求 + 2 条澄清探针）的整份达标率，报告写入 `eval/runs/<runId>/` 并更新 `eval/runs/latest.json`；`latest.json` 记录最近一次运行，任何模式都会覆盖它（可能指向 mock/replay，不保证是 live） |
 
@@ -229,7 +237,8 @@ pnpm eval                       # 整份需求达标率（模式随 LLM_MODE；�
 [verify] VC16 AI 辅助评分：默认关闭、只回建议、不写人工分 … 通过
 [verify] VC17 模型运行设置：登录后可改、立即生效、Key 只回 hasApiKey … 通过
 [verify] VC18 删除表单：列表/详情/学生短链/提交统计同时下线，重复删除 404 … 通过
-[verify] 全部通过（18/18）
+[verify] VC19 规范化回放一致性：同需求两次 replay SSE 规范化输出逐字节与 SHA-256 一致 … 通过
+[verify] 全部通过（19/19）
 ```
 
 `pnpm verify` 证明的是 HTTP 语义闭环，不是浏览器里的真实操作；后者归 `browser-closed-loop.mjs`。两条证据链互不替代。

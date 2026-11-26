@@ -17,6 +17,8 @@
     "test": "vitest run --passWithNoTests",
     "check": "pnpm lint && pnpm typecheck && pnpm test",
     "verify": "node scripts/verify.mjs",
+    "replay:canonical": "node scripts/replay-canonical.mjs",
+    "metrics": "node scripts/metrics.mjs",
     "secret-scan": "node scripts/secret-scan.mjs",
     "secret-scan:history": "node scripts/secret-scan.mjs --history",
     "dev:server": "node --experimental-strip-types server/src/main.ts",

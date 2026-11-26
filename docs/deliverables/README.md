@@ -45,7 +45,11 @@ node <libreoffice-kit>/lib/cli.js render \
 
 ## 内容口径
 
-- 所有数字（59 文件 / 685 用例、6/6、八步闭环、23 页）都来自某一次真实命令输出，
+<!-- metrics:start -->
+- 最新指标事实源（`docs/evidence/metrics.json`，更新于 2026-11-26）：92 个测试文件 / 1056 条用例，HTTP 闭环 VC1–VC19（19/19），由 `node scripts/metrics.mjs --sync` 自动同步；`build_intro_v2.py` 生成 `作品介绍-意卷IntentForm.docx` 时直接读取该文件。
+<!-- metrics:end -->
+
+- 历史 v1 口径（59 文件 / 685 用例、6/6、八步闭环、23 页）均来自对应历史快照的真实命令输出，
   第 2 页有「文中数字的核对方式」表，逐条给出自证命令；
 - 引用的 commit 都能 `git show`；缺陷只写真实发生过的（含"AI 修错又被测试抓回"的两次反复）；
 - 截图全部来自 `docs/evidence/` 里同一次真浏览器运行的落盘文件，没有摆拍、没有补图；
