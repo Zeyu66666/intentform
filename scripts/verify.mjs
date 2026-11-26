@@ -1665,6 +1665,98 @@ async function vc19CanonicalReplay() {
   );
 }
 
+/**
+ * VC20：答案独立核对（P45）。
+ *
+ * 带 `verifyAnswers: true` 调 `/api/generate`：
+ * 1. 事件流出现 `phase: "verify"`、`q_verify_demo` 的 `E_ANSWER_DISPUTED`（`disagree`/`single`/`suggestedAnswer: "a"`）
+ *    与「答案核对完成：」摘要，且终态仍为 `done`（非阻断）；
+ * 2. 组装并发布后，学生端 `GET /f/:slug` 响应体不含 `answer`、`explanation`、`suggestedAnswer`、`E_ANSWER_DISPUTED`。
+ */
+async function vc20AnswerVerify(request, ctx) {
+  const sse = await request("POST", "/api/generate", {
+    json: { requirement: GEN_REQUIREMENT, kind: "quiz", verifyAnswers: true },
+  });
+  must(sse.status === 200, `VC20 生成接口失败（${String(sse.status)}）：${firstLine(sse.text)}`);
+  must(
+    (sse.headers.get("content-type") ?? "").startsWith("text/event-stream"),
+    `VC20 生成响应不是 SSE：${String(sse.headers.get("content-type"))}`,
+  );
+
+  const events = parseSse(sse.text);
+  must(events.length > 0, "VC20 SSE 一个事件都没解析出来");
+
+  const verifyPhase = events.find((event) => event.type === "phase" && event.phase === "verify");
+  must(verifyPhase !== undefined, "VC20 SSE 缺少 phase=verify 事件");
+
+  const disputeEvent = events.find(
+    (event) =>
+      event.type === "field_error" &&
+      event.id === "q_verify_demo" &&
+      Array.isArray(event.codes) &&
+      event.codes.includes("E_ANSWER_DISPUTED"),
+  );
+  must(disputeEvent !== undefined, "VC20 SSE 缺少 q_verify_demo 的 E_ANSWER_DISPUTED 事件");
+
+  let disputePayload = null;
+  try {
+    disputePayload = typeof disputeEvent.raw === "string" ? JSON.parse(disputeEvent.raw) : null;
+  } catch {
+    disputePayload = null;
+  }
+  must(
+    disputePayload !== null &&
+      disputePayload.verdict === "disagree" &&
+      disputePayload.itemType === "single" &&
+      disputePayload.suggestedAnswer === "a",
+    `VC20 争议载荷格式不对：${String(disputeEvent.raw)}`,
+  );
+
+  const summaryEvent = events.find(
+    (event) =>
+      event.type === "thinking" &&
+      typeof event.delta === "string" &&
+      event.delta.startsWith("答案核对完成："),
+  );
+  must(summaryEvent !== undefined, "VC20 SSE 缺少「答案核对完成：」摘要事件");
+
+  const terminal = events.at(-1);
+  must(
+    terminal?.type === "done",
+    `VC20 核对不应阻断生成，终态应为 done，实际 ${String(terminal?.type)}`,
+  );
+
+  const nodes = events.filter((event) => event.type === "field").map((event) => event.node);
+  must(
+    nodes.some((node) => node?.id === "q_verify_demo"),
+    "VC20 生成节点中缺少 q_verify_demo",
+  );
+  const schema = buildGeneratedQuiz(nodes);
+
+  const created = await request("POST", "/api/forms", {
+    cookie: ctx.cookie,
+    json: { title: schema.meta.title, kind: "quiz", schema, source: "generate" },
+  });
+  must(created.status === 201, `VC20 建表单失败（${String(created.status)}）：${firstLine(created.text)}`);
+  const formId = created.json.form.id;
+  const versionId = created.json.version.id;
+
+  const published = await request("POST", `/api/forms/${formId}/publish`, {
+    cookie: ctx.cookie,
+    json: { versionId },
+  });
+  must(published.status === 200, `VC20 发布失败（${String(published.status)}）：${firstLine(published.text)}`);
+  const slug = published.json.slug;
+  must(typeof slug === "string" && slug.length > 0, "VC20 发布没有返回 slug");
+
+  const fill = await request("GET", `/f/${slug}`);
+  must(fill.status === 200, `VC20 收集页打不开（${String(fill.status)}）：${firstLine(fill.text)}`);
+  checkNoLeak("VC20 GET /f/:slug", fill.text);
+  for (const key of ["answer", "explanation", "suggestedAnswer", "E_ANSWER_DISPUTED"]) {
+    must(!fill.text.includes(key), `VC20 学生端响应体泄露了 ${key}`);
+  }
+}
+
 // ── 主流程 ────────────────────────────────────────────────────────────────
 const CHECKS = [
   ["VC1 发布快照：改草稿不影响已发布版本的收集页", vc1Snapshot],
@@ -1686,6 +1778,7 @@ const CHECKS = [
   ["VC17 模型运行设置：登录后可改、立即生效、Key 只回 hasApiKey", vc17LlmSettings],
   ["VC18 删除表单：列表/详情/学生短链/提交统计同时下线，重复删除 404", vc18DeleteForm],
   ["VC19 规范化回放一致性：同需求两次 replay SSE 规范化输出逐字节与 SHA-256 一致", vc19CanonicalReplay],
+  ["VC20 答案独立核对：verify 阶段、E_ANSWER_DISPUTED 争议载荷、非阻断 done 与学生端零泄漏", vc20AnswerVerify],
 ];
 
 async function main() {
