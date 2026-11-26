@@ -380,6 +380,6 @@ AI 辅助评分（A-23）是**教师侧**的另一个数据出口：只有教师
 - `docs/evidence/README.md` —— 两种证据的边界、怎么重跑、最近一次运行的 commit 指针
 - `docs/evidence/video-script.md` —— 七段演示视频的录制清单
 - `docs/evidence/eval/live-quality-summary-2026-11-12.md` —— 历史 live 评测 + 本轮 live 主生成/对抗的单页摘要（含来源、样本、tokens 与口径边界）
-- `docs/prompt-log/` —— 每个迭代的提问记录与 summary（P00–P41，含被否决的 AI 建议、真实 bug、偏离计划项）
-- `docs/deliverables/` —— 作品介绍 v2（6 页 `作品介绍-意卷IntentForm-v2.docx`，生成脚本 `build_intro_v2.py`）；PDF 导出与提交口径见该目录 `README.md`
+- `docs/prompt-log/` —— 每个迭代的提问记录与 summary（`P00–P44`，总索引见 `docs/prompt-log/INDEX.md`，含被否决的 AI 建议、真实 bug、偏离计划项）
+- `docs/deliverables/` —— 作品介绍文档（6 页 `作品介绍-意卷IntentForm.docx` / `.pdf`，由 `build_intro_v2.py` 读取 `docs/evidence/metrics.json` 动态生成）；PDF 导出与提交口径见该目录 `README.md`
 - `fixtures/replays/README.md` —— 回放文件格式与录制约定

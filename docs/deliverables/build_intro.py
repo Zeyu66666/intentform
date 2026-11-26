@@ -1,4 +1,10 @@
-"""生成《意卷 IntentForm · 作品介绍文档》DOCX（后续导出 PDF）。
+"""[HISTORICAL / ARCHIVED] 历史 23 页 v1 作品介绍 DOCX 生成脚本。
+
+注意：本脚本仅作历史快照归档留存，不再用于生成当前提交物。
+当前正式提交物 `docs/deliverables/作品介绍-意卷IntentForm.docx`（及同名 PDF）
+由 `docs/deliverables/build_intro_v2.py` 读取 `docs/evidence/metrics.json` 动态生成。
+
+原说明：生成《意卷 IntentForm · 作品介绍文档》v1 DOCX（后续导出 PDF）。
 
 按官方「作品介绍文档」7 项要求重排：
 (1) 项目详情及使用方式 (2) 项目亮点 (3) AI 测试技术落地使用情况概述

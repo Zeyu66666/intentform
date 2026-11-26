@@ -294,7 +294,7 @@ heading("附录 复现与证据索引")
 table([
     ["证据", "用途", "位置"],
     ["README", "环境变量、启动、四种模式和限制", "README.md"],
-    ["Prompt 归档", "每轮提问、AI 建议、Bug 引导、结果", "docs/prompt-log/P00–P40"],
+    ["Prompt 归档", "每轮提问、AI 建议、Bug 引导、结果（含索引）", "docs/prompt-log/INDEX.md（P00–P44）"],
     ["live 摘要", "历史 live 与本轮 live 调用分开说明", "docs/evidence/eval/live-quality-summary-2026-11-12.md"],
     ["HTTP 验收", f"{VC_COUNT} 条 VC 语义闭环（{VC_RANGE}）", "scripts/verify.mjs"],
     ["浏览器验收", "21 步真实 Chrome 闭环与截图", "scripts/browser-closed-loop.mjs / docs/evidence"],
