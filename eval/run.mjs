@@ -29,10 +29,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { compareWithBlueprint } from "@intentform/schema";
+import { compareWithBlueprint, parseVerifySummary } from "@intentform/schema";
 import { DEFAULT_PROMPT_VERSION } from "@intentform/llm";
 
-import { JUDGE_VERSION, judgeForm, summarize } from "./judge.mjs";
+import { JUDGE_VERSION, judgeForm, summarize, summarizeAnswerVerify } from "./judge.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const SERVER_ENTRY = join(ROOT, "server", "src", "main.ts");
@@ -52,7 +52,17 @@ function parseArgs(argv) {
   // 这样 `LLM_MODE=replay pnpm eval` 与 `pnpm eval --mode replay` 等价，不会出现
   // 「设了环境变量却仍在跑 mock」这种静默不一致。
   const envMode = VALID_MODES.includes(process.env.LLM_MODE) ? process.env.LLM_MODE : "mock";
-  const args = { mode: envMode, set: "all", only: null, limit: 0, delayMs: 0, timeoutMs: 120_000, out: "eval/runs", label: "" };
+  const args = {
+    mode: envMode,
+    set: "all",
+    only: null,
+    limit: 0,
+    delayMs: 0,
+    timeoutMs: 120_000,
+    out: "eval/runs",
+    label: "",
+    verify: false,
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
     if (!token.startsWith("--")) continue;
@@ -82,6 +92,9 @@ function parseArgs(argv) {
         break;
       case "label":
         args.label = value;
+        break;
+      case "verify":
+        args.verify = value !== "false";
         break;
       default:
         throw new Error(`未知参数 --${key}`);
@@ -181,9 +194,17 @@ function collectStats(events) {
   let usage = null;
   let done = null;
   let terminalError = null;
+  let verifySummary = null;
+  let disputedCount = 0;
   for (const event of events) {
     if (event.type === "field_error") {
       for (const code of event.codes ?? []) errorCodes[code] = (errorCodes[code] ?? 0) + 1;
+      if (Array.isArray(event.codes) && event.codes.includes("E_ANSWER_DISPUTED")) {
+        disputedCount += 1;
+      }
+    } else if (event.type === "thinking" && event.kind === "summary") {
+      const parsed = parseVerifySummary(String(event.delta ?? ""));
+      if (parsed !== null) verifySummary = parsed;
     } else if (event.type === "repair") {
       repairs.push({ id: event.id, round: event.round, status: event.status, codesBefore: event.codesBefore, codesAfter: event.codesAfter });
     } else if (event.type === "usage") {
@@ -194,7 +215,10 @@ function collectStats(events) {
       terminalError = event;
     }
   }
-  return { errorCodes, repairs, usage, done, terminalError };
+  if (verifySummary === null && disputedCount > 0) {
+    verifySummary = { total: disputedCount, agree: 0, disagree: disputedCount, unsure: 0 };
+  }
+  return { errorCodes, repairs, usage, done, terminalError, verifySummary };
 }
 
 /**
@@ -251,12 +275,15 @@ async function runOne(baseUrl, row, args, appOrigin) {
   }
 
   try {
+    const generateBody = {
+      requirement: row.requirement,
+      ...(blueprint === null ? {} : { blueprint }),
+      ...(args.verify && row.judgeable === true ? { verifyAnswers: true } : {}),
+    };
     const response = await fetch(`${baseUrl}/api/generate`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(
-        blueprint === null ? { requirement: row.requirement } : { requirement: row.requirement, blueprint },
-      ),
+      body: JSON.stringify(generateBody),
       signal: controller.signal,
     });
     httpStatus = response.status;
@@ -327,6 +354,7 @@ async function runOne(baseUrl, row, args, appOrigin) {
     repairs: stats.repairs,
     usage: stats.usage,
     done: stats.done === null ? null : stats.done.stats,
+    verifySummary: stats.verifySummary,
     form: { kind: form.kind, items: form.items },
     passed: judged.passed,
     checks: judged.checks,
@@ -399,6 +427,20 @@ function buildMarkdown(report) {
   lines.push(`| 修复 | 无关改动 | ${String(summary.repair.irrelevantEdits)}（机制上恒为 0：只回喂出错字段） |`);
   lines.push(`| 能力 | 需求在当前结构下可表达 | ${String(summary.capability.expressible)} / ${String(summary.judged)} |`);
   lines.push("");
+  if (meta.verify === true || summary.answerVerify.rowsWithVerify > 0) {
+    const verify = summary.answerVerify;
+    lines.push("## 2b. 答案独立核对一致性");
+    lines.push("");
+    lines.push("| 指标 | 数值 |");
+    lines.push("|---|---|");
+    lines.push(`| 触发并产出核对统计的需求数 | ${String(verify.rowsWithVerify)} |`);
+    lines.push(`| 核对客观题总数 | ${String(verify.checkedItems)} |`);
+    lines.push(`| 一致 / 存疑 / 不确定 | ${String(verify.agree)} / ${String(verify.disagree)} / ${String(verify.unsure)} |`);
+    lines.push(`| 一致率 | ${verify.agreeRate === null ? "—" : pct(verify.agreeRate)} |`);
+    lines.push(`| 存疑率 | ${verify.disagreeRate === null ? "—" : pct(verify.disagreeRate)} |`);
+    lines.push(`| 不确定率 | ${verify.unsureRate === null ? "—" : pct(verify.unsureRate)} |`);
+    lines.push("");
+  }
   lines.push("## 3. 代价");
   lines.push("");
   lines.push("| 项 | 数值 |");
@@ -509,7 +551,10 @@ async function main() {
     }
   }
 
-  const summary = summarize(records);
+  const summary = {
+    ...summarize(records),
+    answerVerify: summarizeAnswerVerify(records),
+  };
   const report = {
     meta: {
       runId,
@@ -518,6 +563,7 @@ async function main() {
       label: args.label,
       setFilter: args.set,
       only: args.only,
+      verify: args.verify,
       total: rows.length,
       judgeable: records.filter((record) => record.judgeable).length,
       clarifyProbes: records.filter((record) => !record.judgeable).length,
@@ -543,9 +589,15 @@ async function main() {
   // 根目录留一份「最近一次」的软副本，README 与文档引它时不用去翻时间戳目录
   writeFileSync(join(resolve(ROOT, args.out), "latest.json"), `${JSON.stringify({ runId, mode: args.mode, setSha256 }, null, 2)}\n`, "utf8");
 
+  const verifyLine =
+    args.verify || summary.answerVerify.rowsWithVerify > 0
+      ? `[eval] 答案核对：覆盖 ${String(summary.answerVerify.rowsWithVerify)} 条 / ${String(summary.answerVerify.checkedItems)} 题，一致率 ${summary.answerVerify.agreeRate === null ? "—" : pct(summary.answerVerify.agreeRate)}（一致 ${String(summary.answerVerify.agree)} / 存疑 ${String(summary.answerVerify.disagree)} / 不确定 ${String(summary.answerVerify.unsure)}）\n`
+      : "";
+
   process.stdout.write(
     `\n[eval] 分母 ${String(summary.judged)} 条，达标 ${String(summary.passed)} 条，整份达标率 ${pct(summary.rate)}\n` +
       `[eval] 蓝图层结构完全匹配 ${pct(summary.blueprint.rate)}；错行 ${String(summary.validation.fieldErrors)} 个；修复救回 ${String(summary.repair.fixed)}/${String(summary.repair.attempts)}\n` +
+      verifyLine +
       `[eval] 报告：${join(outDir, "report.md")}\n` +
       `[eval] 来源：${SOURCE_NOTE[args.mode]}\n`,
   );

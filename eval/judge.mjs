@@ -361,3 +361,55 @@ export function summarize(records) {
       })),
   };
 }
+
+/**
+ * 汇总答案独立核对的一致率（纯函数，无 IO/网络）。
+ *
+ * `checkedItems === 0` 时三个比例均返回 `null`，避免把「未启用核对或无可核对题」
+ * 误读为 0% 一致率。
+ */
+export function summarizeAnswerVerify(rows) {
+  let rowsWithVerify = 0;
+  let checkedItems = 0;
+  let agree = 0;
+  let disagree = 0;
+  let unsure = 0;
+
+  for (const row of rows ?? []) {
+    const summary = row?.verifySummary;
+    if (summary === null || summary === undefined || typeof summary !== "object") continue;
+    rowsWithVerify += 1;
+    const rowAgree =
+      typeof summary.agree === "number" && Number.isFinite(summary.agree)
+        ? Math.max(0, Math.trunc(summary.agree))
+        : 0;
+    const rowDisagree =
+      typeof summary.disagree === "number" && Number.isFinite(summary.disagree)
+        ? Math.max(0, Math.trunc(summary.disagree))
+        : 0;
+    const rowUnsure =
+      typeof summary.unsure === "number" && Number.isFinite(summary.unsure)
+        ? Math.max(0, Math.trunc(summary.unsure))
+        : 0;
+    const rowTotal =
+      typeof summary.total === "number" && Number.isFinite(summary.total)
+        ? Math.max(0, Math.trunc(summary.total))
+        : rowAgree + rowDisagree + rowUnsure;
+
+    checkedItems += rowTotal;
+    agree += rowAgree;
+    disagree += rowDisagree;
+    unsure += rowUnsure;
+  }
+
+  return {
+    rowsWithVerify,
+    checkedItems,
+    agree,
+    disagree,
+    unsure,
+    agreeRate: checkedItems === 0 ? null : agree / checkedItems,
+    disagreeRate: checkedItems === 0 ? null : disagree / checkedItems,
+    unsureRate: checkedItems === 0 ? null : unsure / checkedItems,
+  };
+}
