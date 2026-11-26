@@ -32,6 +32,7 @@ export const PHASE_LABELS: Record<StagePhase, string> = {
   generate: "逐字段生成",
   validate: "规则校验",
   repair: "定向修复",
+  verify: "答案独立核对",
   done: "收尾",
 };
 

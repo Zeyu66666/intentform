@@ -20,6 +20,8 @@ export const ERROR_CODES = [
   "E_LATEX_INVALID",
   "E_BLOOM_INVALID",
   "E_KP_UNKNOWN",
+  /** P45 答案独立核对：独立作答结果与生成答案不一致，需教师复核。 */
+  "E_ANSWER_DISPUTED",
   /** Zod 结构校验失败。附录 A.2 未单列——它不是语义规则，而是「形状不对」。 */
   "E_SCHEMA_SHAPE",
 ] as const;
@@ -47,6 +49,7 @@ export const ERROR_HINTS: Record<ErrorCode, string> = {
   E_LATEX_INVALID: "公式无法被 KaTeX 解析：请修正 $...$ 或 $$...$$ 内的语法，或改用纯文本。",
   E_BLOOM_INVALID: "bloom 必须是 remember/understand/apply/analyze/evaluate/create 之一。",
   E_KP_UNKNOWN: "knowledgePoint 必须引用 meta.objectives 中已存在的 id。",
+  E_ANSWER_DISPUTED: "模型独立作答得到的答案与生成答案不一致，请教师复核后再发布。",
   E_SCHEMA_SHAPE: "结构不符合 FormSchema v1：请对照字段类型定义补齐或修正该字段。",
 };
 
