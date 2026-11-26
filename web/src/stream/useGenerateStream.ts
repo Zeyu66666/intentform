@@ -38,6 +38,7 @@ export interface UseGenerateStreamResult {
     clarifications?: readonly Clarification[],
     blueprint?: FormBlueprint,
     kind?: "quiz" | "survey",
+    verifyAnswers?: boolean,
   ) => void;
   readonly cancel: () => void;
   readonly reset: () => void;
@@ -88,6 +89,7 @@ export function useGenerateStream(source: StreamSource): UseGenerateStreamResult
       clarifications: readonly Clarification[] = [],
       blueprint?: FormBlueprint,
       kind?: "quiz" | "survey",
+      verifyAnswers?: boolean,
     ): void => {
       const trimmed = requirement.trim();
       if (trimmed === "") return;
@@ -117,6 +119,7 @@ export function useGenerateStream(source: StreamSource): UseGenerateStreamResult
             clarifications,
             ...(blueprint === undefined ? {} : { blueprint }),
             ...(kind === undefined ? {} : { kind }),
+            ...(verifyAnswers === true ? { verifyAnswers: true } : {}),
             signal: controller.signal,
           })) {
             if (runId !== runIdRef.current) return;

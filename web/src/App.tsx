@@ -46,6 +46,11 @@ import {
 import { RequirementPanel, type ReferenceUploadState } from "./panels/RequirementPanel";
 import { PreviewPanel, type PreviewMode } from "./panels/PreviewPanel";
 import { TimelinePanel } from "./panels/TimelinePanel";
+import {
+  applySuggestedAnswer,
+  extractDisputes,
+  type DisputeNotice,
+} from "./panels/verify-dispute";
 import { SaveDraftPanel } from "./publish/SaveDraftPanel";
 import { readWebConfig } from "./config";
 import { selectPreviewFields, selectUnresolvedErrors } from "./stream/generate-machine";
@@ -141,12 +146,16 @@ export function App(): JSX.Element {
    * 关掉之后两阶段对照不会出现——界面上如实写明，而不是让时间线"少一段"。
    */
   const [planFirst, setPlanFirst] = useState(true);
+  /** P45 答案独立核对开关（默认关闭，保持已有生成路径与回放键不变）。 */
+  const [verifyAnswers, setVerifyAnswers] = useState(false);
 
   // 保存结果留在 App：`SaveDraftPanel` 只在 done 之后挂载，把结果存在它自己里面的化，
   // 下面任何一次重渲染（预览视角切换、时间线更新）都可能把刚拿到的编辑入口弄丢。
   const [saved, setSaved] = useState<CreateFormResponse | null>(null);
   /** 保存前就地改过的题：按字段 id 覆盖生成结果，保存时一起带走。 */
   const [fieldEdits, setFieldEdits] = useState<Readonly<Record<string, FormItem>>>({});
+  /** 教师已处理（采纳 / 保留 / 手改）的争议题目 id。 */
+  const [resolvedDisputeIds, setResolvedDisputeIds] = useState<ReadonlySet<string>>(() => new Set());
   /** 生成蓝图里的知识点，供预览里的「教学标注」下拉使用。 */
   const [objectives, setObjectives] = useState<readonly Objective[]>([]);
 
@@ -220,6 +229,7 @@ export function App(): JSX.Element {
     ): void => {
       setSaved(null);
       setFieldEdits({});
+      setResolvedDisputeIds(new Set());
       setObjectives(blueprint?.knowledgePoints ?? []);
       setClarify({ status: "idle" });
       setPlan({ status: "idle" });
@@ -229,9 +239,9 @@ export function App(): JSX.Element {
         clarifications,
         ...(blueprint === undefined ? {} : { blueprint }),
       };
-      start(requirementText, clarifications, blueprint, kind);
+      start(requirementText, clarifications, blueprint, kind, kind === "quiz" && verifyAnswers);
     },
-    [start, kind],
+    [start, kind, verifyAnswers],
   );
 
   /**
@@ -329,6 +339,32 @@ export function App(): JSX.Element {
   );
   const fieldNodes = useMemo(() => editedFields.map((entry) => entry.node), [editedFields]);
   const errors = selectUnresolvedErrors(state);
+  const disputes = useMemo(
+    () => extractDisputes(editedFields, errors, resolvedDisputeIds),
+    [editedFields, errors, resolvedDisputeIds],
+  );
+  const markDisputeResolved = useCallback((id: string): void => {
+    setResolvedDisputeIds((current) => {
+      if (current.has(id)) return current;
+      const next = new Set(current);
+      next.add(id);
+      return next;
+    });
+  }, []);
+  const handleAcceptDispute = useCallback(
+    (notice: DisputeNotice): void => {
+      const updated = applySuggestedAnswer(notice.item, notice.payload);
+      setFieldEdits((current) => ({ ...current, [notice.item.id]: updated }));
+      markDisputeResolved(notice.item.id);
+    },
+    [markDisputeResolved],
+  );
+  const handleKeepDispute = useCallback(
+    (id: string): void => {
+      markDisputeResolved(id);
+    },
+    [markDisputeResolved],
+  );
   const retryGeneration = useCallback((): void => {
     const last = lastGenerationRef.current;
     if (last === null) return;
@@ -479,7 +515,10 @@ export function App(): JSX.Element {
                 setReference("");
                 setReferenceUpload({ status: "idle" });
                 setWebSearch(false);
+                setVerifyAnswers(false);
                 setSaved(null);
+                setFieldEdits({});
+                setResolvedDisputeIds(new Set());
                 setClarify({ status: "idle" });
                 setPlan({ status: "idle" });
                 setDrafts(EMPTY_DRAFTS);
@@ -488,6 +527,8 @@ export function App(): JSX.Element {
               preStepSlot={preStepSlot}
               planFirst={planFirst}
               onPlanFirstChange={setPlanFirst}
+              verifyAnswers={kind === "survey" ? false : verifyAnswers}
+              onVerifyAnswersChange={setVerifyAnswers}
               reference={reference}
               referenceUpload={referenceUpload}
               onReferenceFileChange={handleReferenceFile}
@@ -506,6 +547,7 @@ export function App(): JSX.Element {
               api={api}
               saved={saved}
               onSaved={setSaved}
+              pendingDisputes={disputes.size}
             />
           ) : null}
         </section>
@@ -518,8 +560,12 @@ export function App(): JSX.Element {
             fields={editedFields}
             errors={errors}
             objectives={objectives}
+            disputes={disputes}
+            onAcceptDispute={handleAcceptDispute}
+            onKeepDispute={handleKeepDispute}
             onFieldChange={(item) => {
               setFieldEdits((current) => ({ ...current, [item.id]: item }));
+              markDisputeResolved(item.id);
             }}
             mode={previewMode}
             status={state.status}

@@ -2,7 +2,49 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import type { FormItem } from "@intentform/schema";
+
+import type { FieldEntry, FieldErrorEntry } from "../stream/generate-machine";
 import { PreviewPanel, type PreviewPanelProps } from "./PreviewPanel";
+import { extractDisputes } from "./verify-dispute";
+
+const SINGLE_ITEM: FormItem = {
+  id: "q_verify_demo",
+  type: "single",
+  title: "下列哪项正确？",
+  required: true,
+  options: [
+    { id: "a", text: "正确结论" },
+    { id: "b", text: "干扰结论" },
+  ],
+  answer: "b",
+  score: 5,
+};
+
+const DISPUTE_RAW = JSON.stringify({
+  verdict: "disagree",
+  itemType: "single",
+  suggestedAnswer: "a",
+  reason: "经核对选项 a 才是正确结论",
+});
+
+const SAMPLE_FIELDS: readonly FieldEntry[] = [
+  { seq: 1, index: 0, node: SINGLE_ITEM, tMs: 120 },
+];
+
+const SAMPLE_ERRORS: ReadonlyMap<number, FieldErrorEntry> = new Map([
+  [
+    0,
+    {
+      seq: 2,
+      index: 0,
+      id: "q_verify_demo",
+      codes: ["E_ANSWER_DISPUTED"],
+      raw: DISPUTE_RAW,
+      resolvedBySeq: null,
+    },
+  ],
+]);
 
 function render(overrides: Partial<PreviewPanelProps> = {}): string {
   const props: PreviewPanelProps = {
@@ -32,5 +74,56 @@ describe("PreviewPanel", () => {
 
     const doneMarkup = render({ mode: "edit", status: "done" });
     expect(doneMarkup).not.toContain("生成完成，可以切到学生视角检查有没有漏答案");
+  });
+
+  it("教师视角对未解决的 E_ANSWER_DISPUTED 渲染专属复核卡并隐藏通用错误框", () => {
+    const markup = render({
+      mode: "edit",
+      status: "done",
+      fields: SAMPLE_FIELDS,
+      errors: SAMPLE_ERRORS,
+    });
+    expect(markup).toContain("待复核");
+    expect(markup).toContain("模型建议答案");
+    expect(markup).toContain("a（正确结论）");
+    expect(markup).toContain("经核对选项 a 才是正确结论");
+    expect(markup).toContain('data-testid="dispute-accept-q_verify_demo"');
+    expect(markup).toContain('data-testid="dispute-keep-q_verify_demo"');
+    expect(markup).toContain("采纳模型答案");
+    expect(markup).toContain("保留原答案");
+    expect(markup).not.toContain("校验未通过");
+    expect(markup).not.toContain("E_ANSWER_DISPUTED");
+  });
+
+  it("已处理的争议隐藏复核卡与通用错误框", () => {
+    const resolved = extractDisputes(SAMPLE_FIELDS, SAMPLE_ERRORS, new Set(["q_verify_demo"]));
+    const markup = render({
+      mode: "edit",
+      status: "done",
+      fields: SAMPLE_FIELDS,
+      errors: SAMPLE_ERRORS,
+      disputes: resolved,
+    });
+    expect(markup).not.toContain("待复核");
+    expect(markup).not.toContain('data-testid="dispute-accept-q_verify_demo"');
+    expect(markup).not.toContain("校验未通过");
+    expect(markup).not.toContain("E_ANSWER_DISPUTED");
+  });
+
+  it("学生视角（fill）绝不渲染争议卡、原答案、建议答案或理由", () => {
+    const markup = render({
+      mode: "fill",
+      status: "done",
+      fields: SAMPLE_FIELDS,
+      errors: SAMPLE_ERRORS,
+    });
+    expect(markup).not.toContain("待复核");
+    expect(markup).not.toContain("模型建议答案");
+    expect(markup).not.toContain("采纳模型答案");
+    expect(markup).not.toContain("保留原答案");
+    expect(markup).not.toContain("经核对选项 a 才是正确结论");
+    expect(markup).not.toContain("E_ANSWER_DISPUTED");
+    expect(markup).not.toContain("✓ 正确");
+    expect(markup).not.toContain("答案：");
   });
 });

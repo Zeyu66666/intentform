@@ -66,6 +66,9 @@ export interface RequirementPanelProps {
   readonly webSearchDisabled: boolean;
   /** 禁用/可用原因，直接显示在开关下方。 */
   readonly webSearchHint: string;
+  /** P45 答案独立核对开关（仅 quiz 生效）。 */
+  readonly verifyAnswers?: boolean;
+  readonly onVerifyAnswersChange?: (value: boolean) => void;
 }
 
 const STATUS_TEXT: Record<RunStatus, string> = {
@@ -104,6 +107,8 @@ export function RequirementPanel({
   onWebSearchChange,
   webSearchDisabled,
   webSearchHint,
+  verifyAnswers = false,
+  onVerifyAnswersChange,
 }: RequirementPanelProps): JSX.Element {
   const length = requirement.length;
   const overLimit = length > LIMITS.requirementMaxChars;
@@ -297,6 +302,19 @@ export function RequirementPanel({
         <p className="m-0 text-xs text-muted">
           {planFirst ? "先规划结构，确认后逐字段生成" : "跳过蓝图，直接逐字段生成（不会出现蓝图对照）"}
         </p>
+        <label className="flex min-h-[44px] items-center gap-2 text-sm text-ink">
+          <input
+            type="checkbox"
+            data-testid="verify-answers"
+            className="size-4 accent-accent"
+            checked={verifyAnswers}
+            disabled={streaming || kind === "survey"}
+            onChange={(event) => {
+              onVerifyAnswersChange?.(event.target.checked);
+            }}
+          />
+          独立核对答案
+        </label>
       </section>
 
       <section className="flex flex-col gap-1">

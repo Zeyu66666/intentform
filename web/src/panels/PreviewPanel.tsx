@@ -6,12 +6,18 @@
  * 所以"学生视角"不可能因为某个 props 传错而漏出答案。
  */
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import { ERROR_HINTS, type FormItem, type Objective } from "@intentform/schema";
 
 import { GeneratedItemEditor } from "./GeneratedItemEditor";
+import {
+  extractDisputes,
+  formatSuggestedAnswer,
+  type DisputeNotice,
+} from "./verify-dispute";
 
+import { MathText } from "../render/Latex";
 import { EditField, FillField } from "../render/FieldRegistry";
 import type { FieldErrorEntry, FieldEntry, RunStatus } from "../stream/generate-machine";
 
@@ -26,12 +32,18 @@ export interface PreviewPanelProps {
   readonly onModeChange: (mode: PreviewMode) => void;
   /** 发布前就地改题：只有教师视角可编辑。 */
   readonly onFieldChange?: (item: FormItem) => void;
+  /** P45 答案独立核对：未解决的争议（按题目 id 索引）。 */
+  readonly disputes?: ReadonlyMap<string, DisputeNotice>;
+  readonly onAcceptDispute?: (notice: DisputeNotice) => void;
+  readonly onKeepDispute?: (id: string) => void;
 }
 
 const MODE_LABEL: Record<PreviewMode, string> = {
   edit: "教师视角",
   fill: "学生视角",
 };
+
+const EMPTY_RESOLVED_IDS: ReadonlySet<string> = new Set();
 
 export function PreviewPanel({
   fields,
@@ -41,8 +53,15 @@ export function PreviewPanel({
   objectives,
   onModeChange,
   onFieldChange,
+  disputes,
+  onAcceptDispute,
+  onKeepDispute,
 }: PreviewPanelProps): JSX.Element {
   const [editingId, setEditingId] = useState<string | null>(null);
+  const effectiveDisputes = useMemo(
+    () => disputes ?? extractDisputes(fields, errors, EMPTY_RESOLVED_IDS),
+    [disputes, fields, errors],
+  );
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex flex-wrap items-center gap-2 border-b border-line px-2 py-1">
@@ -87,17 +106,71 @@ export function PreviewPanel({
           <div className="flex flex-col gap-2">
             {fields.map((entry) => {
               const error = errors.get(entry.index);
+              const nonDisputeCodes =
+                error === undefined ? [] : error.codes.filter((code) => code !== "E_ANSWER_DISPUTED");
+              const hasGenericError = nonDisputeCodes.length > 0;
+              // 学生视角（fill）绝不渲染核对争议、建议答案或复核提示。
+              const dispute = mode === "edit" ? effectiveDisputes.get(entry.node.id) : undefined;
+              const borderClass = hasGenericError
+                ? "rounded-md border border-danger p-1"
+                : dispute !== undefined
+                  ? "rounded-md border border-accent p-1"
+                  : undefined;
+
               return (
-                <div key={entry.node.id} className={error === undefined ? undefined : "rounded-md border border-danger p-1"}>
-                  {error === undefined ? null : (
+                <div key={entry.node.id} className={borderClass}>
+                  {hasGenericError ? (
                     <div className="mb-1">
                       <p className="m-0 text-xs text-danger">
-                        第 {entry.index + 1} 项校验未通过：{error.codes.join("、")}
+                        第 {entry.index + 1} 项校验未通过：{nonDisputeCodes.join("、")}
                       </p>
                       {/* 错误码不是给人看的：跟时间线一样带出固定修复文案。 */}
                       <p className="m-0 text-xs text-muted">
-                        {error.codes.map((code) => ERROR_HINTS[code]).join(" ")}
+                        {nonDisputeCodes.map((code) => ERROR_HINTS[code]).join(" ")}
                       </p>
+                    </div>
+                  ) : null}
+                  {dispute === undefined ? null : (
+                    <div
+                      data-testid={`dispute-card-${entry.node.id}`}
+                      className="mb-1 flex flex-col gap-1 rounded-sm border border-accent bg-bg p-2"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-sm border border-accent px-[6px] py-[1px] text-xs font-medium text-accent">
+                          待复核
+                        </span>
+                        <span className="text-sm text-ink">
+                          模型建议答案：<MathText text={formatSuggestedAnswer(dispute.item, dispute.payload)} />
+                        </span>
+                      </div>
+                      {dispute.payload.reason === undefined || dispute.payload.reason.trim() === "" ? null : (
+                        <p className="m-0 text-xs text-muted">
+                          <MathText text={dispute.payload.reason} />
+                        </p>
+                      )}
+                      <div className="flex flex-wrap gap-1">
+                        <button
+                          type="button"
+                          data-testid={`dispute-accept-${entry.node.id}`}
+                          onClick={() => {
+                            if (editingId === entry.node.id) setEditingId(null);
+                            onAcceptDispute?.(dispute);
+                          }}
+                          className="rounded-sm bg-accent px-2 py-1 text-xs font-medium text-white hover:opacity-90"
+                        >
+                          采纳模型答案
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`dispute-keep-${entry.node.id}`}
+                          onClick={() => {
+                            onKeepDispute?.(entry.node.id);
+                          }}
+                          className="rounded-sm border border-line bg-surface px-2 py-1 text-xs text-muted hover:border-accent hover:text-accent"
+                        >
+                          保留原答案
+                        </button>
+                      </div>
                     </div>
                   )}
                   <ItemView

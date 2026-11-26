@@ -286,4 +286,20 @@ describe("createFetchStreamSource · 澄清补充（R-05）", () => {
       JSON.stringify({ requirement: "做一份课程反馈问卷", kind: "survey" }),
     );
   });
+
+  it("verifyAnswers 仅在 true 时写入请求体，false/undefined 时省略以保持回放键不变", async () => {
+    const calls: { body: string | undefined }[] = [];
+    const source = capture(calls);
+    await collect(
+      source({ requirement: "出一道题", verifyAnswers: true, signal: new AbortController().signal }),
+    );
+    await collect(
+      source({ requirement: "出一道题", verifyAnswers: false, signal: new AbortController().signal }),
+    );
+    await collect(source({ requirement: "出一道题", signal: new AbortController().signal }));
+
+    expect(calls[0]?.body).toBe(JSON.stringify({ requirement: "出一道题", verifyAnswers: true }));
+    expect(calls[1]?.body).toBe(JSON.stringify({ requirement: "出一道题" }));
+    expect(calls[2]?.body).toBe(JSON.stringify({ requirement: "出一道题" }));
+  });
 });

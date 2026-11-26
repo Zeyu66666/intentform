@@ -42,6 +42,8 @@ export interface SaveDraftPanelProps {
   /** 已保存的草稿由 `App` 持有：生成页重渲染不丢「去编辑」的入口。 */
   readonly saved: CreateFormResponse | null;
   readonly onSaved: (value: CreateFormResponse) => void;
+  /** P45 答案独立核对：待复核题数，大于 0 时仅作非阻塞提示。 */
+  readonly pendingDisputes?: number;
 }
 
 export function SaveDraftPanel({
@@ -52,6 +54,7 @@ export function SaveDraftPanel({
   api,
   saved,
   onSaved,
+  pendingDisputes = 0,
 }: SaveDraftPanelProps): JSX.Element {
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<PublishFailureView | null>(null);
@@ -134,6 +137,16 @@ export function SaveDraftPanel({
         </p>
       ) : null}
       <p className="m-0 text-xs text-muted">先保存，再在编辑器里改到满意后发布。</p>
+
+      {pendingDisputes > 0 ? (
+        <p
+          role="alert"
+          data-testid="dispute-save-hint"
+          className="m-0 rounded-sm border border-accent bg-bg px-2 py-1 text-xs text-ink"
+        >
+          还有 {String(pendingDisputes)} 题答案待复核，仍可先保存草稿。
+        </p>
+      ) : null}
 
       <button
         type="button"
