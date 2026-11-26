@@ -1088,7 +1088,11 @@ async function main() {
       const confirmPlan = await page.tap('[data-testid=plan-confirm]');
       must(confirmPlan.ok === true, `点不到「按蓝图生成」：${JSON.stringify(confirmPlan)}`);
       // mock 是内置脚本 + 一条故意写坏再修复的题：等前端把 done 状态渲染出来。
-      await waitFor(async () => (await page.text()).includes("生成完成"), "生成流走完（出现「生成完成」）", 30_000);
+      await waitFor(
+        async () => (await page.evaluate("return byTestId('save-draft') !== null")),
+        "生成流走完（出现「保存为草稿」）",
+        30_000,
+      );
       // 截图前把页面与左栏都滚回顶部：上面为了拍蓝图卡滚过，不归位会少拍需求与生成方式。
       const leftLayout = await page.evaluate(`
         window.scrollTo(0, 0);
@@ -1368,6 +1372,24 @@ async function main() {
         20_000,
       );
       artifacts.push(await page.screenshot("04-student.png"));
+      const headerLayout = await page.evaluate(`
+        var h1 = bySelector('h1');
+        var toggle = byTestId('theme-toggle');
+        if (h1 === null || toggle === null) return null;
+        var a = h1.getBoundingClientRect();
+        var b = toggle.getBoundingClientRect();
+        var overlap = a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+        return {
+          h1: { left: Math.round(a.left), top: Math.round(a.top), right: Math.round(a.right), bottom: Math.round(a.bottom) },
+          toggle: { left: Math.round(b.left), top: Math.round(b.top), right: Math.round(b.right), bottom: Math.round(b.bottom) },
+          overlap: overlap,
+        };
+      `);
+      must(headerLayout !== null, "学生页缺少 h1 或主题切换按钮");
+      must(
+        headerLayout.overlap === false,
+        `学生页标题与主题切换按钮重叠：${JSON.stringify(headerLayout)}`,
+      );
 
       const formDetail = await request("GET", `/api/forms/${publish.formId}`, { cookie });
       must(formDetail.status === 200, `读表单详情失败（${String(formDetail.status)}）：${formDetail.text}`);
@@ -1771,8 +1793,8 @@ async function main() {
       const confirmPlan = await page.tap('[data-testid=plan-confirm]');
       must(confirmPlan.ok === true, `点不到「按蓝图生成」：${JSON.stringify(confirmPlan)}`);
       await waitFor(
-        async () => (await page.text()).includes("生成完成"),
-        "跳过追问后生成走完（出现「生成完成」）",
+        async () => (await page.evaluate("return byTestId('save-draft') !== null")),
+        "跳过追问后生成走完（出现「保存为草稿」）",
         30_000,
       );
       return { slots, answerLine };
@@ -1811,8 +1833,8 @@ async function main() {
       const confirmPlan = await page.tap('[data-testid=plan-confirm]');
       must(confirmPlan.ok === true, `点不到「按蓝图生成」：${JSON.stringify(confirmPlan)}`);
       await waitFor(
-        async () => (await page.text()).includes("生成完成"),
-        "问卷生成走完（出现「生成完成」）",
+        async () => (await page.evaluate("return byTestId('save-draft') !== null")),
+        "问卷生成走完（出现「保存为草稿」）",
         30_000,
       );
       // kind 真的传到了生成链路：时间线上一句「判定为 问卷」来自服务端，不是前端写死的。
@@ -2138,7 +2160,11 @@ async function main() {
       must(typed.ok === true, `需求没填进去：${JSON.stringify(typed)}`);
       must(await page.evaluate("return clickButtonByText('^生成表单$')"), "没找到「生成表单」按钮");
 
-      await waitFor(async () => (await page.text()).includes("生成完成"), "跳过蓝图后直接生成走完", 30_000);
+      await waitFor(
+        async () => (await page.evaluate("return byTestId('save-draft') !== null")),
+        "跳过蓝图后直接生成走完（出现「保存为草稿」）",
+        30_000,
+      );
       const text = await page.text();
       must(
         (await page.evaluate("return byTestId('plan-card')")) === null,
