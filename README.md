@@ -189,7 +189,7 @@ LLM_MODE=live LLM_API_KEY=sk-... pnpm dev:server
 ## 验证与质量
 
 <!-- metrics:start -->
-> 指标单一事实源：[`docs/evidence/metrics.json`](docs/evidence/metrics.json)（更新于 2026-11-26 · 92 个测试文件 / 1056 条用例 · HTTP 闭环 VC1–VC19，由 `node scripts/metrics.mjs --sync` 同步）。
+> 指标单一事实源：[`docs/evidence/metrics.json`](docs/evidence/metrics.json)（更新于 2026-11-26 · 96 个测试文件 / 1086 条用例 · HTTP 闭环 VC1–VC19，由 `node scripts/metrics.mjs --sync` 同步）。
 <!-- metrics:end -->
 
 ```bash
@@ -207,7 +207,7 @@ pnpm eval                       # 整份需求达标率（模式随 LLM_MODE；�
 | 命令 | 覆盖范围 |
 |---|---|
 | `pnpm typecheck` | 四个包全量类型检查 |
-| `pnpm test` | 92 个测试文件 / 1056 条用例（oxlint `--deny-warnings`、Vitest） |
+| `pnpm test` | 96 个测试文件 / 1086 条用例（oxlint `--deny-warnings`、Vitest） |
 | `node scripts/verify.mjs` | HTTP 语义闭环 VC1–VC19；自起临时服务与临时库，不碰 `data/intentform.db` |
 | `node scripts/replay-canonical.mjs --json` | 规范化回放一致性校验：独立起 `LLM_MODE=replay` 临时服务，两次生成同一预置需求并断言去挥发字段后的规范化 SSE 逐字节与 SHA-256 一致 |
 | `node scripts/metrics.mjs --check` | 快速只读校验 `docs/evidence/metrics.json` 与 `README.md`、`docs/deliverables/README.md` 指标一致（`--sync` 实跑采集并写回） |
