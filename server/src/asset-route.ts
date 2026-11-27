@@ -12,6 +12,7 @@
 import {
   ASSET_UPLOAD_MAX_BYTES,
   assetUploadRequestSchema,
+  formSchema,
   type AssetMime,
   type AssetUploadResponse,
 } from "@intentform/schema";
@@ -103,6 +104,22 @@ export async function handleUploadAsset(ctx: RouteContext): Promise<void> {
   sendJson(ctx.res, 201, response);
 }
 
+function isAssetReferencedInPublishedSchema(
+  schemaJson: string | null,
+  assetId: string,
+): boolean {
+  if (schemaJson === null) return false;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(schemaJson);
+  } catch {
+    return false;
+  }
+  const parsed = formSchema.safeParse(raw);
+  if (!parsed.success) return false;
+  return parsed.data.items.some((item) => item.image?.assetId === assetId);
+}
+
 export async function handleGetAsset(ctx: RouteContext): Promise<void> {
   const assetId = ctx.params["id"];
   if (assetId === undefined) {
@@ -115,13 +132,16 @@ export async function handleGetAsset(ctx: RouteContext): Promise<void> {
     return;
   }
 
-  if (asset.form_status !== "published") {
-    const teacher = currentTeacher(ctx);
-    if (teacher === undefined || teacher.id !== asset.form_teacher_id) {
-      // 草稿图不向非 owner 暴露存在性。
-      sendApiError(ctx.res, "not_found", "图片不存在");
-      return;
-    }
+  const teacher = currentTeacher(ctx);
+  const isOwner = teacher !== undefined && teacher.id === asset.form_teacher_id;
+  const isPublishedAndReferenced =
+    asset.form_status === "published" &&
+    isAssetReferencedInPublishedSchema(asset.published_schema_json, asset.id);
+
+  if (!isOwner && !isPublishedAndReferenced) {
+    // 草稿图或未进已发布快照（含已替换下线）的图不向非 owner 暴露存在性。
+    sendApiError(ctx.res, "not_found", "图片不存在");
+    return;
   }
 
   ctx.res.statusCode = 200;
@@ -130,7 +150,7 @@ export async function handleGetAsset(ctx: RouteContext): Promise<void> {
   ctx.res.setHeader("x-content-type-options", "nosniff");
   ctx.res.setHeader(
     "cache-control",
-    asset.form_status === "published" ? "public, max-age=31536000, immutable" : "private, no-store",
+    isPublishedAndReferenced ? "public, max-age=31536000, immutable" : "private, no-store",
   );
   ctx.res.end(asset.bytes);
 }

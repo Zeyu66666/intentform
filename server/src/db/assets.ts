@@ -28,6 +28,7 @@ export interface AssetReadRow {
   readonly bytes: Buffer;
   readonly form_teacher_id: string;
   readonly form_status: "draft" | "published";
+  readonly published_schema_json: string | null;
 }
 
 export function insertAsset(db: Db, row: AssetRow): void {
@@ -41,11 +42,38 @@ export function findAssetForRead(db: Db, assetId: string): AssetReadRow | undefi
   return db
     .prepare<[string], AssetReadRow>(
       `SELECT a.id, a.form_id, a.mime, a.byte_length, a.bytes,
-              f.teacher_id AS form_teacher_id, f.status AS form_status
+              f.teacher_id AS form_teacher_id, f.status AS form_status,
+              pv.schema_json AS published_schema_json
          FROM form_assets a
          JOIN forms f ON f.id = a.form_id
+         LEFT JOIN form_versions pv ON pv.id = f.published_version_id AND pv.form_id = f.id
         WHERE a.id = ?
           AND NOT EXISTS (SELECT 1 FROM form_deletions d WHERE d.form_id = a.form_id)`,
     )
     .get(assetId);
+}
+
+/** 批量查询属于指定表单的资产 id 集合，用于拦截跨表单或不存在的配图引用。 */
+export function findFormOwnedAssetIds(
+  db: Db,
+  formId: string,
+  assetIds: readonly string[],
+): ReadonlySet<string> {
+  const unique = [...new Set(assetIds)];
+  const owned = new Set<string>();
+  if (unique.length === 0) return owned;
+  const chunkSize = 500;
+  for (let offset = 0; offset < unique.length; offset += chunkSize) {
+    const slice = unique.slice(offset, offset + chunkSize);
+    const placeholders = slice.map(() => "?").join(", ");
+    const rows = db
+      .prepare<unknown[], { readonly id: string }>(
+        `SELECT id FROM form_assets WHERE form_id = ? AND id IN (${placeholders})`,
+      )
+      .all(formId, ...slice);
+    for (const row of rows) {
+      owned.add(row.id);
+    }
+  }
+  return owned;
 }

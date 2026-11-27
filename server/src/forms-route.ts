@@ -44,6 +44,7 @@ import {
   type UndoDraftResponse,
 } from "@intentform/schema";
 import { requireTeacher } from "./auth.ts";
+import { findFormOwnedAssetIds } from "./db/assets.ts";
 import {
   appendVersion,
   clearRedo,
@@ -122,6 +123,47 @@ function toVersionSummary(row: FormVersionRow): FormVersionSummary {
   };
 }
 
+/** 校验所有新引用的 `image.assetId` 均存在于 `form_assets` 且属于当前表单。 */
+function ensureFormOwnedAssets(
+  ctx: RouteContext,
+  formId: string,
+  assetIds: readonly string[],
+): boolean {
+  if (assetIds.length === 0) return true;
+  const owned = findFormOwnedAssetIds(ctx.db, formId, assetIds);
+  for (const assetId of assetIds) {
+    if (!owned.has(assetId)) {
+      sendApiError(ctx.res, "bad_request", "配图资源不存在或不属于当前表单");
+      return false;
+    }
+  }
+  return true;
+}
+
+function collectItemAssetIds(
+  items: readonly { readonly image?: { readonly assetId: string } | null | undefined }[],
+): readonly string[] {
+  const ids: string[] = [];
+  for (const item of items) {
+    if (item.image !== undefined && item.image !== null) {
+      ids.push(item.image.assetId);
+    }
+  }
+  return ids;
+}
+
+function collectPatchAssetIds(ops: readonly PatchOp[]): readonly string[] {
+  const ids: string[] = [];
+  for (const op of ops) {
+    if (op.op === "setImage" && op.image !== null) {
+      ids.push(op.image.assetId);
+    } else if (op.op === "addItem" && op.item.image !== undefined && op.item.image !== null) {
+      ids.push(op.item.image.assetId);
+    }
+  }
+  return ids;
+}
+
 /** 归属校验：返回行，或在响应已写好时返回 undefined。 */
 export function requireOwnedForm(ctx: RouteContext, formId: string): FormRow | undefined {
   const teacher = requireTeacher(ctx);
@@ -160,6 +202,9 @@ export async function handleCreateForm(ctx: RouteContext): Promise<void> {
   }
   const now = new Date().toISOString();
   const formId = newId("f");
+  if (!ensureFormOwnedAssets(ctx, formId, collectItemAssetIds(parsed.data.schema.items))) {
+    return;
+  }
   const versionId = newId("v");
   insertFormWithInitialVersion(
     ctx.db,
@@ -459,6 +504,10 @@ export async function handlePatchForm(ctx: RouteContext): Promise<void> {
     ops = translated.ops;
   } else {
     ops = payload.ops;
+  }
+
+  if (!ensureFormOwnedAssets(ctx, form.id, collectPatchAssetIds(ops))) {
+    return;
   }
 
   const applied = applyPatch(base.schema, ops);
