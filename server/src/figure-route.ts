@@ -1,28 +1,39 @@
 /**
- * `POST /api/forms/:id/figure` —— AI 学科配图生成与确定性重绘（P49）。
+ * 学科配图路由组（P49 + P51）：
+ * - `POST /api/forms/:id/figure` —— AI 学科配图生成与 `specOverride` 重绘
+ * - `POST /api/forms/:id/figure/render` —— 独立确定性重渲染（跳过模型，支持 `CUSTOM` 与图内标注）
+ * - `GET /api/forms/:id/figure/recipes` —— 读取本表单跨会话持久化图形配方（坏行隔离跳过）
+ * - `PUT /api/forms/:id/figure/recipes/:itemId` —— 校验资产归属与学科语义后持久化图形配方
+ * - `DELETE /api/forms/:id/figure/recipes/:itemId` —— 删除图形配方（不触碰资产与表单图片）
  *
  * 安全与一致性边界：
- * 1. 必须已登录且为表单 owner（`requireOwnedForm`：未登录 401、他人表单 403、不存在 404）；
- * 2. 乐观锁：`baseVersionId === form.draft_version_id`，否则回 409；
+ * 1. 全部路由强制已登录且为表单 owner（`requireOwnedForm`：未登录 401、他人表单 403、不存在 404）；
+ * 2. 生成与重渲染强制乐观锁：`baseVersionId === form.draft_version_id`，否则回 409；
  * 3. 防泄漏构造：送给模型的 `FigurePromptInput` 仅含题干（或 `stemOverride`）、
  *    选择题选项文字（或 `optionsOverride`）与教师意图 `intent`，绝不透传 `answer` /
  *    `explanation` 或任何学生提交数据；
  * 4. 所有渲染结果必经并发队列（超限 429）、LRU 缓存与 `validateGeneratedSvg` 安全门禁；
- * 5. 不写库：教师预览满意后由前端光栅化为 PNG 再走既有的资产上传 + `PATCH setImage` 落库。
+ * 5. 配方持久化仅写 `form_figure_recipes`，绝不修改追加式 `form_versions` 或学生端公开视图。
  */
 
 import {
   assertNever,
-  FIGURE_TEMPLATE_META,
+  FIGURE_ENGINE_VERSION,
   figureGenerateRequestSchema,
+  figureRecipeUpsertRequestSchema,
+  figureRenderRequestSchema,
+  figureTemplateMetaOf,
   formSchema,
   validateFigureSpec,
   VERSION_CONFLICT_MESSAGE,
+  type FigureAnnotation,
   type FigureGenerateResponse,
   type FigureLegendItem,
   type FigureSpec,
   type FormItem,
   type FormSchema,
+  type ListFigureRecipesResponse,
+  type SaveFigureRecipeResponse,
 } from "@intentform/schema";
 import {
   generateFigurePlan,
@@ -31,6 +42,12 @@ import {
   type GenerateFigurePlanOptions,
 } from "@intentform/llm";
 
+import { findFormOwnedAssetIds } from "./db/assets.ts";
+import {
+  deleteFigureRecipe,
+  listFigureRecipesByForm,
+  upsertFigureRecipe,
+} from "./db/figure-recipes.ts";
 import { findVersion } from "./db/forms.ts";
 import {
   createDefaultFigureExecutor,
@@ -50,11 +67,14 @@ import {
 
 const FIGURE_BODY_MAX_BYTES = 32 * 1024;
 const TOO_LARGE_MESSAGE = "配图请求体过大";
+const ITEM_ID_MAX_LENGTH = 64;
 
 export interface FigureRouteDeps {
   readonly executor?: FigureExecutor;
   readonly generatePlan?: (options: GenerateFigurePlanOptions) => Promise<FigurePlanResult>;
 }
+
+const defaultFigureExecutor: FigureExecutor = createDefaultFigureExecutor();
 
 function readDraftSchema(
   ctx: RouteContext,
@@ -114,7 +134,10 @@ function buildSafePromptInput(
 }
 
 function defaultAltFor(spec: Readonly<FigureSpec>): string {
-  return `${FIGURE_TEMPLATE_META[spec.templateId].name}示意图`;
+  if (spec.templateId === "CUSTOM" && spec.title !== undefined && spec.title.length > 0) {
+    return `${spec.title}示意图`;
+  }
+  return `${figureTemplateMetaOf(spec).name}示意图`;
 }
 
 function defaultLegendFor(spec: Readonly<FigureSpec>): readonly FigureLegendItem[] {
@@ -170,7 +193,10 @@ function defaultLegendFor(spec: Readonly<FigureSpec>): readonly FigureLegendItem
     case "P07":
       return [
         { symbol: "t", text: `时间轴（${spec.timeUnit ?? "s"}）` },
-        { symbol: spec.graphType === "x-t" ? "x" : "v", text: spec.graphType === "x-t" ? "位移" : "速度" },
+        {
+          symbol: spec.graphType === "x-t" ? "x" : "v",
+          text: spec.graphType === "x-t" ? "位移" : "速度",
+        },
       ];
     case "P08":
       return [{ symbol: "B", text: "磁场与磁感线示意" }];
@@ -188,7 +214,8 @@ function defaultLegendFor(spec: Readonly<FigureSpec>): readonly FigureLegendItem
       return [
         {
           symbol: spec.operation === "separatory_funnel" ? "分液" : "蒸发",
-          text: spec.operation === "separatory_funnel" ? "分液漏斗液液分层" : "蒸发皿浓缩结晶",
+          text:
+            spec.operation === "separatory_funnel" ? "分液漏斗液液分层" : "蒸发皿浓缩结晶",
         },
       ];
     case "C06":
@@ -198,16 +225,102 @@ function defaultLegendFor(spec: Readonly<FigureSpec>): readonly FigureLegendItem
         symbol: sp.charge === undefined ? sp.symbol : `${sp.symbol}${sp.charge}`,
         text: `${sp.symbol} 粒子（${String(sp.count)} 个）`,
       }));
+    case "CUSTOM": {
+      const items: FigureLegendItem[] = [];
+      const seen = new Set<string>();
+      for (const prim of spec.primitives) {
+        if (items.length >= 6) break;
+        if ("label" in prim && prim.label !== undefined && !seen.has(prim.label)) {
+          seen.add(prim.label);
+          items.push({ symbol: prim.label, text: prim.label });
+        }
+      }
+      if (items.length > 0) return items;
+      return [{ symbol: spec.title ?? "图示", text: figureTemplateMetaOf(spec).name }];
+    }
     default:
       return assertNever(spec);
   }
 }
 
+type ReadyFigurePlan = Extract<FigurePlanResult, { readonly status: "ready" }> & {
+  readonly annotations?: readonly FigureAnnotation[] | undefined;
+};
+
+function annotationsOfPlan(plan: ReadyFigurePlan): readonly FigureAnnotation[] | undefined {
+  return plan.annotations;
+}
+
+async function renderDeterministicSpec(
+  ctx: RouteContext,
+  executor: FigureExecutor,
+  teacherId: string,
+  options: {
+    readonly spec: FigureSpec;
+    readonly alt?: string | undefined;
+    readonly legend?: readonly FigureLegendItem[] | undefined;
+    readonly annotations?: readonly FigureAnnotation[] | undefined;
+    readonly source: "deterministic" | "live" | "record" | "replay" | "mock";
+    readonly promptVersion: string;
+  },
+): Promise<void> {
+  const checked = validateFigureSpec(options.spec);
+  if (!checked.ok) {
+    sendApiError(
+      ctx.res,
+      "unprocessable",
+      checked.errors[0]?.message ?? "配图参数未通过学科自洽校验",
+    );
+    return;
+  }
+
+  let rendered;
+  try {
+    rendered = await executor.render(teacherId, options.spec);
+  } catch (error) {
+    if (isFigureBusyError(error)) {
+      sendApiError(ctx.res, "rate_limited", error.message, { "retry-after": "2" });
+      return;
+    }
+    throw error;
+  }
+
+  const safe = validateGeneratedSvg(rendered.svg);
+  if (!safe.ok) {
+    sendApiError(ctx.res, "internal", "生成的 SVG 未通过安全校验");
+    return;
+  }
+
+  const resolvedAlt =
+    options.alt !== undefined && options.alt.length > 0
+      ? options.alt
+      : defaultAltFor(options.spec);
+
+  const response: FigureGenerateResponse = {
+    ok: true,
+    status: "ready",
+    templateId: options.spec.templateId,
+    spec: options.spec,
+    svg: rendered.svg,
+    width: rendered.width,
+    height: rendered.height,
+    alt: resolvedAlt,
+    legend: options.legend ?? defaultLegendFor(options.spec),
+    ...(options.annotations === undefined ? {} : { annotations: options.annotations }),
+    engineVersion: FIGURE_ENGINE_VERSION,
+    warnings: rendered.warnings,
+    cached: rendered.cached,
+    source: options.source,
+    promptVersion: options.promptVersion,
+  };
+  sendJson(ctx.res, 200, response);
+}
+
 export function createFigureHandler(deps: FigureRouteDeps = {}): RouteHandler {
-  const executor = deps.executor ?? createDefaultFigureExecutor();
+  const executor = deps.executor ?? defaultFigureExecutor;
   const planFn = deps.generatePlan ?? generateFigurePlan;
 
-  return async function handleGenerateFigure(ctx: RouteContext): Promise<void> {
+  return async function handleGenerateFigureImpl(ctx: RouteContext): Promise<void> {
     const formId = ctx.params["id"];
     if (formId === undefined) {
       sendApiError(ctx.res, "not_found", "表单不存在");
@@ -244,53 +357,18 @@ export function createFigureHandler(deps: FigureRouteDeps = {}): RouteHandler {
         ? parsed.data.altOverride
         : undefined;
     const legendOverride = parsed.data.legendOverride;
+    const annotationsOverride = parsed.data.annotationsOverride;
 
     // 路径 1：前端参数微调重绘（跳过模型，直接校验 + 确定性渲染）
     if (parsed.data.specOverride !== undefined) {
-      const spec = parsed.data.specOverride;
-      const checked = validateFigureSpec(spec);
-      if (!checked.ok) {
-        sendApiError(
-          ctx.res,
-          "unprocessable",
-          checked.errors[0]?.message ?? "配图参数未通过学科自洽校验",
-        );
-        return;
-      }
-
-      let rendered;
-      try {
-        rendered = await executor.render(form.teacher_id, spec);
-      } catch (error) {
-        if (isFigureBusyError(error)) {
-          sendApiError(ctx.res, "rate_limited", error.message, { "retry-after": "2" });
-          return;
-        }
-        throw error;
-      }
-
-      const safe = validateGeneratedSvg(rendered.svg);
-      if (!safe.ok) {
-        sendApiError(ctx.res, "internal", "生成的 SVG 未通过安全校验");
-        return;
-      }
-
-      const response: FigureGenerateResponse = {
-        ok: true,
-        status: "ready",
-        templateId: spec.templateId,
-        spec,
-        svg: rendered.svg,
-        width: rendered.width,
-        height: rendered.height,
-        alt: altOverride ?? defaultAltFor(spec),
-        legend: legendOverride ?? defaultLegendFor(spec),
-        warnings: rendered.warnings,
-        cached: rendered.cached,
+      await renderDeterministicSpec(ctx, executor, form.teacher_id, {
+        spec: parsed.data.specOverride,
+        alt: altOverride,
+        legend: legendOverride,
+        annotations: annotationsOverride,
         source: "deterministic",
         promptVersion: "manual",
-      };
-      sendJson(ctx.res, 200, response);
+      });
       return;
     }
 
@@ -346,49 +424,15 @@ export function createFigureHandler(deps: FigureRouteDeps = {}): RouteHandler {
         return;
       }
       case "ready": {
-        const checked = validateFigureSpec(plan.spec);
-        if (!checked.ok) {
-          sendApiError(
-            ctx.res,
-            "unprocessable",
-            checked.errors[0]?.message ?? "配图参数未通过学科自洽校验",
-          );
-          return;
-        }
-
-        let rendered;
-        try {
-          rendered = await executor.render(form.teacher_id, plan.spec);
-        } catch (error) {
-          if (isFigureBusyError(error)) {
-            sendApiError(ctx.res, "rate_limited", error.message, { "retry-after": "2" });
-            return;
-          }
-          throw error;
-        }
-
-        const safe = validateGeneratedSvg(rendered.svg);
-        if (!safe.ok) {
-          sendApiError(ctx.res, "internal", "生成的 SVG 未通过安全校验");
-          return;
-        }
-
-        const response: FigureGenerateResponse = {
-          ok: true,
-          status: "ready",
-          templateId: plan.spec.templateId,
+        const effectiveAnnotations = annotationsOverride ?? annotationsOfPlan(plan);
+        await renderDeterministicSpec(ctx, executor, form.teacher_id, {
           spec: plan.spec,
-          svg: rendered.svg,
-          width: rendered.width,
-          height: rendered.height,
           alt: altOverride ?? plan.alt,
           legend: legendOverride ?? plan.legend,
-          warnings: rendered.warnings,
-          cached: rendered.cached,
+          annotations: effectiveAnnotations,
           source: plan.source,
           promptVersion: plan.promptVersion,
-        };
-        sendJson(ctx.res, 200, response);
+        });
         return;
       }
       default:
@@ -397,4 +441,164 @@ export function createFigureHandler(deps: FigureRouteDeps = {}): RouteHandler {
   };
 }
 
+export function createFigureRenderHandler(
+  deps: Pick<FigureRouteDeps, "executor"> = {},
+): RouteHandler {
+  const executor = deps.executor ?? defaultFigureExecutor;
+
+  return async function handleRenderFigureImpl(ctx: RouteContext): Promise<void> {
+    const formId = ctx.params["id"];
+    if (formId === undefined) {
+      sendApiError(ctx.res, "not_found", "表单不存在");
+      return;
+    }
+    const form = requireOwnedForm(ctx, formId);
+    if (form === undefined) return;
+
+    const body = await readJsonBody(ctx, FIGURE_BODY_MAX_BYTES, TOO_LARGE_MESSAGE);
+    if (!body.ok) return;
+
+    const parsed = figureRenderRequestSchema.safeParse(body.value);
+    if (!parsed.success) {
+      sendApiError(ctx.res, "bad_request", describeZodError(parsed.error));
+      return;
+    }
+
+    if (parsed.data.baseVersionId !== form.draft_version_id) {
+      sendApiError(ctx.res, "version_conflict", VERSION_CONFLICT_MESSAGE);
+      return;
+    }
+
+    const schema = readDraftSchema(ctx, form.id, parsed.data.baseVersionId);
+    if (schema === undefined) return;
+
+    const item = schema.items.find((entry) => entry.id === parsed.data.itemId);
+    if (item === undefined) {
+      sendApiError(ctx.res, "not_found", "题目不存在");
+      return;
+    }
+
+    await renderDeterministicSpec(ctx, executor, form.teacher_id, {
+      spec: parsed.data.spec,
+      alt: parsed.data.alt,
+      legend: parsed.data.legend,
+      annotations: parsed.data.annotations,
+      source: "deterministic",
+      promptVersion: "manual",
+    });
+  };
+}
+
+export async function handleListFigureRecipes(ctx: RouteContext): Promise<void> {
+  const formId = ctx.params["id"];
+  if (formId === undefined) {
+    sendApiError(ctx.res, "not_found", "表单不存在");
+    return;
+  }
+  const form = requireOwnedForm(ctx, formId);
+  if (form === undefined) return;
+
+  const recipes = listFigureRecipesByForm(ctx.db, form.id, form.teacher_id);
+  const response: ListFigureRecipesResponse = {
+    ok: true,
+    recipes,
+  };
+  sendJson(ctx.res, 200, response);
+}
+
+export async function handleSaveFigureRecipe(ctx: RouteContext): Promise<void> {
+  const formId = ctx.params["id"];
+  const itemId = ctx.params["itemId"];
+  if (formId === undefined) {
+    sendApiError(ctx.res, "not_found", "表单不存在");
+    return;
+  }
+  const form = requireOwnedForm(ctx, formId);
+  if (form === undefined) return;
+
+  if (itemId === undefined || itemId.trim().length === 0 || itemId.length > ITEM_ID_MAX_LENGTH) {
+    sendApiError(ctx.res, "bad_request", "题目 id 不合法");
+    return;
+  }
+
+  const body = await readJsonBody(ctx, FIGURE_BODY_MAX_BYTES, TOO_LARGE_MESSAGE);
+  if (!body.ok) return;
+
+  const parsed = figureRecipeUpsertRequestSchema.safeParse(body.value);
+  if (!parsed.success) {
+    sendApiError(ctx.res, "bad_request", describeZodError(parsed.error));
+    return;
+  }
+
+  const ownedAssetIds = findFormOwnedAssetIds(ctx.db, form.id, [parsed.data.assetId]);
+  if (!ownedAssetIds.has(parsed.data.assetId)) {
+    sendApiError(ctx.res, "bad_request", "配图资产不存在或不属于当前表单");
+    return;
+  }
+
+  const checked = validateFigureSpec(parsed.data.spec);
+  if (!checked.ok) {
+    sendApiError(
+      ctx.res,
+      "unprocessable",
+      checked.errors[0]?.message ?? "配图参数未通过学科自洽校验",
+    );
+    return;
+  }
+
+  const templateVersion = parsed.data.templateVersion ?? FIGURE_ENGINE_VERSION;
+  const annotations = parsed.data.annotations ?? [];
+  const updatedAt = new Date().toISOString();
+
+  upsertFigureRecipe(ctx.db, {
+    form_id: form.id,
+    item_id: itemId,
+    teacher_id: form.teacher_id,
+    asset_id: parsed.data.assetId,
+    template_id: parsed.data.spec.templateId,
+    template_version: templateVersion,
+    spec_json: JSON.stringify(parsed.data.spec),
+    alt: parsed.data.alt,
+    legend_json: JSON.stringify(parsed.data.legend),
+    annotations_json: JSON.stringify(annotations),
+    updated_at: updatedAt,
+  });
+
+  const response: SaveFigureRecipeResponse = {
+    ok: true,
+    recipe: {
+      itemId,
+      assetId: parsed.data.assetId,
+      templateId: parsed.data.spec.templateId,
+      templateVersion,
+      spec: parsed.data.spec,
+      alt: parsed.data.alt,
+      legend: parsed.data.legend,
+      annotations,
+      updatedAt,
+    },
+  };
+  sendJson(ctx.res, 200, response);
+}
+
+export async function handleDeleteFigureRecipe(ctx: RouteContext): Promise<void> {
+  const formId = ctx.params["id"];
+  const itemId = ctx.params["itemId"];
+  if (formId === undefined) {
+    sendApiError(ctx.res, "not_found", "表单不存在");
+    return;
+  }
+  const form = requireOwnedForm(ctx, formId);
+  if (form === undefined) return;
+
+  if (itemId === undefined || itemId.trim().length === 0 || itemId.length > ITEM_ID_MAX_LENGTH) {
+    sendApiError(ctx.res, "bad_request", "题目 id 不合法");
+    return;
+  }
+
+  deleteFigureRecipe(ctx.db, form.id, form.teacher_id, itemId);
+  sendJson(ctx.res, 200, { ok: true });
+}
+
 export const handleGenerateFigure: RouteHandler = createFigureHandler();
+export const handleRenderFigure: RouteHandler = createFigureRenderHandler();

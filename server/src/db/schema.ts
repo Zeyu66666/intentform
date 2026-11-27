@@ -198,6 +198,26 @@ export const MIGRATION_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_used_submit_tokens_expires
      ON used_submit_tokens(expires_at)`,
 
+  // P51：跨会话图形配方持久化。以 (form_id, item_id) 为主键覆盖写，
+  // 不修改 form_versions 追加式快照，也不影响既有资产或表单图片展示。
+  `CREATE TABLE IF NOT EXISTS form_figure_recipes (
+     form_id          TEXT NOT NULL REFERENCES forms(id) ON DELETE CASCADE,
+     item_id          TEXT NOT NULL,
+     teacher_id       TEXT NOT NULL REFERENCES teachers(id) ON DELETE CASCADE,
+     asset_id         TEXT NOT NULL,
+     template_id      TEXT NOT NULL,
+     template_version TEXT NOT NULL,
+     spec_json        TEXT NOT NULL,
+     alt              TEXT NOT NULL,
+     legend_json      TEXT NOT NULL,
+     annotations_json TEXT NOT NULL,
+     updated_at       TEXT NOT NULL,
+     PRIMARY KEY (form_id, item_id)
+   )`,
+
+  `CREATE INDEX IF NOT EXISTS idx_form_figure_recipes_form_id
+     ON form_figure_recipes(form_id)`,
+
   // 追加式锁：UPDATE 直接 ABORT，DELETE 也 ABORT。
   `CREATE TRIGGER IF NOT EXISTS form_versions_append_only_update
      BEFORE UPDATE ON form_versions

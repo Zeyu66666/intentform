@@ -45,6 +45,7 @@ describe("openDatabase / migrate", () => {
       "form_collection_controls",
       "form_deletions",
       "form_derivations",
+      "form_figure_recipes",
       "form_redo_stack",
       "form_roster_entries",
       "form_settings",

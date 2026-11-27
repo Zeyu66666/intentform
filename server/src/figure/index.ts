@@ -5,13 +5,14 @@
  * - 导出安全校验器（`validateGeneratedSvg`）与并发/LRU 执行器（`createDefaultFigureExecutor`）。
  */
 
-import { assertNever, type FigureSpec } from "@intentform/schema";
+import { assertNever, figureTemplateMetaOf, type FigureSpec } from "@intentform/schema";
 
 import {
   createFigureExecutor,
   type FigureExecutor,
   type FigureExecutorOptions,
 } from "./queue.ts";
+import { renderCustom } from "./render-custom.ts";
 import { renderM01 } from "./render-m01.ts";
 import { renderM02 } from "./render-m02.ts";
 import { renderM03 } from "./render-m03.ts";
@@ -63,6 +64,8 @@ export { renderC04 } from "./render-c04.ts";
 export { renderC05 } from "./render-c05.ts";
 export { renderC06 } from "./render-c06.ts";
 export { renderC07 } from "./render-c07.ts";
+export { renderCustom } from "./render-custom.ts";
+export { figureTemplateMetaOf };
 export {
   SVG_MAX_BYTES,
   SVG_MAX_ELEMENTS,
@@ -131,6 +134,8 @@ export function renderFigureSpec(spec: Readonly<FigureSpec>): FigureRenderOutput
       return renderC06(spec);
     case "C07":
       return renderC07(spec);
+    case "CUSTOM":
+      return renderCustom(spec);
     default:
       return assertNever(spec);
   }

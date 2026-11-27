@@ -15,11 +15,16 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  FIGURE_ENGINE_VERSION,
   formSchema,
   type ApiErrorBody,
+  type AssetUploadResponse,
   type CreateFormResponse,
+  type CustomFigureSpec,
   type FigureGenerateResponse,
   type FormSchema,
+  type ListFigureRecipesResponse,
+  type SaveFigureRecipeResponse,
 } from "@intentform/schema";
 import {
   generateFigurePlan,
@@ -499,5 +504,391 @@ describe("POST /api/forms/:id/figure", () => {
         });
       });
     }
+  });
+});
+
+const ONE_BY_ONE_PNG_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+const SAMPLE_CUSTOM_SPEC: CustomFigureSpec = {
+  templateId: "CUSTOM",
+  subject: "physics",
+  title: "凸透镜与平面镜组合光路",
+  coordinateSystem: "canvas",
+  primitives: [
+    { kind: "component", part: "convex_lens", x: 40, y: 30, label: "L" },
+    { kind: "component", part: "mirror", x: 78, y: 30, rotateDeg: 20, label: "M" },
+    { kind: "segment", from: [12, 22], to: [40, 22], arrow: "end", emphasize: true },
+    { kind: "segment", from: [40, 22], to: [76, 36], arrow: "end", emphasize: true },
+    { kind: "note", x: 50, y: 8, text: "组合光路", align: "middle" },
+  ],
+};
+
+describe("POST /api/forms/:id/figure/render", () => {
+  it("鉴权、归属、CSRF、版本冲突、缺失题目与非法学科参数分别返回 401/403/404/409/400/422", async () => {
+    const { app, cookie, formId, versionId } = await bootWithScienceForm();
+    seedTeacher(app.db, "other@example.com");
+    const otherCookie = await login(app, "other@example.com");
+
+    const unauth = await call<ApiErrorBody>(app, "POST", `/api/forms/${formId}/figure/render`, {
+      body: { baseVersionId: versionId, itemId: "q-m01", spec: SAMPLE_CUSTOM_SPEC },
+    });
+    expect(unauth.status).toBe(401);
+
+    const noCsrf = await call<ApiErrorBody>(app, "POST", `/api/forms/${formId}/figure/render`, {
+      body: { baseVersionId: versionId, itemId: "q-m01", spec: SAMPLE_CUSTOM_SPEC },
+      cookie,
+      csrf: false,
+    });
+    expect(noCsrf.status).toBe(403);
+
+    const foreign = await call<ApiErrorBody>(app, "POST", `/api/forms/${formId}/figure/render`, {
+      body: { baseVersionId: versionId, itemId: "q-m01", spec: SAMPLE_CUSTOM_SPEC },
+      cookie: otherCookie,
+    });
+    expect(foreign.status).toBe(403);
+
+    const conflict = await call<ApiErrorBody>(app, "POST", `/api/forms/${formId}/figure/render`, {
+      body: { baseVersionId: "v_stale", itemId: "q-m01", spec: SAMPLE_CUSTOM_SPEC },
+      cookie,
+    });
+    expect(conflict.status).toBe(409);
+    expect(conflict.json.error).toBe("version_conflict");
+
+    const missingItem = await call<ApiErrorBody>(app, "POST", `/api/forms/${formId}/figure/render`, {
+      body: { baseVersionId: versionId, itemId: "q-unknown", spec: SAMPLE_CUSTOM_SPEC },
+      cookie,
+    });
+    expect(missingItem.status).toBe(404);
+
+    const badBody = await call<ApiErrorBody>(app, "POST", `/api/forms/${formId}/figure/render`, {
+      body: { baseVersionId: versionId, itemId: "q-m01" },
+      cookie,
+    });
+    expect(badBody.status).toBe(400);
+
+    // 退化线段原语返回 422
+    const invalidSemantic = await call<ApiErrorBody>(
+      app,
+      "POST",
+      `/api/forms/${formId}/figure/render`,
+      {
+        body: {
+          baseVersionId: versionId,
+          itemId: "q-m01",
+          spec: {
+            templateId: "CUSTOM",
+            subject: "math",
+            coordinateSystem: "canvas",
+            primitives: [{ kind: "segment", from: [10, 10], to: [10, 10] }],
+          },
+        },
+        cookie,
+      },
+    );
+    expect(invalidSemantic.status).toBe(422);
+    expect(invalidSemantic.json.error).toBe("unprocessable");
+  });
+
+  it("支持 CUSTOM 独立确定性重渲染、透传 annotations 与 engineVersion 且命中 LRU 缓存", async () => {
+    const { app, cookie, formId, versionId } = await bootWithScienceForm();
+    const annotations = [
+      { x: 0.32, y: 0.25, text: "凸透镜", anchor: "middle" as const, boxed: true },
+      { x: 0.72, y: 0.28, text: "平面镜", anchor: "start" as const, boxed: false },
+    ];
+
+    const first = await call<FigureGenerateResponse>(
+      app,
+      "POST",
+      `/api/forms/${formId}/figure/render`,
+      {
+        body: {
+          baseVersionId: versionId,
+          itemId: "q-p05",
+          spec: SAMPLE_CUSTOM_SPEC,
+          alt: "凸透镜与平面镜组合光路示意图",
+          legend: [{ symbol: "L", text: "凸透镜" }],
+          annotations,
+        },
+        cookie,
+      },
+    );
+    expect(first.status).toBe(200);
+    expect(first.json.status).toBe("ready");
+    if (first.json.status === "ready") {
+      expect(first.json.templateId).toBe("CUSTOM");
+      expect(first.json.source).toBe("deterministic");
+      expect(first.json.promptVersion).toBe("manual");
+      expect(first.json.engineVersion).toBe(FIGURE_ENGINE_VERSION);
+      expect(first.json.annotations).toEqual(annotations);
+      expect(first.json.alt).toBe("凸透镜与平面镜组合光路示意图");
+      expect(validateGeneratedSvg(first.json.svg)).toEqual({ ok: true });
+    }
+
+    const second = await call<FigureGenerateResponse>(
+      app,
+      "POST",
+      `/api/forms/${formId}/figure/render`,
+      {
+        body: {
+          baseVersionId: versionId,
+          itemId: "q-p05",
+          spec: SAMPLE_CUSTOM_SPEC,
+          annotations,
+        },
+        cookie,
+      },
+    );
+    expect(second.status).toBe(200);
+    expect(second.json.status).toBe("ready");
+    if (second.json.status === "ready" && first.json.status === "ready") {
+      expect(second.json.cached).toBe(true);
+      expect(second.json.svg).toBe(first.json.svg);
+    }
+  });
+});
+
+describe("GET/PUT/DELETE /api/forms/:id/figure/recipes", () => {
+  it("支持保存、覆写、读取、删除配方，校验跨表单资产与学科语义，坏行隔离且删配方不伤资产", async () => {
+    const { app, cookie, formId, versionId } = await bootWithScienceForm();
+    seedTeacher(app.db, "other@example.com");
+    const otherCookie = await login(app, "other@example.com");
+
+    // 另一表单与资产用于测试跨表单隔离
+    const otherForm = await call<CreateFormResponse>(app, "POST", "/api/forms", {
+      body: { title: "其他表单", kind: "quiz", schema: scienceQuizSchema() },
+      cookie,
+    });
+    expect(otherForm.status).toBe(201);
+    const otherAsset = await call<AssetUploadResponse>(
+      app,
+      "POST",
+      `/api/forms/${otherForm.json.form.id}/assets`,
+      {
+        body: { filename: "other.png", data: ONE_BY_ONE_PNG_BASE64 },
+        cookie,
+      },
+    );
+    expect(otherAsset.status).toBe(201);
+
+    // 本表单上传合法资产
+    const assetRes = await call<AssetUploadResponse>(app, "POST", `/api/forms/${formId}/assets`, {
+      body: { filename: "fig.png", data: ONE_BY_ONE_PNG_BASE64 },
+      cookie,
+    });
+    expect(assetRes.status).toBe(201);
+    const assetId = assetRes.json.assetId;
+
+    // 401 未登录 / 403 非 owner
+    expect((await call<ApiErrorBody>(app, "GET", `/api/forms/${formId}/figure/recipes`)).status).toBe(
+      401,
+    );
+    expect(
+      (
+        await call<ApiErrorBody>(app, "GET", `/api/forms/${formId}/figure/recipes`, {
+          cookie: otherCookie,
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await call<ApiErrorBody>(app, "PUT", `/api/forms/${formId}/figure/recipes/q-p05`, {
+          body: {
+            assetId,
+            spec: SAMPLE_CUSTOM_SPEC,
+            alt: "光路图",
+            legend: [],
+          },
+          cookie,
+          csrf: false,
+        })
+      ).status,
+    ).toBe(403);
+
+    // 跨表单资产与不存在资产均被 400 拒绝
+    const crossAsset = await call<ApiErrorBody>(
+      app,
+      "PUT",
+      `/api/forms/${formId}/figure/recipes/q-p05`,
+      {
+        body: {
+          assetId: otherAsset.json.assetId,
+          spec: SAMPLE_CUSTOM_SPEC,
+          alt: "跨表单资产",
+          legend: [],
+        },
+        cookie,
+      },
+    );
+    expect(crossAsset.status).toBe(400);
+
+    const missingAsset = await call<ApiErrorBody>(
+      app,
+      "PUT",
+      `/api/forms/${formId}/figure/recipes/q-p05`,
+      {
+        body: {
+          assetId: "asset_not_exists",
+          spec: SAMPLE_CUSTOM_SPEC,
+          alt: "不存在资产",
+          legend: [],
+        },
+        cookie,
+      },
+    );
+    expect(missingAsset.status).toBe(400);
+
+    // 非法学科语义返回 422
+    const invalidSpec = await call<ApiErrorBody>(
+      app,
+      "PUT",
+      `/api/forms/${formId}/figure/recipes/q-p05`,
+      {
+        body: {
+          assetId,
+          spec: {
+            templateId: "CUSTOM",
+            subject: "math",
+            coordinateSystem: "cartesian",
+            xMin: 5,
+            xMax: 2,
+            yMin: -5,
+            yMax: 5,
+            primitives: [{ kind: "point", x: 0, y: 0 }],
+          },
+          alt: "非法坐标系",
+          legend: [],
+        },
+        cookie,
+      },
+    );
+    expect(invalidSpec.status).toBe(422);
+
+    // 正常保存配方
+    const saved = await call<SaveFigureRecipeResponse>(
+      app,
+      "PUT",
+      `/api/forms/${formId}/figure/recipes/q-p05`,
+      {
+        body: {
+          assetId,
+          spec: SAMPLE_CUSTOM_SPEC,
+          alt: "凸透镜与平面镜组合光路",
+          legend: [{ symbol: "L", text: "凸透镜" }],
+          annotations: [{ x: 0.4, y: 0.25, text: "凸透镜", anchor: "middle", boxed: true }],
+        },
+        cookie,
+      },
+    );
+    expect(saved.status).toBe(200);
+    expect(saved.json.ok).toBe(true);
+    expect(saved.json.recipe.itemId).toBe("q-p05");
+    expect(saved.json.recipe.assetId).toBe(assetId);
+    expect(saved.json.recipe.templateId).toBe("CUSTOM");
+    expect(saved.json.recipe.templateVersion).toBe(FIGURE_ENGINE_VERSION);
+    expect(saved.json.recipe.annotations).toHaveLength(1);
+
+    // 注入一条损坏的数据库配方行，验证 GET 优雅跳过坏行不拖垮正常配方
+    const teacherRow = app.db
+      .prepare<[string], { teacher_id: string }>("SELECT teacher_id FROM forms WHERE id = ?")
+      .get(formId);
+    expect(teacherRow).toBeDefined();
+    app.db
+      .prepare(
+        `INSERT INTO form_figure_recipes (
+           form_id, item_id, teacher_id, asset_id, template_id, template_version,
+           spec_json, alt, legend_json, annotations_json, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        formId,
+        "q-corrupted",
+        teacherRow!.teacher_id,
+        assetId,
+        "CUSTOM",
+        FIGURE_ENGINE_VERSION,
+        "{broken json",
+        "坏行",
+        "[]",
+        "[]",
+        "2026-11-27T00:00:00.000Z",
+      );
+
+    const listed = await call<ListFigureRecipesResponse>(
+      app,
+      "GET",
+      `/api/forms/${formId}/figure/recipes`,
+      { cookie },
+    );
+    expect(listed.status).toBe(200);
+    expect(listed.json.ok).toBe(true);
+    expect(listed.json.recipes).toHaveLength(1);
+    expect(listed.json.recipes[0]?.itemId).toBe("q-p05");
+    expect(listed.json.recipes[0]?.annotations[0]?.text).toBe("凸透镜");
+
+    // 覆盖更新同一题配方
+    const updated = await call<SaveFigureRecipeResponse>(
+      app,
+      "PUT",
+      `/api/forms/${formId}/figure/recipes/q-p05`,
+      {
+        body: {
+          assetId,
+          spec: SAMPLE_CUSTOM_SPEC,
+          alt: "更新后的组合光路",
+          legend: [{ symbol: "M", text: "平面镜" }],
+          annotations: [{ x: 0.75, y: 0.3, text: "平面镜", boxed: true }],
+        },
+        cookie,
+      },
+    );
+    expect(updated.status).toBe(200);
+    expect(updated.json.recipe.alt).toBe("更新后的组合光路");
+
+    // 原 POST /figure 也可透传 annotationsOverride 与 engineVersion
+    const genWithAnn = await call<FigureGenerateResponse>(
+      app,
+      "POST",
+      `/api/forms/${formId}/figure`,
+      {
+        body: {
+          baseVersionId: versionId,
+          itemId: "q-p05",
+          specOverride: SAMPLE_CUSTOM_SPEC,
+          annotationsOverride: [{ x: 0.5, y: 0.2, text: "图内标注", boxed: true }],
+        },
+        cookie,
+      },
+    );
+    expect(genWithAnn.status).toBe(200);
+    expect(genWithAnn.json.status).toBe("ready");
+    if (genWithAnn.json.status === "ready") {
+      expect(genWithAnn.json.engineVersion).toBe(FIGURE_ENGINE_VERSION);
+      expect(genWithAnn.json.annotations?.[0]?.text).toBe("图内标注");
+    }
+
+    // DELETE 删除配方：配方清空但资产仍可读（200）
+    const deleted = await call<{ ok: true }>(
+      app,
+      "DELETE",
+      `/api/forms/${formId}/figure/recipes/q-p05`,
+      { cookie },
+    );
+    expect(deleted.status).toBe(200);
+    expect(deleted.json).toEqual({ ok: true });
+
+    const afterDelete = await call<ListFigureRecipesResponse>(
+      app,
+      "GET",
+      `/api/forms/${formId}/figure/recipes`,
+      { cookie },
+    );
+    expect(afterDelete.status).toBe(200);
+    expect(afterDelete.json.recipes).toEqual([]);
+
+    const assetStillThere = await fetch(`${app.baseUrl}/api/assets/${assetId}`, {
+      headers: { cookie },
+    });
+    expect(assetStillThere.status).toBe(200);
   });
 });

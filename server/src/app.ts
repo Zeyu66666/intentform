@@ -19,7 +19,13 @@ import { handleClarify } from "./clarify-route.ts";
 import { handlePlan } from "./plan-route.ts";
 import { handleExtractReference } from "./reference-route.ts";
 import { handleGetAsset, handleUploadAsset } from "./asset-route.ts";
-import { handleGenerateFigure } from "./figure-route.ts";
+import {
+  handleDeleteFigureRecipe,
+  handleGenerateFigure,
+  handleListFigureRecipes,
+  handleRenderFigure,
+  handleSaveFigureRecipe,
+} from "./figure-route.ts";
 import { checkCsrf, corsHeadersFor } from "./csrf.ts";
 import type { Db } from "./db/index.ts";
 import { isMutatingMethod, type ServerEnv } from "./env.ts";
@@ -98,6 +104,27 @@ export const ROUTES: readonly RouteDef[] = [
     pattern: "/api/forms/:id/figure",
     handler: handleGenerateFigure,
     rateLimit: { name: "figure", limitPerWindow: (env) => env.rateSuggestPerMin },
+  },
+  // P51：独立确定性重渲染（不调模型，受渲染队列与 LRU 缓存保护）与跨会话配方持久化。
+  {
+    method: "POST",
+    pattern: "/api/forms/:id/figure/render",
+    handler: handleRenderFigure,
+  },
+  {
+    method: "GET",
+    pattern: "/api/forms/:id/figure/recipes",
+    handler: handleListFigureRecipes,
+  },
+  {
+    method: "PUT",
+    pattern: "/api/forms/:id/figure/recipes/:itemId",
+    handler: handleSaveFigureRecipe,
+  },
+  {
+    method: "DELETE",
+    pattern: "/api/forms/:id/figure/recipes/:itemId",
+    handler: handleDeleteFigureRecipe,
   },
   { method: "GET", pattern: "/api/assets/:id", handler: handleGetAsset },
   // 逻辑删除：写 tombstone，不删版本/提交（历史判分依据必须留着）。
