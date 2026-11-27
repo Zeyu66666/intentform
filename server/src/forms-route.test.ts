@@ -628,3 +628,83 @@ describe("POST /api/forms/:id/redo", () => {
     expect(detail.json.redoAvailable).toBe(true);
   });
 });
+
+describe("POST /api/forms · derivedFrom 派生关系（P46）", () => {
+  it("创建派生卷时持久化 derivedFrom，并在建/列/详情/改稿响应中返回", async () => {
+    const { app, cookie } = await boot();
+    const source = await createForm(app, cookie);
+
+    const derived = await call<CreateFormResponse>(app, "POST", "/api/forms", {
+      body: {
+        ...createFormBody("quiz"),
+        title: "薄弱点巩固卷",
+        derivedFrom: source.form.id,
+      },
+      cookie,
+    });
+    expect(derived.status).toBe(201);
+    expect(derived.json.form.derivedFrom).toBe(source.form.id);
+
+    const list = await call<ListFormsResponse>(app, "GET", "/api/forms", { cookie });
+    expect(list.status).toBe(200);
+    const derivedItem = list.json.forms.find((item) => item.id === derived.json.form.id);
+    const sourceItem = list.json.forms.find((item) => item.id === source.form.id);
+    expect(derivedItem?.derivedFrom).toBe(source.form.id);
+    expect(sourceItem?.derivedFrom).toBeUndefined();
+
+    const detail = await call<FormDetailResponse>(
+      app,
+      "GET",
+      `/api/forms/${derived.json.form.id}`,
+      { cookie },
+    );
+    expect(detail.status).toBe(200);
+    expect(detail.json.form.derivedFrom).toBe(source.form.id);
+
+    const patched = await call<PatchFormResponse>(
+      app,
+      "PATCH",
+      `/api/forms/${derived.json.form.id}`,
+      {
+        body: {
+          baseVersionId: derived.json.version.id,
+          ops: [{ op: "setStem", itemId: "q-single", title: "巩固卷改题干" }],
+        },
+        cookie,
+      },
+    );
+    expect(patched.status).toBe(200);
+    expect(patched.json.form.derivedFrom).toBe(source.form.id);
+  });
+
+  it("derivedFrom 指向他人表单返回 403，指向不存在或已删除表单返回 404", async () => {
+    const { app, cookie } = await boot();
+    const source = await createForm(app, cookie);
+
+    seedTeacher(app.db, "other@example.com");
+    const otherCookie = await login(app, "other@example.com");
+    const forbidden = await call(app, "POST", "/api/forms", {
+      body: { ...createFormBody("quiz"), derivedFrom: source.form.id },
+      cookie: otherCookie,
+    });
+    expect(forbidden.status).toBe(403);
+    expect(forbidden.json).toMatchObject({ ok: false, error: "forbidden" });
+
+    const missing = await call(app, "POST", "/api/forms", {
+      body: { ...createFormBody("quiz"), derivedFrom: "f_missing_source" },
+      cookie,
+    });
+    expect(missing.status).toBe(404);
+    expect(missing.json).toMatchObject({ ok: false, error: "not_found" });
+
+    // 逻辑删除源表单后，也不能再基于它派生
+    const deleted = await call(app, "DELETE", `/api/forms/${source.form.id}`, { cookie });
+    expect(deleted.status).toBe(200);
+    const fromDeleted = await call(app, "POST", "/api/forms", {
+      body: { ...createFormBody("quiz"), derivedFrom: source.form.id },
+      cookie,
+    });
+    expect(fromDeleted.status).toBe(404);
+    expect(fromDeleted.json).toMatchObject({ ok: false, error: "not_found" });
+  });
+});

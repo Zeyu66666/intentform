@@ -61,8 +61,13 @@ export interface PublishInput {
   readonly updatedAt: string;
 }
 
-/** 建表单与落 v1 必须同生同死，所以包在一个事务里。 */
-export function insertFormWithInitialVersion(db: Db, form: NewForm, version: NewVersion): void {
+/** 建表单与落 v1 必须同生同死，所以包在一个事务里；可选同时落派生关系（P46）。 */
+export function insertFormWithInitialVersion(
+  db: Db,
+  form: NewForm,
+  version: NewVersion,
+  derivedFromId?: string,
+): void {
   const run = db.transaction((): void => {
     db.prepare(
       `INSERT INTO forms
@@ -70,6 +75,9 @@ export function insertFormWithInitialVersion(db: Db, form: NewForm, version: New
        VALUES (?, ?, ?, ?, ?, NULL, NULL, 'draft', ?)`,
     ).run(form.id, form.teacherId, form.title, form.kind, version.id, form.updatedAt);
     insertVersionLine(db, version, 1);
+    if (derivedFromId !== undefined) {
+      setFormDerivation(db, form.id, derivedFromId, form.updatedAt);
+    }
   });
   run();
 }
@@ -361,4 +369,55 @@ export function setFormSettings(
     settings.aiGradingEnabled ? 1 : 0,
     updatedAt,
   );
+}
+
+/* --------------------------- 表单派生关系（P46） --------------------------- */
+
+/** 记录派生关系（巩固卷 -> 原测验）。重复写入按覆盖处理。 */
+export function setFormDerivation(
+  db: Db,
+  formId: string,
+  derivedFromId: string,
+  createdAt: string,
+): void {
+  db.prepare(
+    `INSERT INTO form_derivations (form_id, derived_from_id, created_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(form_id) DO UPDATE SET
+       derived_from_id = excluded.derived_from_id,
+       created_at = excluded.created_at`,
+  ).run(formId, derivedFromId, createdAt);
+}
+
+/** 查询某表单的源表单 id；非派生表单返回 undefined。 */
+export function findFormDerivation(db: Db, formId: string): string | undefined {
+  const row = db
+    .prepare<[string], { derived_from_id: string }>(
+      "SELECT derived_from_id FROM form_derivations WHERE form_id = ?",
+    )
+    .get(formId);
+  return row?.derived_from_id;
+}
+
+/** 批量查询多个表单的派生关系，供列表接口一次读完，避免 N+1 查询。 */
+export function findFormDerivationsMap(
+  db: Db,
+  formIds: readonly string[],
+): ReadonlyMap<string, string> {
+  const result = new Map<string, string>();
+  if (formIds.length === 0) return result;
+  const chunkSize = 500;
+  for (let offset = 0; offset < formIds.length; offset += chunkSize) {
+    const slice = formIds.slice(offset, offset + chunkSize);
+    const placeholders = slice.map(() => "?").join(", ");
+    const rows = db
+      .prepare<unknown[], { form_id: string; derived_from_id: string }>(
+        `SELECT form_id, derived_from_id FROM form_derivations WHERE form_id IN (${placeholders})`,
+      )
+      .all(...slice);
+    for (const row of rows) {
+      result.set(row.form_id, row.derived_from_id);
+    }
+  }
+  return result;
 }

@@ -127,6 +127,17 @@ export const MIGRATION_STATEMENTS: readonly string[] = [
 
   `CREATE INDEX IF NOT EXISTS idx_form_assets_form_id ON form_assets(form_id)`,
 
+  // 薄弱点巩固卷派生关系（P46）：记录巩固卷由哪份原测验派生，
+  // 供看板自动计算原测验与派生卷的前后测掌握率变化。不改 forms 表结构，保持幂等迁移。
+  `CREATE TABLE IF NOT EXISTS form_derivations (
+     form_id         TEXT PRIMARY KEY REFERENCES forms(id) ON DELETE CASCADE,
+     derived_from_id TEXT NOT NULL REFERENCES forms(id) ON DELETE CASCADE,
+     created_at      TEXT NOT NULL
+   )`,
+
+  `CREATE INDEX IF NOT EXISTS idx_form_derivations_source
+     ON form_derivations(derived_from_id)`,
+
   `CREATE TABLE IF NOT EXISTS usage_daily (
      teacher_id TEXT NOT NULL REFERENCES teachers(id) ON DELETE CASCADE,
      day        TEXT NOT NULL,

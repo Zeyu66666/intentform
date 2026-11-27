@@ -9,13 +9,16 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  BLOOM_LEVELS,
   CSV_BASE_COLUMNS,
   formSchema,
+  type CreateFormResponse,
+  type PublishResponse,
   type SubmissionsResponse,
   type SubmitResponse,
 } from "@intentform/schema";
 import { appendVersion, publishVersion } from "./db/forms.ts";
-import { quizSchema } from "./testing/fixtures.ts";
+import { quizSchema, scoredShortQuizSchema } from "./testing/fixtures.ts";
 import {
   call,
   createPublishedQuiz,
@@ -397,10 +400,59 @@ describe("GET /api/forms/:id/submissions · 逐题正确率（R-04）", () => {
     await submit(app, quiz, {}); // 整份没作答，仍然进分母
 
     expect(await statsOf(app, cookie, quiz.formId)).toEqual([
-      { itemId: "q-single", title: "单选", score: 5, total: 3, answered: 2, correct: 2, rate: 0.6667 },
-      { itemId: "q-multi", title: "多选", score: 5, total: 3, answered: 2, correct: 1, rate: 0.3333 },
-      { itemId: "q-fill", title: "填空（两个空）", score: 5, total: 3, answered: 1, correct: 1, rate: 0.3333 },
-      { itemId: "q-number", title: "数值题", score: 5, total: 3, answered: 1, correct: 1, rate: 0.3333 },
+      {
+        itemId: "q-single",
+        title: "单选",
+        score: 5,
+        total: 3,
+        answered: 2,
+        correct: 2,
+        rate: 0.6667,
+        knowledgePoint: "kp-a",
+        bloom: "remember",
+        options: [
+          { optionId: "op1", label: "选项一", count: 2, rate: 0.6667, isCorrect: true, isTopDistractor: false },
+          { optionId: "op2", label: "选项二", count: 0, rate: 0, isCorrect: false, isTopDistractor: false },
+        ],
+      },
+      {
+        itemId: "q-multi",
+        title: "多选",
+        score: 5,
+        total: 3,
+        answered: 2,
+        correct: 1,
+        rate: 0.3333,
+        knowledgePoint: "kp-a",
+        bloom: "understand",
+        options: [
+          { optionId: "op1", label: "选项一", count: 2, rate: 0.6667, isCorrect: true, isTopDistractor: false },
+          { optionId: "op2", label: "选项二", count: 0, rate: 0, isCorrect: false, isTopDistractor: false },
+          { optionId: "op3", label: "选项三", count: 1, rate: 0.3333, isCorrect: true, isTopDistractor: false },
+        ],
+      },
+      {
+        itemId: "q-fill",
+        title: "填空（两个空）",
+        score: 5,
+        total: 3,
+        answered: 1,
+        correct: 1,
+        rate: 0.3333,
+        knowledgePoint: "kp-a",
+        bloom: "apply",
+      },
+      {
+        itemId: "q-number",
+        title: "数值题",
+        score: 5,
+        total: 3,
+        answered: 1,
+        correct: 1,
+        rate: 0.3333,
+        knowledgePoint: "kp-a",
+        bloom: "apply",
+      },
     ]);
   });
 
@@ -437,5 +489,243 @@ describe("GET /api/forms/:id/submissions · 逐题正确率（R-04）", () => {
     });
     expect(await statsOf(app, cookie, survey.formId)).toEqual([]);
   });
+});
 
+describe("GET /api/forms/:id/submissions · 掌握率矩阵与前后测对比（P46）", () => {
+  it("计算选项高频干扰项、客观题与人工批改简答的 masteryMatrix，且 survey 返回空矩阵", async () => {
+    const { app, cookie } = await boot();
+    const base = scoredShortQuizSchema();
+    const schema = formSchema.parse({
+      ...base,
+      items: base.items.map((item) =>
+        item.id === "q-short"
+          ? { ...item, knowledgePoint: "kp-a", bloom: "analyze" as const }
+          : item,
+      ),
+    });
+    const quiz = await createPublishedQuiz(app, cookie, "quiz", schema);
+
+    const sub1 = await submit(app, quiz, {
+      "q-single": "op2", // 误选 op2
+      "q-multi": ["op1", "op2"], // 误选 op2
+      "q-fill": ["2", "x"],
+      "q-number": "3.14",
+      "q-short": "简答一",
+    });
+    const sub2 = await submit(app, quiz, {
+      "q-single": "op2", // 再次误选 op2
+      "q-multi": ["op1", "op3"],
+      "q-fill": ["0", "y"],
+      "q-number": "3.14",
+      "q-short": "简答二",
+    });
+
+    // 给第一份简答打 4/5 分，第二份暂不打分（按 0 计入 earnedScore，满分 10 计入 possibleScore）
+    const graded = await call(
+      app,
+      "POST",
+      `/api/forms/${quiz.formId}/submissions/${sub1.submissionId}/grades`,
+      { body: { itemId: "q-short", score: 4 }, cookie },
+    );
+    expect(graded.status).toBe(200);
+    void sub2;
+
+    const response = await call<SubmissionsResponse>(
+      app,
+      "GET",
+      `/api/forms/${quiz.formId}/submissions`,
+      { cookie },
+    );
+    expect(response.status).toBe(200);
+
+    // 单选高频干扰项 op2：2/2 选了 op2
+    const singleStat = response.json.itemStats.find((s) => s.itemId === "q-single");
+    expect(singleStat?.options).toEqual([
+      { optionId: "op1", label: "选项一", count: 0, rate: 0, isCorrect: true, isTopDistractor: false },
+      { optionId: "op2", label: "选项二", count: 2, rate: 1, isCorrect: false, isTopDistractor: true },
+    ]);
+
+    const matrix = response.json.masteryMatrix;
+    expect(matrix).toBeDefined();
+    expect(matrix?.blooms).toEqual([...BLOOM_LEVELS]);
+    expect(matrix?.rows).toHaveLength(1);
+    const row = matrix?.rows[0];
+    expect(row?.objectiveId).toBe("kp-a");
+    expect(row?.cells.remember).toEqual({
+      objectiveId: "kp-a",
+      bloom: "remember",
+      itemCount: 1,
+      earnedScore: 0,
+      possibleScore: 10,
+      rate: 0,
+      topDistractor: {
+        itemId: "q-single",
+        itemTitle: "单选",
+        optionLabel: "选项二",
+        count: 2,
+        rate: 1,
+      },
+    });
+    expect(row?.cells.understand).toEqual({
+      objectiveId: "kp-a",
+      bloom: "understand",
+      itemCount: 1,
+      earnedScore: 5,
+      possibleScore: 10,
+      rate: 0.5,
+      topDistractor: {
+        itemId: "q-multi",
+        itemTitle: "多选",
+        optionLabel: "选项二",
+        count: 1,
+        rate: 0.5,
+      },
+    });
+    // apply: q-fill(5分，1对1错=5) + q-number(5分，2对=10) => earned 15 / possible 20 = 0.75
+    expect(row?.cells.apply).toEqual({
+      objectiveId: "kp-a",
+      bloom: "apply",
+      itemCount: 2,
+      earnedScore: 15,
+      possibleScore: 20,
+      rate: 0.75,
+    });
+    // analyze: q-short(5分，sub1 得 4 分，sub2 未批得 0 分) => earned 4 / possible 10 = 0.4
+    expect(row?.cells.analyze).toEqual({
+      objectiveId: "kp-a",
+      bloom: "analyze",
+      itemCount: 1,
+      earnedScore: 4,
+      possibleScore: 10,
+      rate: 0.4,
+    });
+    expect(row?.cells.evaluate.rate).toBeNull();
+    // 全行：earned = 0 + 5 + 15 + 4 = 24, possible = 10 + 10 + 20 + 10 = 50 => 0.48
+    expect(row?.overallRate).toBe(0.48);
+
+    // survey 返回空矩阵
+    const survey = await createPublishedQuiz(app, cookie, "survey");
+    const surveyRes = await call<SubmissionsResponse>(
+      app,
+      "GET",
+      `/api/forms/${survey.formId}/submissions`,
+      { cookie },
+    );
+    expect(surveyRes.json.masteryMatrix).toEqual({ blooms: [...BLOOM_LEVELS], rows: [] });
+  });
+
+  it("跨版本不合并：v2 的 masteryMatrix 严格按 v2 提交计算（零提交时为 null）", async () => {
+    const { app, cookie, quiz } = await boot();
+    await submit(app, quiz, ANSWERS);
+
+    const v2 = appendVersion(app.db, {
+      id: "v2_mastery",
+      formId: quiz.formId,
+      schemaJson: JSON.stringify(quizSchema()),
+      source: "patch",
+      parentId: quiz.versionId,
+      promptVersion: "test",
+      createdAt: new Date().toISOString(),
+    });
+    const owner = app.db
+      .prepare<[string], { teacher_id: string }>("SELECT teacher_id FROM forms WHERE id = ?")
+      .get(quiz.formId);
+    publishVersion(app.db, {
+      teacherId: owner?.teacher_id ?? "",
+      formId: quiz.formId,
+      versionId: v2.id,
+      slug: quiz.slug,
+      updatedAt: new Date().toISOString(),
+    });
+
+    const v2Res = await call<SubmissionsResponse>(
+      app,
+      "GET",
+      `/api/forms/${quiz.formId}/submissions`,
+      { cookie },
+    );
+    expect(v2Res.json.masteryMatrix?.rows[0]?.overallRate).toBeNull();
+    expect(v2Res.json.masteryMatrix?.rows[0]?.cells.remember.rate).toBeNull();
+
+    const v1Res = await call<SubmissionsResponse>(
+      app,
+      "GET",
+      `/api/forms/${quiz.formId}/submissions?versionId=${quiz.versionId}`,
+      { cookie },
+    );
+    expect(v1Res.json.masteryMatrix?.rows[0]?.overallRate).toBe(1);
+  });
+
+  it("派生巩固卷看板自动计算与原测验的前后测对比 derivedFrom，原卷删除后自动省略", async () => {
+    const { app, cookie, quiz: source } = await boot();
+    // 原测验：1 份全错（0/20 = 0），1 份单选对（5/20 = 0.25） => kp-a overallRate = 5/40 = 0.125
+    await submit(app, source, { "q-single": "op2" });
+    await submit(app, source, { "q-single": "op1" });
+
+    // 创建派生巩固卷并发布
+    const derivedCreated = await call<CreateFormResponse>(app, "POST", "/api/forms", {
+      body: {
+        title: "巩固练习卷",
+        kind: "quiz",
+        schema: quizSchema(),
+        derivedFrom: source.formId,
+      },
+      cookie,
+    });
+    expect(derivedCreated.status).toBe(201);
+    const derivedPublished = await call<PublishResponse>(
+      app,
+      "POST",
+      `/api/forms/${derivedCreated.json.form.id}/publish`,
+      { body: { versionId: derivedCreated.json.version.id }, cookie },
+    );
+    expect(derivedPublished.status).toBe(200);
+
+    // 巩固卷：1 份全对（20/20 = 1.0） => kp-a overallRate = 1.0, delta = +0.875
+    await submit(
+      app,
+      {
+        formId: derivedCreated.json.form.id,
+        versionId: derivedCreated.json.version.id,
+        slug: derivedPublished.json.slug,
+      },
+      ANSWERS,
+    );
+
+    const dashboard = await call<SubmissionsResponse>(
+      app,
+      "GET",
+      `/api/forms/${derivedCreated.json.form.id}/submissions`,
+      { cookie },
+    );
+    expect(dashboard.status).toBe(200);
+    expect(dashboard.json.derivedFrom).toEqual({
+      sourceFormId: source.formId,
+      sourceFormTitle: "判分测试卷",
+      sourceVersionN: 1,
+      sourceSubmissionCount: 2,
+      currentSubmissionCount: 1,
+      comparisons: [
+        {
+          objectiveId: "kp-a",
+          objectiveName: "知识点 A",
+          beforeRate: 0.125,
+          afterRate: 1,
+          delta: 0.875,
+        },
+      ],
+    });
+
+    // 逻辑删除原测验后，派生卷看板仍正常返回，但不再附带 derivedFrom
+    const deleted = await call(app, "DELETE", `/api/forms/${source.formId}`, { cookie });
+    expect(deleted.status).toBe(200);
+    const afterDelete = await call<SubmissionsResponse>(
+      app,
+      "GET",
+      `/api/forms/${derivedCreated.json.form.id}/submissions`,
+      { cookie },
+    );
+    expect(afterDelete.status).toBe(200);
+    expect(afterDelete.json.derivedFrom).toBeUndefined();
+  });
 });

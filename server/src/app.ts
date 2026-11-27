@@ -26,6 +26,7 @@ import { handleFillView } from "./fill-route.ts";
 import { handleGetFormSettings, handleUpdateFormSettings } from "./settings-route.ts";
 import { handleGradeSubmission } from "./grade-route.ts";
 import { handleAiGrade } from "./ai-grade-route.ts";
+import { handleRemedialBlueprint } from "./remedial-route.ts";
 import { handleGetLlmSettings, handleUpdateLlmSettings } from "./llm-settings-route.ts";
 import {
   handleCreateForm,
@@ -116,6 +117,12 @@ export const ROUTES: readonly RouteDef[] = [
     pattern: "/api/forms/:id/supplement",
     handler: handleSupplementItem,
     rateLimit: { name: "supplement", limitPerWindow: (env) => env.rateSuggestPerMin },
+  },
+  // P46：基于班级薄弱点聚合统计规划巩固卷蓝图；不读取学生作答原文、不写库。
+  {
+    method: "POST",
+    pattern: "/api/forms/:id/remedial-blueprint",
+    handler: handleRemedialBlueprint,
   },
   { method: "GET", pattern: "/api/forms/:id/submissions", handler: handleSubmissions },
   { method: "GET", pattern: "/api/forms/:id/submissions.csv", handler: handleSubmissionsCsv },

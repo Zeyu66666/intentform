@@ -48,6 +48,8 @@ import {
   appendVersion,
   clearRedo,
   findForm,
+  findFormDerivation,
+  findFormDerivationsMap,
   findFormOwnerId,
   findVersion,
   insertFormWithInitialVersion,
@@ -92,7 +94,7 @@ function toVersionSource(value: string): FormVersionSource {
   throw new Error(`数据库里的 form_versions.source 非法：${value}`);
 }
 
-function toFormSummary(row: FormRow): FormSummary {
+function toFormSummary(row: FormRow, derivedFrom?: string): FormSummary {
   const slug = row.slug;
   const published = row.published_version_id;
   return {
@@ -104,6 +106,7 @@ function toFormSummary(row: FormRow): FormSummary {
     updatedAt: row.updated_at,
     ...(slug === null ? {} : { slug }),
     ...(published === null ? {} : { publishedVersionId: published }),
+    ...(derivedFrom === undefined ? {} : { derivedFrom }),
   };
 }
 
@@ -143,6 +146,18 @@ export async function handleCreateForm(ctx: RouteContext): Promise<void> {
     sendApiError(ctx.res, "bad_request", describeZodError(parsed.error));
     return;
   }
+  const derivedFrom = parsed.data.derivedFrom;
+  if (derivedFrom !== undefined) {
+    const sourceForm = findForm(ctx.db, teacher.id, derivedFrom);
+    if (sourceForm === undefined) {
+      if (findFormOwnerId(ctx.db, derivedFrom) !== undefined) {
+        sendApiError(ctx.res, "forbidden", "无权基于他人表单创建巩固卷");
+      } else {
+        sendApiError(ctx.res, "not_found", "源表单不存在");
+      }
+      return;
+    }
+  }
   const now = new Date().toISOString();
   const formId = newId("f");
   const versionId = newId("v");
@@ -165,6 +180,7 @@ export async function handleCreateForm(ctx: RouteContext): Promise<void> {
       promptVersion: "manual",
       createdAt: now,
     },
+    derivedFrom,
   );
   const form = findForm(ctx.db, teacher.id, formId);
   const version = findVersion(ctx.db, formId, versionId);
@@ -174,7 +190,7 @@ export async function handleCreateForm(ctx: RouteContext): Promise<void> {
   }
   const response: CreateFormResponse = {
     ok: true,
-    form: toFormSummary(form),
+    form: toFormSummary(form, derivedFrom),
     version: toVersionSummary(version),
   };
   sendJson(ctx.res, 201, response);
@@ -184,7 +200,14 @@ export async function handleListForms(ctx: RouteContext): Promise<void> {
   const teacher = requireTeacher(ctx);
   if (teacher === undefined) return;
   const rows = listForms(ctx.db, teacher.id);
-  const response: ListFormsResponse = { ok: true, forms: rows.map(toFormSummary) };
+  const derivations = findFormDerivationsMap(
+    ctx.db,
+    rows.map((row) => row.id),
+  );
+  const response: ListFormsResponse = {
+    ok: true,
+    forms: rows.map((row) => toFormSummary(row, derivations.get(row.id))),
+  };
   sendJson(ctx.res, 200, response);
 }
 
@@ -246,7 +269,7 @@ export async function handleGetForm(ctx: RouteContext): Promise<void> {
   }
   const response: FormDetailResponse = {
     ok: true,
-    form: toFormSummary(form),
+    form: toFormSummary(form, findFormDerivation(ctx.db, form.id)),
     version: toVersionSummary(version),
     // 教师看自己的卷子带答案，这是设计的：只有 /f/:slug 才走 publicView。
     schema: schema.data,
@@ -444,11 +467,12 @@ export async function handlePatchForm(ctx: RouteContext): Promise<void> {
     sendApiError(ctx.res, "bad_request", `修改未通过校验：${applied.errors[0]?.message ?? detail}`);
     return;
   }
+  const derivedFrom = findFormDerivation(ctx.db, form.id);
   if (applied.changes.length === 0) {
     // 空改动不产生版本：否则点一次"保存"就多一版，撤销栈里全是空步。
     const response: PatchFormResponse = {
       ok: true,
-      form: toFormSummary(form),
+      form: toFormSummary(form, derivedFrom),
       version: toVersionSummary(base.version),
       schema: base.schema,
       changes: [],
@@ -489,7 +513,7 @@ export async function handlePatchForm(ctx: RouteContext): Promise<void> {
   }
   const response: PatchFormResponse = {
     ok: true,
-    form: toFormSummary(refreshed),
+    form: toFormSummary(refreshed, derivedFrom),
     version: toVersionSummary(appended),
     schema: applied.schema,
     changes: applied.changes,
@@ -542,11 +566,12 @@ export async function handleUndoDraft(ctx: RouteContext): Promise<void> {
   const current = readVersionSchema(ctx, form.id, parsed.data.fromVersionId);
   if (current === undefined) return;
 
+  const derivedFrom = findFormDerivation(ctx.db, form.id);
   const parentId = current.version.parent_id;
   if (parentId === null || parentId === "") {
     const response: UndoDraftResponse = {
       ok: true,
-      form: toFormSummary(form),
+      form: toFormSummary(form, derivedFrom),
       version: toVersionSummary(current.version),
       schema: current.schema,
       undone: false,
@@ -570,7 +595,7 @@ export async function handleUndoDraft(ctx: RouteContext): Promise<void> {
   }
   const response: UndoDraftResponse = {
     ok: true,
-    form: toFormSummary(refreshed),
+    form: toFormSummary(refreshed, derivedFrom),
     version: toVersionSummary(parent.version),
     schema: parent.schema,
     undone: true,
@@ -608,11 +633,12 @@ export async function handleRedoDraft(ctx: RouteContext): Promise<void> {
   const current = readVersionSchema(ctx, form.id, parsed.data.fromVersionId);
   if (current === undefined) return;
 
+  const derivedFrom = findFormDerivation(ctx.db, form.id);
   const versionId = popRedo(ctx.db, form.id);
   if (versionId === undefined) {
     const response: RedoDraftResponse = {
       ok: true,
-      form: toFormSummary(form),
+      form: toFormSummary(form, derivedFrom),
       version: toVersionSummary(current.version),
       schema: current.schema,
       redone: false,
@@ -627,7 +653,7 @@ export async function handleRedoDraft(ctx: RouteContext): Promise<void> {
     clearRedo(ctx.db, form.id);
     const response: RedoDraftResponse = {
       ok: true,
-      form: toFormSummary(form),
+      form: toFormSummary(form, derivedFrom),
       version: toVersionSummary(current.version),
       schema: current.schema,
       redone: false,
@@ -646,7 +672,7 @@ export async function handleRedoDraft(ctx: RouteContext): Promise<void> {
   }
   const response: RedoDraftResponse = {
     ok: true,
-    form: toFormSummary(refreshed),
+    form: toFormSummary(refreshed, derivedFrom),
     version: toVersionSummary(target.version),
     schema: target.schema,
     redone: true,
