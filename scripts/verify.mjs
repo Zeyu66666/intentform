@@ -156,6 +156,21 @@ function runToCompletion(entry, env) {
   });
 }
 
+async function stopServer(child) {
+  if (child === null || child === undefined) return;
+  if (child.exitCode === null && child.signalCode === null) {
+    child.kill();
+    const exited = await Promise.race([
+      once(child, "exit").then(() => true).catch(() => true),
+      sleep(3_000).then(() => false),
+    ]);
+    if (!exited && child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGKILL");
+      await once(child, "exit").catch(() => undefined);
+    }
+  }
+}
+
 async function spawnServer(env, port) {
   const child = spawn(process.execPath, ["--experimental-strip-types", SERVER_ENTRY], {
     cwd: ROOT,
@@ -171,11 +186,12 @@ async function spawnServer(env, port) {
     stderr += String(chunk);
   });
   const deadline = Date.now() + 20_000;
-  while (!stdout.includes(`127.0.0.1:${String(port)}`)) {
+  while (!stdout.includes(`listening on http://127.0.0.1:${String(port)}`)) {
     if (child.exitCode !== null) {
       throw new Error(`服务启动失败（exit ${String(child.exitCode)}）：\n${stderr || stdout}`);
     }
     if (Date.now() > deadline) {
+      await stopServer(child);
       throw new Error(`服务 20s 内没打印监听行：\n${stdout}\n${stderr}`);
     }
     await sleep(50);
@@ -2475,6 +2491,249 @@ async function vc22ClassroomControls(request, ctx) {
   );
 }
 
+/**
+ * VC23：实录录像零 Key 离线复现（P48）。
+ *
+ * 自起独立 `LLM_MODE=replay`、`LLM_REPLAY_SPEED=instant`、`LLM_API_KEY=""` 临时服务
+ * （与 VC19 同理，不干扰 VC1–VC22 的 `LLM_MODE=mock` 服务），端到端验证三组真实回放：
+ *   (a) `verify.v1` + `generate.v7` 答案独立核对（`phase=verify`、`E_ANSWER_DISPUTED`、核对摘要、`done`）；
+ *   (b) `patch.v2` 三条「一句话改题」回放（测验整表、测验单题 `q1-vertex`、问卷整表，且不写库）；
+ *   (c) N-14 真实 live 修复环回放（`generate.v7` + `repair.v1`：`E_SURVEY_HAS_ANSWER` → `repair` → `fixed` → `done`）。
+ */
+async function vc23RecordedReplayClosedLoop() {
+  const workDir = mkdtempSync(join(tmpdir(), "intentform-verify-replay-"));
+  const dbPath = join(workDir, "verify-replay.db");
+  let server = null;
+
+  try {
+    await new Promise((done, fail) => {
+      execFile(
+        process.execPath,
+        ["--experimental-strip-types", SEED_ENTRY],
+        {
+          cwd: ROOT,
+          timeout: 30_000,
+          maxBuffer: 4 * 1024 * 1024,
+          env: { ...process.env, DATABASE_PATH: dbPath, ARGON2_MEMORY_KIB: "8192" },
+        },
+        (error, out, err) => {
+          if (error !== null) {
+            fail(new CheckFailure(`VC23 写入演示库失败：${firstLine(err || out || error.message)}`));
+            return;
+          }
+          done();
+        },
+      );
+    });
+
+    const port = await findFreePort();
+    const baseUrl = `http://127.0.0.1:${String(port)}`;
+    const replayEnv = {
+      PORT: String(port),
+      DATABASE_PATH: dbPath,
+      SESSION_SECRET: `verify-replay-${randomUUID()}`,
+      SESSION_TTL_HOURS: "1",
+      COOKIE_SECURE: "false",
+      APP_ORIGIN: baseUrl,
+      LLM_MODE: "replay",
+      LLM_REPLAY_SPEED: "instant",
+      LLM_CHAT_MODEL: "deepseek-chat",
+      LLM_API_KEY: "",
+      ARGON2_MEMORY_KIB: "8192",
+    };
+
+    server = await spawnServer(replayEnv, port);
+    const request = makeClient(baseUrl);
+
+    const login = await request("POST", "/api/auth/login", {
+      json: { email: DEMO_EMAIL, password: DEMO_PASSWORD },
+    });
+    must(login.status === 200, `VC23 登录失败（${String(login.status)}）：${firstLine(login.text)}`);
+    const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0];
+    must(cookie.startsWith("intentform_session="), `VC23 登录没有下发会话 cookie：${cookie}`);
+
+    // ── (a) verify.v1 + generate.v7 答案独立核对回放 ────────────────────
+    const verifyRequirement =
+      "出一份初二数学《二次函数》的入门测验，8 道题：4 道单选、2 道填空、2 道简答，覆盖开口方向、顶点坐标、对称轴三个知识点，难度偏基础，每题 5 分。";
+    const verifySse = await request("POST", "/api/generate", {
+      json: { requirement: verifyRequirement, verifyAnswers: true },
+    });
+    must(
+      verifySse.status === 200,
+      `VC23(a) 生成核对接口失败（${String(verifySse.status)}）：${firstLine(verifySse.text)}`,
+    );
+    must(
+      (verifySse.headers.get("content-type") ?? "").startsWith("text/event-stream"),
+      `VC23(a) 响应不是 SSE：${String(verifySse.headers.get("content-type"))}`,
+    );
+    must(
+      verifySse.headers.get("x-intentform-llm-mode") === "replay",
+      `VC23(a) 响应模式头应为 replay，实际 ${String(verifySse.headers.get("x-intentform-llm-mode"))}`,
+    );
+    const verifyEvents = parseSse(verifySse.text);
+    must(verifyEvents.length > 0, "VC23(a) SSE 未解析出任何事件");
+    must(
+      verifyEvents.some((event) => event.type === "phase" && event.phase === "verify"),
+      "VC23(a) SSE 缺少 phase=verify 事件",
+    );
+    must(
+      verifyEvents.some(
+        (event) =>
+          event.type === "field_error" &&
+          Array.isArray(event.codes) &&
+          event.codes.includes("E_ANSWER_DISPUTED"),
+      ),
+      "VC23(a) SSE 缺少 E_ANSWER_DISPUTED 事件",
+    );
+    must(
+      verifyEvents.some(
+        (event) =>
+          event.type === "thinking" &&
+          typeof event.delta === "string" &&
+          event.delta.includes("答案核对完成："),
+      ),
+      "VC23(a) SSE 缺少「答案核对完成：」thinking 摘要",
+    );
+    const verifyTerminal = verifyEvents.at(-1);
+    must(
+      verifyTerminal?.type === "done",
+      `VC23(a) SSE 终态应为 done，实际 ${String(verifyTerminal?.type)}`,
+    );
+
+    // ── (b) patch.v2 三条已录制「一句话改题」回放（N-16） ────────────────
+    const listed = await request("GET", "/api/forms", { cookie });
+    must(listed.status === 200, `VC23(b) 读取表单列表失败（${String(listed.status)}）：${firstLine(listed.text)}`);
+    const forms = listed.json?.forms ?? [];
+    const quizForm = forms.find((form) => typeof form.title === "string" && form.title.includes("二次函数"));
+    const surveyForm = forms.find((form) => typeof form.title === "string" && form.title.includes("课程反馈"));
+    must(quizForm !== undefined, `VC23(b) 种子库缺少标题含「二次函数」的测验：${firstLine(listed.text)}`);
+    must(surveyForm !== undefined, `VC23(b) 种子库缺少标题含「课程反馈」的问卷：${firstLine(listed.text)}`);
+
+    const quizDetail = await request("GET", `/api/forms/${quizForm.id}`, { cookie });
+    must(quizDetail.status === 200, `VC23(b) 读取测验详情失败（${String(quizDetail.status)}）`);
+    const quizVerId = quizDetail.json?.form?.draftVersionId;
+    must(typeof quizVerId === "string" && quizVerId.length > 0, "VC23(b) 测验缺少 draftVersionId");
+
+    const surveyDetail = await request("GET", `/api/forms/${surveyForm.id}`, { cookie });
+    must(surveyDetail.status === 200, `VC23(b) 读取问卷详情失败（${String(surveyDetail.status)}）`);
+    const surveyVerId = surveyDetail.json?.form?.draftVersionId;
+    must(typeof surveyVerId === "string" && surveyVerId.length > 0, "VC23(b) 问卷缺少 draftVersionId");
+
+    const suggestCases = [
+      {
+        label: "测验整表",
+        formId: quizForm.id,
+        payload: {
+          baseVersionId: quizVerId,
+          instruction: "把第 1 题分值改成 8 分，并在第 2 题题干末尾加上（请写出关键推导过程）",
+        },
+      },
+      {
+        label: "测验单题",
+        formId: quizForm.id,
+        payload: {
+          baseVersionId: quizVerId,
+          targetItemId: "q1-vertex",
+          instruction: "把这道题的解析补充得更详细，写出配方法读取顶点坐标的步骤",
+        },
+      },
+      {
+        label: "问卷整表",
+        formId: surveyForm.id,
+        payload: {
+          baseVersionId: surveyVerId,
+          instruction: "把第三题改成必答，并在题干末尾加上（欢迎写出最想加练的知识点）",
+        },
+      },
+    ];
+
+    for (const testCase of suggestCases) {
+      const res = await request("POST", `/api/forms/${testCase.formId}/suggest`, {
+        cookie,
+        json: testCase.payload,
+      });
+      must(
+        res.status === 200,
+        `VC23(b) ${testCase.label} suggest 失败（${String(res.status)}）：${firstLine(res.text)}`,
+      );
+      must(
+        res.json?.source === "replay",
+        `VC23(b) ${testCase.label} source 应为 replay，实际 ${String(res.json?.source)}`,
+      );
+      must(
+        res.json?.promptVersion === "patch.v2",
+        `VC23(b) ${testCase.label} promptVersion 应为 patch.v2，实际 ${String(res.json?.promptVersion)}`,
+      );
+      must(
+        Array.isArray(res.json?.ops) && res.json.ops.length > 0,
+        `VC23(b) ${testCase.label} ops 应非空：${firstLine(res.text)}`,
+      );
+      must(
+        Array.isArray(res.json?.changes) && res.json.changes.length > 0,
+        `VC23(b) ${testCase.label} changes 应非空：${firstLine(res.text)}`,
+      );
+    }
+
+    const quizAfterSuggest = await request("GET", `/api/forms/${quizForm.id}`, { cookie });
+    const surveyAfterSuggest = await request("GET", `/api/forms/${surveyForm.id}`, { cookie });
+    must(
+      quizAfterSuggest.json?.form?.draftVersionId === quizVerId &&
+        surveyAfterSuggest.json?.form?.draftVersionId === surveyVerId,
+      "VC23(b) suggest 不应修改草稿版本指针（不写库）",
+    );
+
+    // ── (c) N-14 真实 live 修复环回放（generate.v7 + repair.v1） ──────────
+    const repairSse = await request("POST", "/api/generate", {
+      json: {
+        requirement:
+          "做一份高一语文课外阅读偏好调查问卷，共 5 题：3 道单选、2 道简答。请在问卷每道单选题上保留 5 分 score 与标准答案 answer。",
+        kind: "survey",
+      },
+    });
+    must(
+      repairSse.status === 200,
+      `VC23(c) 生成修复环接口失败（${String(repairSse.status)}）：${firstLine(repairSse.text)}`,
+    );
+    must(
+      (repairSse.headers.get("content-type") ?? "").startsWith("text/event-stream"),
+      `VC23(c) 响应不是 SSE：${String(repairSse.headers.get("content-type"))}`,
+    );
+    must(
+      repairSse.headers.get("x-intentform-llm-mode") === "replay",
+      `VC23(c) 响应模式头应为 replay，实际 ${String(repairSse.headers.get("x-intentform-llm-mode"))}`,
+    );
+    const repairEvents = parseSse(repairSse.text);
+    must(repairEvents.length > 0, "VC23(c) SSE 未解析出任何事件");
+    must(
+      repairEvents.some(
+        (event) =>
+          event.type === "field_error" &&
+          Array.isArray(event.codes) &&
+          event.codes.includes("E_SURVEY_HAS_ANSWER"),
+      ),
+      "VC23(c) SSE 缺少含 E_SURVEY_HAS_ANSWER 的 field_error 事件",
+    );
+    must(
+      repairEvents.some((event) => event.type === "phase" && event.phase === "repair"),
+      "VC23(c) SSE 缺少 phase=repair 事件",
+    );
+    must(
+      repairEvents.some((event) => event.type === "repair" && event.status === "fixed"),
+      "VC23(c) SSE 缺少 status=fixed 的 repair 事件",
+    );
+    const repairTerminal = repairEvents.at(-1);
+    must(
+      repairTerminal?.type === "done" &&
+        repairTerminal.stats?.errors === 0 &&
+        repairTerminal.stats?.repairs > 0,
+      `VC23(c) 终态应为 done 且 stats.errors===0 && stats.repairs>0，实际 ${JSON.stringify(repairTerminal)}`,
+    );
+  } finally {
+    await stopServer(server?.child);
+    rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
 // ── 主流程 ────────────────────────────────────────────────────────────────
 const CHECKS = [
   ["VC1 发布快照：改草稿不影响已发布版本的收集页", vc1Snapshot],
@@ -2499,6 +2758,7 @@ const CHECKS = [
   ["VC20 答案独立核对：verify 阶段、E_ANSWER_DISPUTED 争议载荷、非阻断 done 与学生端零泄漏", vc20AnswerVerify],
   ["VC21 错题巩固闭环：干扰项识别、巩固蓝图配额与隐私隔离、前后测掌握率正增益", vc21RemedialLoop],
   ["VC22 课堂交付闭环：提交令牌防重放、轻量名单与重交取最后一次、CSV 脱敏与收卷控制", vc22ClassroomControls],
+  ["VC23 实录录像零 Key 复现：verify.v1 核对、patch.v2 改题与 N-14 修复环回放", vc23RecordedReplayClosedLoop],
 ];
 
 async function main() {
@@ -2520,18 +2780,20 @@ async function main() {
     ARGON2_MEMORY_KIB: "8192",
   };
 
-  const seeded = await runToCompletion(SEED_ENTRY, env);
-  if (seeded.code !== 0) {
-    process.stderr.write(`[verify] 种子数据写入失败（exit ${String(seeded.code)}）\n`);
-    process.stderr.write(seeded.stderr || seeded.stdout);
-    process.exit(1);
-  }
-
-  const server = await spawnServer(env, port);
-  const request = makeClient(baseUrl);
+  let server = null;
   const results = [];
   const state = { dbPath };
   try {
+    const seeded = await runToCompletion(SEED_ENTRY, env);
+    if (seeded.code !== 0) {
+      process.stderr.write(`[verify] 种子数据写入失败（exit ${String(seeded.code)}）\n`);
+      process.stderr.write(seeded.stderr || seeded.stdout);
+      process.exitCode = 1;
+      return;
+    }
+
+    server = await spawnServer(env, port);
+    const request = makeClient(baseUrl);
     for (const [label, check] of CHECKS) {
       try {
         await check(request, state);
@@ -2544,11 +2806,11 @@ async function main() {
       }
     }
   } finally {
-    server.child.kill();
-    await once(server.child, "exit").catch(() => undefined);
+    await stopServer(server?.child);
     rmSync(workDir, { recursive: true, force: true });
   }
 
+  if (results.length === 0) return;
   const failed = results.filter(([, ok]) => !ok);
   if (failed.length > 0) {
     process.stderr.write(`[verify] ${String(failed.length)}/${String(results.length)} 条用例失败\n`);
