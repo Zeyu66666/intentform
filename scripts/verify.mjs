@@ -3353,6 +3353,466 @@ async function vc25All24CategoriesFigureLoop() {
   }
 }
 
+/**
+ * 校验 SVG 字符串基础合法性与净室安全门禁（VC26 复用）。
+ */
+function assertSafeFigureSvg(svg, contextLabel) {
+  must(
+    typeof svg === "string" && svg.startsWith("<svg") && svg.endsWith("</svg>"),
+    `${contextLabel} svg 必须以 <svg 开头并以 </svg> 结尾`,
+  );
+  must(
+    svg.includes('fill="#ffffff"'),
+    `${contextLabel} svg 必须包含白色底色 fill="#ffffff"`,
+  );
+  const primitiveMatches = svg.match(/<(rect|line|path|polyline|polygon|circle|ellipse)\b/gu) ?? [];
+  must(
+    primitiveMatches.length >= 2,
+    `${contextLabel} svg 必须包含除背景外的真实图元`,
+  );
+  const svgLower = svg.toLowerCase().replaceAll('xmlns="http://www.w3.org/2000/svg"', "");
+  must(
+    !svgLower.includes("<script") &&
+      !svgLower.includes("<foreignobject") &&
+      !svgLower.includes("http://") &&
+      !svgLower.includes("https://") &&
+      !svg.includes("NaN") &&
+      !svg.includes("Infinity"),
+    `${contextLabel} svg 包含禁止标签、外链或 NaN/Infinity`,
+  );
+}
+
+/**
+ * VC26：G3 长尾原语 CUSTOM、独立重渲染、跨会话配方隔离与图内中文闭环（P51）。
+ *
+ * 1. 独立启动临时 `LLM_MODE=mock`、`RATE_SUGGEST_PER_MIN=200` 服务，登录演示教师账号，
+ *    创建含 3 道题目的测验表单（`q1` 光路组合题、`q2` 电桥题、`q3` 电解水题）；
+ * 2. 模板外长尾 `CUSTOM` 生成（带中文 `annotationsOverride` 及 `q2` 默认标注）：
+ *    200、`status === "ready"`、`templateId === "CUSTOM"`、SVG 合法、含 `engineVersion` 与中文 `annotations`；
+ * 3. 独立确定性重渲染 `POST /api/forms/:id/figure/render`：
+ *    - 合法 `CUSTOM` spec + 中文 `annotations` -> 200、`source === "deterministic"`、`promptVersion === "manual"`、保留 `annotations`；
+ *    - 过期 `baseVersionId` -> 409 `version_conflict`；
+ *    - 退化 `CUSTOM` 原语（`segment` 两端点重合）-> 422 `unprocessable`；
+ * 4. 跨会话图形配方读写删、跨表单资产拦截与学生端零泄漏：
+ *    - `PUT /recipes/q1` 落库含 `assetA`、`spec`、`legend`、中文 `annotations` -> 200；
+ *    - `GET /recipes` 读回完整配方（`templateId === "CUSTOM"`、含中文 `annotations`）；
+ *    - 不存在/外表单 `assetId` 调 `PUT /recipes/q1` -> 400；匿名 `GET /recipes` -> 401；
+ *    - `PATCH setImage` + `POST publish` 后匿名 `GET /f/:slug`：`q1.image.assetId === assetA` 且零教师侧泄漏；
+ *    - `DELETE /recipes/q1` -> 200，`GET /recipes` 为空，匿名 `GET /api/assets/${assetA}` 仍 200。
+ */
+async function vc26LongTailRenderRecipeAndCjkLoop() {
+  const pngBase64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const workDir = mkdtempSync(join(tmpdir(), "intentform-verify-vc26-"));
+  const dbPath = join(workDir, "verify-vc26.db");
+  let server = null;
+
+  try {
+    const port = await findFreePort();
+    const baseUrl = `http://127.0.0.1:${String(port)}`;
+    const figureEnv = {
+      PORT: String(port),
+      DATABASE_PATH: dbPath,
+      SESSION_SECRET: `verify-vc26-${randomUUID()}`,
+      SESSION_TTL_HOURS: "1",
+      COOKIE_SECURE: "false",
+      APP_ORIGIN: baseUrl,
+      LLM_MODE: "mock",
+      LLM_API_KEY: "",
+      ARGON2_MEMORY_KIB: "8192",
+      RATE_SUGGEST_PER_MIN: "200",
+    };
+
+    const seeded = await runToCompletion(SEED_ENTRY, figureEnv);
+    must(
+      seeded.code === 0,
+      `VC26 写入演示库失败（exit ${String(seeded.code)}）：${firstLine(seeded.stderr || seeded.stdout)}`,
+    );
+
+    server = await spawnServer(figureEnv, port);
+    const request = makeClient(baseUrl);
+
+    const login = await request("POST", "/api/auth/login", {
+      json: { email: DEMO_EMAIL, password: DEMO_PASSWORD },
+    });
+    must(login.status === 200, `VC26 登录失败（${String(login.status)}）：${firstLine(login.text)}`);
+    const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0];
+    must(cookie.startsWith("intentform_session="), `VC26 登录没有下发会话 cookie：${cookie}`);
+
+    // 1. 创建含 3 道长尾理化题目的测验表单 + 用于跨表单资产隔离的对照表单 B
+    const quizSchema = {
+      meta: {
+        version: 1,
+        kind: "quiz",
+        title: "verify · VC26 长尾原语与配方测验",
+        objectives: [{ id: "kp-g3-fig", name: "理化长尾综合实验" }],
+        totalScore: 15,
+      },
+      items: [
+        {
+          id: "vc26-q1",
+          type: "single",
+          title: "凸透镜与平面镜组合光路中，经平面镜反射后的光线最终聚焦位置在",
+          options: [
+            { id: "op1", text: "等效虚物点对称位置" },
+            { id: "op2", text: "透镜光心处" },
+          ],
+          answer: "op1",
+          explanation: "利用平面镜成像对称性确定等效像点。",
+          knowledgePoint: "kp-g3-fig",
+          score: 5,
+          required: true,
+        },
+        {
+          id: "vc26-q2",
+          type: "single",
+          title: "如图所示非平衡惠斯通电桥电路中，当满足 R1*R4 = R2*R3 时检流计示数为",
+          options: [
+            { id: "op1", text: "0" },
+            { id: "op2", text: "电源电压一半" },
+          ],
+          answer: "op1",
+          explanation: "电桥平衡时桥路两端电势相等，无电流通过检流计。",
+          knowledgePoint: "kp-g3-fig",
+          score: 5,
+          required: true,
+        },
+        {
+          id: "vc26-q3",
+          type: "single",
+          title: "直流电源电解水双试管装置中，正极与负极产生气体的体积比约为",
+          options: [
+            { id: "op1", text: "1:2" },
+            { id: "op2", text: "2:1" },
+          ],
+          answer: "op1",
+          explanation: "正极生成氧气、负极生成氢气，体积比为 1:2。",
+          knowledgePoint: "kp-g3-fig",
+          score: 5,
+          required: true,
+        },
+      ],
+    };
+
+    const formBSchema = {
+      meta: {
+        version: 1,
+        kind: "quiz",
+        title: "verify · VC26 跨表隔离对照 B",
+        objectives: [{ id: "kp-iso-vc26", name: "隔离校验" }],
+        totalScore: 5,
+      },
+      items: [
+        {
+          id: "fb-q1",
+          type: "single",
+          title: "对照题：2 + 3 = ?",
+          options: [
+            { id: "op1", text: "5" },
+            { id: "op2", text: "6" },
+          ],
+          answer: "op1",
+          explanation: "2 + 3 = 5。",
+          knowledgePoint: "kp-iso-vc26",
+          score: 5,
+          required: true,
+        },
+      ],
+    };
+
+    const created = await request("POST", "/api/forms", {
+      cookie,
+      json: { title: quizSchema.meta.title, kind: "quiz", schema: quizSchema },
+    });
+    must(created.status === 201, `VC26 创建主表单失败（${String(created.status)}）：${firstLine(created.text)}`);
+    const formId = created.json.form.id;
+    const formVersionId = created.json.version.id;
+
+    const createdB = await request("POST", "/api/forms", {
+      cookie,
+      json: { title: formBSchema.meta.title, kind: "quiz", schema: formBSchema },
+    });
+    must(createdB.status === 201, `VC26 创建对照表单 B 失败（${String(createdB.status)}）：${firstLine(createdB.text)}`);
+    const formBId = createdB.json.form.id;
+
+    // 2. 模板外长尾 CUSTOM 生成（vc26-q1 带 annotationsOverride，vc26-q2 验 mock 原生中文标注）
+    const q1ItemId = "vc26-q1";
+    const q1Annotations = [{ x: 0.3, y: 0.25, text: "凸透镜", boxed: true }];
+    const q1Fig = await request("POST", `/api/forms/${formId}/figure`, {
+      cookie,
+      json: {
+        baseVersionId: formVersionId,
+        itemId: q1ItemId,
+        stemOverride: "请绘制凸透镜与平面镜组合双段光路图",
+        annotationsOverride: q1Annotations,
+      },
+    });
+    must(q1Fig.status === 200, `VC26 q1 CUSTOM 配图失败（${String(q1Fig.status)}）：${firstLine(q1Fig.text)}`);
+    must(q1Fig.json?.status === "ready", `VC26 q1 status 应为 ready，实际 ${String(q1Fig.json?.status)}`);
+    must(
+      q1Fig.json?.templateId === "CUSTOM",
+      `VC26 q1 templateId 应为 CUSTOM，实际 ${String(q1Fig.json?.templateId)}`,
+    );
+    assertSafeFigureSvg(q1Fig.json?.svg, "VC26 q1 CUSTOM");
+    must(
+      typeof q1Fig.json?.engineVersion === "string" && q1Fig.json.engineVersion.trim().length > 0,
+      `VC26 q1 应包含非空 engineVersion，实际 ${String(q1Fig.json?.engineVersion)}`,
+    );
+    must(
+      Array.isArray(q1Fig.json?.annotations) &&
+        q1Fig.json.annotations.length === 1 &&
+        q1Fig.json.annotations[0]?.text === "凸透镜" &&
+        q1Fig.json.annotations[0]?.boxed === true,
+      `VC26 q1 应透传中文 annotations，实际 ${JSON.stringify(q1Fig.json?.annotations)}`,
+    );
+
+    const q2Fig = await request("POST", `/api/forms/${formId}/figure`, {
+      cookie,
+      json: { baseVersionId: formVersionId, itemId: "vc26-q2" },
+    });
+    must(q2Fig.status === 200, `VC26 q2 电桥 CUSTOM 配图失败（${String(q2Fig.status)}）：${firstLine(q2Fig.text)}`);
+    must(
+      q2Fig.json?.status === "ready" && q2Fig.json?.templateId === "CUSTOM",
+      `VC26 q2 应返回 ready + CUSTOM，实际 ${JSON.stringify({ status: q2Fig.json?.status, templateId: q2Fig.json?.templateId })}`,
+    );
+    assertSafeFigureSvg(q2Fig.json?.svg, "VC26 q2 电桥 CUSTOM");
+    must(
+      Array.isArray(q2Fig.json?.annotations) && q2Fig.json.annotations.length > 0,
+      "VC26 q2 电桥 mock 应原生输出图内中文 annotations",
+    );
+
+    // 3. 独立确定性重渲染 /figure/render
+    const renderAnnotations = [
+      { x: 0.3, y: 0.25, text: "凸透镜", anchor: "middle", boxed: true },
+      { x: 0.72, y: 0.42, text: "平面镜反射面", anchor: "middle", boxed: true },
+    ];
+    const customSpec = q1Fig.json.spec;
+    const rendered = await request("POST", `/api/forms/${formId}/figure/render`, {
+      cookie,
+      json: {
+        baseVersionId: formVersionId,
+        itemId: q1ItemId,
+        spec: customSpec,
+        alt: "凸透镜与平面镜组合双段光路图（手调标注版）",
+        legend: q1Fig.json.legend,
+        annotations: renderAnnotations,
+      },
+    });
+    must(
+      rendered.status === 200 && rendered.json?.status === "ready",
+      `VC26 /figure/render 失败（${String(rendered.status)}）：${firstLine(rendered.text)}`,
+    );
+    must(
+      rendered.json?.source === "deterministic" && rendered.json?.promptVersion === "manual",
+      `VC26 /figure/render 应返回 source=deterministic & promptVersion=manual，实际 ${JSON.stringify({ source: rendered.json?.source, promptVersion: rendered.json?.promptVersion })}`,
+    );
+    must(
+      rendered.json?.templateId === "CUSTOM" &&
+        typeof rendered.json?.engineVersion === "string" &&
+        rendered.json.engineVersion.trim().length > 0,
+      `VC26 /figure/render 应保留 templateId=CUSTOM 与 engineVersion，实际 ${JSON.stringify({ templateId: rendered.json?.templateId, engineVersion: rendered.json?.engineVersion })}`,
+    );
+    assertSafeFigureSvg(rendered.json?.svg, "VC26 /figure/render");
+    must(
+      Array.isArray(rendered.json?.annotations) &&
+        rendered.json.annotations.length === 2 &&
+        rendered.json.annotations[0]?.text === "凸透镜" &&
+        rendered.json.annotations[1]?.text === "平面镜反射面",
+      `VC26 /figure/render 应完整保留中文 annotations，实际 ${JSON.stringify(rendered.json?.annotations)}`,
+    );
+
+    const staleRender = await request("POST", `/api/forms/${formId}/figure/render`, {
+      cookie,
+      json: {
+        baseVersionId: "ver_stale_vc26",
+        itemId: q1ItemId,
+        spec: customSpec,
+      },
+    });
+    must(
+      staleRender.status === 409 && staleRender.json?.error === "version_conflict",
+      `VC26 /figure/render 过期 baseVersionId 应返回 409 version_conflict，实际 ${String(staleRender.status)}：${firstLine(staleRender.text)}`,
+    );
+
+    const degenerateRender = await request("POST", `/api/forms/${formId}/figure/render`, {
+      cookie,
+      json: {
+        baseVersionId: formVersionId,
+        itemId: q1ItemId,
+        spec: {
+          templateId: "CUSTOM",
+          subject: "physics",
+          coordinateSystem: "canvas",
+          primitives: [{ kind: "segment", from: [24, 30], to: [24, 30] }],
+        },
+      },
+    });
+    must(
+      degenerateRender.status === 422 && degenerateRender.json?.error === "unprocessable",
+      `VC26 /figure/render 退化 segment 应返回 422 unprocessable，实际 ${String(degenerateRender.status)}：${firstLine(degenerateRender.text)}`,
+    );
+
+    // 4. 跨会话图形配方读写删、跨表单拦截与学生端零泄漏
+    const uploadA = await request("POST", `/api/forms/${formId}/assets`, {
+      cookie,
+      json: { filename: "vc26-custom-q1.png", data: pngBase64 },
+    });
+    must(
+      uploadA.status === 201 && typeof uploadA.json?.assetId === "string",
+      `VC26 上传 assetA 失败（${String(uploadA.status)}）：${firstLine(uploadA.text)}`,
+    );
+    const assetA = uploadA.json.assetId;
+
+    const uploadB = await request("POST", `/api/forms/${formBId}/assets`, {
+      cookie,
+      json: { filename: "vc26-form-b.png", data: pngBase64 },
+    });
+    must(
+      uploadB.status === 201 && typeof uploadB.json?.assetId === "string",
+      `VC26 上传 Form B assetB 失败（${String(uploadB.status)}）：${firstLine(uploadB.text)}`,
+    );
+    const assetB = uploadB.json.assetId;
+
+    const savedRecipe = await request("PUT", `/api/forms/${formId}/figure/recipes/${q1ItemId}`, {
+      cookie,
+      json: {
+        assetId: assetA,
+        spec: customSpec,
+        alt: rendered.json.alt,
+        legend: rendered.json.legend,
+        annotations: renderAnnotations,
+      },
+    });
+    must(
+      savedRecipe.status === 200 && savedRecipe.json?.ok === true,
+      `VC26 保存图形配方失败（${String(savedRecipe.status)}）：${firstLine(savedRecipe.text)}`,
+    );
+
+    const listedRecipes = await request("GET", `/api/forms/${formId}/figure/recipes`, { cookie });
+    must(
+      listedRecipes.status === 200 &&
+        Array.isArray(listedRecipes.json?.recipes) &&
+        listedRecipes.json.recipes.length === 1,
+      `VC26 读取配方列表应含 1 条配方，实际 ${String(listedRecipes.status)}：${firstLine(listedRecipes.text)}`,
+    );
+    const loaded = listedRecipes.json.recipes[0];
+    must(
+      loaded?.itemId === q1ItemId &&
+        loaded?.assetId === assetA &&
+        loaded?.templateId === "CUSTOM" &&
+        Array.isArray(loaded?.annotations) &&
+        loaded.annotations.some((ann) => ann.text === "平面镜反射面"),
+      `VC26 读回配方字段不完整：${JSON.stringify(loaded)}`,
+    );
+
+    const missingAssetRecipe = await request("PUT", `/api/forms/${formId}/figure/recipes/${q1ItemId}`, {
+      cookie,
+      json: {
+        assetId: "asset_missing_vc26",
+        spec: customSpec,
+        alt: rendered.json.alt,
+        legend: rendered.json.legend,
+        annotations: renderAnnotations,
+      },
+    });
+    must(
+      missingAssetRecipe.status === 400,
+      `VC26 不存在 assetId 保存配方应返回 400，实际 ${String(missingAssetRecipe.status)}：${firstLine(missingAssetRecipe.text)}`,
+    );
+
+    const crossFormRecipe = await request("PUT", `/api/forms/${formId}/figure/recipes/${q1ItemId}`, {
+      cookie,
+      json: {
+        assetId: assetB,
+        spec: customSpec,
+        alt: rendered.json.alt,
+        legend: rendered.json.legend,
+        annotations: renderAnnotations,
+      },
+    });
+    must(
+      crossFormRecipe.status === 400,
+      `VC26 跨表单 assetId 保存配方应返回 400，实际 ${String(crossFormRecipe.status)}：${firstLine(crossFormRecipe.text)}`,
+    );
+
+    const anonRecipes = await request("GET", `/api/forms/${formId}/figure/recipes`);
+    must(
+      anonRecipes.status === 401,
+      `VC26 匿名访问配方列表应返回 401，实际 ${String(anonRecipes.status)}`,
+    );
+
+    const bindAdopted = await request("PATCH", `/api/forms/${formId}`, {
+      cookie,
+      json: {
+        baseVersionId: formVersionId,
+        ops: [{ op: "setImage", itemId: q1ItemId, image: { assetId: assetA, alt: rendered.json.alt } }],
+      },
+    });
+    must(
+      bindAdopted.status === 200 && typeof bindAdopted.json?.version?.id === "string",
+      `VC26 PATCH setImage 绑定 assetA 失败（${String(bindAdopted.status)}）：${firstLine(bindAdopted.text)}`,
+    );
+    const adoptedVersionId = bindAdopted.json.version.id;
+
+    const published = await request("POST", `/api/forms/${formId}/publish`, {
+      cookie,
+      json: { versionId: adoptedVersionId },
+    });
+    must(
+      published.status === 200 && typeof published.json?.slug === "string",
+      `VC26 发布表单失败（${String(published.status)}）：${firstLine(published.text)}`,
+    );
+    const slug = published.json.slug;
+
+    const studentView = await request("GET", `/f/${slug}`);
+    must(
+      studentView.status === 200,
+      `VC26 匿名读取 /f/${slug} 失败（${String(studentView.status)}）：${firstLine(studentView.text)}`,
+    );
+    checkNoLeak("VC26 GET /f/:slug", studentView.text);
+    for (const forbiddenKey of ["spec", "annotations", "recipe", "recipes"]) {
+      must(
+        !studentView.text.includes(`"${forbiddenKey}"`),
+        `VC26 学生端 /f/${slug} 绝不可包含教师侧键 "${forbiddenKey}"`,
+      );
+    }
+    must(
+      !studentView.text.includes("平面镜反射面"),
+      "VC26 学生端 /f/:slug 绝不可泄漏仅存在于教师配方中的图内标注文本",
+    );
+    must(
+      studentView.json?.form?.items?.[0]?.image?.assetId === assetA,
+      `VC26 学生端 q1.image.assetId 应为 ${assetA}，实际 ${String(studentView.json?.form?.items?.[0]?.image?.assetId)}`,
+    );
+
+    const deletedRecipe = await request("DELETE", `/api/forms/${formId}/figure/recipes/${q1ItemId}`, {
+      cookie,
+    });
+    must(
+      deletedRecipe.status === 200 && deletedRecipe.json?.ok === true,
+      `VC26 删除图形配方失败（${String(deletedRecipe.status)}）：${firstLine(deletedRecipe.text)}`,
+    );
+
+    const afterDelete = await request("GET", `/api/forms/${formId}/figure/recipes`, { cookie });
+    must(
+      afterDelete.status === 200 &&
+        Array.isArray(afterDelete.json?.recipes) &&
+        afterDelete.json.recipes.length === 0,
+      `VC26 删除配方后 GET /recipes 应为空，实际 ${firstLine(afterDelete.text)}`,
+    );
+
+    const anonAssetAfterDelete = await request("GET", `/api/assets/${assetA}`);
+    must(
+      anonAssetAfterDelete.status === 200 &&
+        anonAssetAfterDelete.headers.get("content-type") === "image/png",
+      `VC26 删除配方后匿名读取已发布资产应仍返回 200 image/png，实际 ${String(anonAssetAfterDelete.status)} ${String(anonAssetAfterDelete.headers.get("content-type"))}`,
+    );
+  } finally {
+    await stopServer(server?.child);
+    rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
 // ── 主流程 ────────────────────────────────────────────────────────────────
 const CHECKS = [
   ["VC1 发布快照：改草稿不影响已发布版本的收集页", vc1Snapshot],
@@ -3380,6 +3840,7 @@ const CHECKS = [
   ["VC23 实录录像零 Key 复现：verify.v1 核对、patch.v2 改题与 N-14 修复环回放", vc23RecordedReplayClosedLoop],
   ["VC24 G1 资产安全边界与 4 类 AI 配图闭环：草稿/跨表隔离、四模板出图重绘、发布可见性", vc24FigureAndAssetClosedLoop],
   ["VC25 G2 全 24 类数理化模板端到端生成与学科负向拦截", vc25All24CategoriesFigureLoop],
+  ["VC26 G3 长尾原语 CUSTOM、独立重渲染、跨会话配方隔离与图内中文闭环", vc26LongTailRenderRecipeAndCjkLoop],
 ];
 
 async function main() {
