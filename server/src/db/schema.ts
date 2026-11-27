@@ -151,6 +151,53 @@ export const MIGRATION_STATEMENTS: readonly string[] = [
      locked_until INTEGER NOT NULL
    )`,
 
+  // P47 N-12 + N-10：表单级收卷控制与重交策略。独立建表，不修改已有表结构，保持幂等迁移。
+  `CREATE TABLE IF NOT EXISTS form_collection_controls (
+     form_id               TEXT PRIMARY KEY REFERENCES forms(id) ON DELETE CASCADE,
+     is_closed             INTEGER NOT NULL DEFAULT 0 CHECK (is_closed IN (0, 1)),
+     closes_at             TEXT,
+     roster_allow_resubmit INTEGER NOT NULL DEFAULT 0 CHECK (roster_allow_resubmit IN (0, 1)),
+     updated_at            TEXT NOT NULL
+   )`,
+
+  // P47 N-10：表单级轻量名单。同一表单内按归一化姓名唯一，保序存储。
+  `CREATE TABLE IF NOT EXISTS form_roster_entries (
+     id               TEXT PRIMARY KEY,
+     form_id          TEXT NOT NULL REFERENCES forms(id) ON DELETE CASCADE,
+     label            TEXT NOT NULL,
+     normalized_label TEXT NOT NULL,
+     sort_order       INTEGER NOT NULL,
+     created_at       TEXT NOT NULL,
+     UNIQUE(form_id, normalized_label)
+   )`,
+
+  `CREATE INDEX IF NOT EXISTS idx_form_roster_form_order
+     ON form_roster_entries(form_id, sort_order)`,
+
+  // P47 N-10：提交与轻量名单成员的关联快照，保留提交时的姓名快照以便名单变更后可追溯。
+  `CREATE TABLE IF NOT EXISTS submission_identities (
+     submission_id   TEXT PRIMARY KEY REFERENCES submissions(id) ON DELETE CASCADE,
+     form_id         TEXT NOT NULL REFERENCES forms(id) ON DELETE CASCADE,
+     form_version_id TEXT NOT NULL REFERENCES form_versions(id),
+     roster_entry_id TEXT NOT NULL,
+     label_snapshot  TEXT NOT NULL,
+     created_at      TEXT NOT NULL
+   )`,
+
+  `CREATE INDEX IF NOT EXISTS idx_submission_identities_lookup
+     ON submission_identities(form_id, form_version_id, roster_entry_id, created_at)`,
+
+  // P47 N-11：一次性提交令牌消费记录，防重放与双击重复落库。
+  `CREATE TABLE IF NOT EXISTS used_submit_tokens (
+     token_id   TEXT PRIMARY KEY,
+     form_id    TEXT NOT NULL REFERENCES forms(id) ON DELETE CASCADE,
+     expires_at INTEGER NOT NULL,
+     used_at    TEXT NOT NULL
+   )`,
+
+  `CREATE INDEX IF NOT EXISTS idx_used_submit_tokens_expires
+     ON used_submit_tokens(expires_at)`,
+
   // 追加式锁：UPDATE 直接 ABORT，DELETE 也 ABORT。
   `CREATE TRIGGER IF NOT EXISTS form_versions_append_only_update
      BEFORE UPDATE ON form_versions

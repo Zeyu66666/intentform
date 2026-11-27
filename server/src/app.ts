@@ -23,6 +23,7 @@ import { checkCsrf, corsHeadersFor } from "./csrf.ts";
 import type { Db } from "./db/index.ts";
 import { isMutatingMethod, type ServerEnv } from "./env.ts";
 import { handleFillView } from "./fill-route.ts";
+import { handleGetFormRoster, handleUpdateFormRoster } from "./roster-route.ts";
 import { handleGetFormSettings, handleUpdateFormSettings } from "./settings-route.ts";
 import { handleGradeSubmission } from "./grade-route.ts";
 import { handleAiGrade } from "./ai-grade-route.ts";
@@ -96,6 +97,9 @@ export const ROUTES: readonly RouteDef[] = [
   // 省赛附加 A-18：表单级展示设置（提交后是否展示答案解析）。不进版本快照。
   { method: "GET", pattern: "/api/forms/:id/settings", handler: handleGetFormSettings },
   { method: "POST", pattern: "/api/forms/:id/settings", handler: handleUpdateFormSettings },
+  // P47 N-10：表单级轻量名单管理。不进版本快照。
+  { method: "GET", pattern: "/api/forms/:id/roster", handler: handleGetFormRoster },
+  { method: "POST", pattern: "/api/forms/:id/roster", handler: handleUpdateFormRoster },
   { method: "POST", pattern: "/api/forms/:id/publish", handler: handlePublishForm },
   // 省赛 R-03：受限修改与撤销/重做。`PATCH` 接受两种载荷：十一个受限 op，
   // 或 RFC 6902 JSON Patch（落库前翻译回受限 op）；撤销/重做都只拨草稿指针，

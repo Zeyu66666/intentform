@@ -13,6 +13,7 @@ import {
   CSV_BASE_COLUMNS,
   formSchema,
   type CreateFormResponse,
+  type FormRosterResponse,
   type PublishResponse,
   type SubmissionsResponse,
   type SubmitResponse,
@@ -727,5 +728,203 @@ describe("GET /api/forms/:id/submissions · 掌握率矩阵与前后测对比（
     );
     expect(afterDelete.status).toBe(200);
     expect(afterDelete.json.derivedFrom).toBeUndefined();
+  });
+});
+
+describe("P47 轻量名单看板、重交取最新口径与脱敏 CSV 导出", () => {
+  it("匿名表单保持向后兼容：不输出 rosterStatus、行保持 7 键、CSV 不含 student_label", async () => {
+    const { app, cookie, quiz } = await boot();
+    await submit(app, quiz, ANSWERS);
+
+    const dashboard = await call<SubmissionsResponse>(
+      app,
+      "GET",
+      `/api/forms/${quiz.formId}/submissions`,
+      { cookie },
+    );
+    expect(dashboard.status).toBe(200);
+    expect(dashboard.json.rosterStatus).toBeUndefined();
+    expect(Object.keys(dashboard.json.rows[0] ?? {}).sort()).toEqual([
+      "answers",
+      "createdAt",
+      "manualScores",
+      "maxScore",
+      "pendingScore",
+      "score",
+      "submissionId",
+    ]);
+
+    const csv = await call(app, "GET", `/api/forms/${quiz.formId}/submissions.csv?redact=1`, {
+      cookie,
+    });
+    const header = csv.text.split("\r\n")[0] ?? "";
+    expect(header.split(",")).toEqual([
+      ...CSV_BASE_COLUMNS,
+      "q-single",
+      "q-multi",
+      "q-fill",
+      "q-number",
+      "q-short",
+    ]);
+  });
+
+  it("启用名单与重交：看板取最后一次参与统计、输出已交/未交汇总，CSV 支持 student_label 与 redact=1 零原名泄露", async () => {
+    const { app, cookie, quiz } = await boot();
+    const rosterRes = await call<FormRosterResponse>(
+      app,
+      "POST",
+      `/api/forms/${quiz.formId}/roster`,
+      { body: { text: "张三\n李四\n王五" }, cookie },
+    );
+    const [zhang, li, wang] = rosterRes.json.entries;
+    expect(zhang).toBeDefined();
+    expect(li).toBeDefined();
+    expect(wang).toBeDefined();
+
+    await call(app, "POST", `/api/forms/${quiz.formId}/settings`, {
+      body: { showAnswersAfterSubmit: false, rosterAllowResubmit: true },
+      cookie,
+    });
+
+    // 张三先交 5 分，再重交 20 分；李四交 10 分（单选+多选）；王五未交
+    const z1 = await call<SubmitResponse>(app, "POST", "/api/submissions", {
+      body: {
+        slug: quiz.slug,
+        formVersionId: quiz.versionId,
+        answers: { "q-single": "op1" },
+        rosterEntryId: zhang?.id,
+      },
+    });
+    expect(z1.status).toBe(201);
+
+    const z2 = await call<SubmitResponse>(app, "POST", "/api/submissions", {
+      body: {
+        slug: quiz.slug,
+        formVersionId: quiz.versionId,
+        answers: ANSWERS,
+        rosterEntryId: zhang?.id,
+      },
+    });
+    expect(z2.status).toBe(201);
+
+    const l1 = await call<SubmitResponse>(app, "POST", "/api/submissions", {
+      body: {
+        slug: quiz.slug,
+        formVersionId: quiz.versionId,
+        answers: { "q-single": "op1", "q-multi": ["op1", "op3"] },
+        rosterEntryId: li?.id,
+      },
+    });
+    expect(l1.status).toBe(201);
+
+    const dashboard = await call<SubmissionsResponse>(
+      app,
+      "GET",
+      `/api/forms/${quiz.formId}/submissions`,
+      { cookie },
+    );
+    expect(dashboard.status).toBe(200);
+    // 有效统计按每人最后一次计：张三 20 + 李四 10 => count = 2, avgScore = 15
+    expect(dashboard.json.summary).toMatchObject({
+      count: 2,
+      avgScore: 15,
+      maxScore: 20,
+    });
+    // rows 保留全部 3 条提交，按 isLatest 标记有效记录
+    expect(dashboard.json.rows).toHaveLength(3);
+    expect(dashboard.json.rows[0]).toMatchObject({
+      submissionId: z1.json.submissionId,
+      rosterEntryId: zhang?.id,
+      rosterLabel: "张三",
+      isLatest: false,
+    });
+    expect(dashboard.json.rows[1]).toMatchObject({
+      submissionId: z2.json.submissionId,
+      rosterEntryId: zhang?.id,
+      rosterLabel: "张三",
+      isLatest: true,
+    });
+    expect(dashboard.json.rows[2]).toMatchObject({
+      submissionId: l1.json.submissionId,
+      rosterEntryId: li?.id,
+      rosterLabel: "李四",
+      isLatest: true,
+    });
+
+    // itemStats 分母也是 2（有效提交数）
+    const fillStat = dashboard.json.itemStats.find((s) => s.itemId === "q-fill");
+    expect(fillStat).toMatchObject({ total: 2, correct: 1, rate: 0.5 });
+
+    // rosterStatus 汇总
+    expect(dashboard.json.rosterStatus).toMatchObject({
+      enabled: true,
+      allowResubmit: true,
+      total: 3,
+      submittedCount: 2,
+      missingCount: 1,
+    });
+    expect(dashboard.json.rosterStatus?.entries).toEqual([
+      {
+        entryId: zhang?.id,
+        label: "张三",
+        submitted: true,
+        submissionCount: 2,
+        latestSubmissionId: z2.json.submissionId,
+        latestScore: 20,
+        latestCreatedAt: dashboard.json.rows[1]?.createdAt,
+      },
+      {
+        entryId: li?.id,
+        label: "李四",
+        submitted: true,
+        submissionCount: 1,
+        latestSubmissionId: l1.json.submissionId,
+        latestScore: 10,
+        latestCreatedAt: dashboard.json.rows[2]?.createdAt,
+      },
+      {
+        entryId: wang?.id,
+        label: "王五",
+        submitted: false,
+        submissionCount: 0,
+      },
+    ]);
+
+    // 常规 CSV：包含 student_label 列，且仅导出每人最新有效提交（2 条数据行）
+    const normalCsv = await call(app, "GET", `/api/forms/${quiz.formId}/submissions.csv`, {
+      cookie,
+    });
+    expect(normalCsv.status).toBe(200);
+    const normalLines = normalCsv.text.trim().split("\r\n");
+    expect(normalLines).toHaveLength(3);
+    expect(normalLines[0]?.split(",")).toEqual([
+      ...CSV_BASE_COLUMNS,
+      "student_label",
+      "q-single",
+      "q-multi",
+      "q-fill",
+      "q-number",
+      "q-short",
+    ]);
+    expect(normalLines[1]).toContain(z2.json.submissionId);
+    expect(normalLines[1]).toContain(",张三,");
+    expect(normalLines[2]).toContain(l1.json.submissionId);
+    expect(normalLines[2]).toContain(",李四,");
+
+    // 脱敏 CSV（?redact=1）：按名单序号映射 学生#01 / 学生#02，零原名泄露
+    const redactedCsv = await call(
+      app,
+      "GET",
+      `/api/forms/${quiz.formId}/submissions.csv?redact=1`,
+      { cookie },
+    );
+    expect(redactedCsv.status).toBe(200);
+    const redactedLines = redactedCsv.text.trim().split("\r\n");
+    expect(redactedLines).toHaveLength(3);
+    expect(redactedLines[1]).toContain(",学生#01,");
+    expect(redactedLines[2]).toContain(",学生#02,");
+    expect(redactedCsv.text).not.toContain("张三");
+    expect(redactedCsv.text).not.toContain("李四");
+    expect(redactedCsv.text).not.toContain("王五");
   });
 });

@@ -8,7 +8,15 @@
  */
 
 import { afterEach, describe, expect, it } from "vitest";
-import { LIMITS, VERSION_CONFLICT_MESSAGE, type SubmitResponse } from "@intentform/schema";
+import {
+  COLLECTION_CLOSED_MESSAGE,
+  DUPLICATE_SUBMISSION_MESSAGE,
+  LIMITS,
+  VERSION_CONFLICT_MESSAGE,
+  type FillViewResponse,
+  type FormRosterResponse,
+  type SubmitResponse,
+} from "@intentform/schema";
 import { appendVersion, findVersion, publishVersion } from "./db/forms.ts";
 import { formSchema } from "@intentform/schema";
 import { createFormBody, quizSchema } from "./testing/fixtures.ts";
@@ -277,5 +285,187 @@ describe("提交成功的响应语义", () => {
     expect(response.status).toBe(400);
     expect(response.json).toMatchObject({ ok: false, error: "bad_request" });
     expect(response.text).not.toMatch(/String must|Required|Too small/);
+  });
+});
+
+describe("P47 课堂交付：收卷控制、一次性令牌防重放与轻量名单校验", () => {
+  it("手动收卷与过截止时间均返回 403 collection_closed", async () => {
+    const { app, cookie, quiz } = await boot();
+
+    await call(app, "POST", `/api/forms/${quiz.formId}/settings`, {
+      body: { showAnswersAfterSubmit: false, collectionClosed: true },
+      cookie,
+    });
+    const manualClosed = await call(app, "POST", "/api/submissions", {
+      body: submitBody(quiz.slug, quiz.versionId, CORRECT_ANSWERS),
+    });
+    expect(manualClosed.status).toBe(403);
+    expect(manualClosed.json).toEqual({
+      ok: false,
+      error: "collection_closed",
+      message: COLLECTION_CLOSED_MESSAGE,
+    });
+
+    // 关闭手动收卷但设置已过期的截止时间 -> 仍返回 403 collection_closed
+    await call(app, "POST", `/api/forms/${quiz.formId}/settings`, {
+      body: {
+        showAnswersAfterSubmit: false,
+        collectionClosed: false,
+        closesAt: "2020-01-01T00:00:00.000Z",
+      },
+      cookie,
+    });
+    const deadlineClosed = await call(app, "POST", "/api/submissions", {
+      body: submitBody(quiz.slug, quiz.versionId, CORRECT_ANSWERS),
+    });
+    expect(deadlineClosed.status).toBe(403);
+    expect(deadlineClosed.json).toMatchObject({
+      ok: false,
+      error: "collection_closed",
+    });
+
+    // 清空截止时间后恢复可提交
+    await call(app, "POST", `/api/forms/${quiz.formId}/settings`, {
+      body: { showAnswersAfterSubmit: false, collectionClosed: false, closesAt: null },
+      cookie,
+    });
+    const reopened = await call<SubmitResponse>(app, "POST", "/api/submissions", {
+      body: submitBody(quiz.slug, quiz.versionId, CORRECT_ANSWERS),
+    });
+    expect(reopened.status).toBe(201);
+  });
+
+  it("submitToken 单次消费防重放：首次 201，重放 409 duplicate_submission，伪造令牌 400", async () => {
+    const { app, quiz } = await boot();
+    const fill = await call<FillViewResponse>(app, "GET", `/f/${quiz.slug}`);
+    const token = fill.json.submitToken;
+    expect(token).toBeDefined();
+
+    const first = await call<SubmitResponse>(app, "POST", "/api/submissions", {
+      body: { ...submitBody(quiz.slug, quiz.versionId, CORRECT_ANSWERS), submitToken: token },
+    });
+    expect(first.status).toBe(201);
+    expect(Object.keys(first.json).sort()).toEqual([
+      "maxScore",
+      "ok",
+      "pendingScore",
+      "score",
+      "submissionId",
+    ]);
+
+    const replay = await call(app, "POST", "/api/submissions", {
+      body: { ...submitBody(quiz.slug, quiz.versionId, CORRECT_ANSWERS), submitToken: token },
+    });
+    expect(replay.status).toBe(409);
+    expect(replay.json).toEqual({
+      ok: false,
+      error: "duplicate_submission",
+      message: DUPLICATE_SUBMISSION_MESSAGE,
+    });
+
+    const forged = await call(app, "POST", "/api/submissions", {
+      body: {
+        ...submitBody(quiz.slug, quiz.versionId, CORRECT_ANSWERS),
+        submitToken: "00000000000000000000000000000000.9999999999.ffffffff",
+      },
+    });
+    expect(forged.status).toBe(400);
+    expect(forged.json).toMatchObject({ ok: false, error: "bad_request" });
+  });
+
+  it("启用轻量名单后校验身份且不回显非法输入；默认禁重交，开启重交后可刷新令牌再交", async () => {
+    const { app, cookie, quiz } = await boot();
+    const rosterRes = await call<FormRosterResponse>(
+      app,
+      "POST",
+      `/api/forms/${quiz.formId}/roster`,
+      { body: { text: "张三\n李四" }, cookie },
+    );
+    const zhang = rosterRes.json.entries[0];
+    const li = rosterRes.json.entries[1];
+    expect(zhang).toBeDefined();
+    expect(li).toBeDefined();
+
+    // 缺少名单身份 -> 400
+    const missingIdentity = await call(app, "POST", "/api/submissions", {
+      body: submitBody(quiz.slug, quiz.versionId, CORRECT_ANSWERS),
+    });
+    expect(missingIdentity.status).toBe(400);
+
+    // 不在名单中 -> 400 且绝不回显输入姓名
+    const unknownName = await call(app, "POST", "/api/submissions", {
+      body: {
+        ...submitBody(quiz.slug, quiz.versionId, CORRECT_ANSWERS),
+        rosterLabel: "陌生人SecretName",
+      },
+    });
+    expect(unknownName.status).toBe(400);
+    expect(unknownName.text).not.toContain("陌生人SecretName");
+    expect(unknownName.json).toMatchObject({
+      ok: false,
+      error: "bad_request",
+      message: "该成员不在当前名单中，请核对后重试",
+    });
+
+    // rosterEntryId 与 rosterLabel 不指向同一人 -> 400
+    const mismatched = await call(app, "POST", "/api/submissions", {
+      body: {
+        ...submitBody(quiz.slug, quiz.versionId, CORRECT_ANSWERS),
+        rosterEntryId: zhang?.id,
+        rosterLabel: li?.label,
+      },
+    });
+    expect(mismatched.status).toBe(400);
+
+    // 正常提交（使用归一化姓名匹配）
+    const fill1 = await call<FillViewResponse>(app, "GET", `/f/${quiz.slug}`);
+    const first = await call<SubmitResponse>(app, "POST", "/api/submissions", {
+      body: {
+        ...submitBody(quiz.slug, quiz.versionId, { "q-single": "op1" }),
+        submitToken: fill1.json.submitToken,
+        rosterLabel: "  张三  ",
+      },
+    });
+    expect(first.status).toBe(201);
+
+    // 未开启重交，即使刷新页面换新 token 也拦截同一成员重交（且不误消费新 token）
+    const fill2 = await call<FillViewResponse>(app, "GET", `/f/${quiz.slug}`);
+    const blockedResubmit = await call(app, "POST", "/api/submissions", {
+      body: {
+        ...submitBody(quiz.slug, quiz.versionId, CORRECT_ANSWERS),
+        submitToken: fill2.json.submitToken,
+        rosterEntryId: zhang?.id,
+      },
+    });
+    expect(blockedResubmit.status).toBe(409);
+    expect(blockedResubmit.json).toMatchObject({
+      ok: false,
+      error: "duplicate_submission",
+    });
+
+    // 同一份未被误消费的 fill2 token 给李四提交应能正常成功
+    const liOk = await call<SubmitResponse>(app, "POST", "/api/submissions", {
+      body: {
+        ...submitBody(quiz.slug, quiz.versionId, CORRECT_ANSWERS),
+        submitToken: fill2.json.submitToken,
+        rosterEntryId: li?.id,
+      },
+    });
+    expect(liOk.status).toBe(201);
+
+    // 教师开启重交后，张三刷新令牌可重交
+    await call(app, "POST", `/api/forms/${quiz.formId}/settings`, {
+      body: { showAnswersAfterSubmit: false, rosterAllowResubmit: true },
+      cookie,
+    });
+    const fill3 = await call<FillViewResponse>(app, "GET", `/f/${quiz.slug}`);
+    const secondZhang = await call<SubmitResponse>(app, "POST", "/api/submissions", {
+      body: {
+        ...submitBody(quiz.slug, quiz.versionId, CORRECT_ANSWERS),
+        submitToken: fill3.json.submitToken,
+        rosterEntryId: zhang?.id,
+      },
+    });
+    expect(secondZhang.status).toBe(201);
   });
 });

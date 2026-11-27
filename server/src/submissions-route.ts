@@ -19,12 +19,26 @@
 
 import { createHash } from "node:crypto";
 import {
+  COLLECTION_CLOSED_MESSAGE,
+  DUPLICATE_SUBMISSION_MESSAGE,
+  evaluateCollectionStatus,
+  formSchema,
   LIMITS,
+  normalizeRosterLabel,
   submitRequestSchema,
   VERSION_CONFLICT_MESSAGE,
+  type RosterEntry,
   type SubmitResponse,
 } from "@intentform/schema";
-import { formSchema } from "@intentform/schema";
+import {
+  consumeSubmitToken,
+  findRosterEntryById,
+  findRosterEntryByNormalizedLabel,
+  getCollectionControl,
+  hasRosterSubmission,
+  insertSubmissionIdentity,
+  listRosterEntries,
+} from "./db/classroom.ts";
 import { findPublishedFormBySlug, findVersion, getFormSettings } from "./db/forms.ts";
 import { insertSubmission } from "./db/submissions.ts";
 import {
@@ -34,9 +48,18 @@ import {
   sendApiError,
   sendJson,
   type RouteContext,
-} from "./http.ts";import { gradeSubmission, type AnswerValue } from "./grading.ts";
+} from "./http.ts";
+import { gradeSubmission, type AnswerValue } from "./grading.ts";
 import { newId } from "./ids.ts";
 import { buildSubmitReview } from "./review.ts";
+import { verifySubmitToken } from "./submit-token.ts";
+
+class DuplicateSubmissionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DuplicateSubmissionError";
+  }
+}
 
 export function hashIp(secret: string, ip: string): string {
   return createHash("sha256").update(`${secret}${ip}`).digest("hex");
@@ -69,6 +92,67 @@ export async function handleSubmit(ctx: RouteContext): Promise<void> {
     sendApiError(ctx.res, "version_conflict", VERSION_CONFLICT_MESSAGE);
     return;
   }
+
+  const nowMs = Date.now();
+  const control = getCollectionControl(ctx.db, form.id);
+  const collectionStatus = evaluateCollectionStatus(control, nowMs);
+  if (collectionStatus.closed) {
+    sendApiError(ctx.res, "collection_closed", COLLECTION_CLOSED_MESSAGE);
+    return;
+  }
+
+  let verifiedToken: { readonly tokenId: string; readonly expiresAtSec: number } | undefined;
+  if (request.submitToken !== undefined) {
+    const verdict = verifySubmitToken(
+      request.submitToken,
+      request.slug,
+      ctx.env.sessionSecret,
+      nowMs,
+    );
+    if (!verdict.ok) {
+      sendApiError(ctx.res, "bad_request", "提交令牌无效或已过期，请刷新页面后重试");
+      return;
+    }
+    verifiedToken = { tokenId: verdict.tokenId, expiresAtSec: verdict.expiresAtSec };
+  }
+
+  const rosterEntries = listRosterEntries(ctx.db, form.id);
+  let matchedEntry: RosterEntry | undefined;
+  if (rosterEntries.length > 0) {
+    const hasId = request.rosterEntryId !== undefined;
+    const hasLabel = request.rosterLabel !== undefined;
+    if (!hasId && !hasLabel) {
+      sendApiError(ctx.res, "bad_request", "请选择或填写正确的名单身份");
+      return;
+    }
+    const byId =
+      request.rosterEntryId === undefined
+        ? undefined
+        : findRosterEntryById(ctx.db, form.id, request.rosterEntryId);
+    const byLabel =
+      request.rosterLabel === undefined
+        ? undefined
+        : findRosterEntryByNormalizedLabel(
+            ctx.db,
+            form.id,
+            normalizeRosterLabel(request.rosterLabel),
+          );
+    if (
+      (hasId && byId === undefined) ||
+      (hasLabel && byLabel === undefined) ||
+      (byId !== undefined && byLabel !== undefined && byId.id !== byLabel.id)
+    ) {
+      // 隐私红线：绝不将输入值回显到错误响应或日志中。
+      sendApiError(ctx.res, "bad_request", "该成员不在当前名单中，请核对后重试");
+      return;
+    }
+    matchedEntry = byId ?? byLabel;
+    if (matchedEntry === undefined) {
+      sendApiError(ctx.res, "bad_request", "该成员不在当前名单中，请核对后重试");
+      return;
+    }
+  }
+
   const version = findVersion(ctx.db, form.id, request.formVersionId);
   if (version === undefined) {
     sendApiError(ctx.res, "not_found", "收集页不存在或已下线");
@@ -98,16 +182,63 @@ export async function handleSubmit(ctx: RouteContext): Promise<void> {
   }
 
   const submissionId = newId("s");
-  insertSubmission(ctx.db, {
-    id: submissionId,
-    formId: form.id,
-    formVersionId: version.id,
-    answersJson,
-    score: grade.score,
-    maxScore: grade.maxScore,
-    ipHash: hashIp(ctx.env.sessionSecret, clientIp(ctx.req)),
-    createdAt: new Date().toISOString(),
+  const createdAt = new Date(nowMs).toISOString();
+  const nowSec = Math.floor(nowMs / 1000);
+  const ipHash = hashIp(ctx.env.sessionSecret, clientIp(ctx.req));
+
+  const persist = ctx.db.transaction((): void => {
+    if (verifiedToken !== undefined) {
+      const consumed = consumeSubmitToken(ctx.db, {
+        tokenId: verifiedToken.tokenId,
+        formId: form.id,
+        expiresAtSec: verifiedToken.expiresAtSec,
+        nowSec,
+        usedAt: createdAt,
+      });
+      if (!consumed) {
+        throw new DuplicateSubmissionError(DUPLICATE_SUBMISSION_MESSAGE);
+      }
+    }
+
+    if (matchedEntry !== undefined && !control.rosterAllowResubmit) {
+      if (hasRosterSubmission(ctx.db, form.id, version.id, matchedEntry.id)) {
+        throw new DuplicateSubmissionError("该成员已提交过，如需修改请联系老师开启重交");
+      }
+    }
+
+    insertSubmission(ctx.db, {
+      id: submissionId,
+      formId: form.id,
+      formVersionId: version.id,
+      answersJson,
+      score: grade.score,
+      maxScore: grade.maxScore,
+      ipHash,
+      createdAt,
+    });
+
+    if (matchedEntry !== undefined) {
+      insertSubmissionIdentity(ctx.db, {
+        submissionId,
+        formId: form.id,
+        formVersionId: version.id,
+        rosterEntryId: matchedEntry.id,
+        labelSnapshot: matchedEntry.label,
+        createdAt,
+      });
+    }
   });
+
+  try {
+    persist();
+  } catch (error: unknown) {
+    if (error instanceof DuplicateSubmissionError) {
+      sendApiError(ctx.res, "duplicate_submission", error.message);
+      return;
+    }
+    throw error;
+  }
+
   // 提交后答案解析（A-18）：默认关闭。只有教师在这份表单上显式打开时，
   // 才随这一次提交的响应带上 review——`publicView()` 与 `GET /f/:slug` 一行都没变，
   // 学生提交之前仍然拿不到任何答案载体。

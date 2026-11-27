@@ -17,6 +17,7 @@ import {
   compareMasteryMatrices,
   coverageMatrixOf,
   formSchema,
+  redactRosterLabel,
   type BloomLevel,
   type CollectionOptionStat,
   type CollectionStat,
@@ -29,10 +30,19 @@ import {
   type MasteryMatrix,
   type MasteryMatrixRow,
   type QuizOptionStat,
+  type RosterEntry,
+  type RosterMemberStatus,
+  type RosterStatusSummary,
   type SubmissionRow as SubmissionRowDto,
   type SubmissionSummary,
   type SubmissionsResponse,
 } from "@intentform/schema";
+import {
+  getCollectionControl,
+  listRosterEntries,
+  listSubmissionIdentities,
+  type SubmissionIdentityRecord,
+} from "./db/classroom.ts";
 import { findForm, findFormDerivation, findVersion } from "./db/forms.ts";
 import type { Db } from "./db/index.ts";
 import { listManualGrades, listSubmissionsByVersion, type SubmissionRow } from "./db/submissions.ts";
@@ -409,7 +419,12 @@ function resolveDerivedFromComparison(
   }
   const parsed = formSchema.safeParse(raw);
   if (!parsed.success) return undefined;
-  const sourceRows = listSubmissionsByVersion(db, sourceForm.id, sourceVersion.id);
+  const rawSourceRows = listSubmissionsByVersion(db, sourceForm.id, sourceVersion.id);
+  const sourceIdentities = listSubmissionIdentities(db, sourceForm.id, sourceVersion.id);
+  const sourceRows =
+    sourceIdentities.length > 0
+      ? selectLatestRows(rawSourceRows, mapIdentitiesBySubmission(sourceIdentities))
+      : rawSourceRows;
   const sourceGrades = loadGradesBySubmission(db, sourceRows);
   const sourceMatrix = masteryMatrixOf(parsed.data, sourceRows, sourceGrades);
   return {
@@ -498,6 +513,88 @@ function collectionStatsOf(
   });
 }
 
+function mapIdentitiesBySubmission(
+  identities: readonly SubmissionIdentityRecord[],
+): ReadonlyMap<string, SubmissionIdentityRecord> {
+  return new Map(identities.map((item) => [item.submissionId, item]));
+}
+
+/**
+ * `rows` 已按 `created_at ASC, id ASC` 排序，故同一名单成员最后出现的一条即为最新有效提交。
+ */
+function latestSubmissionByRosterEntry(
+  rows: readonly SubmissionRow[],
+  identityBySubmission: ReadonlyMap<string, SubmissionIdentityRecord>,
+): ReadonlyMap<string, string> {
+  const latestByEntry = new Map<string, string>();
+  for (const row of rows) {
+    const identity = identityBySubmission.get(row.id);
+    if (identity !== undefined) {
+      latestByEntry.set(identity.rosterEntryId, row.id);
+    }
+  }
+  return latestByEntry;
+}
+
+function selectLatestRows(
+  rows: readonly SubmissionRow[],
+  identityBySubmission: ReadonlyMap<string, SubmissionIdentityRecord>,
+  latestByEntry: ReadonlyMap<string, string> = latestSubmissionByRosterEntry(
+    rows,
+    identityBySubmission,
+  ),
+): readonly SubmissionRow[] {
+  return rows.filter((row) => {
+    const identity = identityBySubmission.get(row.id);
+    return (
+      identity === undefined || latestByEntry.get(identity.rosterEntryId) === row.id
+    );
+  });
+}
+
+function buildRosterStatus(
+  rosterEntries: readonly RosterEntry[],
+  allowResubmit: boolean,
+  dtos: readonly SubmissionRowDto[],
+): RosterStatusSummary {
+  const countByEntry = new Map<string, number>();
+  const latestDtoByEntry = new Map<string, SubmissionRowDto>();
+  for (const dto of dtos) {
+    if (dto.rosterEntryId === undefined) continue;
+    countByEntry.set(dto.rosterEntryId, (countByEntry.get(dto.rosterEntryId) ?? 0) + 1);
+    latestDtoByEntry.set(dto.rosterEntryId, dto);
+  }
+  const entries: RosterMemberStatus[] = rosterEntries.map((entry) => {
+    const latest = latestDtoByEntry.get(entry.id);
+    if (latest === undefined) {
+      return {
+        entryId: entry.id,
+        label: entry.label,
+        submitted: false,
+        submissionCount: 0,
+      };
+    }
+    return {
+      entryId: entry.id,
+      label: entry.label,
+      submitted: true,
+      submissionCount: countByEntry.get(entry.id) ?? 1,
+      latestSubmissionId: latest.submissionId,
+      latestScore: latest.score,
+      latestCreatedAt: latest.createdAt,
+    };
+  });
+  const submittedCount = entries.filter((entry) => entry.submitted).length;
+  return {
+    enabled: rosterEntries.length > 0,
+    allowResubmit,
+    total: rosterEntries.length,
+    submittedCount,
+    missingCount: rosterEntries.length - submittedCount,
+    entries,
+  };
+}
+
 function averageScore(rows: readonly SubmissionRowDto[]): number | null {
   if (rows.length === 0) return null;
   const sum = rows.reduce((acc, row) => acc + row.score, 0);
@@ -516,23 +613,66 @@ export async function handleSubmissions(ctx: RouteContext): Promise<void> {
   if (resolved === undefined) return;
   const rows = listSubmissionsByVersion(ctx.db, form.id, resolved.versionId);
   const gradesBySubmission = loadGradesBySubmission(ctx.db, rows);
-  const dtos = rows.map((row) => toDto(row, gradesBySubmission.get(row.id) ?? {}, resolved.schema));
+  const rosterEntries = listRosterEntries(ctx.db, form.id);
+  const control = getCollectionControl(ctx.db, form.id);
+  const identities = listSubmissionIdentities(ctx.db, form.id, resolved.versionId);
+  const hasRosterContext = rosterEntries.length > 0 || identities.length > 0;
+
+  let dtos: readonly SubmissionRowDto[];
+  let effectiveRows: readonly SubmissionRow[];
+  let effectiveDtos: readonly SubmissionRowDto[];
+  let rosterStatus: RosterStatusSummary | undefined;
+
+  if (!hasRosterContext) {
+    // 纯匿名表单：严格维持既有 7 键与省略 rosterStatus 的向后兼容契约。
+    dtos = rows.map((row) => toDto(row, gradesBySubmission.get(row.id) ?? {}, resolved.schema));
+    effectiveRows = rows;
+    effectiveDtos = dtos;
+  } else {
+    const identityBySubmission = mapIdentitiesBySubmission(identities);
+    const latestByEntry = latestSubmissionByRosterEntry(rows, identityBySubmission);
+    dtos = rows.map((row) => {
+      const base = toDto(row, gradesBySubmission.get(row.id) ?? {}, resolved.schema);
+      const identity = identityBySubmission.get(row.id);
+      const isLatest =
+        identity === undefined || latestByEntry.get(identity.rosterEntryId) === row.id;
+      return {
+        ...base,
+        ...(identity === undefined
+          ? {}
+          : {
+              rosterEntryId: identity.rosterEntryId,
+              rosterLabel: identity.labelSnapshot,
+            }),
+        isLatest,
+      };
+    });
+    effectiveRows = selectLatestRows(rows, identityBySubmission, latestByEntry);
+    effectiveDtos = dtos.filter((dto) => dto.isLatest !== false);
+    rosterStatus = buildRosterStatus(rosterEntries, control.rosterAllowResubmit, dtos);
+  }
+
   const summary: SubmissionSummary = {
     versionId: resolved.versionId,
     versionN: resolved.versionN,
     kind: resolved.schema.meta.kind,
-    count: dtos.length,
-    avgScore: averageScore(dtos),
+    count: effectiveDtos.length,
+    avgScore: averageScore(effectiveDtos),
     maxScore: maxScoreOf(resolved.schema),
-    pendingCount: dtos.filter((row) => row.pendingScore > 0).length,
+    pendingCount: effectiveDtos.filter((row) => row.pendingScore > 0).length,
   };
-  const itemStats = itemStatsOf(resolved.schema, rows);
-  const masteryMatrix = masteryMatrixOf(resolved.schema, rows, gradesBySubmission, itemStats);
+  const itemStats = itemStatsOf(resolved.schema, effectiveRows);
+  const masteryMatrix = masteryMatrixOf(
+    resolved.schema,
+    effectiveRows,
+    gradesBySubmission,
+    itemStats,
+  );
   const derivedFrom = resolveDerivedFromComparison(
     ctx.db,
     form.teacher_id,
     form.id,
-    rows.length,
+    effectiveRows.length,
     masteryMatrix,
   );
   const response: SubmissionsResponse = {
@@ -541,10 +681,11 @@ export async function handleSubmissions(ctx: RouteContext): Promise<void> {
     rows: dtos,
     shortItems: shortItemsOf(resolved.schema),
     itemStats,
-    collectionStats: collectionStatsOf(resolved.schema, rows),
+    collectionStats: collectionStatsOf(resolved.schema, effectiveRows),
     coverageMatrix: coverageMatrixOf(resolved.schema),
     masteryMatrix,
     ...(derivedFrom === undefined ? {} : { derivedFrom }),
+    ...(rosterStatus === undefined ? {} : { rosterStatus }),
   };
   sendJson(ctx.res, 200, response);
 }
@@ -574,9 +715,16 @@ export async function handleSubmissionsCsv(ctx: RouteContext): Promise<void> {
   const resolved = resolveAnalyticsVersion(ctx, form.id, form.published_version_id);
   if (resolved === undefined) return;
   const rows = listSubmissionsByVersion(ctx.db, form.id, resolved.versionId);
+  const rosterEntries = listRosterEntries(ctx.db, form.id);
+  const identities = listSubmissionIdentities(ctx.db, form.id, resolved.versionId);
+  const hasRosterContext = rosterEntries.length > 0 || identities.length > 0;
+  const identityBySubmission = mapIdentitiesBySubmission(identities);
+  const exportRows = hasRosterContext ? selectLatestRows(rows, identityBySubmission) : rows;
+  const redact = ctx.url.searchParams.get("redact") === "1";
+
   // CSV 的 score 列与看板同口径（自动分 + 人工分）：同一份数据两处不同数字，
   // 教师第一反应是"导出坏了"，而不是"看板没刷新"。
-  const gradesBySubmission = loadGradesBySubmission(ctx.db, rows);
+  const gradesBySubmission = loadGradesBySubmission(ctx.db, exportRows);
 
   const fieldIds = answerableFieldIds(resolved.schema);
   // 唯一允许「拼」SQL/文本的地方就是这里：表头是固定字面量 + 字段 id，
@@ -589,21 +737,58 @@ export async function handleSubmissionsCsv(ctx: RouteContext): Promise<void> {
   // - 代价：Excel 双击打开时中文会乱码（它按系统 ANSI 猜编码）。
   // - 给用户的话术：「用 Excel 的『数据 → 从文本/CSV 导入』并选 UTF-8」，
   //   或者用 Numbers / LibreOffice / `import pandas` 打开。这条已记入 P04 的已知缺口。
-  const header = [...CSV_BASE_COLUMNS, ...fieldIds].map(csvEscape).join(",");
+  const headerColumns = hasRosterContext
+    ? [...CSV_BASE_COLUMNS, "student_label", ...fieldIds]
+    : [...CSV_BASE_COLUMNS, ...fieldIds];
+  const header = headerColumns.map(csvEscape).join(",");
   const lines: string[] = [header];
-  for (const row of rows) {
+
+  const redactIndexByEntryId = new Map<string, number>(
+    rosterEntries.map((entry, index) => [entry.id, index]),
+  );
+  let nextFallbackIndex = rosterEntries.length;
+
+  for (const row of exportRows) {
     const answers = parseAnswers(row.answers_json);
     const merged = row.score + applyManualGrades(
       resolved.schema,
       gradesBySubmission.get(row.id) ?? {},
     ).manualScore;
-    const cells = [
-      row.id,
-      row.created_at,
-      String(merged),
-      String(row.max_score),
-      ...fieldIds.map((fieldId) => cellOf(answers[fieldId])),
-    ];
+
+    let studentLabelCell: string | undefined;
+    if (hasRosterContext) {
+      const identity = identityBySubmission.get(row.id);
+      if (identity === undefined) {
+        studentLabelCell = "";
+      } else if (redact) {
+        let index = redactIndexByEntryId.get(identity.rosterEntryId);
+        if (index === undefined) {
+          index = nextFallbackIndex;
+          nextFallbackIndex += 1;
+          redactIndexByEntryId.set(identity.rosterEntryId, index);
+        }
+        studentLabelCell = redactRosterLabel(index);
+      } else {
+        studentLabelCell = identity.labelSnapshot;
+      }
+    }
+
+    const cells = hasRosterContext
+      ? [
+          row.id,
+          row.created_at,
+          String(merged),
+          String(row.max_score),
+          studentLabelCell ?? "",
+          ...fieldIds.map((fieldId) => cellOf(answers[fieldId])),
+        ]
+      : [
+          row.id,
+          row.created_at,
+          String(merged),
+          String(row.max_score),
+          ...fieldIds.map((fieldId) => cellOf(answers[fieldId])),
+        ];
     lines.push(cells.map(csvEscape).join(","));
   }
   const csv = `${lines.join("\r\n")}\r\n`;

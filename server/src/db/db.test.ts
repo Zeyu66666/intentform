@@ -42,17 +42,21 @@ describe("openDatabase / migrate", () => {
     const db = openDatabase(":memory:");
     expect(tableNames(db)).toEqual([
       "form_assets",
+      "form_collection_controls",
       "form_deletions",
       "form_derivations",
       "form_redo_stack",
+      "form_roster_entries",
       "form_settings",
       "form_versions",
       "forms",
       "login_attempts",
       "manual_grades",
+      "submission_identities",
       "submissions",
       "teachers",
       "usage_daily",
+      "used_submit_tokens",
     ]);
     db.close();
   });

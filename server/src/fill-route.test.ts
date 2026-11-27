@@ -95,6 +95,48 @@ describe("GET /f/:slug", () => {
     const response = await call(app, "GET", `/f/${quiz.slug}`, { csrf: false, origin: null });
     expect(response.status).toBe(200);
   });
+
+  it("P47 下发一次性 submitToken、collectionStatus 与可选 roster，且仍满足 VC3 字节零泄漏", async () => {
+    const { app, cookie } = await boot();
+    const quiz = await createPublishedQuiz(app, cookie);
+
+    const openView = await call<FillViewResponse>(app, "GET", `/f/${quiz.slug}`);
+    expect(openView.status).toBe(200);
+    expect(openView.json.submitToken).toMatch(/^[0-9a-f]{32}\.\d+\.[0-9a-f]{64}$/);
+    expect(openView.json.collectionStatus).toEqual({ closed: false });
+    expect(openView.json.roster).toBeUndefined();
+
+    // 开启名单与手动收卷
+    await call(app, "POST", `/api/forms/${quiz.formId}/roster`, {
+      body: { text: "张三\n李四" },
+      cookie,
+    });
+    await call(app, "POST", `/api/forms/${quiz.formId}/settings`, {
+      body: {
+        showAnswersAfterSubmit: false,
+        collectionClosed: true,
+        closesAt: "2099-05-01T10:00:00.000Z",
+        rosterAllowResubmit: true,
+      },
+      cookie,
+    });
+
+    const closedRosterView = await call<FillViewResponse>(app, "GET", `/f/${quiz.slug}`);
+    expect(closedRosterView.status).toBe(200);
+    expect(closedRosterView.json.submitToken).toMatch(/^[0-9a-f]{32}\.\d+\.[0-9a-f]{64}$/);
+    expect(closedRosterView.json.collectionStatus).toEqual({
+      closed: true,
+      reason: "manual",
+      closesAt: "2099-05-01T10:00:00.000Z",
+    });
+    expect(closedRosterView.json.roster?.enabled).toBe(true);
+    expect(closedRosterView.json.roster?.allowResubmit).toBe(true);
+    expect(closedRosterView.json.roster?.entries.map((e) => e.label)).toEqual(["张三", "李四"]);
+
+    for (const key of FORBIDDEN_KEYS) {
+      expect(closedRosterView.text).not.toContain(key);
+    }
+  });
 });
 
 describe("GET /f/:slug 的 HTML 分流", () => {

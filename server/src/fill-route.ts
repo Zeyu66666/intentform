@@ -15,9 +15,16 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { formSchema, publicView, type FillViewResponse } from "@intentform/schema";
+import {
+  evaluateCollectionStatus,
+  formSchema,
+  publicView,
+  type FillViewResponse,
+} from "@intentform/schema";
+import { getCollectionControl, listRosterEntries } from "./db/classroom.ts";
 import { findPublishedFormBySlug, findVersion } from "./db/forms.ts";
 import { sendApiError, sendJson, type RouteContext } from "./http.ts";
+import { issueSubmitToken } from "./submit-token.ts";
 
 /** 生产同源部署时，`/f/:slug` 的 document 请求（浏览器直接打开）需要一张 HTML 壳。 */
 const WEB_INDEX_CANDIDATES: readonly string[] = [
@@ -96,6 +103,8 @@ export async function handleFillView(ctx: RouteContext): Promise<void> {
   }
   // ↓ 全文件唯一一次 publicView；之后 schema 变量不再被引用。
   const view = publicView(schema.data);
+  const control = getCollectionControl(ctx.db, form.id);
+  const rosterEntries = listRosterEntries(ctx.db, form.id);
   const response: FillViewResponse = {
     ok: true,
     formId: form.id,
@@ -103,6 +112,17 @@ export async function handleFillView(ctx: RouteContext): Promise<void> {
     versionN: version.n,
     slug,
     form: view,
+    submitToken: issueSubmitToken(slug, ctx.env.sessionSecret),
+    collectionStatus: evaluateCollectionStatus(control),
+    ...(rosterEntries.length > 0
+      ? {
+          roster: {
+            enabled: true,
+            allowResubmit: control.rosterAllowResubmit,
+            entries: rosterEntries,
+          },
+        }
+      : {}),
   };
   sendJson(ctx.res, 200, response);
 }
