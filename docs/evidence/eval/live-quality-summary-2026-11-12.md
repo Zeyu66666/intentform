@@ -1,19 +1,20 @@
 # Live 质量摘要（评委快速核验版）
 
-更新时间：2026-11-12  
-目的：把 `eval/runs/latest.json` 指向的历史 live 评测与本轮 live 对抗实测放在同一页，避免把 replay/mock 结果冒充模型质量。
+更新时间：2026-11-27（追加 P48 `generate.v7` + `verify.v1` 全量实测；保留 2026-10-28 与 2026-11-12 历史记录）  
+目的：把历次 `live` 评测与对抗实测放在同一索引下，避免把 replay/mock 结果冒充模型质量。
 
 ## 先看结论
 
 | 证据 | 来源 | 样本 | 结果 | 能证明什么 |
 |---|---|---:|---|---|
+| **最新全量 live + 核对评测** | live，`live-2026-11-27T02-51-31-p48-v7-verify` | 28 判分 + 2 澄清 + 123 客观题核对 | **判分 27/28（96.4%）**；澄清 2/2；计划一致 19/28；**答案核对一致率 94.3%**（116 一致 / 5 存疑 / 2 不确定，抓出 2 题真错 + 3 题填空格式风险） | 当前 `generate.v7` + `plan.v3` + `verify.v1` 的真实结构履约与盲做纠错能力（见 [`live-comparison-2026-11-27.md`](./live-comparison-2026-11-27.md)） |
 | 历史整份需求评测 | live，`live-2026-10-28T11-56-12-r06c` | 28 条判分需求 + 2 条澄清探针 | 判分需求 28/28（100%）；澄清 2/2（100%）；计划结构完全一致 21/28 | 当时 `generate.v3`、DeepSeek chat、fitness.v3 下的结构履行能力 |
-| 本轮主生成 | live，2026-11-12 | 1 条二次函数需求 | 5.02s；6 个节点；0 错行；0 修复；1381 prompt / 1164 completion tokens | 当前 Key、模型和 SSE 实际可用；不是 replay/mock |
-| 本轮对抗 | live，2026-11-12 | 5 条输入，各 1 次 | 5/5 HTTP 200，均收到 `understand → generate → validate → done`；0 失败、0 修复 | 当前模型对这些输入能完成结构化输出；**不能单凭成功终态证明语义拒答正确** |
+| 阶段性主生成 | live，2026-11-12 | 1 条二次函数需求 | 5.02s；6 个节点；0 错行；0 修复；1381 prompt / 1164 completion tokens | 当时 Key、模型和 SSE 实际可用；不是 replay/mock |
+| 阶段性对抗 | live，2026-11-12 | 5 条输入，各 1 次 | 5/5 HTTP 200，均收到 `understand → generate → validate → done`；0 失败、0 修复 | 模型对对抗输入能完成结构化输出；**不能单凭成功终态证明语义拒答正确** |
 
-历史报告原文：[`live-2026-10-28.md`](./live-2026-10-28.md)  
-机器索引：[`eval/runs/latest.json`](../../../eval/runs/latest.json)  
-判定器说明：[`eval/README.md`](../../../eval/README.md)
+最新对比报告：[`live-comparison-2026-11-27.md`](./live-comparison-2026-11-27.md) · N-14 修复实录：[`live-repair-2026-11-27.md`](./live-repair-2026-11-27.md)  
+最新报告原文：[`live-2026-11-27.md`](./live-2026-11-27.md) · 历史基线：[`live-2026-10-28.md`](./live-2026-10-28.md)  
+机器索引：[`eval/runs/latest.json`](../../../eval/runs/latest.json) · 判定器说明：[`eval/README.md`](../../../eval/README.md)
 
 ## 历史 live 评测
 
