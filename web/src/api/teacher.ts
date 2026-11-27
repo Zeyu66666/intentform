@@ -13,6 +13,8 @@ import {
   type CreateFormRequest,
   type CreateFormResponse,
   type DeleteFormResponse,
+  type FigureGenerateRequest,
+  type FigureGenerateResponse,
   type FormDetailResponse,
   type FormRosterResponse,
   type FormSettingsRequest,
@@ -93,6 +95,11 @@ export interface TeacherApi {
     formId: string,
     file: ReferenceFileLike,
   ) => Promise<ApiResult<AssetUploadResponse>>;
+  /** AI 学科配图生成（P49）：按题干与意图生成模板参数与确定性 SVG。 */
+  readonly generateFigure: (
+    formId: string,
+    request: FigureGenerateRequest,
+  ) => Promise<ApiResult<FigureGenerateResponse>>;
   /** 表单详情：编辑页拿它的 `version.id` 当乐观锁的 `baseVersionId`。 */
   readonly getForm: (formId: string, versionId?: string) => Promise<ApiResult<FormDetailResponse>>;
   /**
@@ -193,6 +200,12 @@ export function createTeacherApi(client: HttpClient): TeacherApi {
         csrf: true,
       }),
     uploadAsset: (formId, file) => assetApi.upload(formId, file),
+    generateFigure: (formId, request) =>
+      client.request<FigureGenerateResponse>(API_PATHS.formFigure(formId), {
+        method: "POST",
+        body: request,
+        csrf: true,
+      }),
     getForm: (formId, versionId) => client.request<FormDetailResponse>(API_PATHS.form(formId, versionId)),
     getSettings: (formId) => client.request<FormSettingsResponse>(API_PATHS.formSettings(formId)),
     updateSettings: (formId, request) =>

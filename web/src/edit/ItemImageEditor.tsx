@@ -6,29 +6,41 @@
  * 再换一张，不会连续产生两个版本；未保存就离开顶多留下一个没被引用的资产。
  */
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 
-import type { ItemImage } from "@intentform/schema";
+import type { ChoiceOption, ItemImage } from "@intentform/schema";
 
 import type { TeacherApi } from "../api/teacher";
 import { QuestionImage } from "../render/QuestionImage";
+import { FigurePanel } from "./FigurePanel";
 
 const BUTTON =
   "inline-flex min-h-[36px] cursor-pointer items-center rounded-sm border border-line bg-surface px-2 text-sm text-ink hover:border-accent hover:text-accent";
+
+export interface ItemImageEditorProps {
+  readonly formId: string;
+  readonly api: TeacherApi;
+  readonly image: ItemImage | null;
+  readonly onImage: (image: ItemImage | null) => void;
+  readonly baseVersionId?: string;
+  readonly itemId?: string;
+  readonly stem?: string;
+  readonly options?: readonly ChoiceOption[] | null;
+}
 
 export function ItemImageEditor({
   formId,
   api,
   image,
   onImage,
-}: {
-  readonly formId: string;
-  readonly api: TeacherApi;
-  readonly image: ItemImage | null;
-  readonly onImage: (image: ItemImage | null) => void;
-}): JSX.Element {
+  baseVersionId,
+  itemId,
+  stem,
+  options,
+}: ItemImageEditorProps): JSX.Element {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const upload = (file: File): void => {
     setBusy(true);
@@ -50,6 +62,7 @@ export function ItemImageEditor({
         <label className={`${BUTTON} ${busy ? "cursor-not-allowed opacity-60" : ""}`}>
           {image === null ? "上传配图" : "更换配图"}
           <input
+            ref={fileInputRef}
             type="file"
             data-testid="edit-image-file"
             accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
@@ -84,6 +97,22 @@ export function ItemImageEditor({
           {error}
         </p>
       )}
+
+      {baseVersionId !== undefined && itemId !== undefined ? (
+        <FigurePanel
+          formId={formId}
+          baseVersionId={baseVersionId}
+          itemId={itemId}
+          stem={stem ?? ""}
+          options={options ?? null}
+          api={api}
+          currentImage={image}
+          onImage={onImage}
+          onFallbackUpload={() => {
+            fileInputRef.current?.click();
+          }}
+        />
+      ) : null}
 
       <QuestionImage image={image} />
       {image === null ? (

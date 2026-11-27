@@ -1,0 +1,256 @@
+import { describe, expect, it } from "vitest";
+
+import type { FigureGenerateResponse, FigureSpec } from "@intentform/schema";
+
+import {
+  createInitialFigureState,
+  discardFigure,
+  finishAdoptingFailure,
+  finishAdoptingSuccess,
+  receiveFigureOutcome,
+  startAdopting,
+  startFigureRequest,
+  syncFigureContext,
+  updateDraftAlt,
+  updateDraftLegend,
+  updateDraftSpec,
+} from "./figure-state";
+
+const M01_SPEC: FigureSpec = {
+  templateId: "M01",
+  a: 1,
+  b: -2,
+  c: -3,
+  xMin: -3,
+  xMax: 5,
+  showAxisOfSymmetry: true,
+  showVertex: true,
+  showRoots: true,
+  showYIntercept: false,
+};
+
+const READY_RESPONSE: Extract<FigureGenerateResponse, { readonly status: "ready" }> = {
+  ok: true,
+  status: "ready",
+  templateId: "M01",
+  spec: M01_SPEC,
+  svg: '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="320"></svg>',
+  width: 480,
+  height: 320,
+  alt: "二次函数抛物线",
+  legend: [{ symbol: "V", text: "顶点 (1, -4)" }],
+  warnings: [],
+  cached: false,
+  source: "mock",
+  promptVersion: "fig-v1",
+};
+
+describe("figure-state 状态机与竞态保护", () => {
+  it("初始状态为 idle，且处理 ready / clarify / unsupported 三种成功响应", () => {
+    const initial = createInitialFigureState("q1", "已知二次函数 y = x^2 - 2x - 3");
+    expect(initial.phase).toEqual({ status: "idle", staleNotice: null });
+
+    const req1 = startFigureRequest(initial, "标出顶点", "generate");
+    expect(req1.requestId).toBe(1);
+    expect(req1.state.phase.status).toBe("loading");
+
+    const ready = receiveFigureOutcome(req1.state, req1.requestId, { ok: true, data: READY_RESPONSE });
+    expect(ready.phase.status).toBe("ready");
+    if (ready.phase.status === "ready") {
+      expect(ready.phase.candidate).toEqual(READY_RESPONSE);
+      expect(ready.phase.draftSpec).toEqual(M01_SPEC);
+      expect(ready.phase.draftAlt).toBe("二次函数抛物线");
+      expect(ready.phase.draftLegend).toEqual([{ symbol: "V", text: "顶点 (1, -4)" }]);
+    }
+
+    const req2 = startFigureRequest(ready, "", "generate");
+    const clarify = receiveFigureOutcome(req2.state, req2.requestId, {
+      ok: true,
+      data: {
+        ok: true,
+        status: "clarify",
+        question: "请说明斜面倾角",
+        hints: ["30° 光滑斜面"],
+        source: "mock",
+        promptVersion: "fig-v1",
+      },
+    });
+    expect(clarify.phase.status).toBe("clarify");
+    if (clarify.phase.status === "clarify") {
+      expect(clarify.phase.question).toBe("请说明斜面倾角");
+      expect(clarify.phase.hints).toEqual(["30° 光滑斜面"]);
+    }
+
+    const req3 = startFigureRequest(clarify, "", "generate");
+    const unsupported = receiveFigureOutcome(req3.state, req3.requestId, {
+      ok: true,
+      data: {
+        ok: true,
+        status: "unsupported",
+        reason: "不支持写实照片",
+        suggestion: "请手工上传图片",
+        source: "mock",
+        promptVersion: "fig-v1",
+      },
+    });
+    expect(unsupported.phase.status).toBe("unsupported");
+  });
+
+  it("并发请求竞态：后发先至或先发后至时丢弃旧 requestId 响应", () => {
+    const s0 = createInitialFigureState("q1", "题干");
+    const first = startFigureRequest(s0, "第一次", "generate");
+    const second = startFigureRequest(first.state, "第二次", "generate");
+    expect(second.requestId).toBe(2);
+
+    // 旧请求（1）晚到：必须被忽略，保持 loading
+    const afterStale = receiveFigureOutcome(second.state, first.requestId, {
+      ok: true,
+      data: READY_RESPONSE,
+    });
+    expect(afterStale.phase.status).toBe("loading");
+    expect(afterStale.activeRequestId).toBe(2);
+
+    // 新请求（2）到达：正常落盘
+    const afterFresh = receiveFigureOutcome(afterStale, second.requestId, {
+      ok: true,
+      data: { ...READY_RESPONSE, alt: "最新结果" },
+    });
+    expect(afterFresh.phase.status).toBe("ready");
+    if (afterFresh.phase.status === "ready") {
+      expect(afterFresh.phase.draftAlt).toBe("最新结果");
+    }
+  });
+
+  it("切题竞态：itemId 变化立即失效在途请求并清空候选态，旧响应到达时丢弃", () => {
+    const s0 = createInitialFigureState("q1", "题干1");
+    const req = startFigureRequest(s0, "", "generate");
+
+    const switched = syncFigureContext(req.state, "q2", "题干2");
+    expect(switched.itemId).toBe("q2");
+    expect(switched.activeRequestId).toBeNull();
+    expect(switched.phase).toEqual({ status: "idle", staleNotice: null });
+
+    const afterLate = receiveFigureOutcome(switched, req.requestId, {
+      ok: true,
+      data: READY_RESPONSE,
+    });
+    expect(afterLate).toBe(switched);
+  });
+
+  it("改题干竞态：idle 无候选时不惊扰，loading/ready 时清理过时候选并提示重新生成", () => {
+    const idle = createInitialFigureState("q1", "原题干");
+    const idleEdited = syncFigureContext(idle, "q1", "原题干（修改中）");
+    expect(idleEdited.phase).toEqual({ status: "idle", staleNotice: null });
+
+    const req = startFigureRequest(idleEdited, "", "generate");
+    const ready = receiveFigureOutcome(req.state, req.requestId, {
+      ok: true,
+      data: READY_RESPONSE,
+    });
+    expect(ready.phase.status).toBe("ready");
+
+    const afterStemChange = syncFigureContext(ready, "q1", "新题干");
+    expect(afterStemChange.activeRequestId).toBeNull();
+    expect(afterStemChange.phase).toEqual({
+      status: "idle",
+      staleNotice: "题干已修改，请重新生成配图",
+    });
+
+    // 在途请求改题干后晚到也会被丢弃
+    const req2 = startFigureRequest(afterStemChange, "", "generate");
+    const stemChangedWhileLoading = syncFigureContext(req2.state, "q1", "再改一次");
+    const afterLate = receiveFigureOutcome(stemChangedWhileLoading, req2.requestId, {
+      ok: true,
+      data: READY_RESPONSE,
+    });
+    expect(afterLate.phase).toEqual({
+      status: "idle",
+      staleNotice: "题干已修改，请重新生成配图",
+    });
+  });
+
+  it("重绘与错误处理：普通重绘失败保留 draftSpec，409 冲突切至 error 需刷新", () => {
+    const s0 = createInitialFigureState("q1", "题干");
+    const req1 = startFigureRequest(s0, "", "generate");
+    const ready = receiveFigureOutcome(req1.state, req1.requestId, {
+      ok: true,
+      data: READY_RESPONSE,
+    });
+
+    const edited = updateDraftAlt(
+      updateDraftLegend(
+        updateDraftSpec(ready, { ...M01_SPEC, a: 2 }),
+        [{ symbol: "V", text: "新顶点" }],
+      ),
+      "新替代文本",
+    );
+    expect(edited.phase.status).toBe("ready");
+
+    const rerenderReq = startFigureRequest(edited, "", "rerender");
+    expect(rerenderReq.state.phase.status).toBe("ready");
+    if (rerenderReq.state.phase.status === "ready") {
+      expect(rerenderReq.state.phase.rerendering).toBe(true);
+    }
+
+    const rerenderFail = receiveFigureOutcome(rerenderReq.state, rerenderReq.requestId, {
+      ok: false,
+      failure: { status: 400, code: "bad_request", message: "参数非法" },
+    });
+    expect(rerenderFail.phase.status).toBe("ready");
+    if (rerenderFail.phase.status === "ready") {
+      expect(rerenderFail.phase.rerendering).toBe(false);
+      expect(rerenderFail.phase.adoptError).toBe("参数非法");
+      expect(rerenderFail.phase.draftSpec).toEqual({ ...M01_SPEC, a: 2 });
+    }
+
+    const rerenderConflict = startFigureRequest(rerenderFail, "", "rerender");
+    const afterConflict = receiveFigureOutcome(rerenderConflict.state, rerenderConflict.requestId, {
+      ok: false,
+      failure: { status: 409, code: "version_conflict", message: "版本冲突" },
+    });
+    expect(afterConflict.phase.status).toBe("error");
+    if (afterConflict.phase.status === "error") {
+      expect(afterConflict.phase.needsReload).toBe(true);
+    }
+  });
+
+  it("采用配图流程：成功重置并允许落库，失败保留候选与错误信息，中途切题则放弃落库", () => {
+    const s0 = createInitialFigureState("q1", "题干");
+    const req = startFigureRequest(s0, "", "generate");
+    const ready = receiveFigureOutcome(req.state, req.requestId, {
+      ok: true,
+      data: READY_RESPONSE,
+    });
+
+    // 采用失败
+    const adopt1 = startAdopting(ready);
+    expect(adopt1).not.toBeNull();
+    if (adopt1 === null) return;
+    const failed = finishAdoptingFailure(adopt1.state, adopt1.requestId, "上传失败");
+    expect(failed.phase.status).toBe("ready");
+    if (failed.phase.status === "ready") {
+      expect(failed.phase.adopting).toBe(false);
+      expect(failed.phase.adoptError).toBe("上传失败");
+    }
+
+    // 采用途中切题 -> 完成后 applied 必须为 false
+    const adopt2 = startAdopting(failed);
+    expect(adopt2).not.toBeNull();
+    if (adopt2 === null) return;
+    const switched = syncFigureContext(adopt2.state, "q2", "题干2");
+    const lateAdopt = finishAdoptingSuccess(switched, adopt2.requestId);
+    expect(lateAdopt.applied).toBe(false);
+
+    // 正常采用成功
+    const adopt3 = startAdopting(failed);
+    expect(adopt3).not.toBeNull();
+    if (adopt3 === null) return;
+    const okAdopt = finishAdoptingSuccess(adopt3.state, adopt3.requestId);
+    expect(okAdopt.applied).toBe(true);
+    expect(okAdopt.state.phase).toEqual({ status: "idle", staleNotice: null });
+
+    // 放弃
+    const discarded = discardFigure(failed);
+    expect(discarded.phase).toEqual({ status: "idle", staleNotice: null });
+  });
+});

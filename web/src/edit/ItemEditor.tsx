@@ -87,6 +87,7 @@ export interface ItemEditorProps {
   readonly hasDraft: boolean;
   readonly index: number;
   readonly formId: string;
+  readonly baseVersionId?: string;
   readonly api: TeacherApi;
   readonly onImage: (image: ItemImage | null) => void;
   readonly objectives: readonly Objective[];
@@ -116,6 +117,7 @@ export function ItemEditor({
   hasDraft,
   index,
   formId,
+  baseVersionId,
   api,
   onImage,
   objectives,
@@ -228,7 +230,16 @@ export function ItemEditor({
       </Group>
 
       <Group title="配图" hint="几何图形、实验装置等需要看图作答的题目">
-        <ItemImageEditor formId={formId} api={api} image={draft.image} onImage={onImage} />
+        <ItemImageEditor
+          formId={formId}
+          api={api}
+          image={draft.image}
+          onImage={onImage}
+          {...(baseVersionId === undefined ? {} : { baseVersionId })}
+          itemId={item.id}
+          stem={draft.stem}
+          options={draft.options}
+        />
       </Group>
 
       {isChoice ? (

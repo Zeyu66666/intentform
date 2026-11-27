@@ -557,6 +557,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
                 hasDraft={edit.drafts[selected.id] !== undefined}
                 index={selectedOrdinal < 1 ? 0 : selectedOrdinal - 1}
                 formId={formId}
+                baseVersionId={edit.baseVersionId}
                 api={api}
                 objectives={detail.schema.meta.objectives}
                 upTarget={targets.up}
