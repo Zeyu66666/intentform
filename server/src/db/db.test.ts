@@ -43,6 +43,7 @@ describe("openDatabase / migrate", () => {
     expect(tableNames(db)).toEqual([
       "form_assets",
       "form_deletions",
+      "form_derivations",
       "form_redo_stack",
       "form_settings",
       "form_versions",
