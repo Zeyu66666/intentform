@@ -21,6 +21,7 @@ import { readFile, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 
 import { DEFAULT_FIXTURE_DIR } from "./config.ts";
+import { parseFigureModelPayload } from "./figure.ts";
 import { FIXTURE_MAX_BYTES, fixturePaths } from "./fixtures.ts";
 import { inferFormKind } from "./generate.ts";
 import { LineSplitter } from "./line-splitter.ts";
@@ -32,9 +33,9 @@ import { validateLine } from "./validate-line.ts";
 
 /**
  * 总数上限：3 条预置×2（`plan.*` + `generate.*`）+ 2 `verify.*` + 3 `patch.*` +
- * live 修复演示×2（`generate.*` + `repair.*`）= 13 ≤ 16，留少量余量。
+ * live 修复演示×2（`generate.*` + `repair.*`）+ `figure.*` 配图录像 ≤ 24，留适量余量。
  */
-export const MAX_FIXTURES = 16;
+export const MAX_FIXTURES = 24;
 
 /** 允许与 `repair.*` 配套存在的 `generate.*` 录像中最多包含的需修复坏行数。 */
 const MAX_REPAIRABLE_BAD_LINES = 3;
@@ -292,6 +293,20 @@ async function checkOne(
       detail: opsDetail,
     });
     if (!opsOk) problems.push(`${hash}: patch 录像不合法（${opsDetail}）`);
+  } else if (promptVersion.startsWith("figure.")) {
+    const fullText = chunks.map((chunk) => chunk.d).join("");
+    const parsed = parseFigureModelPayload(fullText);
+    const figureDetail = parsed.ok
+      ? parsed.payload.status === "ready"
+        ? `status=ready templateId=${parsed.payload.spec.templateId}`
+        : `status=${parsed.payload.status}`
+      : parsed.issues.map((issue) => `${issue.code}: ${issue.message}`).join("；");
+    items.push({
+      name: "配图录像能被 parseFigureModelPayload 吃下",
+      ok: parsed.ok,
+      detail: figureDetail,
+    });
+    if (!parsed.ok) problems.push(`${hash}: figure 录像不合法（${figureDetail}）`);
   } else if (promptVersion.startsWith("verify.")) {
     const badVerifyLines = nonEmpty.filter((line) => !validateVerifyLine(line));
     const verifyOk = nonEmpty.length > 0 && badVerifyLines.length === 0;
