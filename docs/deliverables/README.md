@@ -38,7 +38,7 @@ node scripts/metrics.mjs --check
 ## 内容口径
 
 <!-- metrics:start -->
-- 最新指标事实源（`docs/evidence/metrics.json`，更新于 2026-11-27）：107 个测试文件 / 1226 条用例，HTTP 闭环 VC1–VC23（23/23），由 `node scripts/metrics.mjs --sync` 自动同步；`build_intro_v2.py` 生成 `作品介绍-意卷IntentForm.docx` 时直接读取该文件。
+- 最新指标事实源（`docs/evidence/metrics.json`，更新于 2026-11-27）：113 个测试文件 / 1318 条用例，HTTP 闭环 VC1–VC24（24/24），由 `node scripts/metrics.mjs --sync` 自动同步；`build_intro_v2.py` 生成 `作品介绍-意卷IntentForm.docx` 时直接读取该文件。
 <!-- metrics:end -->
 
 - 历史评测与本轮复验分开标注：测试/HTTP/浏览器/安全数字以 `docs/evidence/metrics.json` 与对应脚本实测为准，模型质量以 `docs/evidence/eval/live-quality-summary-2026-11-12.md` 为准；

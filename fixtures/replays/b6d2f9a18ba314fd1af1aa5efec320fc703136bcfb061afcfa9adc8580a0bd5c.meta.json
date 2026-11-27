@@ -1,0 +1,16 @@
+{
+  "recordedAt": "2026-11-27T08:18:13.442Z",
+  "model": "deepseek-chat",
+  "promptVersion": "figure.v1",
+  "schemaVersion": 1,
+  "requirementHash": "b6d2f9a18ba314fd1af1aa5efec320fc703136bcfb061afcfa9adc8580a0bd5c",
+  "requirementPreview": "<question_stem>\n质量为 m 的物块放在倾角为 30° 的粗糙固定斜面上并保持静止，请画出物块所受重力 G、支持力 N 和静摩擦力 f 的受力示意",
+  "chunks": 199,
+  "totalMs": 1042,
+  "usage": {
+    "promptTokens": 1265,
+    "completionTokens": 199
+  },
+  "upstream": "openai-compatible:api.deepseek.com",
+  "mode": "record"
+}

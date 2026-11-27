@@ -189,7 +189,7 @@ LLM_MODE=live LLM_API_KEY=sk-... pnpm dev:server
 ## 验证与质量
 
 <!-- metrics:start -->
-> 指标单一事实源：[`docs/evidence/metrics.json`](docs/evidence/metrics.json)（更新于 2026-11-27 · 107 个测试文件 / 1226 条用例 · HTTP 闭环 VC1–VC23，由 `node scripts/metrics.mjs --sync` 同步）。
+> 指标单一事实源：[`docs/evidence/metrics.json`](docs/evidence/metrics.json)（更新于 2026-11-27 · 113 个测试文件 / 1318 条用例 · HTTP 闭环 VC1–VC24，由 `node scripts/metrics.mjs --sync` 同步）。
 <!-- metrics:end -->
 
 ```bash
@@ -197,7 +197,7 @@ pnpm install --frozen-lockfile
 pnpm check                      # = lint + typecheck + test
 node scripts/secret-scan.mjs    # 工作区密钥扫描
 node scripts/secret-scan.mjs --history   # 全历史扫描
-pnpm verify                     # = node scripts/verify.mjs，VC1–VC23
+pnpm verify                     # = node scripts/verify.mjs，VC1–VC24
 pnpm replay:canonical           # 规范化回放一致性校验（同需求两次 replay SHA-256 一致）
 node scripts/metrics.mjs --check         # 校验 metrics.json 与文档指标一致
 node scripts/browser-closed-loop.mjs     # 生产构建 + 真浏览器闭环
@@ -207,8 +207,8 @@ pnpm eval                       # 整份需求达标率（模式随 LLM_MODE；�
 | 命令 | 覆盖范围 |
 |---|---|
 | `pnpm typecheck` | 四个包全量类型检查 |
-| `pnpm test` | 107 个测试文件 / 1226 条用例（oxlint `--deny-warnings`、Vitest） |
-| `node scripts/verify.mjs` | HTTP 语义闭环 VC1–VC23；自起临时服务与临时库，不碰 `data/intentform.db` |
+| `pnpm test` | 113 个测试文件 / 1318 条用例（oxlint `--deny-warnings`、Vitest） |
+| `node scripts/verify.mjs` | HTTP 语义闭环 VC1–VC24；自起临时服务与临时库，不碰 `data/intentform.db` |
 | `node scripts/replay-canonical.mjs --json` | 规范化回放一致性校验：独立起 `LLM_MODE=replay` 临时服务，两次生成同一预置需求并断言去挥发字段后的规范化 SSE 逐字节与 SHA-256 一致 |
 | `node scripts/metrics.mjs --check` | 快速只读校验 `docs/evidence/metrics.json` 与 `README.md`、`docs/deliverables/README.md` 指标一致（`--sync` 实跑采集并写回） |
 | `node scripts/browser-closed-loop.mjs` | 先构建生产前端、再由同源 Node 托管，用 headless Chrome 点完二十一步（登录优先、流式生成与蓝图/预览就地编辑、保存草稿→编辑器发布、学生页作答与提交、看板、教师批改、一句话改/撤销/重做、意图澄清、收集页问卷闭环、打印版 PDF 与 Word、答案解析、暗色模式、跳过蓝图直生成、单题编辑、覆盖缺口补题、AI 辅助评分、模型设置填 Key 不回显、上传参考试卷与难度分布、删除表单二次确认、题目配图上传→发布→学生页/Word）并写截图到 `docs/evidence/`；同时断言首页 CSP 响应头 |
@@ -241,7 +241,7 @@ pnpm eval                       # 整份需求达标率（模式随 LLM_MODE；�
 [verify] VC21 错题巩固闭环：干扰项识别、巩固蓝图配额与隐私隔离、前后测掌握率正增益 … 通过
 [verify] VC22 课堂交付闭环：提交令牌防重放、轻量名单与重交取最后一次、CSV 脱敏与收卷控制 … 通过
 [verify] VC23 实录录像零 Key 复现：verify.v1 核对、patch.v2 改题与 N-14 修复环回放 … 通过
-[verify] 全部通过（23/23）
+[verify] 全部通过（24/24）
 ```
 
 `pnpm verify` 证明的是 HTTP 语义闭环，不是浏览器里的真实操作；后者归 `browser-closed-loop.mjs`。两条证据链互不替代。
