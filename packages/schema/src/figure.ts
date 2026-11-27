@@ -1,9 +1,15 @@
 /**
- * P49 AI 学科配图契约层：首批 4 类主题模板 Schema、元信息与学科语义校验（Zero third-party deps）。
+ * P50 AI 学科配图契约层：全量 24 类学科模板 Schema、元信息与学科语义校验（Zero third-party deps）。
+ *
+ * 覆盖《图像计划》§2 全部 24 类模板：
+ * - 数学 M01–M08（8 类）
+ * - 物理 P01–P09（9 类）
+ * - 化学 C01–C07（7 类）
  *
  * 硬约束：
  * - 只依赖 `zod` 与同包常量，不接触 Node / 浏览器 API。
  * - 所有数值字段均带 `.finite()` 与显式安全区间，防止 `NaN`/`Infinity`/极端坐标破坏 SVG 渲染。
+ * - 严格保留既有 `M01`、`M06`、`P03`、`P05` 字段名称与校验行为 100% 向后兼容。
  * - `validateFigureSpec` 使用穷举 `switch` + `assertNever`，新增模板漏分支会在编译期报错。
  */
 
@@ -13,17 +19,38 @@ import { assertNever } from "./constants.ts";
 
 /* --------------------------------- 模板清单与元信息 --------------------------------- */
 
-export const FIGURE_TEMPLATE_IDS = ["M01", "M06", "P03", "P05"] as const;
+export const FIGURE_TEMPLATE_IDS = [
+  "M01",
+  "M02",
+  "M03",
+  "M04",
+  "M05",
+  "M06",
+  "M07",
+  "M08",
+  "P01",
+  "P02",
+  "P03",
+  "P04",
+  "P05",
+  "P06",
+  "P07",
+  "P08",
+  "P09",
+  "C01",
+  "C02",
+  "C03",
+  "C04",
+  "C05",
+  "C06",
+  "C07",
+] as const;
 
 export type FigureTemplateId = (typeof FIGURE_TEMPLATE_IDS)[number];
 
-export type FigureSubject = "math" | "physics";
+export type FigureSubject = "math" | "physics" | "chemistry";
 
-export type FigureTemplateName =
-  | "二次函数图像"
-  | "三角形与辅助线"
-  | "斜面与受力分析"
-  | "薄透镜成像光路";
+export type FigureTemplateName = string;
 
 export interface FigureTemplateMeta {
   readonly id: FigureTemplateId;
@@ -33,9 +60,29 @@ export interface FigureTemplateMeta {
 
 export const FIGURE_TEMPLATE_META: Readonly<Record<FigureTemplateId, FigureTemplateMeta>> = {
   M01: { id: "M01", subject: "math", name: "二次函数图像" },
+  M02: { id: "M02", subject: "math", name: "一次与分段函数" },
+  M03: { id: "M03", subject: "math", name: "指数与对数" },
+  M04: { id: "M04", subject: "math", name: "正弦与余弦" },
+  M05: { id: "M05", subject: "math", name: "圆锥曲线" },
   M06: { id: "M06", subject: "math", name: "三角形与辅助线" },
+  M07: { id: "M07", subject: "math", name: "圆与切线" },
+  M08: { id: "M08", subject: "math", name: "立体几何线框" },
+  P01: { id: "P01", subject: "physics", name: "基础串并联电路" },
+  P02: { id: "P02", subject: "physics", name: "混联与测量电路" },
   P03: { id: "P03", subject: "physics", name: "斜面与受力分析" },
+  P04: { id: "P04", subject: "physics", name: "杠杆与定滑轮" },
   P05: { id: "P05", subject: "physics", name: "薄透镜成像光路" },
+  P06: { id: "P06", subject: "physics", name: "反射与折射" },
+  P07: { id: "P07", subject: "physics", name: "运动图像" },
+  P08: { id: "P08", subject: "physics", name: "磁场方向" },
+  P09: { id: "P09", subject: "physics", name: "液体压强与浮力" },
+  C01: { id: "C01", subject: "chemistry", name: "过滤装置" },
+  C02: { id: "C02", subject: "chemistry", name: "蒸馏装置" },
+  C03: { id: "C03", subject: "chemistry", name: "滴定装置" },
+  C04: { id: "C04", subject: "chemistry", name: "气体收集装置" },
+  C05: { id: "C05", subject: "chemistry", name: "基础分离与浓缩" },
+  C06: { id: "C06", subject: "chemistry", name: "简单有机结构式" },
+  C07: { id: "C07", subject: "chemistry", name: "离子与粒子示意" },
 };
 
 /** 模板 id 守卫。 */
@@ -54,7 +101,7 @@ export const figureLegendItemSchema = z.object({
 
 export type FigureLegendItem = z.infer<typeof figureLegendItemSchema>;
 
-/* --------------------------------- 四类模板 Schema --------------------------------- */
+/* --------------------------------- 数学 M01–M08 --------------------------------- */
 
 /** M01：二次函数图像 `y = a x^2 + b x + c`。 */
 export const m01FigureSpecSchema = z.object({
@@ -80,6 +127,110 @@ export const m01FigureSpecSchema = z.object({
     )
     .max(6)
     .optional(),
+});
+
+/** M02：一次与分段函数。 */
+export const m02FigureSpecSchema = z.object({
+  templateId: z.literal("M02"),
+  segments: z
+    .array(
+      z.object({
+        k: z.number().finite().min(-20).max(20),
+        b: z.number().finite().min(-50).max(50),
+        xStart: z.number().finite().min(-50).max(50),
+        xEnd: z.number().finite().min(-50).max(50),
+        startOpen: z.boolean().optional(),
+        endOpen: z.boolean().optional(),
+      }),
+    )
+    .min(1)
+    .max(4),
+  xMin: z.number().finite().min(-50).max(50),
+  xMax: z.number().finite().min(-50).max(50),
+  yMin: z.number().finite().min(-200).max(200).optional(),
+  yMax: z.number().finite().min(-200).max(200).optional(),
+  highlightPoints: z
+    .array(
+      z.object({
+        label: z.string().trim().min(1).max(16),
+        x: z.number().finite().min(-50).max(50),
+        y: z.number().finite().min(-200).max(200),
+      }),
+    )
+    .max(6)
+    .optional(),
+});
+
+/** M03：指数与对数函数。 */
+export const m03FigureSpecSchema = z.object({
+  templateId: z.literal("M03"),
+  curves: z
+    .array(
+      z.object({
+        kind: z.enum(["exp", "log"]),
+        base: z.number().finite().min(0.05).max(20),
+        scale: z.number().finite().min(-10).max(10).optional(),
+        shiftX: z.number().finite().min(-20).max(20).optional(),
+        shiftY: z.number().finite().min(-20).max(20).optional(),
+        label: z.string().trim().min(1).max(24).optional(),
+      }),
+    )
+    .min(1)
+    .max(3),
+  xMin: z.number().finite().min(-20).max(20),
+  xMax: z.number().finite().min(-20).max(20),
+  yMin: z.number().finite().min(-50).max(50).optional(),
+  yMax: z.number().finite().min(-50).max(50).optional(),
+  showAsymptote: z.boolean().optional(),
+  highlightPoints: z
+    .array(
+      z.object({
+        label: z.string().trim().min(1).max(16),
+        x: z.number().finite().min(-20).max(20),
+        y: z.number().finite().min(-50).max(50),
+      }),
+    )
+    .max(6)
+    .optional(),
+});
+
+/** M04：正弦与余弦函数。 */
+export const m04FigureSpecSchema = z.object({
+  templateId: z.literal("M04"),
+  waves: z
+    .array(
+      z.object({
+        kind: z.enum(["sin", "cos"]),
+        amplitude: z.number().finite().min(-10).max(10),
+        omega: z.number().finite().min(0.1).max(10),
+        phase: z.number().finite().min(-6.3).max(6.3).optional(),
+        offset: z.number().finite().min(-10).max(10).optional(),
+        label: z.string().trim().min(1).max(24).optional(),
+      }),
+    )
+    .min(1)
+    .max(2),
+  xMin: z.number().finite().min(-25).max(25),
+  xMax: z.number().finite().min(-25).max(25),
+  piTicks: z.boolean().optional(),
+  showExtrema: z.boolean().optional(),
+});
+
+/** M05：圆锥曲线（椭圆、双曲线、抛物线）。 */
+export const m05FigureSpecSchema = z.object({
+  templateId: z.literal("M05"),
+  conicType: z.enum(["ellipse", "hyperbola", "parabola"]),
+  orientation: z.enum(["horizontal", "vertical"]),
+  a: z.number().finite().min(0.5).max(10),
+  b: z.number().finite().min(0.5).max(10).optional(),
+  p: z.number().finite().min(0.5).max(8).optional(),
+  center: z
+    .tuple([z.number().finite().min(-6).max(6), z.number().finite().min(-6).max(6)])
+    .optional(),
+  showFoci: z.boolean().optional(),
+  showAsymptotes: z.boolean().optional(),
+  showDirectrix: z.boolean().optional(),
+  showVertices: z.boolean().optional(),
 });
 
 const triangleCoordSchema = z.number().finite().min(-12).max(12);
@@ -136,6 +287,116 @@ export const m06FigureSpecSchema = z.object({
     .optional(),
 });
 
+/** M07：圆与切线。 */
+export const m07FigureSpecSchema = z.object({
+  templateId: z.literal("M07"),
+  radius: z.number().finite().min(1).max(8),
+  centerLabel: z.string().trim().min(1).max(4).optional(),
+  points: z
+    .array(
+      z.object({
+        label: z.string().trim().min(1).max(4),
+        angleDeg: z.number().finite().min(-360).max(360),
+      }),
+    )
+    .min(1)
+    .max(6),
+  chords: z
+    .array(z.tuple([z.string().trim().min(1).max(4), z.string().trim().min(1).max(4)]))
+    .max(6)
+    .optional(),
+  tangents: z
+    .array(
+      z.object({
+        atLabel: z.string().trim().min(1).max(4),
+        length: z.number().finite().min(1).max(8).optional(),
+        showRightAngle: z.boolean().optional(),
+      }),
+    )
+    .max(3)
+    .optional(),
+  showCenter: z.boolean().optional(),
+  showCentralAngle: z
+    .tuple([z.string().trim().min(1).max(4), z.string().trim().min(1).max(4)])
+    .optional(),
+});
+
+/** M08：立体几何线框。 */
+export const m08FigureSpecSchema = z.object({
+  templateId: z.literal("M08"),
+  solidType: z.enum(["cuboid", "triangular_pyramid", "square_pyramid", "prism"]),
+  dimensions: z
+    .object({
+      width: z.number().finite().min(1).max(10),
+      depth: z.number().finite().min(1).max(10),
+      height: z.number().finite().min(1).max(10),
+    })
+    .optional(),
+  viewAzimuthDeg: z.number().finite().min(-80).max(80).optional(),
+  viewElevationDeg: z.number().finite().min(10).max(60).optional(),
+  vertexLabels: z.array(z.string().trim().min(1).max(4)).min(4).max(8).optional(),
+  highlightEdges: z
+    .array(z.tuple([z.string().trim().min(1).max(4), z.string().trim().min(1).max(4)]))
+    .max(6)
+    .optional(),
+  auxSegments: z
+    .array(
+      z.object({
+        from: z.string().trim().min(1).max(4),
+        to: z.string().trim().min(1).max(4),
+        dashed: z.boolean().optional(),
+      }),
+    )
+    .max(4)
+    .optional(),
+  showHiddenDashed: z.boolean().optional(),
+});
+
+/* --------------------------------- 物理 P01–P09 --------------------------------- */
+
+/** P01：基础串并联电路。 */
+export const p01FigureSpecSchema = z.object({
+  templateId: z.literal("P01"),
+  topology: z.enum(["series", "parallel"]),
+  components: z
+    .array(
+      z.object({
+        kind: z.enum(["resistor", "bulb", "switch"]),
+        label: z.string().trim().min(1).max(12),
+        closed: z.boolean().optional(),
+      }),
+    )
+    .min(1)
+    .max(4),
+  sourceLabel: z.string().trim().min(1).max(12).optional(),
+  showSwitch: z.boolean().optional(),
+  switchClosed: z.boolean().optional(),
+  showCurrentArrow: z.boolean().optional(),
+});
+
+/** P02：混联与测量电路。 */
+export const p02FigureSpecSchema = z.object({
+  templateId: z.literal("P02"),
+  variant: z.enum([
+    "series_parallel",
+    "volt_amp_internal",
+    "volt_amp_external",
+    "sliding_rheostat",
+  ]),
+  resistorLabels: z.array(z.string().trim().min(1).max(12)).min(1).max(3),
+  showAmmeter: z.boolean().optional(),
+  showVoltmeter: z.boolean().optional(),
+  showRheostat: z.boolean().optional(),
+  sourceLabel: z.string().trim().min(1).max(12).optional(),
+  switchClosed: z.boolean().optional(),
+  meterLabels: z
+    .object({
+      ammeter: z.string().trim().min(1).max(6).optional(),
+      voltmeter: z.string().trim().min(1).max(6).optional(),
+    })
+    .optional(),
+});
+
 /** P03：斜面与受力分析。 */
 export const p03FigureSpecSchema = z.object({
   templateId: z.literal("P03"),
@@ -166,6 +427,21 @@ export const p03FigureSpecSchema = z.object({
   showAxes: z.boolean().optional(),
 });
 
+/** P04：杠杆与定滑轮。 */
+export const p04FigureSpecSchema = z.object({
+  templateId: z.literal("P04"),
+  mechanism: z.enum(["lever", "fixed_pulley", "movable_pulley"]),
+  leftArm: z.number().finite().min(0.5).max(10).optional(),
+  rightArm: z.number().finite().min(0.5).max(10).optional(),
+  leftForceLabel: z.string().trim().min(1).max(12).optional(),
+  rightForceLabel: z.string().trim().min(1).max(12).optional(),
+  fulcrumLabel: z.string().trim().min(1).max(6).optional(),
+  tiltDeg: z.number().finite().min(-25).max(25).optional(),
+  showArms: z.boolean().optional(),
+  loadLabel: z.string().trim().min(1).max(12).optional(),
+  pullAngleDeg: z.number().finite().min(0).max(90).optional(),
+});
+
 /** P05：薄透镜成像光路。 */
 export const p05FigureSpecSchema = z.object({
   templateId: z.literal("P05"),
@@ -181,17 +457,228 @@ export const p05FigureSpecSchema = z.object({
   imageLabel: z.string().trim().min(1).max(12).optional(),
 });
 
+/** P06：反射与折射。 */
+export const p06FigureSpecSchema = z.object({
+  templateId: z.literal("P06"),
+  phenomenon: z.enum(["reflection", "refraction", "both"]),
+  incidentAngleDeg: z.number().finite().min(5).max(85),
+  n1: z.number().finite().min(1).max(2.5),
+  n2: z.number().finite().min(1).max(2.5),
+  medium1Label: z.string().trim().min(1).max(16).optional(),
+  medium2Label: z.string().trim().min(1).max(16).optional(),
+  showNormal: z.boolean().optional(),
+  showAngles: z.boolean().optional(),
+});
+
+/** P07：运动图像（x-t / v-t）。 */
+export const p07FigureSpecSchema = z.object({
+  templateId: z.literal("P07"),
+  graphType: z.enum(["x-t", "v-t"]),
+  timeUnit: z.string().trim().min(1).max(8).optional(),
+  valueUnit: z.string().trim().min(1).max(10).optional(),
+  points: z
+    .array(z.tuple([z.number().finite().min(0).max(1000), z.number().finite().min(-1000).max(1000)]))
+    .min(2)
+    .max(8),
+  seriesLabel: z.string().trim().min(1).max(16).optional(),
+  showArea: z.boolean().optional(),
+  annotateSegments: z.boolean().optional(),
+});
+
+/** P08：磁场方向。 */
+export const p08FigureSpecSchema = z.object({
+  templateId: z.literal("P08"),
+  source: z.enum(["bar_magnet", "straight_wire", "solenoid"]),
+  orientation: z.enum(["horizontal", "vertical"]).optional(),
+  polarity: z.enum(["NS", "SN"]).optional(),
+  currentDir: z.enum(["up", "down", "into", "out"]).optional(),
+  showCompass: z.boolean().optional(),
+  showFieldLines: z.boolean().optional(),
+  hideFieldDirection: z.boolean().optional(),
+});
+
+/** P09：液体压强与浮力。 */
+export const p09FigureSpecSchema = z.object({
+  templateId: z.literal("P09"),
+  liquidLabel: z.string().trim().min(1).max(16).optional(),
+  liquidLevel: z.number().finite().min(0.3).max(0.9),
+  objectState: z.enum(["floating", "suspended", "sinking", "submerged_tethered"]),
+  objectLabel: z.string().trim().min(1).max(12).optional(),
+  forces: z.array(z.enum(["G", "F_buoy", "N", "T"])).max(4).optional(),
+  depthMarkers: z
+    .array(
+      z.object({
+        label: z.string().trim().min(1).max(12),
+        depthRatio: z.number().finite().min(0.05).max(0.98),
+      }),
+    )
+    .max(4)
+    .optional(),
+});
+
+/* --------------------------------- 化学 C01–C07 --------------------------------- */
+
+/** C01：过滤装置。 */
+export const c01FigureSpecSchema = z.object({
+  templateId: z.literal("C01"),
+  showStand: z.boolean().optional(),
+  showGlassRod: z.boolean().optional(),
+  liquidLevel: z.number().finite().min(0.2).max(0.85).optional(),
+  labels: z
+    .object({
+      funnel: z.string().trim().min(1).max(12).optional(),
+      rod: z.string().trim().min(1).max(12).optional(),
+      beaker: z.string().trim().min(1).max(12).optional(),
+      filterPaper: z.string().trim().min(1).max(12).optional(),
+    })
+    .optional(),
+  showFlowArrow: z.boolean().optional(),
+  allowErrorDemo: z.boolean().optional(),
+});
+
+/** C02：蒸馏装置。 */
+export const c02FigureSpecSchema = z.object({
+  templateId: z.literal("C02"),
+  condenserFlow: z.enum(["bottom_in_top_out", "top_in_bottom_out"]),
+  thermometerPosition: z.enum(["branch", "liquid"]),
+  heatSource: z.enum(["alcohol_lamp", "burner", "water_bath"]).optional(),
+  labels: z
+    .object({
+      flask: z.string().trim().min(1).max(12).optional(),
+      thermometer: z.string().trim().min(1).max(12).optional(),
+      condenser: z.string().trim().min(1).max(12).optional(),
+      receiver: z.string().trim().min(1).max(12).optional(),
+    })
+    .optional(),
+  allowErrorDemo: z.boolean().optional(),
+});
+
+/** C03：滴定装置。 */
+export const c03FigureSpecSchema = z.object({
+  templateId: z.literal("C03"),
+  buretteType: z.enum(["acid", "alkali"]),
+  titrantLabel: z.string().trim().min(1).max(16).optional(),
+  analyteLabel: z.string().trim().min(1).max(16).optional(),
+  readingMl: z.number().finite().min(0).max(50).optional(),
+  showZoomScale: z.boolean().optional(),
+  showMeniscus: z.boolean().optional(),
+  showStand: z.boolean().optional(),
+});
+
+/** C04：气体收集装置。 */
+export const c04FigureSpecSchema = z.object({
+  templateId: z.literal("C04"),
+  method: z.enum(["water_displacement", "upward_air", "downward_air"]),
+  gasLabel: z.string().trim().min(1).max(12).optional(),
+  tubeDepth: z.enum(["deep", "shallow"]).optional(),
+  allowErrorDemo: z.boolean().optional(),
+});
+
+/** C05：基础分离与浓缩（分液漏斗 / 蒸发皿）。 */
+export const c05FigureSpecSchema = z.object({
+  templateId: z.literal("C05"),
+  operation: z.enum(["separatory_funnel", "evaporation"]),
+  upperLayerLabel: z.string().trim().min(1).max(16).optional(),
+  lowerLayerLabel: z.string().trim().min(1).max(16).optional(),
+  soluteLabel: z.string().trim().min(1).max(16).optional(),
+  showGlassRod: z.boolean().optional(),
+  showBurner: z.boolean().optional(),
+});
+
+/** C06：简单有机结构式。 */
+export const c06FigureSpecSchema = z.object({
+  templateId: z.literal("C06"),
+  molecule: z.enum([
+    "methane",
+    "ethane",
+    "ethene",
+    "ethyne",
+    "ethanol",
+    "acetic_acid",
+    "benzene",
+    "acetaldehyde",
+    "ethyl_acetate",
+    "custom_chain",
+  ]),
+  showHydrogens: z.boolean().optional(),
+  highlightGroup: z.string().trim().min(1).max(12).optional(),
+  formulaLabel: z.string().trim().min(1).max(24).optional(),
+  customCarbons: z.number().int().min(1).max(6).optional(),
+  customFunctionalGroup: z.enum(["none", "oh", "cho", "cooh"]).optional(),
+});
+
+/** C07 离子/粒子物种定义。 */
+export const particleSpeciesSchema = z.object({
+  symbol: z.string().trim().min(1).max(12),
+  charge: z.string().trim().min(1).max(6).optional(),
+  count: z.number().int().min(1).max(8),
+  style: z.enum(["circle_filled", "circle_open", "triangle", "square"]),
+});
+
+export type ParticleSpecies = z.infer<typeof particleSpeciesSchema>;
+
+/** C07：离子与粒子示意。 */
+export const c07FigureSpecSchema = z.object({
+  templateId: z.literal("C07"),
+  mode: z.enum(["solution", "reaction"]),
+  species: z.array(particleSpeciesSchema).min(1).max(4),
+  afterSpecies: z.array(particleSpeciesSchema).min(1).max(4).optional(),
+  containerLabel: z.string().trim().min(1).max(16).optional(),
+});
+
+/* --------------------------------- 24 类联合 Schema --------------------------------- */
+
 export const figureSpecSchema = z.discriminatedUnion("templateId", [
   m01FigureSpecSchema,
+  m02FigureSpecSchema,
+  m03FigureSpecSchema,
+  m04FigureSpecSchema,
+  m05FigureSpecSchema,
   m06FigureSpecSchema,
+  m07FigureSpecSchema,
+  m08FigureSpecSchema,
+  p01FigureSpecSchema,
+  p02FigureSpecSchema,
   p03FigureSpecSchema,
+  p04FigureSpecSchema,
   p05FigureSpecSchema,
+  p06FigureSpecSchema,
+  p07FigureSpecSchema,
+  p08FigureSpecSchema,
+  p09FigureSpecSchema,
+  c01FigureSpecSchema,
+  c02FigureSpecSchema,
+  c03FigureSpecSchema,
+  c04FigureSpecSchema,
+  c05FigureSpecSchema,
+  c06FigureSpecSchema,
+  c07FigureSpecSchema,
 ]);
 
 export type M01FigureSpec = z.infer<typeof m01FigureSpecSchema>;
+export type M02FigureSpec = z.infer<typeof m02FigureSpecSchema>;
+export type M03FigureSpec = z.infer<typeof m03FigureSpecSchema>;
+export type M04FigureSpec = z.infer<typeof m04FigureSpecSchema>;
+export type M05FigureSpec = z.infer<typeof m05FigureSpecSchema>;
 export type M06FigureSpec = z.infer<typeof m06FigureSpecSchema>;
+export type M07FigureSpec = z.infer<typeof m07FigureSpecSchema>;
+export type M08FigureSpec = z.infer<typeof m08FigureSpecSchema>;
+export type P01FigureSpec = z.infer<typeof p01FigureSpecSchema>;
+export type P02FigureSpec = z.infer<typeof p02FigureSpecSchema>;
 export type P03FigureSpec = z.infer<typeof p03FigureSpecSchema>;
+export type P04FigureSpec = z.infer<typeof p04FigureSpecSchema>;
 export type P05FigureSpec = z.infer<typeof p05FigureSpecSchema>;
+export type P06FigureSpec = z.infer<typeof p06FigureSpecSchema>;
+export type P07FigureSpec = z.infer<typeof p07FigureSpecSchema>;
+export type P08FigureSpec = z.infer<typeof p08FigureSpecSchema>;
+export type P09FigureSpec = z.infer<typeof p09FigureSpecSchema>;
+export type C01FigureSpec = z.infer<typeof c01FigureSpecSchema>;
+export type C02FigureSpec = z.infer<typeof c02FigureSpecSchema>;
+export type C03FigureSpec = z.infer<typeof c03FigureSpecSchema>;
+export type C04FigureSpec = z.infer<typeof c04FigureSpecSchema>;
+export type C05FigureSpec = z.infer<typeof c05FigureSpecSchema>;
+export type C06FigureSpec = z.infer<typeof c06FigureSpecSchema>;
+export type C07FigureSpec = z.infer<typeof c07FigureSpecSchema>;
 export type FigureSpec = z.infer<typeof figureSpecSchema>;
 
 /* --------------------------------- 学科语义规则校验 --------------------------------- */
@@ -201,10 +688,32 @@ export const FIGURE_ERROR_CODES = [
   "E_FIG_X_RANGE",
   "E_FIG_Y_RANGE",
   "E_FIG_VERTEX_OUT_OF_VIEW",
+  "E_FIG_SEGMENT_INVALID",
+  "E_FIG_EXPONENT_LOG_BASE",
+  "E_FIG_TRIG_INVALID",
+  "E_FIG_CONIC_PARAMS",
   "E_FIG_DEGENERATE_TRIANGLE",
+  "E_FIG_CIRCLE_REF",
+  "E_FIG_SOLID_LABELS",
+  "E_FIG_CIRCUIT_TOPOLOGY",
   "E_FIG_CUSTOM_FORCE_ANGLE",
   "E_FIG_DUPLICATE_FORCE_LABEL",
+  "E_FIG_LEVER_ARMS",
   "E_FIG_OPTICS_AT_FOCUS",
+  "E_FIG_TOTAL_INTERNAL_REFLECTION",
+  "E_FIG_MOTION_TIME_ORDER",
+  "E_FIG_MAGNETIC_PARAMS",
+  "E_FIG_FLUID_DUPLICATE",
+  "E_FIG_FILTER_NO_ROD",
+  "E_FIG_DISTILL_THERMOMETER",
+  "E_FIG_DISTILL_CONDENSER",
+  "E_FIG_TITRATION_READING",
+  "E_FIG_GAS_TUBE_DEPTH",
+  "E_FIG_SEPARATION_LAYERS",
+  "E_FIG_ORGANIC_CHAIN",
+  "E_FIG_PARTICLE_REACTION",
+  "E_FIG_PARTICLE_DUPLICATE",
+  "E_FIG_PARTICLE_COUNT",
 ] as const;
 
 export type FigureErrorCode = (typeof FIGURE_ERROR_CODES)[number];
@@ -220,15 +729,52 @@ export type FigureValidationResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly errors: readonly FigureValidationError[] };
 
-/** 归一化受力标签：去除空白并保留大小写（物理中 `f` 摩擦力与 `F` 拉力为不同物理量）。 */
-function normalizeForceLabelKey(label: string): string {
+/** 归一化标签：去除空白并保留大小写（物理/化学中 `f` 摩擦力与 `F` 拉力等大小写语义不同）。 */
+function normalizeLabelKey(label: string): string {
   return label.replace(/\s+/gu, "");
+}
+
+/** 校验 C07 单个容器中的粒子物种（去重 + 单箱总数上限 24）。 */
+function validateParticleContainer(
+  items: readonly ParticleSpecies[],
+  fieldName: "species" | "afterSpecies",
+  errors: FigureValidationError[],
+): void {
+  const seenSymbols = new Set<string>();
+  let totalCount = 0;
+
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index];
+    if (item === undefined) continue;
+
+    totalCount += item.count;
+    const key = normalizeLabelKey(item.symbol);
+    if (seenSymbols.has(key)) {
+      errors.push({
+        code: "E_FIG_PARTICLE_DUPLICATE",
+        path: `${fieldName}[${String(index)}].symbol`,
+        message: `容器 ${fieldName} 中粒子符号 "${item.symbol}" 重复`,
+        repair: "将相同粒子的数量合并到同一条目，确保同一容器内粒子 symbol 唯一",
+      });
+    } else {
+      seenSymbols.add(key);
+    }
+  }
+
+  if (totalCount > 24) {
+    errors.push({
+      code: "E_FIG_PARTICLE_COUNT",
+      path: fieldName,
+      message: `容器 ${fieldName} 内粒子总数 ${String(totalCount)} 超过单箱上限 24`,
+      repair: "按比例缩减各粒子 count，使单个容器内粒子总数不超过 24",
+    });
+  }
 }
 
 /**
  * 校验配图模板参数的学科自洽性（纯函数）。
  *
- * 结构边界由 Zod 负责，这里检查跨字段的几何/物理有效性与可读性约束，
+ * 结构边界由 Zod 负责，这里检查跨字段的几何/物理/化学有效性与可读性约束，
  * 返回可供修复环或教师直接操作的 `code`/`path`/`message`/`repair`。
  */
 export function validateFigureSpec(spec: Readonly<FigureSpec>): FigureValidationResult {
@@ -282,6 +828,157 @@ export function validateFigureSpec(spec: Readonly<FigureSpec>): FigureValidation
       break;
     }
 
+    case "M02": {
+      if (spec.xMin >= spec.xMax) {
+        errors.push({
+          code: "E_FIG_X_RANGE",
+          path: "xMax",
+          message: `横轴范围 [${String(spec.xMin)}, ${String(spec.xMax)}] 无效，需满足 xMin < xMax`,
+          repair: "调整 xMin 与 xMax，使 xMax 严格大于 xMin",
+        });
+      }
+
+      if (spec.yMin !== undefined && spec.yMax !== undefined && spec.yMin >= spec.yMax) {
+        errors.push({
+          code: "E_FIG_Y_RANGE",
+          path: "yMax",
+          message: `纵轴范围 [${String(spec.yMin)}, ${String(spec.yMax)}] 无效，需满足 yMin < yMax`,
+          repair: "调整 yMin 与 yMax，使 yMax 严格大于 yMin，或省略以自动计算",
+        });
+      }
+
+      const validSegments: { readonly index: number; readonly xStart: number; readonly xEnd: number }[] = [];
+      for (let index = 0; index < spec.segments.length; index += 1) {
+        const seg = spec.segments[index];
+        if (seg === undefined) continue;
+        if (seg.xStart >= seg.xEnd) {
+          errors.push({
+            code: "E_FIG_SEGMENT_INVALID",
+            path: `segments[${String(index)}]`,
+            message: `分段区间 [${String(seg.xStart)}, ${String(seg.xEnd)}] 无效，需满足 xStart < xEnd`,
+            repair: "确保每一段的 xEnd 严格大于 xStart",
+          });
+        } else {
+          validSegments.push({ index, xStart: seg.xStart, xEnd: seg.xEnd });
+        }
+      }
+
+      validSegments.sort((a, b) => a.xStart - b.xStart || a.xEnd - b.xEnd);
+      for (let i = 1; i < validSegments.length; i += 1) {
+        const prev = validSegments[i - 1];
+        const cur = validSegments[i];
+        if (prev !== undefined && cur !== undefined && prev.xEnd > cur.xStart + 1e-6) {
+          errors.push({
+            code: "E_FIG_SEGMENT_INVALID",
+            path: `segments[${String(cur.index)}]`,
+            message: `分段区间 [${String(prev.xStart)}, ${String(prev.xEnd)}] 与 [${String(cur.xStart)}, ${String(cur.xEnd)}] 重叠`,
+            repair: "调整各分段定义域端点，使相邻区间不重叠（prev.xEnd <= cur.xStart）",
+          });
+        }
+      }
+      break;
+    }
+
+    case "M03": {
+      if (spec.xMin >= spec.xMax) {
+        errors.push({
+          code: "E_FIG_X_RANGE",
+          path: "xMax",
+          message: `横轴范围 [${String(spec.xMin)}, ${String(spec.xMax)}] 无效，需满足 xMin < xMax`,
+          repair: "调整 xMin 与 xMax，使 xMax 严格大于 xMin",
+        });
+      }
+
+      if (spec.yMin !== undefined && spec.yMax !== undefined && spec.yMin >= spec.yMax) {
+        errors.push({
+          code: "E_FIG_Y_RANGE",
+          path: "yMax",
+          message: `纵轴范围 [${String(spec.yMin)}, ${String(spec.yMax)}] 无效，需满足 yMin < yMax`,
+          repair: "调整 yMin 与 yMax，使 yMax 严格大于 yMin，或省略以自动计算",
+        });
+      }
+
+      for (let index = 0; index < spec.curves.length; index += 1) {
+        const curve = spec.curves[index];
+        if (curve === undefined) continue;
+
+        if (Math.abs(curve.base - 1) < 0.05) {
+          errors.push({
+            code: "E_FIG_EXPONENT_LOG_BASE",
+            path: `curves[${String(index)}].base`,
+            message: `底数 base=${String(curve.base)} 过接近 1（|base - 1| < 0.05），无法构成有效指数/对数函数`,
+            repair: "将底数调整为满足 base > 0 且 |base - 1| >= 0.05（例如 2、0.5 或 e≈2.718）",
+          });
+        }
+
+        const shiftX = curve.shiftX ?? 0;
+        if (curve.kind === "log" && spec.xMax <= shiftX + 0.05) {
+          errors.push({
+            code: "E_FIG_EXPONENT_LOG_BASE",
+            path: `curves[${String(index)}].shiftX`,
+            message: `对数函数定义域要求 x > ${String(shiftX)}，但当前视口上限 xMax=${String(spec.xMax)} 不在定义域内`,
+            repair: "增大 xMax 或减小 shiftX，使 xMax > shiftX + 0.05",
+          });
+        }
+
+        if (curve.scale !== undefined && Math.abs(curve.scale) < 0.05) {
+          errors.push({
+            code: "E_FIG_EXPONENT_LOG_BASE",
+            path: `curves[${String(index)}].scale`,
+            message: `缩放系数 scale=${String(curve.scale)} 过接近 0（|scale| < 0.05），曲线退化为常数线`,
+            repair: "省略 scale 或将其设为绝对值不小于 0.05 的非零实数",
+          });
+        }
+      }
+      break;
+    }
+
+    case "M04": {
+      if (spec.xMax - spec.xMin < 1) {
+        errors.push({
+          code: "E_FIG_X_RANGE",
+          path: "xMax",
+          message: `横轴范围 [${String(spec.xMin)}, ${String(spec.xMax)}] 无效，需满足 xMax - xMin >= 1`,
+          repair: "调整 xMin 与 xMax，使 xMax - xMin 至少为 1",
+        });
+      }
+
+      for (let index = 0; index < spec.waves.length; index += 1) {
+        const wave = spec.waves[index];
+        if (wave === undefined) continue;
+        if (Math.abs(wave.amplitude) < 0.1) {
+          errors.push({
+            code: "E_FIG_TRIG_INVALID",
+            path: `waves[${String(index)}].amplitude`,
+            message: `三角函数振幅 amplitude=${String(wave.amplitude)} 过小（|amplitude| < 0.1），图像退化为水平线`,
+            repair: "将 amplitude 调整为绝对值不小于 0.1 的非零实数",
+          });
+        }
+      }
+      break;
+    }
+
+    case "M05": {
+      if (spec.conicType === "parabola") {
+        if (spec.p === undefined || spec.p <= 0) {
+          errors.push({
+            code: "E_FIG_CONIC_PARAMS",
+            path: "p",
+            message: "抛物线模板必须提供正焦准距参数 p",
+            repair: "补充区间 [0.5, 8] 内的焦准距参数 p",
+          });
+        }
+      } else if (spec.b === undefined || spec.b <= 0) {
+        errors.push({
+          code: "E_FIG_CONIC_PARAMS",
+          path: "b",
+          message: `${spec.conicType === "ellipse" ? "椭圆" : "双曲线"}模板必须提供正半轴参数 b`,
+          repair: "补充区间 [0.5, 10] 内的半轴参数 b",
+        });
+      }
+      break;
+    }
+
     case "M06": {
       const { A, B, C } = spec.vertices;
       const ab = Math.hypot(B[0] - A[0], B[1] - A[1]);
@@ -296,6 +993,155 @@ export function validateFigureSpec(spec: Readonly<FigureSpec>): FigureValidation
           path: "vertices",
           message: `三角形退化或过窄（面积=${area.toFixed(3)}，边长=${ab.toFixed(2)}/${bc.toFixed(2)}/${ca.toFixed(2)}）`,
           repair: "调整顶点 A/B/C 坐标，确保三点不共线、面积 >= 0.25 且三边长均 >= 0.5",
+        });
+      }
+      break;
+    }
+
+    case "M07": {
+      const pointLabels = new Set<string>();
+      for (let index = 0; index < spec.points.length; index += 1) {
+        const pt = spec.points[index];
+        if (pt === undefined) continue;
+        if (pointLabels.has(pt.label)) {
+          errors.push({
+            code: "E_FIG_CIRCLE_REF",
+            path: `points[${String(index)}].label`,
+            message: `圆上点标签 "${pt.label}" 重复`,
+            repair: "为圆上各点指定互不重复的标签（例如 A、B、C、P）",
+          });
+        } else {
+          pointLabels.add(pt.label);
+        }
+      }
+
+      if (spec.chords !== undefined) {
+        for (let index = 0; index < spec.chords.length; index += 1) {
+          const chord = spec.chords[index];
+          if (chord === undefined) continue;
+          const [p1, p2] = chord;
+          if (p1 === p2) {
+            errors.push({
+              code: "E_FIG_CIRCLE_REF",
+              path: `chords[${String(index)}]`,
+              message: `弦的两端点不能为同一点 "${p1}"`,
+              repair: "指定两个不同的圆上点标签组成弦",
+            });
+          } else if (!pointLabels.has(p1) || !pointLabels.has(p2)) {
+            errors.push({
+              code: "E_FIG_CIRCLE_REF",
+              path: `chords[${String(index)}]`,
+              message: `弦 ["${p1}", "${p2}"] 引用了未在 points 中声明的点`,
+              repair: "确保弦的两个端点标签均已在 points 列表中定义",
+            });
+          }
+        }
+      }
+
+      if (spec.tangents !== undefined) {
+        for (let index = 0; index < spec.tangents.length; index += 1) {
+          const tangent = spec.tangents[index];
+          if (tangent === undefined) continue;
+          if (!pointLabels.has(tangent.atLabel)) {
+            errors.push({
+              code: "E_FIG_CIRCLE_REF",
+              path: `tangents[${String(index)}].atLabel`,
+              message: `切线切点 "${tangent.atLabel}" 未在 points 中声明`,
+              repair: "将切点 atLabel 设为 points 列表中已有的点标签",
+            });
+          }
+        }
+      }
+
+      if (spec.showCentralAngle !== undefined) {
+        const [p1, p2] = spec.showCentralAngle;
+        if (p1 === p2 || !pointLabels.has(p1) || !pointLabels.has(p2)) {
+          errors.push({
+            code: "E_FIG_CIRCLE_REF",
+            path: "showCentralAngle",
+            message: `圆心角引用 ["${p1}", "${p2}"] 无效，需为 points 中两个不同的点`,
+            repair: "指定 points 中两个互异的点标签作为圆心角端点",
+          });
+        }
+      }
+      break;
+    }
+
+    case "M08": {
+      if (spec.vertexLabels !== undefined) {
+        const seen = new Set<string>();
+        for (let index = 0; index < spec.vertexLabels.length; index += 1) {
+          const label = spec.vertexLabels[index];
+          if (label === undefined) continue;
+          const key = normalizeLabelKey(label);
+          if (seen.has(key)) {
+            errors.push({
+              code: "E_FIG_SOLID_LABELS",
+              path: `vertexLabels[${String(index)}]`,
+              message: `立体几何顶点标签 "${label}" 重复`,
+              repair: "为每个顶点指定互不重复的标签（例如 A、B、C、D、A1、B1、C1、D1）",
+            });
+          } else {
+            seen.add(key);
+          }
+        }
+      }
+      break;
+    }
+
+    case "P01": {
+      const seenLabels = new Set<string>();
+      for (let index = 0; index < spec.components.length; index += 1) {
+        const comp = spec.components[index];
+        if (comp === undefined) continue;
+        const key = normalizeLabelKey(comp.label);
+        if (seenLabels.has(key)) {
+          errors.push({
+            code: "E_FIG_CIRCUIT_TOPOLOGY",
+            path: `components[${String(index)}].label`,
+            message: `电路器件标签 "${comp.label}" 重复`,
+            repair: "为每个器件指定互不重复的标签（例如 R1、R2 或 L1、L2）",
+          });
+        } else {
+          seenLabels.add(key);
+        }
+      }
+
+      if (spec.topology === "parallel" && spec.components.length < 2) {
+        errors.push({
+          code: "E_FIG_CIRCUIT_TOPOLOGY",
+          path: "components",
+          message: "并联电路至少需要 2 个支路器件",
+          repair: "补充至少 2 个器件，或将 topology 改为 series",
+        });
+      }
+      break;
+    }
+
+    case "P02": {
+      const seenLabels = new Set<string>();
+      for (let index = 0; index < spec.resistorLabels.length; index += 1) {
+        const label = spec.resistorLabels[index];
+        if (label === undefined) continue;
+        const key = normalizeLabelKey(label);
+        if (seenLabels.has(key)) {
+          errors.push({
+            code: "E_FIG_CIRCUIT_TOPOLOGY",
+            path: `resistorLabels[${String(index)}]`,
+            message: `电阻标签 "${label}" 重复`,
+            repair: "为各电阻指定互不重复的标签（例如 R1、R2、R3）",
+          });
+        } else {
+          seenLabels.add(key);
+        }
+      }
+
+      if (spec.variant === "series_parallel" && spec.resistorLabels.length < 2) {
+        errors.push({
+          code: "E_FIG_CIRCUIT_TOPOLOGY",
+          path: "resistorLabels",
+          message: "混联电路（series_parallel）至少需要 2 个电阻标签",
+          repair: "在 resistorLabels 中提供至少 2 个互不重复的电阻标签",
         });
       }
       break;
@@ -316,7 +1162,7 @@ export function validateFigureSpec(spec: Readonly<FigureSpec>): FigureValidation
           });
         }
 
-        const key = normalizeForceLabelKey(force.label);
+        const key = normalizeLabelKey(force.label);
         if (seenLabels.has(key)) {
           errors.push({
             code: "E_FIG_DUPLICATE_FORCE_LABEL",
@@ -326,6 +1172,28 @@ export function validateFigureSpec(spec: Readonly<FigureSpec>): FigureValidation
           });
         } else {
           seenLabels.add(key);
+        }
+      }
+      break;
+    }
+
+    case "P04": {
+      if (spec.mechanism === "lever") {
+        if (spec.leftArm === undefined || spec.leftArm <= 0) {
+          errors.push({
+            code: "E_FIG_LEVER_ARMS",
+            path: "leftArm",
+            message: "杠杆模板必须提供正的左侧力臂长度 leftArm",
+            repair: "补充区间 [0.5, 10] 内的 leftArm 与 rightArm",
+          });
+        }
+        if (spec.rightArm === undefined || spec.rightArm <= 0) {
+          errors.push({
+            code: "E_FIG_LEVER_ARMS",
+            path: "rightArm",
+            message: "杠杆模板必须提供正的右侧力臂长度 rightArm",
+            repair: "补充区间 [0.5, 10] 内的 leftArm 与 rightArm",
+          });
         }
       }
       break;
@@ -343,6 +1211,199 @@ export function validateFigureSpec(spec: Readonly<FigureSpec>): FigureValidation
           message: `凸透镜物距 u=${String(spec.objectDistance)} 位于焦点 f=${String(spec.focalLength)} 处，不形成有限实/虚像`,
           repair: "调整 objectDistance 避开焦距 f（|u - f| >= 0.05），或显式设置 showImage: false 以展示一倍焦距平行光",
         });
+      }
+      break;
+    }
+
+    case "P06": {
+      const sinRefracted =
+        (spec.n1 / spec.n2) * Math.sin((spec.incidentAngleDeg * Math.PI) / 180);
+      if (spec.phenomenon === "refraction" && sinRefracted >= 0.999) {
+        errors.push({
+          code: "E_FIG_TOTAL_INTERNAL_REFLECTION",
+          path: "incidentAngleDeg",
+          message: `入射角 ${String(spec.incidentAngleDeg)}° 在 n1=${String(spec.n1)} -> n2=${String(spec.n2)} 条件下已发生全反射，不存在折射光线`,
+          repair: "减小入射角、调整折射率使 (n1/n2)*sin(θ) < 0.999，或将 phenomenon 改为 reflection/both",
+        });
+      }
+      break;
+    }
+
+    case "P07": {
+      for (let index = 1; index < spec.points.length; index += 1) {
+        const prev = spec.points[index - 1];
+        const cur = spec.points[index];
+        if (prev !== undefined && cur !== undefined && cur[0] <= prev[0]) {
+          errors.push({
+            code: "E_FIG_MOTION_TIME_ORDER",
+            path: `points[${String(index)}][0]`,
+            message: `时刻点 t[${String(index)}]=${String(cur[0])} 未严格大于前一点 t[${String(index - 1)}]=${String(prev[0])}`,
+            repair: "按时间严格递增顺序排列 points，确保每一点的横坐标 t 严格大于前一点",
+          });
+        }
+      }
+      break;
+    }
+
+    case "P08": {
+      if (spec.source === "straight_wire" && spec.currentDir === undefined) {
+        errors.push({
+          code: "E_FIG_MAGNETIC_PARAMS",
+          path: "currentDir",
+          message: "通电直导线（straight_wire）必须指定电流方向 currentDir",
+          repair: "补充 currentDir（up / down / into / out 之一）",
+        });
+      }
+      break;
+    }
+
+    case "P09": {
+      if (spec.forces !== undefined) {
+        const seenForces = new Set<string>();
+        for (let index = 0; index < spec.forces.length; index += 1) {
+          const force = spec.forces[index];
+          if (force === undefined) continue;
+          if (seenForces.has(force)) {
+            errors.push({
+              code: "E_FIG_FLUID_DUPLICATE",
+              path: `forces[${String(index)}]`,
+              message: `浮力/受力项 "${force}" 重复`,
+              repair: "移除 forces 中重复的力符号（G / F_buoy / N / T 各最多出现一次）",
+            });
+          } else {
+            seenForces.add(force);
+          }
+        }
+      }
+
+      if (spec.depthMarkers !== undefined) {
+        const seenMarkers = new Set<string>();
+        for (let index = 0; index < spec.depthMarkers.length; index += 1) {
+          const marker = spec.depthMarkers[index];
+          if (marker === undefined) continue;
+          const key = normalizeLabelKey(marker.label);
+          if (seenMarkers.has(key)) {
+            errors.push({
+              code: "E_FIG_FLUID_DUPLICATE",
+              path: `depthMarkers[${String(index)}].label`,
+              message: `深度标尺标签 "${marker.label}" 重复`,
+              repair: "为每个深度标尺指定互不重复的标签（例如 A、B 或 h1、h2）",
+            });
+          } else {
+            seenMarkers.add(key);
+          }
+        }
+      }
+      break;
+    }
+
+    case "C01": {
+      if (spec.allowErrorDemo !== true && spec.showGlassRod === false) {
+        errors.push({
+          code: "E_FIG_FILTER_NO_ROD",
+          path: "showGlassRod",
+          message: "标准过滤装置不可缺少玻璃棒引流（showGlassRod 为 false）",
+          repair: "将 showGlassRod 设为 true/省略，或若用于纠错题演示请显式设置 allowErrorDemo: true",
+        });
+      }
+      break;
+    }
+
+    case "C02": {
+      if (spec.allowErrorDemo !== true) {
+        if (spec.thermometerPosition === "liquid") {
+          errors.push({
+            code: "E_FIG_DISTILL_THERMOMETER",
+            path: "thermometerPosition",
+            message: "标准蒸馏装置温度计水银球应位于蒸馏烧瓶支管口（branch），而非插入液面（liquid）",
+            repair: "将 thermometerPosition 设为 \"branch\"，或若用于纠错题请显式设置 allowErrorDemo: true",
+          });
+        }
+        if (spec.condenserFlow === "top_in_bottom_out") {
+          errors.push({
+            code: "E_FIG_DISTILL_CONDENSER",
+            path: "condenserFlow",
+            message: "标准蒸馏装置冷凝水应遵循下进上出（bottom_in_top_out），而非上进下出",
+            repair: "将 condenserFlow 设为 \"bottom_in_top_out\"，或若用于纠错题请显式设置 allowErrorDemo: true",
+          });
+        }
+      }
+      break;
+    }
+
+    case "C03": {
+      if (spec.showZoomScale === true && spec.readingMl === undefined) {
+        errors.push({
+          code: "E_FIG_TITRATION_READING",
+          path: "readingMl",
+          message: "开启滴定管放大刻度（showZoomScale: true）时必须提供 readingMl 读数",
+          repair: "补充 [0, 50] 范围内的 readingMl，或关闭 showZoomScale",
+        });
+      }
+      break;
+    }
+
+    case "C04": {
+      if (
+        spec.allowErrorDemo !== true &&
+        (spec.method === "upward_air" || spec.method === "downward_air") &&
+        spec.tubeDepth === "shallow"
+      ) {
+        errors.push({
+          code: "E_FIG_GAS_TUBE_DEPTH",
+          path: "tubeDepth",
+          message: "排空气法收集气体时导气管必须伸至集气瓶底部（deep），不可过浅（shallow）",
+          repair: "将 tubeDepth 设为 \"deep\"，或若用于纠错题请显式设置 allowErrorDemo: true",
+        });
+      }
+      break;
+    }
+
+    case "C05": {
+      if (
+        spec.operation === "separatory_funnel" &&
+        spec.upperLayerLabel !== undefined &&
+        spec.lowerLayerLabel !== undefined &&
+        spec.upperLayerLabel === spec.lowerLayerLabel
+      ) {
+        errors.push({
+          code: "E_FIG_SEPARATION_LAYERS",
+          path: "lowerLayerLabel",
+          message: `分液装置上下层液体标签相同（均为 "${spec.upperLayerLabel}"），无法区分两相`,
+          repair: "为 upperLayerLabel 与 lowerLayerLabel 指定不同的液体名称（例如 有机层 / 水层）",
+        });
+      }
+      break;
+    }
+
+    case "C06": {
+      if (spec.molecule === "custom_chain" && spec.customCarbons === undefined) {
+        errors.push({
+          code: "E_FIG_ORGANIC_CHAIN",
+          path: "customCarbons",
+          message: "自定义碳链（custom_chain）必须指定碳原子数 customCarbons",
+          repair: "补充 1 至 6 之间的整数 customCarbons，或改用内置分子枚举值",
+        });
+      }
+      break;
+    }
+
+    case "C07": {
+      if (
+        spec.mode === "reaction" &&
+        (spec.afterSpecies === undefined || spec.afterSpecies.length === 0)
+      ) {
+        errors.push({
+          code: "E_FIG_PARTICLE_REACTION",
+          path: "afterSpecies",
+          message: "反应前后粒子示意（mode: \"reaction\"）必须提供反应后的 afterSpecies 列表",
+          repair: "补充非空的 afterSpecies 粒子列表，或将 mode 改为 \"solution\"",
+        });
+      }
+
+      validateParticleContainer(spec.species, "species", errors);
+      if (spec.afterSpecies !== undefined) {
+        validateParticleContainer(spec.afterSpecies, "afterSpecies", errors);
       }
       break;
     }
