@@ -49,6 +49,8 @@ const SAFE_INTERNAL_REF_RE = /^#[A-Za-z_][A-Za-z0-9_:-]*$/u;
 const TAG_NAME_RE = /^([A-Za-z_][A-Za-z0-9:._-]*)(?:[\s/]|$)/u;
 const CSS_ESCAPE_RE = /\\([0-9a-fA-F]{1,6})(?:\r\n|[ \t\r\n])?|\\([^\r\n])/gu;
 const CSS_COMMENT_RE = /\/\*[\s\S]*?\*\//gu;
+const XML_ENTITY_RE = /&(?:#(\d+);?|#[xX]([0-9a-fA-F]+);?|(amp|lt|gt|quot|apos);)/gu;
+const MAX_SURFACE_DECODE_ROUNDS = 4;
 
 function extractLocalName(qualifiedName: string): string {
   const colonIdx = qualifiedName.lastIndexOf(":");
@@ -60,8 +62,58 @@ function isForbiddenTagLocalName(localName: string): boolean {
   return FORBIDDEN_LOCAL_NAMES.has(localName) || localName.startsWith("animate");
 }
 
+function safeCodePoint(codePoint: number): string {
+  if (
+    !Number.isFinite(codePoint) ||
+    codePoint <= 0 ||
+    codePoint > 0x10ffff ||
+    (codePoint >= 0xd800 && codePoint <= 0xdfff)
+  ) {
+    return "\uFFFD";
+  }
+  return String.fromCodePoint(codePoint);
+}
+
 /**
- * 解码 CSS 转义序列（`\HHHHHH[ \t\r\n\f]?` 十六进制码点转义与 `\X` 字面转义）。
+ * 解码 XML 字符实体（十进制 `&#NNN;`、十六进制 `&#xHHH;` 与五大命名实体）。
+ *
+ * 用于拦截 `u&#114;l(...)`、`u&#x72;l(...)`、`@&#105;mport` 及双重编码绕过。
+ */
+export function decodeXmlEntities(text: string): string {
+  return text.replace(
+    XML_ENTITY_RE,
+    (
+      _match,
+      decimal: string | undefined,
+      hex: string | undefined,
+      named: string | undefined,
+    ) => {
+      if (decimal !== undefined) {
+        return safeCodePoint(Number.parseInt(decimal, 10));
+      }
+      if (hex !== undefined) {
+        return safeCodePoint(Number.parseInt(hex, 16));
+      }
+      switch (named) {
+        case "amp":
+          return "&";
+        case "lt":
+          return "<";
+        case "gt":
+          return ">";
+        case "quot":
+          return '"';
+        case "apos":
+          return "'";
+        default:
+          return "";
+      }
+    },
+  );
+}
+
+/**
+ * 解码 CSS 转义序列（`\HHHHHH[ \t\r\n]?` 十六进制码点转义与 `\X` 字面转义）。
  *
  * 用于拦截 `u\72l(https://evil)`、`@\69mport`、`\6a avascript:` 等 CSS 词法绕过。
  */
@@ -70,16 +122,7 @@ export function decodeCssEscapes(text: string): string {
     CSS_ESCAPE_RE,
     (_match, hex: string | undefined, literal: string | undefined) => {
       if (hex !== undefined) {
-        const codePoint = Number.parseInt(hex, 16);
-        if (
-          !Number.isFinite(codePoint) ||
-          codePoint === 0 ||
-          codePoint > 0x10ffff ||
-          (codePoint >= 0xd800 && codePoint <= 0xdfff)
-        ) {
-          return "\uFFFD";
-        }
-        return String.fromCodePoint(codePoint);
+        return safeCodePoint(Number.parseInt(hex, 16));
       }
       return literal ?? "";
     },
@@ -312,14 +355,42 @@ function scanTagAttributes(attrs: string): readonly ScannedAttribute[] {
   return result;
 }
 
-/** 对原始文本、CSS 转义解码文本、以及去除 CSS 注释后的文本共同执行危险模式审查。 */
+/** 迭代至不动点（上限 MAX_SURFACE_DECODE_ROUNDS 轮）收集 XML 实体与 CSS 转义规范化变体。 */
+function collectNormalizedSurfaceVariants(text: string): readonly string[] {
+  const seen = new Set<string>();
+  const add = (value: string): void => {
+    if (!seen.has(value)) seen.add(value);
+  };
+
+  add(text);
+  let current = text;
+  for (let round = 0; round < MAX_SURFACE_DECODE_ROUNDS; round += 1) {
+    const afterXml = decodeXmlEntities(current);
+    add(afterXml);
+    const afterCss = decodeCssEscapes(afterXml);
+    add(afterCss);
+    const afterComments = afterCss.replace(CSS_COMMENT_RE, "");
+    add(afterComments);
+
+    // 同步覆盖先 CSS 转义再 XML 实体的反向混合混淆
+    const cssFirst = decodeCssEscapes(current);
+    add(cssFirst);
+    const cssThenXml = decodeXmlEntities(cssFirst);
+    add(cssThenXml);
+    add(cssThenXml.replace(CSS_COMMENT_RE, ""));
+
+    if (afterComments === current && cssThenXml === current) {
+      break;
+    }
+    current = afterComments;
+  }
+
+  return [...seen];
+}
+
+/** 对原始文本、XML 实体解码与 CSS 转义解码迭代变体共同执行危险模式审查。 */
 function validateCssAndSchemeSurface(text: string): SvgValidationResult {
-  const decoded = decodeCssEscapes(text);
-  const decommented = decoded.replace(CSS_COMMENT_RE, "");
-  const variants =
-    decoded === text
-      ? [text, decommented]
-      : [text, decoded, decommented];
+  const variants = collectNormalizedSurfaceVariants(text);
 
   for (const candidate of variants) {
     if (JAVASCRIPT_SCHEME_RE.test(candidate)) {
@@ -402,11 +473,11 @@ export function validateGeneratedSvg(svg: string): SvgValidationResult {
         }
 
         if (attr.localName === "href") {
-          const target = attr.value.trim();
-          if (!SAFE_INTERNAL_REF_RE.test(target)) {
+          const decodedTarget = decodeXmlEntities(attr.value).trim();
+          if (!SAFE_INTERNAL_REF_RE.test(decodedTarget)) {
             return {
               ok: false,
-              reason: `SVG 仅允许页内锚点引用（#id），拒绝 ${attr.name}="${target}"`,
+              reason: `SVG 仅允许页内锚点引用（#id），拒绝 ${attr.name}="${attr.value.trim()}"`,
             };
           }
         }

@@ -22,7 +22,12 @@ import { renderC04 } from "./render-c04.ts";
 import { renderC05 } from "./render-c05.ts";
 import { renderC06 } from "./render-c06.ts";
 import { renderC07 } from "./render-c07.ts";
-import { decodeCssEscapes, scanSvgTags, validateGeneratedSvg } from "./sanitize.ts";
+import {
+  decodeCssEscapes,
+  decodeXmlEntities,
+  scanSvgTags,
+  validateGeneratedSvg,
+} from "./sanitize.ts";
 import { FIGURE_HEIGHT, FIGURE_WIDTH, type FigureRenderOutput } from "./svg-primitives.ts";
 
 function assertCleanDeterministicSvg(
@@ -116,10 +121,32 @@ describe("sanitize.ts 词法级加固与对抗测试", () => {
     }
   });
 
-  it("放行合法确定性 SVG（含页内 #id 与正文文本）", () => {
+  it("拦截 XML 字符实体、双重编码及 XML+CSS 混合混淆绕过", () => {
+    expect(decodeXmlEntities("u&#114;l(http://evil)")).toBe("url(http://evil)");
+    expect(decodeXmlEntities("u&#x72;l(http://evil)")).toBe("url(http://evil)");
+    expect(decodeXmlEntities("&#35;a")).toBe("#a");
+    expect(decodeXmlEntities("&amp;&lt;&gt;&quot;&apos;")).toBe('&<>"\'');
+
+    const entityBypassPayloads = [
+      wrap('<rect style="fill:u&#114;l(http://evil)"/>'),
+      wrap('<rect fill="u&#x72;l(http://evil)"/>'),
+      wrap("<style>rect{fill:u&#114;l(http://evil)}</style>"),
+      wrap('<style>@&#105;mport "http://evil/x.css";</style>'),
+      wrap('<style>@&#x69;mport "http://evil/x.css";</style>'),
+      wrap('<rect style="fill:u&amp;#114;l(http://evil)"/>'),
+      wrap('<rect style="fill:u&#92;72l(http://evil)"/>'),
+      wrap('<a href="&#104;ttp://evil.test/x">x</a>'),
+      wrap('<a href="&#106;avascript:alert(1)">x</a>'),
+    ];
+    for (const payload of entityBypassPayloads) {
+      expect(validateGeneratedSvg(payload).ok).toBe(false);
+    }
+  });
+
+  it("放行合法确定性 SVG（含页内 #id、实体编码页内锚点 href=\"&#35;a\" 与正文转义文本）", () => {
     const valid = wrap(
       '<defs><clipPath id="plot-1"><rect x="0" y="0" width="100" height="100"/></clipPath></defs>' +
-        '<g clip-path="url(#plot-1)"><rect title="a &gt; b" x="1" y="1" width="10" height="10"/><text x="5" y="5">action=1</text></g>',
+        '<g clip-path="url(#plot-1)"><use href="&#35;plot-1"/><rect title="a &gt; b" x="1" y="1" width="10" height="10"/><text x="5" y="5">a &lt; b, action=1</text></g>',
     );
     expect(validateGeneratedSvg(valid)).toEqual({ ok: true });
   });
