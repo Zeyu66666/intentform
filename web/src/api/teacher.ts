@@ -14,6 +14,7 @@ import {
   type CreateFormResponse,
   type DeleteFormResponse,
   type FormDetailResponse,
+  type FormRosterResponse,
   type FormSettingsRequest,
   type FormSettingsResponse,
   type GradeRequest,
@@ -39,6 +40,7 @@ import {
   type SupplementItemResponse,
   type UndoDraftRequest,
   type UndoDraftResponse,
+  type UpdateRosterRequest,
 } from "@intentform/schema";
 
 import { createAssetApi } from "./assets";
@@ -102,6 +104,13 @@ export interface TeacherApi {
     formId: string,
     request: FormSettingsRequest,
   ) => Promise<ApiResult<FormSettingsResponse>>;
+  /** 读取表单轻量名单（P47 N-10）。 */
+  readonly getRoster: (formId: string) => Promise<ApiResult<FormRosterResponse>>;
+  /** 更新或清空表单轻量名单（P47 N-10）。 */
+  readonly updateRoster: (
+    formId: string,
+    request: UpdateRosterRequest,
+  ) => Promise<ApiResult<FormRosterResponse>>;
   /**
    * 提交一批 op 生成新草稿版本（省赛 R-03）。
    *
@@ -188,6 +197,13 @@ export function createTeacherApi(client: HttpClient): TeacherApi {
     getSettings: (formId) => client.request<FormSettingsResponse>(API_PATHS.formSettings(formId)),
     updateSettings: (formId, request) =>
       client.request<FormSettingsResponse>(API_PATHS.formSettings(formId), {
+        method: "POST",
+        body: request,
+        csrf: true,
+      }),
+    getRoster: (formId) => client.request<FormRosterResponse>(API_PATHS.formRoster(formId)),
+    updateRoster: (formId, request) =>
+      client.request<FormRosterResponse>(API_PATHS.formRoster(formId), {
         method: "POST",
         body: request,
         csrf: true,

@@ -15,10 +15,11 @@
 import { useEffect, useMemo, useReducer, useState } from "react";
 import type { FormEvent } from "react";
 
-import { VERSION_CONFLICT_MESSAGE } from "@intentform/schema";
+import { COLLECTION_CLOSED_MESSAGE, VERSION_CONFLICT_MESSAGE } from "@intentform/schema";
 
 import { createFillApi } from "../api/fill";
 import { createHttpClient } from "../api/http";
+import { formatDateTime } from "../format";
 import { Link } from "../Link";
 import { ThemeToggle } from "../theme/ThemeToggle";
 import { answerReducer, EMPTY_ANSWERS } from "./answers";
@@ -36,6 +37,7 @@ import {
   canSubmit,
   mapSubmitOutcome,
   missingSummary,
+  resolveRosterSelection,
   type SubmitState,
 } from "./submit";
 
@@ -58,10 +60,14 @@ export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
   const [attempt, setAttempt] = useState(0);
   const [answers, dispatch] = useReducer(answerReducer, EMPTY_ANSWERS);
   const [submit, setSubmit] = useState<SubmitState>({ kind: "idle" });
+  const [selectedEntryId, setSelectedEntryId] = useState("");
+  const [typedRosterLabel, setTypedRosterLabel] = useState("");
 
   useEffect(() => {
     let cancelled = false;
     setLoad(null);
+    setSelectedEntryId("");
+    setTypedRosterLabel("");
     void api.load(slug).then((outcome) => {
       // 组件已卸载或 slug 变了：这次响应作废，不 setState（否则会把新 slug 的界面写脏）。
       if (cancelled) return;
@@ -78,11 +84,17 @@ export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
     event.preventDefault();
     if (view === null) return;
 
+    const rosterCheck = resolveRosterSelection(view.roster, selectedEntryId, typedRosterLabel);
+    if (!rosterCheck.ok) {
+      setSubmit({ kind: "failed", message: rosterCheck.message });
+      return;
+    }
+
     const next = beginSubmit(view.form.items, answers);
     setSubmit(next);
     if (next.kind !== "submitting") return;
 
-    void api.submit(buildSubmitRequest(view, answers)).then((outcome) => {
+    void api.submit(buildSubmitRequest(view, answers, rosterCheck.identity)).then((outcome) => {
       setSubmit(mapSubmitOutcome(outcome, view.form.meta.kind));
     });
   };
@@ -186,9 +198,31 @@ export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
     );
   }
 
+  if (view.collectionStatus?.closed === true) {
+    const closedText =
+      view.collectionStatus.reason === "deadline"
+        ? `已于 ${view.collectionStatus.closesAt === undefined ? "截止时间" : formatDateTime(view.collectionStatus.closesAt)} 自动截止`
+        : COLLECTION_CLOSED_MESSAGE;
+    return (
+      <main className={MAX_WIDTH}>
+        <InlineThemeBar />
+        <section
+          className="rounded-md border border-line bg-surface p-3"
+          data-testid="fill-closed"
+        >
+          <h1 className="m-0 text-lg font-semibold text-ink">{view.form.meta.title}</h1>
+          <p className="m-0 mt-2 text-sm text-danger" role="alert">
+            {closedText}
+          </p>
+        </section>
+      </main>
+    );
+  }
+
   const missing = submit.kind === "blocked" ? submit.missing : [];
   const missingIds = new Set(missing.map((field) => field.fieldId));
   const meta = view.form.meta;
+  const roster = view.roster;
 
   return (
     <main className={MAX_WIDTH}>
@@ -207,7 +241,9 @@ export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
             : "问卷 · 不计分"}
         </p>
         <p className="m-0 mt-1 text-xs text-muted">
-          匿名填写 · 提交后老师只能看到答卷内容与统计，不能对应到个人
+          {roster?.enabled
+            ? "实名名单作答"
+            : "匿名填写 · 提交后老师只能看到答卷内容与统计，不能对应到个人"}
         </p>
       </header>
 
@@ -218,6 +254,65 @@ export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
         }}
         noValidate
       >
+        {roster?.enabled ? (
+          <section
+            className="rounded-md border border-line bg-surface p-3"
+            data-testid="fill-roster-picker"
+          >
+            <div className="flex flex-col gap-2">
+              <div>
+                <label
+                  htmlFor="fill-roster-select"
+                  className="block text-sm font-medium text-ink"
+                >
+                  选择名单成员
+                </label>
+                <select
+                  id="fill-roster-select"
+                  data-testid="fill-roster-select"
+                  className="mt-1 min-h-[44px] w-full rounded-sm border border-line bg-surface px-2 text-sm text-ink"
+                  value={selectedEntryId}
+                  onChange={(event) => {
+                    const nextId = event.target.value;
+                    setSelectedEntryId(nextId);
+                    if (nextId !== "") setTypedRosterLabel("");
+                    if (submit.kind === "failed") setSubmit({ kind: "idle" });
+                  }}
+                >
+                  <option value="">请选择…</option>
+                  {roster.entries.map((entry) => (
+                    <option key={entry.id} value={entry.id}>
+                      {entry.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label
+                  htmlFor="fill-roster-input"
+                  className="block text-sm font-medium text-ink"
+                >
+                  或输入姓名/学号
+                </label>
+                <input
+                  id="fill-roster-input"
+                  type="text"
+                  data-testid="fill-roster-input"
+                  placeholder="输入名单中的姓名/学号"
+                  className="mt-1 min-h-[44px] w-full rounded-sm border border-line bg-surface px-2 text-sm text-ink"
+                  value={typedRosterLabel}
+                  onChange={(event) => {
+                    const nextValue = event.target.value;
+                    setTypedRosterLabel(nextValue);
+                    if (nextValue.trim() !== "") setSelectedEntryId("");
+                    if (submit.kind === "failed") setSubmit({ kind: "idle" });
+                  }}
+                />
+              </div>
+            </div>
+          </section>
+        ) : null}
+
         {view.form.items.map((item) => (
           <StudentField
             key={item.id}
@@ -265,6 +360,35 @@ export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
           </section>
         ) : null}
 
+        {submit.kind === "duplicate" ? (
+          <section
+            className="rounded-md border border-danger bg-surface p-2"
+            role="alert"
+            data-testid="fill-duplicate"
+          >
+            <p className="m-0 text-sm text-danger">{submit.message}</p>
+            <button
+              type="button"
+              className="mt-2 min-h-[44px] rounded-sm border border-accent px-2 py-1 text-sm text-accent"
+              onClick={() => {
+                window.location.reload();
+              }}
+            >
+              刷新页面
+            </button>
+          </section>
+        ) : null}
+
+        {submit.kind === "closed" ? (
+          <section
+            className="rounded-md border border-danger bg-surface p-2"
+            role="alert"
+            data-testid="fill-closed-error"
+          >
+            <p className="m-0 text-sm text-danger">{submit.message}</p>
+          </section>
+        ) : null}
+
         {submit.kind === "failed" ? (
           <p className="m-0 text-sm text-danger" role="alert" data-testid="fill-failed">
             {submit.message}
@@ -303,6 +427,10 @@ function submitLabel(state: SubmitState): string {
       return "已提交";
     case "conflict":
       return "请刷新页面后再提交";
+    case "duplicate":
+      return "请刷新页面";
+    case "closed":
+      return "已停止收集";
     default:
       return assertNeverState(state);
   }

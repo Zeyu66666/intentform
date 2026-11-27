@@ -13,12 +13,21 @@ describe("csvHref", () => {
   it("formId 里的特殊字符只编码一次", () => {
     expect(csvHref("a/b")).toBe("/api/forms/a%2Fb/submissions.csv");
   });
+
+  it("开启脱敏时追加 redact=1 查询参数", () => {
+    expect(csvHref("form-1", true)).toBe(API_PATHS.submissionsCsv("form-1", { redact: true }));
+    expect(csvHref("form-1", true)).toBe("/api/forms/form-1/submissions.csv?redact=1");
+  });
 });
 
 describe("csvFileName", () => {
   it("导出多份时不互相覆盖", () => {
     expect(csvFileName("form-1")).toBe("submissions-form-1.csv");
     expect(csvFileName("form-1")).not.toBe(csvFileName("form-2"));
+  });
+
+  it("脱敏导出文件名带 -redacted 后缀", () => {
+    expect(csvFileName("form-1", true)).toBe("submissions-form-1-redacted.csv");
   });
 });
 

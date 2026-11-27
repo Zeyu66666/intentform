@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   describeFailure,
+  isCollectionClosed,
+  isDuplicateSubmission,
   isForbidden,
   isNetworkFailure,
   isNotFound,
@@ -16,10 +18,21 @@ function failure(partial: Partial<ApiFailure>): ApiFailure {
 }
 
 describe("failure 判定", () => {
-  it("409 或 version_conflict 都算版本冲突（服务端两种写法都要认）", () => {
+  it("409 无错误码或 version_conflict 算版本冲突；409 duplicate_submission 不算版本冲突", () => {
     expect(isVersionConflict(failure({ status: 409 }))).toBe(true);
     expect(isVersionConflict(failure({ status: 400, code: "version_conflict" }))).toBe(true);
+    expect(isVersionConflict(failure({ status: 409, code: "duplicate_submission" }))).toBe(false);
     expect(isVersionConflict(failure({ status: 400 }))).toBe(false);
+  });
+
+  it("精确识别 duplicate_submission 与 collection_closed", () => {
+    expect(isDuplicateSubmission(failure({ status: 409, code: "duplicate_submission" }))).toBe(true);
+    expect(isDuplicateSubmission(failure({ status: 409, code: "version_conflict" }))).toBe(false);
+    expect(isDuplicateSubmission(failure({ status: 409 }))).toBe(false);
+
+    expect(isCollectionClosed(failure({ status: 403, code: "collection_closed" }))).toBe(true);
+    expect(isCollectionClosed(failure({ status: 403, code: "forbidden" }))).toBe(false);
+    expect(isCollectionClosed(failure({ status: 403 }))).toBe(false);
   });
 
   it("401/403/404 同时看状态码与错误码", () => {

@@ -13,16 +13,25 @@
  */
 
 import {
+  COLLECTION_CLOSED_MESSAGE,
+  DUPLICATE_SUBMISSION_MESSAGE,
   VERSION_CONFLICT_MESSAGE,
+  normalizeRosterLabel,
   type AnswerValue,
   type FillViewResponse,
   type FormKind,
+  type PublicRosterView,
   type SubmitRequest,
   type SubmitResponse,
   type SubmitReviewItem,
 } from "@intentform/schema";
 
-import { describeFailure, isVersionConflict } from "../api/failures";
+import {
+  describeFailure,
+  isCollectionClosed,
+  isDuplicateSubmission,
+  isVersionConflict,
+} from "../api/failures";
 import type { ApiResult } from "../api/http";
 import { isAnswerable, isAnswered, type AnswerState } from "./answers";
 import { collectMissingRequired, type MissingField } from "./validate";
@@ -81,11 +90,69 @@ export function toWireAnswers(
   return wire;
 }
 
-export function buildSubmitRequest(view: FillViewResponse, answers: AnswerState): SubmitRequest {
+export interface SelectedRosterIdentity {
+  readonly rosterEntryId?: string;
+  readonly rosterLabel?: string;
+}
+
+export type RosterSelectionResult =
+  | { readonly ok: true; readonly identity: SelectedRosterIdentity | undefined }
+  | { readonly ok: false; readonly message: string };
+
+/**
+ * 解析学生端轻量名单身份：未启用名单时返回 `identity: undefined`；
+ * 启用名单时优先匹配下拉框 `selectedEntryId`，其次用归一化标签匹配 `typedLabel`。
+ */
+export function resolveRosterSelection(
+  roster: PublicRosterView | undefined,
+  selectedEntryId: string,
+  typedLabel: string,
+): RosterSelectionResult {
+  if (roster === undefined || !roster.enabled) {
+    return { ok: true, identity: undefined };
+  }
+
+  const trimmedId = selectedEntryId.trim();
+  if (trimmedId !== "") {
+    const matchedById = roster.entries.find((entry) => entry.id === trimmedId);
+    if (matchedById !== undefined) {
+      return {
+        ok: true,
+        identity: { rosterEntryId: matchedById.id, rosterLabel: matchedById.label },
+      };
+    }
+  }
+
+  const normalized = normalizeRosterLabel(typedLabel);
+  if (normalized === "") {
+    return { ok: false, message: "请选择或填写你的姓名/学号" };
+  }
+
+  const matchedByLabel = roster.entries.find(
+    (entry) => normalizeRosterLabel(entry.label) === normalized,
+  );
+  if (matchedByLabel === undefined) {
+    return { ok: false, message: "名单中未找到该姓名/学号，请从列表选择或核对输入" };
+  }
+
+  return {
+    ok: true,
+    identity: { rosterEntryId: matchedByLabel.id, rosterLabel: matchedByLabel.label },
+  };
+}
+
+export function buildSubmitRequest(
+  view: FillViewResponse,
+  answers: AnswerState,
+  identity?: SelectedRosterIdentity,
+): SubmitRequest {
   return {
     slug: view.slug,
     formVersionId: view.versionId,
     answers: toWireAnswers(view.form.items, answers),
+    ...(view.submitToken === undefined ? {} : { submitToken: view.submitToken }),
+    ...(identity?.rosterEntryId === undefined ? {} : { rosterEntryId: identity.rosterEntryId }),
+    ...(identity?.rosterLabel === undefined ? {} : { rosterLabel: identity.rosterLabel }),
   };
 }
 
@@ -106,6 +173,8 @@ export type SubmitState =
   | { readonly kind: "submitting" }
   | { readonly kind: "success"; readonly success: SubmitSuccess }
   | { readonly kind: "conflict"; readonly message: string }
+  | { readonly kind: "duplicate"; readonly message: string }
+  | { readonly kind: "closed"; readonly message: string }
   | { readonly kind: "failed"; readonly message: string };
 
 /**
@@ -167,6 +236,21 @@ export function mapSubmitOutcome(
     return { kind: "conflict", message: VERSION_CONFLICT_MESSAGE };
   }
 
+  if (isDuplicateSubmission(outcome.failure)) {
+    return {
+      kind: "duplicate",
+      message:
+        outcome.failure.message !== "" ? outcome.failure.message : DUPLICATE_SUBMISSION_MESSAGE,
+    };
+  }
+
+  if (isCollectionClosed(outcome.failure)) {
+    return {
+      kind: "closed",
+      message: outcome.failure.message !== "" ? outcome.failure.message : COLLECTION_CLOSED_MESSAGE,
+    };
+  }
+
   return {
     kind: "failed",
     message: describeFailure(outcome.failure, {
@@ -190,6 +274,8 @@ export function canSubmit(state: SubmitState): boolean {
     case "submitting":
     case "success":
     case "conflict":
+    case "duplicate":
+    case "closed":
       return false;
     default:
       return assertNeverState(state);

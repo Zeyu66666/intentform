@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { VERSION_CONFLICT_MESSAGE } from "@intentform/schema";
+import {
+  COLLECTION_CLOSED_MESSAGE,
+  DUPLICATE_SUBMISSION_MESSAGE,
+  VERSION_CONFLICT_MESSAGE,
+  type PublicRosterView,
+} from "@intentform/schema";
 
 import { EMPTY_ANSWERS, type AnswerState } from "./answers";
 import {
@@ -11,6 +16,7 @@ import {
   canSubmit,
   formatSuccess,
   mapSubmitOutcome,
+  resolveRosterSelection,
   splitBlanks,
   toWireAnswers,
 } from "./submit";
@@ -71,6 +77,52 @@ describe("buildSubmitRequest", () => {
   it("形状与 SubmitRequest 一致：只有 slug / formVersionId / answers 三个键", () => {
     const request = buildSubmitRequest(quizView(), EMPTY_ANSWERS);
     expect(Object.keys(request).sort()).toEqual(["answers", "formVersionId", "slug"]);
+  });
+
+  it("有 submitToken 与名单身份时按需附带字段", () => {
+    const view = { ...quizView(), submitToken: "tok-123" };
+    const request = buildSubmitRequest(view, EMPTY_ANSWERS, {
+      rosterEntryId: "r-1",
+      rosterLabel: "张三",
+    });
+    expect(request.submitToken).toBe("tok-123");
+    expect(request.rosterEntryId).toBe("r-1");
+    expect(request.rosterLabel).toBe("张三");
+  });
+});
+
+describe("resolveRosterSelection", () => {
+  const roster: PublicRosterView = {
+    enabled: true,
+    allowResubmit: false,
+    entries: [
+      { id: "e-1", label: "Alice Chen" },
+      { id: "e-2", label: "张三" },
+    ],
+  };
+
+  it("未开名单时直接放行且 identity 为 undefined", () => {
+    expect(resolveRosterSelection(undefined, "", "")).toEqual({ ok: true, identity: undefined });
+  });
+
+  it("优先按 selectedEntryId 匹配，其次用归一化姓名匹配", () => {
+    expect(resolveRosterSelection(roster, "e-2", "Alice Chen")).toEqual({
+      ok: true,
+      identity: { rosterEntryId: "e-2", rosterLabel: "张三" },
+    });
+    expect(resolveRosterSelection(roster, "", "  alice   chen ")).toEqual({
+      ok: true,
+      identity: { rosterEntryId: "e-1", rosterLabel: "Alice Chen" },
+    });
+  });
+
+  it("缺少身份或不在名单中时返回失败提示", () => {
+    const missing = resolveRosterSelection(roster, "", "   ");
+    expect(missing.ok).toBe(false);
+    if (!missing.ok) expect(missing.message).toBe("请选择或填写你的姓名/学号");
+
+    const unknown = resolveRosterSelection(roster, "", "李四");
+    expect(unknown.ok).toBe(false);
   });
 });
 
@@ -147,6 +199,28 @@ describe("mapSubmitOutcome", () => {
       "quiz",
     );
     expect(state.kind).toBe("conflict");
+  });
+
+  it("409 duplicate_submission 进 duplicate 态并禁止直接重提", () => {
+    const state = mapSubmitOutcome(
+      { ok: false, failure: { status: 409, code: "duplicate_submission", message: "" } },
+      "quiz",
+    );
+    expect(state.kind).toBe("duplicate");
+    if (state.kind !== "duplicate") return;
+    expect(state.message).toBe(DUPLICATE_SUBMISSION_MESSAGE);
+    expect(canSubmit(state)).toBe(false);
+  });
+
+  it("403 collection_closed 进 closed 态并禁止提交", () => {
+    const state = mapSubmitOutcome(
+      { ok: false, failure: { status: 403, code: "collection_closed", message: "" } },
+      "quiz",
+    );
+    expect(state.kind).toBe("closed");
+    if (state.kind !== "closed") return;
+    expect(state.message).toBe(COLLECTION_CLOSED_MESSAGE);
+    expect(canSubmit(state)).toBe(false);
   });
 
   it("断网 → failed，可重试", () => {
