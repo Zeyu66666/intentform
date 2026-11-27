@@ -23,6 +23,8 @@ import {
   FIGURE_WIDTH,
   renderCustom,
   renderFigureSpec,
+  SVG_MAX_BYTES,
+  SVG_MAX_ELEMENTS,
   validateGeneratedSvg,
 } from "./index.ts";
 
@@ -472,6 +474,70 @@ describe("CUSTOM 长尾组合图确定性渲染器（P51）", () => {
     expect(out.svg).toContain("&lt;");
     expect(out.svg).toContain("&gt;");
     expect(out.svg).toContain("&amp;");
+    expect(validateGeneratedSvg(out.svg)).toEqual({ ok: true });
+  });
+
+  it("对抗回归(a)：直接传极限小跨度 cartesian 视口调 renderCustom 不会产生 Infinity/NaN", () => {
+    const spec = customFigureSpecSchema.parse({
+      templateId: "CUSTOM",
+      subject: "math",
+      coordinateSystem: "cartesian",
+      xMin: 0,
+      xMax: 5e-304,
+      yMin: 0,
+      yMax: 5e-304,
+      primitives: [
+        { kind: "point", x: 1, y: 1, label: "P" },
+        { kind: "circle", cx: 0, cy: 0, r: 2 },
+        { kind: "rect", x: 0, y: 0, width: 2, height: 2 },
+        { kind: "curve", expr: "sin", a: 1, b: 1, xStart: 0, xEnd: 5e-304 },
+      ],
+    });
+
+    const out = renderCustom(spec);
+    expect(out.svg).not.toMatch(/\b(?:NaN|Infinity|undefined)\b/u);
+    expect(validateGeneratedSvg(out.svg)).toEqual({ ok: true });
+  });
+
+  it("对抗回归(b)：validateGeneratedSvg 拦截属性中的 Infinity/NaN，但不误伤 <text> 文本内容", () => {
+    const badInf = validateGeneratedSvg('<svg><circle cx="Infinity" cy="0" r="10"/></svg>');
+    expect(badInf.ok).toBe(false);
+    const badNegInf = validateGeneratedSvg('<svg><path d="M 0 -Infinity L 10 10"/></svg>');
+    expect(badNegInf.ok).toBe(false);
+    const badNaN = validateGeneratedSvg('<svg><g transform="translate(NaN,0)"/></svg>');
+    expect(badNaN.ok).toBe(false);
+
+    const okText = validateGeneratedSvg('<svg><text x="10" y="20">Infinity and NaN</text></svg>');
+    expect(okText).toEqual({ ok: true });
+  });
+
+  it("对抗回归(c)：40 条高频正弦 curve 原语合并为单 path，体积 < 128 KiB 且节点 <= 800", () => {
+    const spec = customFigureSpecSchema.parse({
+      templateId: "CUSTOM",
+      subject: "math",
+      coordinateSystem: "cartesian",
+      xMin: -10,
+      xMax: 10,
+      yMin: -2,
+      yMax: 2,
+      primitives: Array.from({ length: 40 }, (_, i) => ({
+        kind: "curve" as const,
+        expr: "sin" as const,
+        a: 10,
+        b: 10 + (i % 5),
+        c: (i - 20) * 0.05,
+        xStart: -10,
+        xEnd: 10,
+      })),
+    });
+
+    expect(validateFigureSpec(spec)).toEqual({ ok: true });
+    const out = renderCustom(spec);
+    const bytes = Buffer.byteLength(out.svg, "utf8");
+    const tagCount = (out.svg.match(/<[a-zA-Z][^>]*>/gu) ?? []).length;
+    expect(bytes).toBeLessThan(SVG_MAX_BYTES);
+    expect(tagCount).toBeLessThanOrEqual(SVG_MAX_ELEMENTS);
+    expect(out.svg).not.toMatch(/\b(?:NaN|Infinity|undefined)\b/u);
     expect(validateGeneratedSvg(out.svg)).toEqual({ ok: true });
   });
 });

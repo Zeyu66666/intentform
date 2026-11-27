@@ -43,19 +43,19 @@ export function escapeXml(text: string): string {
     .replaceAll("'", "&#39;");
 }
 
-/** 固定 2 位小数的确定性坐标格式，归零 `-0`。 */
+/** 固定 2 位小数的确定性坐标格式，归零 `-0` 并截断乘法溢出。 */
 export function fmt(value: number): string {
   if (!Number.isFinite(value)) return "0";
   const rounded = Math.round(value * 100) / 100;
-  if (Object.is(rounded, -0) || Math.abs(rounded) < 1e-9) return "0";
+  if (!Number.isFinite(rounded) || Object.is(rounded, -0) || Math.abs(rounded) < 1e-9) return "0";
   return String(rounded);
 }
 
-/** 面向读者的简洁数学刻度格式（去无意义尾零）。 */
+/** 面向读者的简洁数学刻度格式（去无意义尾零并截断乘法溢出）。 */
 export function fmtNum(value: number): string {
   if (!Number.isFinite(value)) return "0";
   const rounded = Math.round(value * 100) / 100;
-  if (Object.is(rounded, -0) || Math.abs(rounded) < 1e-9) return "0";
+  if (!Number.isFinite(rounded) || Object.is(rounded, -0) || Math.abs(rounded) < 1e-9) return "0";
   return String(rounded);
 }
 

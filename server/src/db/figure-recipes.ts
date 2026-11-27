@@ -12,6 +12,7 @@ import {
   figureLegendItemSchema,
   figureSpecSchema,
   isFigureAnyTemplateId,
+  validateFigureSpec,
   type FigureAnnotation,
   type FigureLegendItem,
   type FigureRecipeRecord,
@@ -110,6 +111,7 @@ function parseRecipeRow(row: FigureRecipeRow): FigureRecipeRecord | undefined {
   const specParsed = figureSpecSchema.safeParse(rawSpec);
   if (!specParsed.success) return undefined;
   if (specParsed.data.templateId !== row.template_id) return undefined;
+  if (!validateFigureSpec(specParsed.data).ok) return undefined;
 
   const legend = parseLegendArray(row.legend_json);
   if (legend === undefined) return undefined;

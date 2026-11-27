@@ -42,6 +42,7 @@ const FORBIDDEN_LOCAL_NAMES = new Set<string>([
 
 const DOCTYPE_OR_ENTITY_RE = /<!(?:DOCTYPE|ENTITY)\b/iu;
 const EVENT_HANDLER_NAME_RE = /^on[a-z]+$/iu;
+const BAD_NUMERIC_ATTR_TOKEN_RE = /(?:^|[\s,(-])(?:NaN|Infinity)\b/u;
 const JAVASCRIPT_SCHEME_RE = /javascript\s*:/iu;
 const CSS_IMPORT_RE = /@import\b/iu;
 const CSS_URL_RE = /url\s*\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/giu;
@@ -469,6 +470,16 @@ export function validateGeneratedSvg(svg: string): SvgValidationResult {
           return {
             ok: false,
             reason: `SVG 禁止包含内联事件处理器（${attr.name}=）`,
+          };
+        }
+
+        if (
+          BAD_NUMERIC_ATTR_TOKEN_RE.test(attr.value) ||
+          BAD_NUMERIC_ATTR_TOKEN_RE.test(decodeXmlEntities(attr.value))
+        ) {
+          return {
+            ok: false,
+            reason: "SVG 属性包含非法数值（NaN/Infinity）",
           };
         }
 

@@ -58,6 +58,12 @@ const CANVAS_ORIGIN_X = (FIGURE_WIDTH - CANVAS_LOGICAL_W * CANVAS_SCALE) / 2;
 
 const HATCH_PATTERN_ID = "custom-hatch";
 const PLOT_CLIP_ID = "custom-plot-clip";
+const MAX_SVG_COORD = 1e5;
+
+function clampCoord(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return clamp(value, -MAX_SVG_COORD, MAX_SVG_COORD);
+}
 
 interface CoordinateMapper {
   readonly system: "canvas" | "cartesian";
@@ -73,12 +79,16 @@ interface CoordinateMapper {
 }
 
 function generateTicks(min: number, max: number, step: number): readonly number[] {
+  if (!Number.isFinite(min) || !Number.isFinite(max) || !Number.isFinite(step) || step <= 0) {
+    return [];
+  }
   const ticks: number[] = [];
   const start = Math.ceil(min / step) * step;
+  if (!Number.isFinite(start)) return [];
   const maxCount = 24;
   for (let i = 0; i < maxCount; i += 1) {
     const val = start + i * step;
-    if (val > max + step * 1e-6) break;
+    if (!Number.isFinite(val) || val > max + step * 1e-6) break;
     if (val >= min - step * 1e-6) {
       ticks.push(Math.abs(val) < step * 1e-6 ? 0 : val);
     }
@@ -111,13 +121,13 @@ function buildMapper(spec: Readonly<CustomFigureSpec>): CoordinateMapper {
       plotRight: CARTESIAN_RIGHT,
       plotTop,
       plotBottom: CARTESIAN_BOTTOM,
-      scaleX: plotWidth / xSpan,
-      scaleY: plotHeight / ySpan,
+      scaleX: clampCoord(plotWidth / xSpan),
+      scaleY: clampCoord(plotHeight / ySpan),
       yMin,
       yMax,
       toSvg: (x: number, y: number): Point2D => ({
-        x: CARTESIAN_LEFT + ((x - xMin) / xSpan) * plotWidth,
-        y: CARTESIAN_BOTTOM - ((y - yMin) / ySpan) * plotHeight,
+        x: clampCoord(CARTESIAN_LEFT + ((x - xMin) / xSpan) * plotWidth),
+        y: clampCoord(CARTESIAN_BOTTOM - ((y - yMin) / ySpan) * plotHeight),
       }),
     };
   }
@@ -139,8 +149,8 @@ function buildMapper(spec: Readonly<CustomFigureSpec>): CoordinateMapper {
     yMin: 0,
     yMax: CANVAS_LOGICAL_H,
     toSvg: (x: number, y: number): Point2D => ({
-      x: CANVAS_ORIGIN_X + x * CANVAS_SCALE,
-      y: originY + y * CANVAS_SCALE,
+      x: clampCoord(CANVAS_ORIGIN_X + x * CANVAS_SCALE),
+      y: clampCoord(originY + y * CANVAS_SCALE),
     }),
   };
 }
@@ -662,8 +672,8 @@ function renderPrimitive(
 
     case "circle": {
       const center = mapper.toSvg(prim.cx, prim.cy);
-      const rx = Math.max(0.5, prim.r * mapper.scaleX);
-      const ry = Math.max(0.5, prim.r * mapper.scaleY);
+      const rx = clamp(Math.max(0.5, prim.r * mapper.scaleX), 0.5, MAX_SVG_COORD);
+      const ry = clamp(Math.max(0.5, prim.r * mapper.scaleY), 0.5, MAX_SVG_COORD);
       const fill = prim.fill === "light" ? FIGURE_COLORS.accentFill : "none";
       const dashAttr = prim.dashed === true ? ' stroke-dasharray="5 4"' : "";
 
@@ -742,15 +752,35 @@ function renderPrimitive(
       if (current.length >= 2) runs.push(current);
 
       const dashArray = prim.dashed === true ? "5 4" : undefined;
-      for (const run of runs) {
-        body.push(
-          svgPolyline(run, {
-            stroke: FIGURE_COLORS.accent,
-            strokeWidth: 2.2,
-            clipPath: PLOT_CLIP_ID,
-            ...(dashArray === undefined ? {} : { dashArray }),
-          }),
-        );
+      if (runs.length > 0) {
+        const pathCommands: string[] = [];
+        for (const run of runs) {
+          const first = run[0];
+          if (first === undefined) continue;
+          let prevX = fmt(first.x);
+          let prevY = fmt(first.y);
+          pathCommands.push(`M ${prevX} ${prevY}`);
+          for (let j = 1; j < run.length; j += 1) {
+            const pt = run[j];
+            if (pt === undefined) continue;
+            const curX = fmt(pt.x);
+            const curY = fmt(pt.y);
+            if (curX === prevX && curY === prevY) continue;
+            pathCommands.push(`L ${curX} ${curY}`);
+            prevX = curX;
+            prevY = curY;
+          }
+        }
+        if (pathCommands.length > 0) {
+          body.push(
+            svgPath(pathCommands.join(" "), {
+              stroke: FIGURE_COLORS.accent,
+              strokeWidth: 2.2,
+              clipPath: PLOT_CLIP_ID,
+              ...(dashArray === undefined ? {} : { dashArray }),
+            }),
+          );
+        }
       }
 
       if (prim.label !== undefined) {
@@ -785,8 +815,8 @@ function renderPrimitive(
     }
 
     case "rect": {
-      const sw = Math.max(1, prim.width * mapper.scaleX);
-      const sh = Math.max(1, prim.height * mapper.scaleY);
+      const sw = clamp(Math.max(1, prim.width * mapper.scaleX), 1, MAX_SVG_COORD);
+      const sh = clamp(Math.max(1, prim.height * mapper.scaleY), 1, MAX_SVG_COORD);
       const topLeft =
         mapper.system === "cartesian"
           ? mapper.toSvg(prim.x, prim.y + prim.height)
