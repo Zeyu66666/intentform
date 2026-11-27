@@ -120,24 +120,84 @@ function defaultAltFor(spec: Readonly<FigureSpec>): string {
 function defaultLegendFor(spec: Readonly<FigureSpec>): readonly FigureLegendItem[] {
   switch (spec.templateId) {
     case "M01":
+    case "M02":
+    case "M03":
+    case "M04":
       return [
         { symbol: "x, y", text: "平面直角坐标系坐标轴" },
         { symbol: "O", text: "坐标原点" },
       ];
-    case "M06":
+    case "M05":
       return [
-        { symbol: "A, B, C", text: "三角形顶点" },
+        { symbol: "F", text: "圆锥曲线焦点" },
+        { symbol: "V / A", text: "圆锥曲线顶点" },
+      ];
+    case "M06":
+      return [{ symbol: "A, B, C", text: "三角形顶点" }];
+    case "M07":
+      return [
+        { symbol: spec.centerLabel ?? "O", text: "圆心" },
+        { symbol: "r", text: `圆半径（${String(spec.radius)}）` },
+      ];
+    case "M08":
+      return [{ symbol: "实线/虚线", text: "可见棱与隐藏棱" }];
+    case "P01":
+    case "P02":
+      return [
+        { symbol: spec.sourceLabel ?? "E", text: "电源" },
+        { symbol: "K", text: "电路开关" },
       ];
     case "P03":
       return spec.forces.map((force) => ({
         symbol: force.label,
         text: `作用力 ${force.label}`,
       }));
+    case "P04":
+      return [
+        { symbol: spec.fulcrumLabel ?? "O", text: "支点/滑轮轴" },
+        { symbol: spec.leftForceLabel ?? "F1", text: "作用力" },
+      ];
     case "P05":
       return [
         { symbol: "O", text: "透镜光心" },
         { symbol: "F, F'", text: "透镜焦点" },
       ];
+    case "P06":
+      return [
+        { symbol: "NN'", text: "法线" },
+        { symbol: "i / r", text: "入射角与反射/折射角" },
+      ];
+    case "P07":
+      return [
+        { symbol: "t", text: `时间轴（${spec.timeUnit ?? "s"}）` },
+        { symbol: spec.graphType === "x-t" ? "x" : "v", text: spec.graphType === "x-t" ? "位移" : "速度" },
+      ];
+    case "P08":
+      return [{ symbol: "B", text: "磁场与磁感线示意" }];
+    case "P09":
+      return [{ symbol: "液面", text: spec.liquidLabel ?? "液体" }];
+    case "C01":
+      return [{ symbol: "过滤", text: "漏斗、滤纸、玻璃棒与烧杯" }];
+    case "C02":
+      return [{ symbol: "蒸馏", text: "蒸馏烧瓶、温度计、冷凝管与接收器" }];
+    case "C03":
+      return [{ symbol: "滴定", text: spec.buretteType === "acid" ? "酸式滴定管" : "碱式滴定管" }];
+    case "C04":
+      return [{ symbol: "集气", text: spec.gasLabel ?? "气体收集装置" }];
+    case "C05":
+      return [
+        {
+          symbol: spec.operation === "separatory_funnel" ? "分液" : "蒸发",
+          text: spec.operation === "separatory_funnel" ? "分液漏斗液液分层" : "蒸发皿浓缩结晶",
+        },
+      ];
+    case "C06":
+      return [{ symbol: spec.formulaLabel ?? spec.molecule, text: "有机分子结构式" }];
+    case "C07":
+      return spec.species.map((sp) => ({
+        symbol: sp.charge === undefined ? sp.symbol : `${sp.symbol}${sp.charge}`,
+        text: `${sp.symbol} 粒子（${String(sp.count)} 个）`,
+      }));
     default:
       return assertNever(spec);
   }
