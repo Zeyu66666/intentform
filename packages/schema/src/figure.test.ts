@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   API_PATHS,
+  CUSTOM_COMPONENT_PARTS,
+  FIGURE_ALL_TEMPLATE_IDS,
+  FIGURE_CUSTOM_TEMPLATE_ID,
+  FIGURE_ENGINE_VERSION,
   FIGURE_ERROR_CODES,
   FIGURE_SOURCES,
+  FIGURE_SUBJECTS,
   FIGURE_TEMPLATE_IDS,
   FIGURE_TEMPLATE_META,
   LIMITS,
@@ -13,9 +18,15 @@ import {
   c05FigureSpecSchema,
   c06FigureSpecSchema,
   c07FigureSpecSchema,
+  customFigureSpecSchema,
+  figureAnnotationSchema,
   figureGenerateRequestSchema,
   figureLegendItemSchema,
+  figureRecipeUpsertRequestSchema,
+  figureRenderRequestSchema,
   figureSpecSchema,
+  figureTemplateMetaOf,
+  isFigureAnyTemplateId,
   isFigureTemplateId,
   m01FigureSpecSchema,
   m02FigureSpecSchema,
@@ -37,8 +48,11 @@ import {
   validateFigureSpec,
   type FigureErrorCode,
   type FigureGenerateResponse,
+  type FigureRecipeRecord,
   type FigureSpec,
   type FigureTemplateId,
+  type ListFigureRecipesResponse,
+  type SaveFigureRecipeResponse,
 } from "./index.ts";
 
 describe("AI 配图模板元信息与常量（P50 全量 24 类）", () => {
@@ -87,7 +101,9 @@ describe("AI 配图模板元信息与常量（P50 全量 24 类）", () => {
     expect(FIGURE_TEMPLATE_META.C01).toEqual({ id: "C01", subject: "chemistry", name: "过滤装置" });
     expect(FIGURE_TEMPLATE_META.C07).toEqual({ id: "C07", subject: "chemistry", name: "离子与粒子示意" });
 
-    expect(FIGURE_ERROR_CODES).toHaveLength(30);
+    expect(FIGURE_ERROR_CODES).toHaveLength(32);
+    expect(FIGURE_ERROR_CODES).toContain("E_FIG_CUSTOM_BOUNDS");
+    expect(FIGURE_ERROR_CODES).toContain("E_FIG_CUSTOM_PRIMITIVE");
     expect(FIGURE_SOURCES).toEqual(["live", "record", "replay", "mock", "deterministic"]);
   });
 
@@ -1642,5 +1658,447 @@ describe("AI 配图 HTTP 契约（API_PATHS & figureGenerateRequestSchema）", (
 
     const statuses = responses.map((res) => res.status);
     expect(statuses).toEqual(["ready", "clarify", "unsupported"]);
+  });
+});
+
+/* -------------------------- P51（G3）长尾原语、标注、重渲染与配方契约 -------------------------- */
+
+describe("P51 受约束长尾原语（CUSTOM）与辅助元信息", () => {
+  it("常量、守卫与 figureTemplateMetaOf 同时支持 24 类标准模板与 CUSTOM", () => {
+    expect(FIGURE_CUSTOM_TEMPLATE_ID).toBe("CUSTOM");
+    expect(FIGURE_ALL_TEMPLATE_IDS).toHaveLength(25);
+    expect(FIGURE_ALL_TEMPLATE_IDS[24]).toBe("CUSTOM");
+    expect(FIGURE_ENGINE_VERSION).toBe("svg-engine.v2");
+    expect(FIGURE_SUBJECTS).toEqual(["math", "physics", "chemistry"]);
+    expect(CUSTOM_COMPONENT_PARTS).toHaveLength(18);
+
+    // 向后兼容：isFigureTemplateId 仍只认 24 类标准模板
+    expect(isFigureTemplateId("CUSTOM")).toBe(false);
+    expect(isFigureAnyTemplateId("CUSTOM")).toBe(true);
+    expect(isFigureAnyTemplateId("M01")).toBe(true);
+    expect(isFigureAnyTemplateId("UNKNOWN")).toBe(false);
+
+    expect(figureTemplateMetaOf("M06")).toEqual({
+      id: "M06",
+      subject: "math",
+      name: "三角形与辅助线",
+    });
+    expect(figureTemplateMetaOf("CUSTOM")).toEqual({
+      id: "CUSTOM",
+      subject: "math",
+      name: "受约束长尾组合图",
+    });
+    expect(figureTemplateMetaOf("CUSTOM", "physics")).toEqual({
+      id: "CUSTOM",
+      subject: "physics",
+      name: "受约束长尾组合图",
+    });
+
+    const chemCustom = customFigureSpecSchema.parse({
+      templateId: "CUSTOM",
+      subject: "chemistry",
+      title: "  气体制备与干燥装置  ",
+      coordinateSystem: "canvas",
+      primitives: [{ kind: "component", part: "flask", x: 25, y: 40, label: "发生装置" }],
+    });
+    expect(chemCustom.title).toBe("气体制备与干燥装置");
+    expect(figureTemplateMetaOf(chemCustom)).toEqual({
+      id: "CUSTOM",
+      subject: "chemistry",
+      name: "受约束长尾组合图",
+    });
+  });
+
+  it("CUSTOM 正向：数学笛卡尔坐标复合图（曲线 + 点 + 线段 + 折线 + 圆 + 圆弧 + 角标记 + 注释）", () => {
+    const spec = figureSpecSchema.parse({
+      templateId: "CUSTOM",
+      subject: "math",
+      title: "函数与圆综合图",
+      coordinateSystem: "cartesian",
+      xMin: -6,
+      xMax: 8,
+      yMin: -4,
+      yMax: 8,
+      primitives: [
+        { kind: "curve", expr: "poly2", a: 0.5, b: -1, c: -1.5, xStart: -4, xEnd: 6, label: "f(x)" },
+        { kind: "curve", expr: "log", a: 1, b: 0, xStart: 0.2, xEnd: 6, dashed: true, label: "ln x" },
+        { kind: "point", x: 1, y: -2, label: "V", style: "solid" },
+        { kind: "point", x: 3, y: 0, label: "A", style: "open" },
+        { kind: "segment", from: [1, -2], to: [3, 0], arrow: "end", emphasize: true, label: "VA" },
+        {
+          kind: "polyline",
+          points: [
+            [0, 0],
+            [3, 0],
+            [3, 4],
+          ],
+          closed: true,
+          fill: "light",
+          label: "△OAB",
+        },
+        { kind: "circle", cx: 0, cy: 0, r: 3, dashed: true, fill: "none", label: "圆O" },
+        { kind: "arc", cx: 0, cy: 0, r: 2, startDeg: 0, endDeg: 90, label: "弧" },
+        { kind: "angle_mark", vertex: [3, 0], arm1: [0, 0], arm2: [3, 4], rightAngle: true, label: "90°" },
+        { kind: "note", x: -4, y: 6, text: "抛物线与直角三角形综合", align: "start" },
+      ],
+    });
+    expect(spec.templateId).toBe("CUSTOM");
+    expect(validateFigureSpec(spec)).toEqual({ ok: true });
+  });
+
+  it("CUSTOM 正向：物理 canvas 复合实验图（元件 + 矩形 + 受力箭头 + 标注）", () => {
+    const spec = figureSpecSchema.parse({
+      templateId: "CUSTOM",
+      subject: "physics",
+      title: "弹簧滑轮与光电门综合装置",
+      coordinateSystem: "canvas",
+      primitives: [
+        { kind: "rect", x: 10, y: 40, width: 80, height: 8, fill: "hatch", label: "水平轨道" },
+        { kind: "component", part: "spring", x: 24, y: 34, scale: 1.1, rotateDeg: 0, label: "k" },
+        { kind: "rect", x: 40, y: 28, width: 12, height: 12, fill: "light", label: "物块A" },
+        { kind: "component", part: "pulley", x: 88, y: 38, scale: 1.0, label: "定滑轮" },
+        { kind: "segment", from: [52, 34], to: [86, 34], arrow: "none", emphasize: true, label: "细绳" },
+        { kind: "segment", from: [88, 42], to: [88, 56], arrow: "end", label: "T" },
+        { kind: "component", part: "convex_lens", x: 15, y: 15, scale: 0.9, label: "凸透镜" },
+        { kind: "note", x: 50, y: 8, text: "系统从静止释放", align: "middle" },
+      ],
+    });
+    expect(validateFigureSpec(spec)).toEqual({ ok: true });
+  });
+
+  it("CUSTOM 正向：化学 canvas 组合装置（发生-洗气-收集全链路元件）", () => {
+    const spec = figureSpecSchema.parse({
+      templateId: "CUSTOM",
+      subject: "chemistry",
+      title: "氯气制备与尾气处理",
+      coordinateSystem: "canvas",
+      primitives: [
+        { kind: "component", part: "burner", x: 18, y: 52, label: "酒精灯" },
+        { kind: "component", part: "flask", x: 18, y: 34, label: "圆底烧瓶" },
+        { kind: "component", part: "funnel", x: 18, y: 16, label: "分液漏斗" },
+        { kind: "segment", from: [24, 30], to: [45, 30], arrow: "end" },
+        { kind: "component", part: "gas_jar", x: 54, y: 38, label: "集气瓶" },
+        { kind: "segment", from: [60, 30], to: [78, 36], arrow: "end" },
+        { kind: "component", part: "beaker", x: 82, y: 42, label: "NaOH尾气瓶" },
+        { kind: "component", part: "test_tube", x: 38, y: 46, scale: 0.8, label: "检验试管" },
+      ],
+    });
+    expect(validateFigureSpec(spec)).toEqual({ ok: true });
+  });
+
+  it("CUSTOM 负向：cartesian 缺失/倒置视口边界与超范围坐标报 E_FIG_CUSTOM_BOUNDS", () => {
+    const missingRange = customFigureSpecSchema.parse({
+      templateId: "CUSTOM",
+      subject: "math",
+      coordinateSystem: "cartesian",
+      xMin: -5,
+      xMax: 5,
+      primitives: [{ kind: "point", x: 0, y: 0 }],
+    });
+    const rMissing = validateFigureSpec(missingRange);
+    expect(rMissing.ok).toBe(false);
+    if (!rMissing.ok) expect(rMissing.errors.map((e) => e.code)).toContain("E_FIG_CUSTOM_BOUNDS");
+
+    const inverted = customFigureSpecSchema.parse({
+      templateId: "CUSTOM",
+      subject: "math",
+      coordinateSystem: "cartesian",
+      xMin: 5,
+      xMax: 5,
+      yMin: 10,
+      yMax: 2,
+      primitives: [{ kind: "point", x: 120, y: 0 }],
+    });
+    const rInv = validateFigureSpec(inverted);
+    expect(rInv.ok).toBe(false);
+    if (!rInv.ok) {
+      expect(rInv.errors.every((e) => e.code === "E_FIG_CUSTOM_BOUNDS")).toBe(true);
+      expect(rInv.errors.length).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it("CUSTOM 负向：canvas 原语顶点/圆心越出 [-15, 115] x [-15, 75] 报 E_FIG_CUSTOM_BOUNDS", () => {
+    const outOfCanvas = customFigureSpecSchema.parse({
+      templateId: "CUSTOM",
+      subject: "physics",
+      coordinateSystem: "canvas",
+      primitives: [
+        { kind: "circle", cx: 120, cy: 30, r: 5 },
+        { kind: "point", x: -20, y: 10 },
+        { kind: "note", x: 50, y: 80, text: "越界标注" },
+      ],
+    });
+    const res = validateFigureSpec(outOfCanvas);
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.errors.map((e) => e.code)).toEqual([
+        "E_FIG_CUSTOM_BOUNDS",
+        "E_FIG_CUSTOM_BOUNDS",
+        "E_FIG_CUSTOM_BOUNDS",
+      ]);
+    }
+  });
+
+  it("CUSTOM 负向：退化线段、退化曲线（非 log |a|<0.05、log xEnd<=0.05、xStart>=xEnd）与退化角标记报 E_FIG_CUSTOM_PRIMITIVE", () => {
+    const degenerate = customFigureSpecSchema.parse({
+      templateId: "CUSTOM",
+      subject: "math",
+      coordinateSystem: "cartesian",
+      xMin: -10,
+      xMax: 10,
+      yMin: -10,
+      yMax: 10,
+      primitives: [
+        { kind: "segment", from: [2, 3], to: [2, 3] },
+        { kind: "curve", expr: "poly2", a: 0.01, xStart: -2, xEnd: 2 },
+        { kind: "curve", expr: "sin", a: 1, xStart: 4, xEnd: 4 },
+        { kind: "curve", expr: "log", a: 1, xStart: -2, xEnd: 0.05 },
+        { kind: "angle_mark", vertex: [1, 1], arm1: [1, 1], arm2: [1, 1.00001] },
+      ],
+    });
+    const res = validateFigureSpec(degenerate);
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.errors.every((e) => e.code === "E_FIG_CUSTOM_PRIMITIVE")).toBe(true);
+      expect(res.errors.length).toBeGreaterThanOrEqual(6);
+    }
+  });
+
+  it("CUSTOM Zod 边界拒绝空原语数组、超 40 原语、非法元件名与 NaN", () => {
+    expect(
+      customFigureSpecSchema.safeParse({
+        templateId: "CUSTOM",
+        subject: "math",
+        coordinateSystem: "canvas",
+        primitives: [],
+      }).success,
+    ).toBe(false);
+    expect(
+      customFigureSpecSchema.safeParse({
+        templateId: "CUSTOM",
+        subject: "math",
+        coordinateSystem: "canvas",
+        primitives: Array.from({ length: 41 }, (_, i) => ({
+          kind: "point",
+          x: i,
+          y: 10,
+        })),
+      }).success,
+    ).toBe(false);
+    expect(
+      customFigureSpecSchema.safeParse({
+        templateId: "CUSTOM",
+        subject: "physics",
+        coordinateSystem: "canvas",
+        primitives: [{ kind: "component", part: "laser", x: 10, y: 10 }],
+      }).success,
+    ).toBe(false);
+    expect(
+      customFigureSpecSchema.safeParse({
+        templateId: "CUSTOM",
+        subject: "math",
+        coordinateSystem: "canvas",
+        primitives: [{ kind: "point", x: Number.NaN, y: 10 }],
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("P51 图内标注、独立重渲染与配方持久化 HTTP 契约", () => {
+  it("figureAnnotationSchema 校验坐标 [0.02, 0.98]、去空白与字段上限", () => {
+    const parsed = figureAnnotationSchema.parse({
+      x: 0.5,
+      y: 0.25,
+      text: "  顶点 A(1, -4)  ",
+      anchor: "middle",
+      boxed: true,
+    });
+    expect(parsed).toEqual({
+      x: 0.5,
+      y: 0.25,
+      text: "顶点 A(1, -4)",
+      anchor: "middle",
+      boxed: true,
+    });
+
+    expect(figureAnnotationSchema.safeParse({ x: 0.01, y: 0.5, text: "越界" }).success).toBe(false);
+    expect(figureAnnotationSchema.safeParse({ x: 0.99, y: 0.5, text: "越界" }).success).toBe(false);
+    expect(figureAnnotationSchema.safeParse({ x: 0.5, y: 0.01, text: "越界" }).success).toBe(false);
+    expect(figureAnnotationSchema.safeParse({ x: 0.5, y: 0.99, text: "越界" }).success).toBe(false);
+    expect(figureAnnotationSchema.safeParse({ x: 0.5, y: 0.5, text: "   " }).success).toBe(false);
+    expect(
+      figureAnnotationSchema.safeParse({ x: 0.5, y: 0.5, text: "字".repeat(25) }).success,
+    ).toBe(false);
+    expect(
+      figureAnnotationSchema.safeParse({ x: Number.NaN, y: 0.5, text: "坏数" }).success,
+    ).toBe(false);
+  });
+
+  it("API_PATHS 新增 formFigureRender / formFigureRecipes / formFigureRecipe 正确转义", () => {
+    expect(API_PATHS.formFigureRender("f_1")).toBe("/api/forms/f_1/figure/render");
+    expect(API_PATHS.formFigureRender("f 1/2")).toBe("/api/forms/f%201%2F2/figure/render");
+    expect(API_PATHS.formFigureRecipes("f_1")).toBe("/api/forms/f_1/figure/recipes");
+    expect(API_PATHS.formFigureRecipes("f 1/2")).toBe("/api/forms/f%201%2F2/figure/recipes");
+    expect(API_PATHS.formFigureRecipe("f_1", "q_01")).toBe("/api/forms/f_1/figure/recipes/q_01");
+    expect(API_PATHS.formFigureRecipe("f/1", "q 1")).toBe(
+      "/api/forms/f%2F1/figure/recipes/q%201",
+    );
+  });
+
+  it("figureGenerateRequestSchema 支持 annotationsOverride 与 CUSTOM specOverride", () => {
+    const parsed = figureGenerateRequestSchema.parse({
+      baseVersionId: "v_3",
+      itemId: "q_05",
+      specOverride: {
+        templateId: "CUSTOM",
+        subject: "physics",
+        coordinateSystem: "canvas",
+        primitives: [{ kind: "component", part: "resistor", x: 50, y: 30, label: "R" }],
+      },
+      annotationsOverride: [{ x: 0.5, y: 0.2, text: "定值电阻 R", anchor: "middle", boxed: true }],
+    });
+    expect(parsed.specOverride?.templateId).toBe("CUSTOM");
+    expect(parsed.annotationsOverride).toHaveLength(1);
+
+    expect(
+      figureGenerateRequestSchema.safeParse({
+        baseVersionId: "v_3",
+        itemId: "q_05",
+        annotationsOverride: Array.from({ length: 13 }, (_, i) => ({
+          x: 0.5,
+          y: 0.5,
+          text: `标注${String(i)}`,
+        })),
+      }).success,
+    ).toBe(false);
+  });
+
+  it("figureRenderRequestSchema 校验最小/完整载荷并拒绝越界字段", () => {
+    const minimal = figureRenderRequestSchema.parse({
+      baseVersionId: "v_1",
+      itemId: "q_01",
+      spec: {
+        templateId: "M01",
+        a: 1,
+        b: 0,
+        c: 0,
+        xMin: -4,
+        xMax: 4,
+      },
+    });
+    expect(minimal.spec.templateId).toBe("M01");
+    expect(minimal.annotations).toBeUndefined();
+
+    const full = figureRenderRequestSchema.parse({
+      baseVersionId: "v_2",
+      itemId: "q_02",
+      spec: {
+        templateId: "CUSTOM",
+        subject: "chemistry",
+        coordinateSystem: "canvas",
+        primitives: [{ kind: "component", part: "beaker", x: 50, y: 40, label: "烧杯" }],
+      },
+      alt: "  实验烧杯示意图  ",
+      legend: [{ symbol: "B", text: "烧杯" }],
+      annotations: [{ x: 0.5, y: 0.15, text: "液面线", anchor: "middle" }],
+    });
+    expect(full.alt).toBe("实验烧杯示意图");
+    expect(full.annotations).toHaveLength(1);
+
+    expect(
+      figureRenderRequestSchema.safeParse({
+        baseVersionId: "v_1",
+        itemId: "q_01",
+      }).success,
+    ).toBe(false);
+    expect(
+      figureRenderRequestSchema.safeParse({
+        baseVersionId: "v_1",
+        itemId: "q_01",
+        spec: minimal.spec,
+        annotations: Array.from({ length: 13 }, (_, i) => ({
+          x: 0.5,
+          y: 0.5,
+          text: `注${String(i)}`,
+        })),
+      }).success,
+    ).toBe(false);
+  });
+
+  it("figureRecipeUpsertRequestSchema 与配方响应/扩展 FigureGenerateResponse 契约完整", () => {
+    const customSpec = customFigureSpecSchema.parse({
+      templateId: "CUSTOM",
+      subject: "physics",
+      coordinateSystem: "canvas",
+      primitives: [{ kind: "component", part: "prism", x: 50, y: 30, label: "三棱镜" }],
+    });
+
+    const upsert = figureRecipeUpsertRequestSchema.parse({
+      assetId: "asset_101",
+      templateVersion: "  svg-engine.v2  ",
+      spec: customSpec,
+      alt: "  光的色散三棱镜示意图  ",
+      legend: [{ symbol: "P", text: "三棱镜" }],
+      annotations: [{ x: 0.65, y: 0.3, text: "折射光束", anchor: "start", boxed: false }],
+    });
+    expect(upsert.templateVersion).toBe("svg-engine.v2");
+    expect(upsert.alt).toBe("光的色散三棱镜示意图");
+
+    expect(
+      figureRecipeUpsertRequestSchema.safeParse({
+        assetId: "",
+        spec: customSpec,
+        alt: "图",
+        legend: [],
+      }).success,
+    ).toBe(false);
+    expect(
+      figureRecipeUpsertRequestSchema.safeParse({
+        assetId: "asset_1",
+        templateVersion: "   ",
+        spec: customSpec,
+        alt: "图",
+        legend: [],
+      }).success,
+    ).toBe(false);
+
+    const record: FigureRecipeRecord = {
+      itemId: "q_08",
+      assetId: upsert.assetId,
+      templateId: "CUSTOM",
+      templateVersion: FIGURE_ENGINE_VERSION,
+      spec: customSpec,
+      alt: upsert.alt,
+      legend: upsert.legend,
+      annotations: upsert.annotations ?? [],
+      updatedAt: "2026-11-27T16:30:00.000Z",
+    };
+    const listResp: ListFigureRecipesResponse = { ok: true, recipes: [record] };
+    const saveResp: SaveFigureRecipeResponse = { ok: true, recipe: record };
+    const readyResp: FigureGenerateResponse = {
+      ok: true,
+      status: "ready",
+      templateId: "CUSTOM",
+      spec: customSpec,
+      svg: "<svg></svg>",
+      width: 480,
+      height: 320,
+      alt: upsert.alt,
+      legend: upsert.legend,
+      annotations: record.annotations,
+      engineVersion: FIGURE_ENGINE_VERSION,
+      warnings: [],
+      cached: false,
+      source: "deterministic",
+      promptVersion: "fig-v2",
+    };
+
+    expect(listResp.recipes).toHaveLength(1);
+    expect(saveResp.recipe.templateId).toBe("CUSTOM");
+    expect(readyResp.status).toBe("ready");
+    if (readyResp.status === "ready") {
+      expect(readyResp.engineVersion).toBe("svg-engine.v2");
+      expect(readyResp.annotations).toHaveLength(1);
+    }
   });
 });

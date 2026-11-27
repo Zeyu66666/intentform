@@ -49,11 +49,13 @@ import {
   type RosterStatusSummary,
 } from "./classroom.ts";
 import {
+  figureAnnotationSchema,
   figureLegendItemSchema,
   figureSpecSchema,
+  type FigureAnnotation,
+  type FigureAnyTemplateId,
   type FigureLegendItem,
   type FigureSpec,
-  type FigureTemplateId,
 } from "./figure.ts";
 
 /* --------------------------- 模型运行设置（2026-11-03） --------------------------- */
@@ -138,6 +140,13 @@ export const API_PATHS = {
   formAssets: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/assets`,
   /** AI 学科配图生成（P49）：按题干与意图生成模板参数与确定性 SVG。 */
   formFigure: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/figure`,
+  /** 独立确定性配图重渲染（P51）：按合法 spec/标注直接出 SVG，不调用模型。 */
+  formFigureRender: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/figure/render`,
+  /** 跨会话配图配方列表（P51）：查询表单下已持久化的全部配图 spec 与标注。 */
+  formFigureRecipes: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/figure/recipes`,
+  /** 单题配图配方写入（P51）：按 itemId 持久化图形 spec 与图内标注。 */
+  formFigureRecipe: (formId: string, itemId: string) =>
+    `/api/forms/${encodeURIComponent(formId)}/figure/recipes/${encodeURIComponent(itemId)}`,
   /** 读取配图字节（`<img src>` 直接用）。已发布表单公开，草稿仅 owner。 */
   asset: (assetId: string) => `/api/assets/${encodeURIComponent(assetId)}`,
   /**
@@ -1094,21 +1103,71 @@ export const figureGenerateRequestSchema = z.object({
   specOverride: figureSpecSchema.optional(),
   altOverride: z.string().trim().max(LIMITS.optionTextMax).optional(),
   legendOverride: z.array(figureLegendItemSchema).max(8).optional(),
+  annotationsOverride: z.array(figureAnnotationSchema).max(12).optional(),
 });
 
 export type FigureGenerateRequest = z.infer<typeof figureGenerateRequestSchema>;
+
+/** `POST /api/forms/:id/figure/render` 的请求（P51）：按确定性 spec 与标注直接重渲染 SVG。 */
+export const figureRenderRequestSchema = z.object({
+  baseVersionId: z.string().min(1).max(64),
+  itemId: z.string().min(1).max(64),
+  spec: figureSpecSchema,
+  alt: z.string().trim().max(LIMITS.optionTextMax).optional(),
+  legend: z.array(figureLegendItemSchema).max(8).optional(),
+  annotations: z.array(figureAnnotationSchema).max(12).optional(),
+});
+
+export type FigureRenderRequest = z.infer<typeof figureRenderRequestSchema>;
+
+/** `PUT /api/forms/:id/figure/recipes/:itemId` 的请求（P51）：跨会话持久化图形配方。 */
+export const figureRecipeUpsertRequestSchema = z.object({
+  assetId: z.string().min(1).max(64),
+  templateVersion: z.string().trim().min(1).max(32).optional(),
+  spec: figureSpecSchema,
+  alt: z.string().trim().max(LIMITS.optionTextMax),
+  legend: z.array(figureLegendItemSchema).max(8),
+  annotations: z.array(figureAnnotationSchema).max(12).optional(),
+});
+
+export type FigureRecipeUpsertRequest = z.infer<typeof figureRecipeUpsertRequestSchema>;
+
+/** 跨会话持久化的单题图形配方记录（P51）。 */
+export interface FigureRecipeRecord {
+  readonly itemId: string;
+  readonly assetId: string;
+  readonly templateId: FigureAnyTemplateId;
+  readonly templateVersion: string;
+  readonly spec: FigureSpec;
+  readonly alt: string;
+  readonly legend: readonly FigureLegendItem[];
+  readonly annotations: readonly FigureAnnotation[];
+  readonly updatedAt: string;
+}
+
+export interface ListFigureRecipesResponse {
+  readonly ok: true;
+  readonly recipes: readonly FigureRecipeRecord[];
+}
+
+export interface SaveFigureRecipeResponse {
+  readonly ok: true;
+  readonly recipe: FigureRecipeRecord;
+}
 
 export type FigureGenerateResponse =
   | {
       readonly ok: true;
       readonly status: "ready";
-      readonly templateId: FigureTemplateId;
+      readonly templateId: FigureAnyTemplateId;
       readonly spec: FigureSpec;
       readonly svg: string;
       readonly width: number;
       readonly height: number;
       readonly alt: string;
       readonly legend: readonly FigureLegendItem[];
+      readonly annotations?: readonly FigureAnnotation[];
+      readonly engineVersion?: string;
       readonly warnings: readonly string[];
       readonly cached: boolean;
       readonly source: FigureSource;

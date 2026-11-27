@@ -48,12 +48,31 @@ export const FIGURE_TEMPLATE_IDS = [
 
 export type FigureTemplateId = (typeof FIGURE_TEMPLATE_IDS)[number];
 
-export type FigureSubject = "math" | "physics" | "chemistry";
+export const FIGURE_CUSTOM_TEMPLATE_ID = "CUSTOM" as const;
+
+export const FIGURE_ALL_TEMPLATE_IDS = [
+  ...FIGURE_TEMPLATE_IDS,
+  FIGURE_CUSTOM_TEMPLATE_ID,
+] as const;
+
+export type FigureAnyTemplateId = (typeof FIGURE_ALL_TEMPLATE_IDS)[number];
+
+export const FIGURE_ENGINE_VERSION = "svg-engine.v2" as const;
+
+export const FIGURE_SUBJECTS = ["math", "physics", "chemistry"] as const;
+
+export type FigureSubject = (typeof FIGURE_SUBJECTS)[number];
 
 export type FigureTemplateName = string;
 
 export interface FigureTemplateMeta {
   readonly id: FigureTemplateId;
+  readonly subject: FigureSubject;
+  readonly name: FigureTemplateName;
+}
+
+export interface FigureAnyTemplateMeta {
+  readonly id: FigureAnyTemplateId;
   readonly subject: FigureSubject;
   readonly name: FigureTemplateName;
 }
@@ -85,14 +104,21 @@ export const FIGURE_TEMPLATE_META: Readonly<Record<FigureTemplateId, FigureTempl
   C07: { id: "C07", subject: "chemistry", name: "离子与粒子示意" },
 };
 
-/** 模板 id 守卫。 */
+/** 模板 id 守卫（仅 24 类标准模板）。 */
 export function isFigureTemplateId(value: unknown): value is FigureTemplateId {
   return (
     typeof value === "string" && (FIGURE_TEMPLATE_IDS as readonly string[]).includes(value)
   );
 }
 
-/* ----------------------------------- 图例条目 ----------------------------------- */
+/** 模板 id 守卫（24 类标准模板 + CUSTOM 长尾原语）。 */
+export function isFigureAnyTemplateId(value: unknown): value is FigureAnyTemplateId {
+  return (
+    typeof value === "string" && (FIGURE_ALL_TEMPLATE_IDS as readonly string[]).includes(value)
+  );
+}
+
+/* ----------------------------------- 图例条目与图内标注 ----------------------------------- */
 
 export const figureLegendItemSchema = z.object({
   symbol: z.string().trim().min(1).max(24),
@@ -100,6 +126,17 @@ export const figureLegendItemSchema = z.object({
 });
 
 export type FigureLegendItem = z.infer<typeof figureLegendItemSchema>;
+
+/** 图内坐标约束中文标注（P51）：归一化坐标 `[0.02, 0.98]`，避免贴边裁切。 */
+export const figureAnnotationSchema = z.object({
+  x: z.number().finite().min(0.02).max(0.98),
+  y: z.number().finite().min(0.02).max(0.98),
+  text: z.string().trim().min(1).max(24),
+  anchor: z.enum(["start", "middle", "end"]).optional(),
+  boxed: z.boolean().optional(),
+});
+
+export type FigureAnnotation = z.infer<typeof figureAnnotationSchema>;
 
 /* --------------------------------- 数学 M01–M08 --------------------------------- */
 
@@ -626,7 +663,167 @@ export const c07FigureSpecSchema = z.object({
   containerLabel: z.string().trim().min(1).max(16).optional(),
 });
 
-/* --------------------------------- 24 类联合 Schema --------------------------------- */
+/* --------------------------------- 受约束长尾组合图 CUSTOM（P51） --------------------------------- */
+
+export const CUSTOM_COMPONENT_PARTS = [
+  "resistor",
+  "bulb",
+  "battery",
+  "switch",
+  "ammeter",
+  "voltmeter",
+  "convex_lens",
+  "concave_lens",
+  "mirror",
+  "prism",
+  "pulley",
+  "spring",
+  "beaker",
+  "flask",
+  "funnel",
+  "burner",
+  "test_tube",
+  "gas_jar",
+] as const;
+
+export type CustomComponentPart = (typeof CUSTOM_COMPONENT_PARTS)[number];
+
+/**
+ * 长尾原语通用坐标：Zod 侧先挡住 NaN/Infinity 与极端数值，
+ * 具体坐标系边界（`cartesian`: `[-100, 100]`、`canvas`: `[-15, 115] x [-15, 75]`）
+ * 由 `validateFigureSpec` 结合 `coordinateSystem` 精确校验并返回 `E_FIG_CUSTOM_BOUNDS`。
+ */
+const customCoordSchema = z.number().finite().min(-200).max(200);
+const customPointTupleSchema = z.tuple([customCoordSchema, customCoordSchema]);
+
+export const customPointPrimitiveSchema = z.object({
+  kind: z.literal("point"),
+  x: customCoordSchema,
+  y: customCoordSchema,
+  label: z.string().trim().min(1).max(16).optional(),
+  style: z.enum(["solid", "open"]).optional(),
+});
+
+export const customSegmentPrimitiveSchema = z.object({
+  kind: z.literal("segment"),
+  from: customPointTupleSchema,
+  to: customPointTupleSchema,
+  dashed: z.boolean().optional(),
+  arrow: z.enum(["none", "end", "both"]).optional(),
+  emphasize: z.boolean().optional(),
+  label: z.string().trim().min(1).max(16).optional(),
+});
+
+export const customPolylinePrimitiveSchema = z.object({
+  kind: z.literal("polyline"),
+  points: z.array(customPointTupleSchema).min(2).max(24),
+  closed: z.boolean().optional(),
+  dashed: z.boolean().optional(),
+  fill: z.enum(["none", "light", "hatch"]).optional(),
+  label: z.string().trim().min(1).max(16).optional(),
+});
+
+export const customCirclePrimitiveSchema = z.object({
+  kind: z.literal("circle"),
+  cx: customCoordSchema,
+  cy: customCoordSchema,
+  r: z.number().finite().min(0.1).max(60),
+  dashed: z.boolean().optional(),
+  fill: z.enum(["none", "light"]).optional(),
+  label: z.string().trim().min(1).max(16).optional(),
+});
+
+export const customArcPrimitiveSchema = z.object({
+  kind: z.literal("arc"),
+  cx: customCoordSchema,
+  cy: customCoordSchema,
+  r: z.number().finite().min(0.1).max(60),
+  startDeg: z.number().finite().min(-360).max(360),
+  endDeg: z.number().finite().min(-360).max(360),
+  dashed: z.boolean().optional(),
+  label: z.string().trim().min(1).max(16).optional(),
+});
+
+export const customCurvePrimitiveSchema = z.object({
+  kind: z.literal("curve"),
+  expr: z.enum(["poly2", "sin", "cos", "exp", "log", "reciprocal"]),
+  a: z.number().finite().min(-20).max(20),
+  b: z.number().finite().min(-20).max(20).optional(),
+  c: z.number().finite().min(-20).max(20).optional(),
+  xStart: z.number().finite().min(-50).max(50),
+  xEnd: z.number().finite().min(-50).max(50),
+  dashed: z.boolean().optional(),
+  label: z.string().trim().min(1).max(20).optional(),
+});
+
+export const customRectPrimitiveSchema = z.object({
+  kind: z.literal("rect"),
+  x: customCoordSchema,
+  y: customCoordSchema,
+  width: z.number().finite().min(0.2).max(100),
+  height: z.number().finite().min(0.2).max(60),
+  rotateDeg: z.number().finite().min(-180).max(180).optional(),
+  fill: z.enum(["none", "light", "hatch"]).optional(),
+  dashed: z.boolean().optional(),
+  label: z.string().trim().min(1).max(16).optional(),
+});
+
+export const customAngleMarkPrimitiveSchema = z.object({
+  kind: z.literal("angle_mark"),
+  vertex: customPointTupleSchema,
+  arm1: customPointTupleSchema,
+  arm2: customPointTupleSchema,
+  rightAngle: z.boolean().optional(),
+  label: z.string().trim().min(1).max(12).optional(),
+});
+
+export const customComponentPrimitiveSchema = z.object({
+  kind: z.literal("component"),
+  part: z.enum(CUSTOM_COMPONENT_PARTS),
+  x: customCoordSchema,
+  y: customCoordSchema,
+  scale: z.number().finite().min(0.4).max(2.5).optional(),
+  rotateDeg: z.number().finite().min(-180).max(180).optional(),
+  label: z.string().trim().min(1).max(16).optional(),
+});
+
+export const customNotePrimitiveSchema = z.object({
+  kind: z.literal("note"),
+  x: customCoordSchema,
+  y: customCoordSchema,
+  text: z.string().trim().min(1).max(36),
+  align: z.enum(["start", "middle", "end"]).optional(),
+});
+
+export const customPrimitiveSchema = z.discriminatedUnion("kind", [
+  customPointPrimitiveSchema,
+  customSegmentPrimitiveSchema,
+  customPolylinePrimitiveSchema,
+  customCirclePrimitiveSchema,
+  customArcPrimitiveSchema,
+  customCurvePrimitiveSchema,
+  customRectPrimitiveSchema,
+  customAngleMarkPrimitiveSchema,
+  customComponentPrimitiveSchema,
+  customNotePrimitiveSchema,
+]);
+
+export type CustomPrimitive = z.infer<typeof customPrimitiveSchema>;
+
+/** CUSTOM：受约束长尾组合图（覆盖 24 类标准模板之外的数理化复合图示）。 */
+export const customFigureSpecSchema = z.object({
+  templateId: z.literal(FIGURE_CUSTOM_TEMPLATE_ID),
+  subject: z.enum(FIGURE_SUBJECTS),
+  title: z.string().trim().min(1).max(32).optional(),
+  coordinateSystem: z.enum(["canvas", "cartesian"]),
+  xMin: z.number().finite().min(-100).max(100).optional(),
+  xMax: z.number().finite().min(-100).max(100).optional(),
+  yMin: z.number().finite().min(-100).max(100).optional(),
+  yMax: z.number().finite().min(-100).max(100).optional(),
+  primitives: z.array(customPrimitiveSchema).min(1).max(40),
+});
+
+/* --------------------------------- 24 类 + CUSTOM 联合 Schema --------------------------------- */
 
 export const figureSpecSchema = z.discriminatedUnion("templateId", [
   m01FigureSpecSchema,
@@ -653,6 +850,7 @@ export const figureSpecSchema = z.discriminatedUnion("templateId", [
   c05FigureSpecSchema,
   c06FigureSpecSchema,
   c07FigureSpecSchema,
+  customFigureSpecSchema,
 ]);
 
 export type M01FigureSpec = z.infer<typeof m01FigureSpecSchema>;
@@ -679,7 +877,33 @@ export type C04FigureSpec = z.infer<typeof c04FigureSpecSchema>;
 export type C05FigureSpec = z.infer<typeof c05FigureSpecSchema>;
 export type C06FigureSpec = z.infer<typeof c06FigureSpecSchema>;
 export type C07FigureSpec = z.infer<typeof c07FigureSpecSchema>;
+export type CustomFigureSpec = z.infer<typeof customFigureSpecSchema>;
 export type FigureSpec = z.infer<typeof figureSpecSchema>;
+
+/** 统一读取任意模板（24 类标准模板或 CUSTOM）的元信息。 */
+export function figureTemplateMetaOf(
+  specOrId: Readonly<FigureSpec> | FigureAnyTemplateId,
+  fallbackSubject: FigureSubject = "math",
+): FigureAnyTemplateMeta {
+  if (typeof specOrId === "string") {
+    if (specOrId === FIGURE_CUSTOM_TEMPLATE_ID) {
+      return {
+        id: FIGURE_CUSTOM_TEMPLATE_ID,
+        subject: fallbackSubject,
+        name: "受约束长尾组合图",
+      };
+    }
+    return FIGURE_TEMPLATE_META[specOrId];
+  }
+  if (specOrId.templateId === FIGURE_CUSTOM_TEMPLATE_ID) {
+    return {
+      id: FIGURE_CUSTOM_TEMPLATE_ID,
+      subject: specOrId.subject,
+      name: "受约束长尾组合图",
+    };
+  }
+  return FIGURE_TEMPLATE_META[specOrId.templateId];
+}
 
 /* --------------------------------- 学科语义规则校验 --------------------------------- */
 
@@ -714,6 +938,8 @@ export const FIGURE_ERROR_CODES = [
   "E_FIG_PARTICLE_REACTION",
   "E_FIG_PARTICLE_DUPLICATE",
   "E_FIG_PARTICLE_COUNT",
+  "E_FIG_CUSTOM_BOUNDS",
+  "E_FIG_CUSTOM_PRIMITIVE",
 ] as const;
 
 export type FigureErrorCode = (typeof FIGURE_ERROR_CODES)[number];
@@ -768,6 +994,176 @@ function validateParticleContainer(
       message: `容器 ${fieldName} 内粒子总数 ${String(totalCount)} 超过单箱上限 24`,
       repair: "按比例缩减各粒子 count，使单个容器内粒子总数不超过 24",
     });
+  }
+}
+
+interface CustomPointCheck {
+  readonly path: string;
+  readonly x: number;
+  readonly y: number;
+}
+
+/** 收集单条 CUSTOM 原语需要校验坐标系边界的顶点/圆心坐标（穷举覆盖 10 类原语）。 */
+function collectCustomPrimitivePoints(
+  prim: Readonly<CustomPrimitive>,
+  basePath: string,
+): readonly CustomPointCheck[] {
+  switch (prim.kind) {
+    case "point":
+    case "rect":
+    case "component":
+    case "note":
+      return [{ path: basePath, x: prim.x, y: prim.y }];
+    case "segment":
+      return [
+        { path: `${basePath}.from`, x: prim.from[0], y: prim.from[1] },
+        { path: `${basePath}.to`, x: prim.to[0], y: prim.to[1] },
+      ];
+    case "polyline":
+      return prim.points.map((pt, ptIdx) => ({
+        path: `${basePath}.points[${String(ptIdx)}]`,
+        x: pt[0],
+        y: pt[1],
+      }));
+    case "circle":
+    case "arc":
+      return [{ path: basePath, x: prim.cx, y: prim.cy }];
+    case "angle_mark":
+      return [
+        { path: `${basePath}.vertex`, x: prim.vertex[0], y: prim.vertex[1] },
+        { path: `${basePath}.arm1`, x: prim.arm1[0], y: prim.arm1[1] },
+        { path: `${basePath}.arm2`, x: prim.arm2[0], y: prim.arm2[1] },
+      ];
+    case "curve":
+      return [];
+    default:
+      return assertNever(prim);
+  }
+}
+
+/** 校验 CUSTOM 受约束长尾组合图的坐标系边界与逐原语退化约束。 */
+function validateCustomFigureSpec(
+  spec: Readonly<CustomFigureSpec>,
+  errors: FigureValidationError[],
+): void {
+  const xMinBound = spec.coordinateSystem === "canvas" ? -15 : -100;
+  const xMaxBound = spec.coordinateSystem === "canvas" ? 115 : 100;
+  const yMinBound = spec.coordinateSystem === "canvas" ? -15 : -100;
+  const yMaxBound = spec.coordinateSystem === "canvas" ? 75 : 100;
+
+  if (spec.coordinateSystem === "cartesian") {
+    if (spec.xMin === undefined || spec.xMax === undefined || spec.xMin >= spec.xMax) {
+      errors.push({
+        code: "E_FIG_CUSTOM_BOUNDS",
+        path: "xMax",
+        message: "cartesian 坐标系必须提供满足 xMin < xMax 的横轴视口范围",
+        repair: "在 [-100, 100] 内显式提供 xMin 与 xMax，且使 xMin < xMax",
+      });
+    }
+    if (spec.yMin === undefined || spec.yMax === undefined || spec.yMin >= spec.yMax) {
+      errors.push({
+        code: "E_FIG_CUSTOM_BOUNDS",
+        path: "yMax",
+        message: "cartesian 坐标系必须提供满足 yMin < yMax 的纵轴视口范围",
+        repair: "在 [-100, 100] 内显式提供 yMin 与 yMax，且使 yMin < yMax",
+      });
+    }
+  }
+
+  for (let index = 0; index < spec.primitives.length; index += 1) {
+    const prim = spec.primitives[index];
+    if (prim === undefined) continue;
+    const basePath = `primitives[${String(index)}]`;
+
+    const pts = collectCustomPrimitivePoints(prim, basePath);
+    for (const pt of pts) {
+      if (pt.x < xMinBound || pt.x > xMaxBound || pt.y < yMinBound || pt.y > yMaxBound) {
+        errors.push({
+          code: "E_FIG_CUSTOM_BOUNDS",
+          path: pt.path,
+          message: `${spec.coordinateSystem} 坐标系下坐标 (${String(pt.x)}, ${String(pt.y)}) 超出允许边界 [${String(xMinBound)}, ${String(xMaxBound)}] × [${String(yMinBound)}, ${String(yMaxBound)}]`,
+          repair: `将该原语坐标调整至 [${String(xMinBound)}, ${String(xMaxBound)}] × [${String(yMinBound)}, ${String(yMaxBound)}] 范围内`,
+        });
+      }
+    }
+
+    switch (prim.kind) {
+      case "segment": {
+        const dist = Math.hypot(prim.to[0] - prim.from[0], prim.to[1] - prim.from[1]);
+        if (dist < 1e-4) {
+          errors.push({
+            code: "E_FIG_CUSTOM_PRIMITIVE",
+            path: basePath,
+            message: `线段起终点距离 ${dist.toExponential(2)} 过小（需 >= 1e-4），线段退化为点`,
+            repair: "拉开 segment 的 from 与 to 坐标，使两点距离不小于 1e-4",
+          });
+        }
+        break;
+      }
+
+      case "curve": {
+        if (prim.xStart >= prim.xEnd) {
+          errors.push({
+            code: "E_FIG_CUSTOM_PRIMITIVE",
+            path: `${basePath}.xEnd`,
+            message: `曲线区间 [${String(prim.xStart)}, ${String(prim.xEnd)}] 无效，需满足 xStart < xEnd`,
+            repair: "调整曲线的 xStart 与 xEnd，使 xEnd 严格大于 xStart",
+          });
+        }
+        if (prim.expr === "log") {
+          if (prim.xEnd <= 0.05) {
+            errors.push({
+              code: "E_FIG_CUSTOM_PRIMITIVE",
+              path: `${basePath}.xEnd`,
+              message: `对数曲线区间上限 xEnd=${String(prim.xEnd)} 需大于 0.05 以保证定义域有效`,
+              repair: "增大对数曲线的 xEnd 至大于 0.05",
+            });
+          }
+        } else if (Math.abs(prim.a) < 0.05) {
+          errors.push({
+            code: "E_FIG_CUSTOM_PRIMITIVE",
+            path: `${basePath}.a`,
+            message: `曲线系数 a=${String(prim.a)} 过接近 0（|a| < 0.05），图像退化`,
+            repair: "将曲线主系数 a 调整为绝对值不小于 0.05 的非零实数",
+          });
+        }
+        break;
+      }
+
+      case "angle_mark": {
+        const d1 = Math.hypot(prim.arm1[0] - prim.vertex[0], prim.arm1[1] - prim.vertex[1]);
+        const d2 = Math.hypot(prim.arm2[0] - prim.vertex[0], prim.arm2[1] - prim.vertex[1]);
+        if (d1 < 1e-4) {
+          errors.push({
+            code: "E_FIG_CUSTOM_PRIMITIVE",
+            path: `${basePath}.arm1`,
+            message: "角标记第一条边端点 arm1 与顶点 vertex 重合（距离 < 1e-4）",
+            repair: "确保 arm1 与 vertex 距离不小于 1e-4",
+          });
+        }
+        if (d2 < 1e-4) {
+          errors.push({
+            code: "E_FIG_CUSTOM_PRIMITIVE",
+            path: `${basePath}.arm2`,
+            message: "角标记第二条边端点 arm2 与顶点 vertex 重合（距离 < 1e-4）",
+            repair: "确保 arm2 与 vertex 距离不小于 1e-4",
+          });
+        }
+        break;
+      }
+
+      case "point":
+      case "polyline":
+      case "circle":
+      case "arc":
+      case "rect":
+      case "component":
+      case "note":
+        break;
+
+      default:
+        return assertNever(prim);
+    }
   }
 }
 
@@ -1405,6 +1801,11 @@ export function validateFigureSpec(spec: Readonly<FigureSpec>): FigureValidation
       if (spec.afterSpecies !== undefined) {
         validateParticleContainer(spec.afterSpecies, "afterSpecies", errors);
       }
+      break;
+    }
+
+    case "CUSTOM": {
+      validateCustomFigureSpec(spec, errors);
       break;
     }
 
