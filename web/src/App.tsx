@@ -34,6 +34,7 @@ import { describeFailure } from "./api/failures";
 import { createHttpClient } from "./api/http";
 import { readRuntimeMode } from "./api/runtime";
 import { createTeacherApi } from "./api/teacher";
+import { consumeRemedialHandoff } from "./dashboard/remediation";
 import { BlueprintCard } from "./panels/BlueprintCard";
 import { ClarifyForm } from "./panels/ClarifyForm";
 import {
@@ -158,6 +159,9 @@ export function App(): JSX.Element {
   const [resolvedDisputeIds, setResolvedDisputeIds] = useState<ReadonlySet<string>>(() => new Set());
   /** 生成蓝图里的知识点，供预览里的「教学标注」下拉使用。 */
   const [objectives, setObjectives] = useState<readonly Objective[]>([]);
+  /** P46 补救卷派生来源表单 id 与当前生成所使用的蓝图（N-13 对照用）。 */
+  const [derivedFromFormId, setDerivedFromFormId] = useState<string | null>(null);
+  const [activeBlueprint, setActiveBlueprint] = useState<FormBlueprint | null>(null);
 
   // 唯一的 HTTP 出口（`credentials: "include"` + CSRF 头都在 `http.ts` 里）。
   const api = useMemo(() => createTeacherApi(createHttpClient()), []);
@@ -221,6 +225,27 @@ export function App(): JSX.Element {
   /** 澄清请求的序号：需求被改动后，迟到的追问不再覆盖界面。 */
   const clarifyTokenRef = useRef(0);
 
+  // 从看板「生成补救卷」跳转过来时，消费单次交接包并预填需求与蓝图。
+  useEffect(() => {
+    const handoff = consumeRemedialHandoff();
+    if (handoff === null) return;
+    setRequirement(handoff.requirement);
+    setKind("quiz");
+    setDerivedFromFormId(handoff.sourceFormId);
+    setActiveBlueprint(handoff.blueprint);
+    setObjectives(handoff.blueprint.knowledgePoints);
+    setClarify({ status: "idle" });
+    setPlan({
+      status: "ready",
+      blueprint: handoff.blueprint,
+      summary: summarizeBlueprint(handoff.blueprint),
+      clarifications: [],
+      searchStatus: "off",
+      searchCount: 0,
+      usedReference: false,
+    });
+  }, []);
+
   const beginGeneration = useCallback(
     (
       requirementText: string,
@@ -231,6 +256,7 @@ export function App(): JSX.Element {
       setFieldEdits({});
       setResolvedDisputeIds(new Set());
       setObjectives(blueprint?.knowledgePoints ?? []);
+      setActiveBlueprint(blueprint ?? null);
       setClarify({ status: "idle" });
       setPlan({ status: "idle" });
       setDrafts(EMPTY_DRAFTS);
@@ -519,6 +545,9 @@ export function App(): JSX.Element {
                 setSaved(null);
                 setFieldEdits({});
                 setResolvedDisputeIds(new Set());
+                setObjectives([]);
+                setDerivedFromFormId(null);
+                setActiveBlueprint(null);
                 setClarify({ status: "idle" });
                 setPlan({ status: "idle" });
                 setDrafts(EMPTY_DRAFTS);
@@ -548,6 +577,7 @@ export function App(): JSX.Element {
               saved={saved}
               onSaved={setSaved}
               pendingDisputes={disputes.size}
+              derivedFrom={derivedFromFormId}
             />
           ) : null}
         </section>
@@ -570,6 +600,7 @@ export function App(): JSX.Element {
             mode={previewMode}
             status={state.status}
             onModeChange={setPreviewMode}
+            blueprint={activeBlueprint}
           />
         </section>
 

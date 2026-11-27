@@ -315,6 +315,7 @@ export function buildPublishDraft(
   requirementText: string,
   kind: FormKind,
   plannedObjectives: readonly Objective[] = [],
+  derivedFrom?: string,
 ): PublishDraftResult {
   if (fields.length === 0) {
     return {
@@ -337,11 +338,15 @@ export function buildPublishDraft(
     ...(kind === "quiz" ? { totalScore: scoreSum } : {}),
   };
 
+  const trimmedDerivedFrom = derivedFrom?.trim();
   const request: CreateFormRequest = {
     title: deriveFormTitle(fields, requirementText),
     kind,
     schema: { meta, items },
     source: "generate",
+    ...(trimmedDerivedFrom !== undefined && trimmedDerivedFrom !== ""
+      ? { derivedFrom: trimmedDerivedFrom }
+      : {}),
   };
 
   // 与服务端同一套规则、同一个实现：这里过不了，服务端一定也过不了。

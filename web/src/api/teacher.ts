@@ -30,6 +30,8 @@ import {
   type PublishResponse,
   type RedoDraftRequest,
   type RedoDraftResponse,
+  type RemedialBlueprintRequest,
+  type RemedialBlueprintResponse,
   type SubmissionsResponse,
   type SuggestPatchRequest,
   type SuggestPatchResponse,
@@ -133,6 +135,11 @@ export interface TeacherApi {
     formId: string,
     request: SupplementItemRequest,
   ) => Promise<ApiResult<SupplementItemResponse>>;
+  /** 基于班级薄弱点聚合统计规划巩固卷蓝图（P46）；不读取学生作答原文。 */
+  readonly remedialBlueprint: (
+    formId: string,
+    body: RemedialBlueprintRequest,
+  ) => Promise<ApiResult<RemedialBlueprintResponse>>;
 }
 
 export function createTeacherApi(client: HttpClient): TeacherApi {
@@ -221,6 +228,12 @@ export function createTeacherApi(client: HttpClient): TeacherApi {
       client.request<SupplementItemResponse>(API_PATHS.supplementItem(formId), {
         method: "POST",
         body: request,
+        csrf: true,
+      }),
+    remedialBlueprint: (formId, body) =>
+      client.request<RemedialBlueprintResponse>(API_PATHS.remedialBlueprint(formId), {
+        method: "POST",
+        body,
         csrf: true,
       }),
   };

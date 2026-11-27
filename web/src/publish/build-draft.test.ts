@@ -413,6 +413,21 @@ describe("契约门禁", () => {
     if (!result.ok) throw new Error(result.message);
     expect(createFormRequestSchema.safeParse(result.request).success).toBe(true);
   });
+
+  it("第 5 参数 derivedFrom 非空时写入 request.derivedFrom 并通过契约校验", () => {
+    const withoutDerived = buildPublishDraft(QUIZ_FIELDS, REQUIREMENT, "quiz", []);
+    if (!withoutDerived.ok) throw new Error(withoutDerived.message);
+    expect(Object.hasOwn(withoutDerived.request, "derivedFrom")).toBe(false);
+
+    const blankDerived = buildPublishDraft(QUIZ_FIELDS, REQUIREMENT, "quiz", [], "   ");
+    if (!blankDerived.ok) throw new Error(blankDerived.message);
+    expect(Object.hasOwn(blankDerived.request, "derivedFrom")).toBe(false);
+
+    const withDerived = buildPublishDraft(QUIZ_FIELDS, REQUIREMENT, "quiz", [], "form-source-1");
+    if (!withDerived.ok) throw new Error(withDerived.message);
+    expect(withDerived.request.derivedFrom).toBe("form-source-1");
+    expect(createFormRequestSchema.safeParse(withDerived.request).success).toBe(true);
+  });
 });
 
 describe("formatGateErrors", () => {

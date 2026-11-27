@@ -33,6 +33,7 @@ import { createHttpClient } from "../api/http";
 import { createTeacherApi, type TeacherApi } from "../api/teacher";
 import { csvFileName, csvHref } from "../dashboard/csv";
 import { GradeForm } from "../dashboard/GradeForm";
+import { DerivedFromCard, MasteryCard } from "../dashboard/MasteryCard";
 import {
   EMPTY_SUBMISSIONS_TEXT,
   UNPUBLISHED_TEXT,
@@ -41,6 +42,7 @@ import {
   correctRateText,
   coverageGapsOf,
   ratePercentText,
+  rateToBarWidth,
   formOptionLabel,
   isPublished,
   needsGrading,
@@ -614,7 +616,23 @@ function SubmissionsSection({
 
       {isSurvey ? <CollectionCard stats={state.data.collectionStats} /> : null}
 
+      {!isSurvey && state.data.derivedFrom !== undefined ? (
+        <DerivedFromCard comparison={state.data.derivedFrom} />
+      ) : null}
+
       {state.data.itemStats.length === 0 ? null : <ItemStatsCard stats={state.data.itemStats} />}
+
+      {!isSurvey &&
+      state.data.masteryMatrix !== undefined &&
+      state.data.masteryMatrix.rows.length > 0 ? (
+        <MasteryCard
+          key={form.id}
+          formId={form.id}
+          formTitle={form.title}
+          matrix={state.data.masteryMatrix}
+          api={api}
+        />
+      ) : null}
 
       <RecordsCard
         formId={form.id}
@@ -806,39 +824,96 @@ function ItemStatsCard({ stats }: { readonly stats: readonly ItemStat[] }): JSX.
           </thead>
           <tbody>
             {stats.map((stat) => (
-              <tr
-                key={stat.itemId}
-                className="border-b border-line last:border-0 transition-colors hover:bg-bg"
-                data-testid="dash-item-stat"
-              >
-                <td className="px-3 py-2 text-ink">
-                  <MathText text={stat.title} />
-                  <span className="ml-1 whitespace-nowrap rounded-sm bg-bg px-1 text-xs text-muted">{`${String(stat.score)} 分`}</span>
-                </td>
-                <td className="px-3 py-2 text-right tabular-nums text-ink">
-                  {`${String(stat.answered)}/${String(stat.total)}`}
-                </td>
-                <td className="px-3 py-2 text-right tabular-nums text-ink">{String(stat.correct)}</td>
-                <td className="px-3 py-2">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`w-12 text-right tabular-nums ${stat.rate === null ? "text-muted" : "text-ink"}`}
-                    >
-                      {correctRateText(stat)}
-                    </span>
-                    {/* 条只是辅助读数的视觉，数字才是事实：条对屏幕阅读器隐藏。
-                        无数据（`—`）时整根条不画：一条空轨道看起来仍像「0%」。 */}
-                    {stat.rate === null ? null : (
-                      <span aria-hidden="true" className="h-2 w-16 overflow-hidden rounded-sm bg-line">
-                        <span
-                          className="block h-full bg-accent"
-                          style={{ width: `${String(rateBarWidth(stat))}%` }}
-                        />
+              <Fragment key={stat.itemId}>
+                <tr
+                  className="border-b border-line last:border-0 transition-colors hover:bg-bg"
+                  data-testid="dash-item-stat"
+                >
+                  <td className="px-3 py-2 text-ink">
+                    <MathText text={stat.title} />
+                    <span className="ml-1 whitespace-nowrap rounded-sm bg-bg px-1 text-xs text-muted">{`${String(stat.score)} 分`}</span>
+                  </td>
+                  <td className="px-3 py-2 text-right tabular-nums text-ink">
+                    {`${String(stat.answered)}/${String(stat.total)}`}
+                  </td>
+                  <td className="px-3 py-2 text-right tabular-nums text-ink">{String(stat.correct)}</td>
+                  <td className="px-3 py-2">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`w-12 text-right tabular-nums ${stat.rate === null ? "text-muted" : "text-ink"}`}
+                      >
+                        {correctRateText(stat)}
                       </span>
-                    )}
-                  </div>
-                </td>
-              </tr>
+                      {/* 条只是辅助读数的视觉，数字才是事实：条对屏幕阅读器隐藏。
+                          无数据（`—`）时整根条不画：一条空轨道看起来仍像「0%」。 */}
+                      {stat.rate === null ? null : (
+                        <span aria-hidden="true" className="h-2 w-16 overflow-hidden rounded-sm bg-line">
+                          <span
+                            className="block h-full bg-accent"
+                            style={{ width: `${String(rateBarWidth(stat))}%` }}
+                          />
+                        </span>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+                {stat.options === undefined || stat.options.length === 0 ? null : (
+                  <tr className="border-b border-line last:border-0">
+                    <td colSpan={4} className="px-3 pb-2">
+                      <ul className="m-0 flex list-none flex-wrap gap-1 p-0 text-xs">
+                        {stat.options.map((option) => {
+                          const barColor = option.isCorrect
+                            ? "bg-success"
+                            : option.isTopDistractor
+                              ? "bg-danger"
+                              : "bg-accent";
+                          const chipTone = option.isCorrect
+                            ? "border-success text-success"
+                            : option.isTopDistractor
+                              ? "border-danger text-danger"
+                              : "border-line text-ink";
+                          return (
+                            <li
+                              key={option.optionId}
+                              data-testid={
+                                option.isTopDistractor
+                                  ? `top-distractor-${stat.itemId}-${option.optionId}`
+                                  : `dash-item-option-${stat.itemId}-${option.optionId}`
+                              }
+                              className={`flex items-center gap-1.5 rounded-sm border bg-bg px-2 py-1 ${chipTone}`}
+                            >
+                              <span className="font-medium">
+                                <MathText text={option.label} />
+                              </span>
+                              {option.isCorrect ? (
+                                <span className="rounded-sm border border-success px-1 text-xs text-success">
+                                  正确
+                                </span>
+                              ) : null}
+                              {option.isTopDistractor ? (
+                                <span className="rounded-sm border border-danger px-1 text-xs text-danger">
+                                  易错干扰项
+                                </span>
+                              ) : null}
+                              <span className="tabular-nums text-muted">
+                                {`${String(option.count)}（${ratePercentText(option.rate)}）`}
+                              </span>
+                              {option.rate === null ? null : (
+                                <span aria-hidden="true" className="h-1.5 w-12 overflow-hidden rounded-sm bg-line">
+                                  <span
+                                    className={`block h-full ${barColor}`}
+                                    style={{ width: `${String(rateToBarWidth(option.rate))}%` }}
+                                  />
+                                </span>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
             ))}
           </tbody>
         </table>

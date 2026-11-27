@@ -10,8 +10,10 @@ import {
   collectionRateText,
   correctRateText,
   coverageGapsOf,
+  formatRateDelta,
   ratePercentText,
   rateBarWidth,
+  rateToBarWidth,
   UNPUBLISHED_TEXT,
   formOptionLabel,
   isPublished,
@@ -297,6 +299,15 @@ describe("rateBarWidth", () => {
   it("按百分比四舍五入成 0..100 的整数", () => {
     expect(rateBarWidth(stat({ itemId: "q1", total: 3, rate: 0.3333 }))).toBe(33);
     expect(rateBarWidth(stat({ itemId: "q1", total: 3, rate: 1 }))).toBe(100);
+  });
+
+  it("rateToBarWidth 与 formatRateDelta 统一边界口径", () => {
+    expect(rateToBarWidth(null)).toBe(0);
+    expect(rateToBarWidth(0.6667)).toBe(67);
+    expect(formatRateDelta(null)).toBe(NO_RATE_TEXT);
+    expect(formatRateDelta(0.25)).toBe("+25%");
+    expect(formatRateDelta(-0.125)).toBe("-12.5%");
+    expect(formatRateDelta(0)).toBe("0%");
   });
 });
 

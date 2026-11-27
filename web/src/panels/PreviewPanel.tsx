@@ -8,8 +8,9 @@
 
 import { useMemo, useState } from "react";
 
-import { ERROR_HINTS, type FormItem, type Objective } from "@intentform/schema";
+import { ERROR_HINTS, type FormBlueprint, type FormItem, type Objective } from "@intentform/schema";
 
+import { summarizeBlueprintDiff } from "./blueprint-compare";
 import { GeneratedItemEditor } from "./GeneratedItemEditor";
 import {
   extractDisputes,
@@ -36,6 +37,8 @@ export interface PreviewPanelProps {
   readonly disputes?: ReadonlyMap<string, DisputeNotice>;
   readonly onAcceptDispute?: (notice: DisputeNotice) => void;
   readonly onKeepDispute?: (id: string) => void;
+  /** N-13 蓝图对照：仅教师视角且生成完成时渲染顶部对照栏。 */
+  readonly blueprint?: FormBlueprint | null;
 }
 
 const MODE_LABEL: Record<PreviewMode, string> = {
@@ -56,12 +59,23 @@ export function PreviewPanel({
   disputes,
   onAcceptDispute,
   onKeepDispute,
+  blueprint,
 }: PreviewPanelProps): JSX.Element {
   const [editingId, setEditingId] = useState<string | null>(null);
   const effectiveDisputes = useMemo(
     () => disputes ?? extractDisputes(fields, errors, EMPTY_RESOLVED_IDS),
     [disputes, fields, errors],
   );
+  // N-13：只在完成态 + 教师视角 + 有蓝图时对照；学生视角（fill）严禁展示蓝图与标准答案线索。
+  const blueprintDiff = useMemo(() => {
+    if (status !== "done" || mode !== "edit" || blueprint === undefined || blueprint === null) {
+      return null;
+    }
+    return summarizeBlueprintDiff(
+      blueprint,
+      fields.map((entry) => entry.node),
+    );
+  }, [status, mode, blueprint, fields]);
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex flex-wrap items-center gap-2 border-b border-line px-2 py-1">
@@ -93,6 +107,36 @@ export function PreviewPanel({
           })}
         </div>
       </header>
+
+      {blueprintDiff === null ? null : (
+        <section
+          data-testid="blueprint-compare"
+          aria-label="蓝图对照"
+          className="flex flex-wrap items-center gap-1.5 border-b border-line bg-bg px-2 py-1.5 text-xs"
+        >
+          <span
+            className={`rounded-sm border px-1.5 py-0.5 font-medium ${
+              blueprintDiff.isExact
+                ? "border-success text-success"
+                : "border-danger text-danger"
+            }`}
+          >
+            {blueprintDiff.isExact ? "蓝图对齐" : "蓝图有偏差"}
+          </span>
+          {blueprintDiff.items.map((item) => (
+            <span
+              key={item.key}
+              data-testid={`blueprint-compare-${item.key}`}
+              className={`rounded-sm border bg-surface px-1.5 py-0.5 ${
+                item.ok ? "border-line text-ink" : "border-danger text-danger"
+              }`}
+            >
+              <span className="text-muted">{`${item.label}：`}</span>
+              <span className="font-medium">{item.summary}</span>
+            </span>
+          ))}
+        </section>
+      )}
 
       {/* aria-live：逐字段追加时屏幕阅读器能跟上，而不是等整张表单生成完。 */}
       <div

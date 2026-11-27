@@ -44,6 +44,8 @@ export interface SaveDraftPanelProps {
   readonly onSaved: (value: CreateFormResponse) => void;
   /** P45 答案独立核对：待复核题数，大于 0 时仅作非阻塞提示。 */
   readonly pendingDisputes?: number;
+  /** P46 补救卷派生来源表单 id。 */
+  readonly derivedFrom?: string | null;
 }
 
 export function SaveDraftPanel({
@@ -55,6 +57,7 @@ export function SaveDraftPanel({
   saved,
   onSaved,
   pendingDisputes = 0,
+  derivedFrom,
 }: SaveDraftPanelProps): JSX.Element {
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<PublishFailureView | null>(null);
@@ -71,14 +74,26 @@ export function SaveDraftPanel({
 
   // 每次渲染都重算：本组件只在 `status === "done"` 之后挂载，
   // 渲染次数与"用户点了几个按钮"同级，为它加 memo 反而要维护一个不稳定的依赖数组。
-  const draft = buildPublishDraft(fields, requirementText, kind, objectives);
+  const draft = buildPublishDraft(
+    fields,
+    requirementText,
+    kind,
+    objectives,
+    derivedFrom ?? undefined,
+  );
   const blocked = draft.ok ? null : describeDraftFailure(draft);
 
   async function handleSave(): Promise<void> {
     if (saving) return;
     setFailure(null);
 
-    const current = buildPublishDraft(fields, requirementText, kind, objectives);
+    const current = buildPublishDraft(
+      fields,
+      requirementText,
+      kind,
+      objectives,
+      derivedFrom ?? undefined,
+    );
     if (!current.ok) {
       setFailure(describeDraftFailure(current));
       return;

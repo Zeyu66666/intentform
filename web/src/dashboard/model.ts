@@ -158,17 +158,30 @@ export function correctRateText(stat: ItemStat): string {
   return `${String(percent)}%`;
 }
 
+/** 比率 → 进度条宽度（0..100 的整数）。无数据时为 0。 */
+export function rateToBarWidth(rate: number | null): number {
+  if (rate === null || !Number.isFinite(rate)) return 0;
+  return Math.round(rate * 100);
+}
+
 /** CSS 条的宽度（0..100 的整数）。无数据时为 0，与 `—` 文案同时出现，不构成 0% 的视觉暗示。 */
 export function rateBarWidth(stat: ItemStat): number {
-  if (stat.rate === null) return 0;
-  return Math.round(stat.rate * 100);
+  return rateToBarWidth(stat.rate);
 }
 
 /** 比率 → `66.7%`；`null`（没有提交）→ `—`。字段统计与选项分布共用一份口径。 */
 export function ratePercentText(rate: number | null): string {
-  if (rate === null) return NO_RATE_TEXT;
+  if (rate === null || !Number.isFinite(rate)) return NO_RATE_TEXT;
   // 先乘再取一位小数：0.6667 → 66.7，1 → 100（不拖 `.0`），0 → 0。
   const percent = Math.round(rate * 1000) / 10;
+  return `${String(percent)}%`;
+}
+
+/** 掌握率变化差值 → `+12.5%` / `-5%` / `0%`；`null` → `—`。 */
+export function formatRateDelta(delta: number | null): string {
+  if (delta === null || !Number.isFinite(delta)) return NO_RATE_TEXT;
+  const percent = Math.round(delta * 1000) / 10;
+  if (percent > 0) return `+${String(percent)}%`;
   return `${String(percent)}%`;
 }
 
@@ -177,8 +190,7 @@ export function collectionRateText(stat: CollectionStat): string {
 }
 
 export function collectionRateBarWidth(stat: CollectionStat): number {
-  if (stat.rate === null) return 0;
-  return Math.round(stat.rate * 100);
+  return rateToBarWidth(stat.rate);
 }
 
 

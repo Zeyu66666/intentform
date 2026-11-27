@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import type { FormItem } from "@intentform/schema";
+import type { FormBlueprint, FormItem } from "@intentform/schema";
 
 import type { FieldEntry, FieldErrorEntry } from "../stream/generate-machine";
 import { PreviewPanel, type PreviewPanelProps } from "./PreviewPanel";
@@ -125,5 +125,52 @@ describe("PreviewPanel", () => {
     expect(markup).not.toContain("E_ANSWER_DISPUTED");
     expect(markup).not.toContain("✓ 正确");
     expect(markup).not.toContain("答案：");
+  });
+
+  it("N-13 蓝图对照栏仅在 status === done && mode === edit && blueprint 时渲染，并高亮偏差项", () => {
+    const blueprint: FormBlueprint = {
+      title: "随堂小测",
+      kind: "quiz",
+      sections: [{ title: "基础", count: 2 }],
+      totalCount: 2,
+      typeMix: { single: 2, multi: 0, fill: 0, number: 0, short: 0, scale: 0 },
+      totalScore: 10,
+      knowledgePoints: [{ id: "kp_a", name: "知识点A" }],
+    };
+
+    const editDoneMarkup = render({
+      mode: "edit",
+      status: "done",
+      fields: SAMPLE_FIELDS,
+      blueprint,
+    });
+    expect(editDoneMarkup).toContain('data-testid="blueprint-compare"');
+    expect(editDoneMarkup).toContain("蓝图有偏差");
+    expect(editDoneMarkup).toContain("border-danger text-danger");
+
+    const fillDoneMarkup = render({
+      mode: "fill",
+      status: "done",
+      fields: SAMPLE_FIELDS,
+      blueprint,
+    });
+    expect(fillDoneMarkup).not.toContain('data-testid="blueprint-compare"');
+    expect(fillDoneMarkup).not.toContain("蓝图有偏差");
+
+    const streamingMarkup = render({
+      mode: "edit",
+      status: "streaming",
+      fields: SAMPLE_FIELDS,
+      blueprint,
+    });
+    expect(streamingMarkup).not.toContain('data-testid="blueprint-compare"');
+
+    const nullBlueprintMarkup = render({
+      mode: "edit",
+      status: "done",
+      fields: SAMPLE_FIELDS,
+      blueprint: null,
+    });
+    expect(nullBlueprintMarkup).not.toContain('data-testid="blueprint-compare"');
   });
 });
