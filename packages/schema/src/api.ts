@@ -48,6 +48,13 @@ import {
   type PublicRosterView,
   type RosterStatusSummary,
 } from "./classroom.ts";
+import {
+  figureLegendItemSchema,
+  figureSpecSchema,
+  type FigureLegendItem,
+  type FigureSpec,
+  type FigureTemplateId,
+} from "./figure.ts";
 
 /* --------------------------- 模型运行设置（2026-11-03） --------------------------- */
 
@@ -129,6 +136,8 @@ export const API_PATHS = {
     `/api/forms/${encodeURIComponent(formId)}${versionId === undefined ? "" : `?versionId=${encodeURIComponent(versionId)}`}`,
   /** 给某份表单上传题目配图。 */
   formAssets: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/assets`,
+  /** AI 学科配图生成（P49）：按题干与意图生成模板参数与确定性 SVG。 */
+  formFigure: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/figure`,
   /** 读取配图字节（`<img src>` 直接用）。已发布表单公开，草稿仅 owner。 */
   asset: (assetId: string) => `/api/assets/${encodeURIComponent(assetId)}`,
   /**
@@ -1061,3 +1070,63 @@ export interface RemedialBlueprintResponse {
   readonly requirement: string;
   readonly weakSummary: string;
 }
+
+/* --------------------------- AI 学科配图（P49） --------------------------- */
+
+export const FIGURE_SOURCES = ["live", "record", "replay", "mock", "deterministic"] as const;
+export type FigureSource = (typeof FIGURE_SOURCES)[number];
+
+/**
+ * `POST /api/forms/:id/figure` 的请求：针对某道题生成或重绘确定性学科配图。
+ *
+ * 长度上限复用 `LIMITS`（题干沿用 `titleMax`，选项与配图 `alt` 沿用 `optionTextMax`），
+ * 避免与表单 Schema 中的上限漂移。
+ */
+export const figureGenerateRequestSchema = z.object({
+  baseVersionId: z.string().min(1).max(64),
+  itemId: z.string().min(1).max(64),
+  intent: z.string().trim().max(300).optional(),
+  stemOverride: z.string().trim().max(LIMITS.titleMax).optional(),
+  optionsOverride: z
+    .array(z.string().trim().max(LIMITS.optionTextMax))
+    .max(LIMITS.optionsMax)
+    .optional(),
+  specOverride: figureSpecSchema.optional(),
+  altOverride: z.string().trim().max(LIMITS.optionTextMax).optional(),
+  legendOverride: z.array(figureLegendItemSchema).max(8).optional(),
+});
+
+export type FigureGenerateRequest = z.infer<typeof figureGenerateRequestSchema>;
+
+export type FigureGenerateResponse =
+  | {
+      readonly ok: true;
+      readonly status: "ready";
+      readonly templateId: FigureTemplateId;
+      readonly spec: FigureSpec;
+      readonly svg: string;
+      readonly width: number;
+      readonly height: number;
+      readonly alt: string;
+      readonly legend: readonly FigureLegendItem[];
+      readonly warnings: readonly string[];
+      readonly cached: boolean;
+      readonly source: FigureSource;
+      readonly promptVersion: string;
+    }
+  | {
+      readonly ok: true;
+      readonly status: "clarify";
+      readonly question: string;
+      readonly hints: readonly string[];
+      readonly source: FigureSource;
+      readonly promptVersion: string;
+    }
+  | {
+      readonly ok: true;
+      readonly status: "unsupported";
+      readonly reason: string;
+      readonly suggestion: string;
+      readonly source: FigureSource;
+      readonly promptVersion: string;
+    };
