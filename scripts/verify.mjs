@@ -1757,6 +1757,316 @@ async function vc20AnswerVerify(request, ctx) {
   }
 }
 
+/**
+ * VC21：薄弱点诊断 → 巩固蓝图 → 派生巩固卷前后测对比闭环（P46）。
+ *
+ * 五步验证：
+ * A. 创建并发布覆盖 `kp-vertex` 与 `kp-root`（单选 + 简答）的原测验；
+ * B. 提交 3 份作答，使 `kp-root` 单选高频误选 `op2`（2/3 错），简答写入唯一金丝雀串；
+ * C. 校验看板 `itemStats` 标出 `op2` 为 `isTopDistractor: true`，且 `masteryMatrix` 中 `kp-root` 掌握率低于 `kp-vertex`；
+ * D. 调 `POST /api/forms/:id/remedial-blueprint` 锁定 `kp-root`：目标配额 >= 70%，且响应与需求不含金丝雀串；
+ * E. 携带蓝图调 `POST /api/generate`（请求体不含金丝雀串，SSE 出现 `phase=plan`、`蓝图对照：` 与 `done`），
+ *    再落库并发布带 `derivedFrom: sourceFormId` 的巩固卷、提交满分作答，验证看板 `derivedFrom.comparisons` 中 `kp-root` 为正增益。
+ */
+async function vc21RemedialLoop(request, ctx) {
+  const canary = "CANARY_STUDENT_ANSWER_VC21";
+  const sourceSchema = {
+    meta: {
+      version: 1,
+      kind: "quiz",
+      title: "verify · 薄弱点诊断原卷",
+      objectives: [
+        { id: "kp-vertex", name: "顶点与对称轴" },
+        { id: "kp-root", name: "求根公式与判别式" },
+      ],
+      totalScore: 15,
+    },
+    items: [
+      {
+        id: "r-vertex",
+        type: "single",
+        title: "抛物线顶点横坐标是",
+        options: [
+          { id: "op1", text: "-b/2a" },
+          { id: "op2", text: "b/2a" },
+        ],
+        answer: "op1",
+        score: 5,
+        bloom: "remember",
+        knowledgePoint: "kp-vertex",
+        required: true,
+      },
+      {
+        id: "r-root-single",
+        type: "single",
+        title: "当判别式小于零时，一元二次方程实根个数是",
+        options: [
+          { id: "op1", text: "0 个实根" },
+          { id: "op2", text: "2 个实根" },
+          { id: "op3", text: "1 个实根" },
+        ],
+        answer: "op1",
+        score: 5,
+        bloom: "understand",
+        knowledgePoint: "kp-root",
+        required: true,
+      },
+      {
+        id: "r-root-short",
+        type: "short",
+        title: "简述判别式符号与实根个数的关系",
+        score: 5,
+        bloom: "analyze",
+        knowledgePoint: "kp-root",
+        required: true,
+        maxLength: 200,
+      },
+    ],
+  };
+
+  // Step A: 创建并发布原测验
+  const createdSource = await request("POST", "/api/forms", {
+    cookie: ctx.cookie,
+    json: { title: sourceSchema.meta.title, kind: "quiz", schema: sourceSchema },
+  });
+  must(
+    createdSource.status === 201,
+    `VC21 创建原测验失败（${String(createdSource.status)}）：${firstLine(createdSource.text)}`,
+  );
+  const sourceFormId = createdSource.json.form.id;
+  const sourceVersionId = createdSource.json.version.id;
+
+  const publishedSource = await request("POST", `/api/forms/${sourceFormId}/publish`, {
+    cookie: ctx.cookie,
+    json: { versionId: sourceVersionId },
+  });
+  must(
+    publishedSource.status === 200,
+    `VC21 发布原测验失败（${String(publishedSource.status)}）：${firstLine(publishedSource.text)}`,
+  );
+  const sourceSlug = publishedSource.json.slug;
+
+  // Step B: 提交 3 份答卷（2/3 错选 op2，简答包含金丝雀串）
+  const studentAnswers = [
+    { "r-vertex": "op1", "r-root-single": "op2", "r-root-short": `${canary}_1` },
+    { "r-vertex": "op1", "r-root-single": "op2", "r-root-short": `${canary}_2` },
+    { "r-vertex": "op1", "r-root-single": "op1", "r-root-short": canary },
+  ];
+  for (const answers of studentAnswers) {
+    const sub = await request("POST", "/api/submissions", {
+      json: { slug: sourceSlug, formVersionId: sourceVersionId, answers },
+    });
+    must(sub.status === 201, `VC21 提交原测验失败（${String(sub.status)}）：${firstLine(sub.text)}`);
+  }
+
+  // Step C: 校验看板高频干扰项与掌握率矩阵
+  const sourceDashboard = await request("GET", `/api/forms/${sourceFormId}/submissions`, {
+    cookie: ctx.cookie,
+  });
+  must(
+    sourceDashboard.status === 200,
+    `VC21 读取原测验看板失败（${String(sourceDashboard.status)}）：${firstLine(sourceDashboard.text)}`,
+  );
+  const rootSingleStat = (sourceDashboard.json.itemStats ?? []).find(
+    (stat) => stat.itemId === "r-root-single",
+  );
+  must(
+    Array.isArray(rootSingleStat?.options),
+    `VC21 r-root-single 缺少 options 统计：${JSON.stringify(rootSingleStat)}`,
+  );
+  const op2Option = rootSingleStat.options.find((opt) => opt.optionId === "op2");
+  must(
+    op2Option !== undefined &&
+      op2Option.isTopDistractor === true &&
+      op2Option.isCorrect === false &&
+      op2Option.count === 2,
+    `VC21 op2 应标为高频干扰项：${JSON.stringify(rootSingleStat.options)}`,
+  );
+
+  const matrixRows = sourceDashboard.json.masteryMatrix?.rows ?? [];
+  const kpVertexRow = matrixRows.find((row) => row.objectiveId === "kp-vertex");
+  const kpRootRow = matrixRows.find((row) => row.objectiveId === "kp-root");
+  must(
+    typeof kpVertexRow?.overallRate === "number" &&
+      typeof kpRootRow?.overallRate === "number" &&
+      kpRootRow.overallRate < kpVertexRow.overallRate,
+    `VC21 masteryMatrix 中 kp-root 掌握率应低于 kp-vertex：${JSON.stringify(matrixRows)}`,
+  );
+
+  // Step D: 生成巩固蓝图并校验配额与隐私隔离
+  const remedial = await request("POST", `/api/forms/${sourceFormId}/remedial-blueprint`, {
+    cookie: ctx.cookie,
+    json: {
+      versionId: sourceVersionId,
+      targets: [{ objectiveId: "kp-root" }],
+      totalCount: 6,
+    },
+  });
+  must(
+    remedial.status === 200 && remedial.json?.ok === true,
+    `VC21 巩固蓝图接口失败（${String(remedial.status)}）：${firstLine(remedial.text)}`,
+  );
+  const blueprint = remedial.json.blueprint;
+  const kpRootQuota = (blueprint?.quotas ?? [])
+    .filter((quota) => quota.knowledgePoint === "kp-root")
+    .reduce((sum, quota) => sum + quota.count, 0);
+  must(
+    typeof blueprint?.totalCount === "number" &&
+      blueprint.totalCount > 0 &&
+      kpRootQuota * 10 >= blueprint.totalCount * 7,
+    `VC21 kp-root 配额应 >= 70%（${String(kpRootQuota)}/${String(blueprint?.totalCount)}）：${JSON.stringify(blueprint?.quotas)}`,
+  );
+  must(
+    !remedial.text.includes(canary) &&
+      typeof remedial.json.requirement === "string" &&
+      remedial.json.requirement.length > 0 &&
+      !remedial.json.requirement.includes(canary),
+    `VC21 巩固蓝图或需求泄露了学生作答金丝雀串：${firstLine(remedial.text)}`,
+  );
+
+  // Step E: 携带蓝图调用生成流 + 创建发布派生巩固卷并验证前后测对比
+  const generatePayload = {
+    requirement: remedial.json.requirement,
+    kind: "quiz",
+    blueprint,
+  };
+  must(
+    !JSON.stringify(generatePayload).includes(canary),
+    "VC21 生成请求体包含学生作答金丝雀串",
+  );
+  const sse = await request("POST", "/api/generate", { json: generatePayload });
+  must(sse.status === 200, `VC21 生成接口失败（${String(sse.status)}）：${firstLine(sse.text)}`);
+  must(
+    (sse.headers.get("content-type") ?? "").startsWith("text/event-stream"),
+    `VC21 生成响应不是 SSE：${String(sse.headers.get("content-type"))}`,
+  );
+  must(!sse.text.includes(canary), "VC21 SSE 响应包含学生作答金丝雀串");
+
+  const sseEvents = parseSse(sse.text);
+  must(
+    sseEvents.some((event) => event.type === "phase" && event.phase === "plan"),
+    "VC21 带蓝图生成缺少 phase=plan 事件",
+  );
+  must(
+    sseEvents.some(
+      (event) =>
+        event.type === "thinking" &&
+        typeof event.delta === "string" &&
+        event.delta.includes("蓝图对照："),
+    ),
+    "VC21 SSE 缺少「蓝图对照：」thinking 摘要",
+  );
+  must(
+    sseEvents.at(-1)?.type === "done",
+    `VC21 SSE 终态应为 done，实际 ${String(sseEvents.at(-1)?.type)}`,
+  );
+
+  const remedialSchema = {
+    meta: {
+      version: 1,
+      kind: "quiz",
+      title: "verify · 错题巩固卷",
+      objectives: [{ id: "kp-root", name: "求根公式与判别式" }],
+      totalScore: 10,
+    },
+    items: [
+      {
+        id: "rem-root-1",
+        type: "single",
+        title: "巩固变式：当判别式小于零时一元二次方程实根个数为",
+        options: [
+          { id: "op1", text: "0 个实根" },
+          { id: "op2", text: "2 个实根" },
+        ],
+        answer: "op1",
+        score: 5,
+        bloom: "understand",
+        knowledgePoint: "kp-root",
+        required: true,
+      },
+      {
+        id: "rem-root-2",
+        type: "single",
+        title: "巩固变式：判别式等于零时一元二次方程实根情况为",
+        options: [
+          { id: "op1", text: "两个相等实根" },
+          { id: "op2", text: "无实根" },
+        ],
+        answer: "op1",
+        score: 5,
+        bloom: "apply",
+        knowledgePoint: "kp-root",
+        required: true,
+      },
+    ],
+  };
+
+  const createdRemedial = await request("POST", "/api/forms", {
+    cookie: ctx.cookie,
+    json: {
+      title: remedialSchema.meta.title,
+      kind: "quiz",
+      schema: remedialSchema,
+      source: "generate",
+      derivedFrom: sourceFormId,
+    },
+  });
+  must(
+    createdRemedial.status === 201,
+    `VC21 创建巩固卷失败（${String(createdRemedial.status)}）：${firstLine(createdRemedial.text)}`,
+  );
+  must(
+    createdRemedial.json.form?.derivedFrom === sourceFormId,
+    `VC21 巩固卷 derivedFrom 不匹配：${String(createdRemedial.json.form?.derivedFrom)}`,
+  );
+  const remedialFormId = createdRemedial.json.form.id;
+  const remedialVersionId = createdRemedial.json.version.id;
+
+  const publishedRemedial = await request("POST", `/api/forms/${remedialFormId}/publish`, {
+    cookie: ctx.cookie,
+    json: { versionId: remedialVersionId },
+  });
+  must(
+    publishedRemedial.status === 200,
+    `VC21 发布巩固卷失败（${String(publishedRemedial.status)}）：${firstLine(publishedRemedial.text)}`,
+  );
+  const remedialSlug = publishedRemedial.json.slug;
+
+  const remedialSub = await request("POST", "/api/submissions", {
+    json: {
+      slug: remedialSlug,
+      formVersionId: remedialVersionId,
+      answers: { "rem-root-1": "op1", "rem-root-2": "op1" },
+    },
+  });
+  must(
+    remedialSub.status === 201 && remedialSub.json.score === 10,
+    `VC21 提交巩固卷失败或得分不对（${String(remedialSub.status)}）：${firstLine(remedialSub.text)}`,
+  );
+
+  const remedialDashboard = await request("GET", `/api/forms/${remedialFormId}/submissions`, {
+    cookie: ctx.cookie,
+  });
+  must(
+    remedialDashboard.status === 200,
+    `VC21 读取巩固卷看板失败（${String(remedialDashboard.status)}）：${firstLine(remedialDashboard.text)}`,
+  );
+  const derived = remedialDashboard.json.derivedFrom;
+  must(
+    derived !== undefined && derived.sourceFormId === sourceFormId,
+    `VC21 derivedFrom.sourceFormId 应为 ${sourceFormId}，实际 ${JSON.stringify(derived)}`,
+  );
+  const kpRootDelta = (derived.comparisons ?? []).find((entry) => entry.objectiveId === "kp-root");
+  must(
+    kpRootDelta !== undefined &&
+      typeof kpRootDelta.beforeRate === "number" &&
+      kpRootDelta.afterRate === 1 &&
+      typeof kpRootDelta.delta === "number" &&
+      kpRootDelta.delta > 0,
+    `VC21 kp-root 前后测对比应呈正增益：${JSON.stringify(derived.comparisons)}`,
+  );
+}
+
 // ── 主流程 ────────────────────────────────────────────────────────────────
 const CHECKS = [
   ["VC1 发布快照：改草稿不影响已发布版本的收集页", vc1Snapshot],
@@ -1779,6 +2089,7 @@ const CHECKS = [
   ["VC18 删除表单：列表/详情/学生短链/提交统计同时下线，重复删除 404", vc18DeleteForm],
   ["VC19 规范化回放一致性：同需求两次 replay SSE 规范化输出逐字节与 SHA-256 一致", vc19CanonicalReplay],
   ["VC20 答案独立核对：verify 阶段、E_ANSWER_DISPUTED 争议载荷、非阻断 done 与学生端零泄漏", vc20AnswerVerify],
+  ["VC21 错题巩固闭环：干扰项识别、巩固蓝图配额与隐私隔离、前后测掌握率正增益", vc21RemedialLoop],
 ];
 
 async function main() {
