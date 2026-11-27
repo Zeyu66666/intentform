@@ -7,16 +7,12 @@ import { useEffect, useRef, useState } from "react";
 import {
   FIGURE_TEMPLATE_META,
   LIMITS,
-  assertNever,
   validateFigureSpec,
   type ChoiceOption,
   type FigureGenerateRequest,
   type FigureSpec,
+  type FigureSubject,
   type ItemImage,
-  type M01FigureSpec,
-  type M06FigureSpec,
-  type P03FigureSpec,
-  type P05FigureSpec,
 } from "@intentform/schema";
 
 import type { TeacherApi } from "../api/teacher";
@@ -35,6 +31,7 @@ import {
   type FigureMachineState,
 } from "../figure/figure-state";
 import { rasterizeFigureToPng, svgToDataUrl } from "../figure/rasterize";
+import { FigureTweakFields } from "./FigureTweakFields";
 
 const BUTTON =
   "inline-flex min-h-[36px] items-center rounded-sm border border-line bg-surface px-2 text-sm text-ink transition-colors hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-50";
@@ -45,23 +42,11 @@ const PRIMARY_BUTTON =
 const INPUT =
   "min-h-[36px] w-full rounded-sm border border-line bg-surface px-2 text-sm text-ink transition-colors focus:border-accent disabled:opacity-50";
 
-const M06_AUX_LABELS = {
-  altitude: "高线",
-  median: "中线",
-  angle_bisector: "角平分线",
-  perpendicular_bisector: "垂直平分线",
-  segment: "线段",
-} as const;
-
-type M06AuxKind = keyof typeof M06_AUX_LABELS;
-
-const M06_AUX_KINDS: readonly M06AuxKind[] = [
-  "altitude",
-  "median",
-  "angle_bisector",
-  "perpendicular_bisector",
-  "segment",
-];
+const SUBJECT_LABELS: Readonly<Record<FigureSubject, string>> = {
+  math: "数学",
+  physics: "物理",
+  chemistry: "化学",
+};
 
 export interface FigurePanelProps {
   readonly formId: string;
@@ -404,12 +389,20 @@ function ReadyCandidateView({
   const { candidate, draftSpec, draftAlt, draftLegend, rerendering, adopting, adoptError } = phase;
   const specValidation = validateFigureSpec(draftSpec);
   const busy = rerendering || adopting;
-  const templateMeta = FIGURE_TEMPLATE_META[candidate.templateId];
+  const templateMeta = FIGURE_TEMPLATE_META[draftSpec.templateId];
 
   return (
     <div className="flex flex-col gap-2 border-t border-line pt-2" data-testid="figure-ready">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-        <span data-testid="figure-template-label">{`${templateMeta.id} · ${templateMeta.name}`}</span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span
+            className="inline-flex items-center rounded-sm border border-line bg-bg px-1.5 py-0.5 text-xs font-medium text-ink"
+            data-testid="figure-subject-badge"
+          >
+            {SUBJECT_LABELS[templateMeta.subject]}
+          </span>
+          <span data-testid="figure-template-label">{`${templateMeta.id} · ${templateMeta.name}`}</span>
+        </div>
         {candidate.source === "mock" || candidate.source === "replay" ? (
           <span data-testid="figure-source">{candidate.source === "mock" ? "演示" : "回放"}</span>
         ) : null}
@@ -444,7 +437,7 @@ function ReadyCandidateView({
         </p>
       ) : null}
 
-      <SpecControls spec={draftSpec} disabled={busy} onChange={onChangeSpec} />
+      <FigureTweakFields spec={draftSpec} disabled={busy} onChange={onChangeSpec} />
 
       {!specValidation.ok ? (
         <p className="m-0 text-xs text-danger" role="alert" data-testid="figure-spec-error">
@@ -503,275 +496,5 @@ function ReadyCandidateView({
         </button>
       </div>
     </div>
-  );
-}
-
-function SpecControls({
-  spec,
-  disabled,
-  onChange,
-}: {
-  readonly spec: FigureSpec;
-  readonly disabled: boolean;
-  readonly onChange: (next: FigureSpec) => void;
-}): JSX.Element {
-  switch (spec.templateId) {
-    case "M01":
-      return <M01Controls spec={spec} disabled={disabled} onChange={onChange} />;
-    case "M06":
-      return <M06Controls spec={spec} disabled={disabled} onChange={onChange} />;
-    case "P03":
-      return <P03Controls spec={spec} disabled={disabled} onChange={onChange} />;
-    case "P05":
-      return <P05Controls spec={spec} disabled={disabled} onChange={onChange} />;
-    default:
-      return assertNever(spec);
-  }
-}
-
-function M01Controls({
-  spec,
-  disabled,
-  onChange,
-}: {
-  readonly spec: M01FigureSpec;
-  readonly disabled: boolean;
-  readonly onChange: (next: FigureSpec) => void;
-}): JSX.Element {
-  return (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-5" data-testid="figure-controls-m01">
-      <NumberParamInput
-        label="a"
-        value={spec.a}
-        min={-10}
-        max={10}
-        step={0.1}
-        testId="figure-param-a"
-        disabled={disabled}
-        onCommit={(a) => onChange({ ...spec, a })}
-      />
-      <NumberParamInput
-        label="b"
-        value={spec.b}
-        min={-20}
-        max={20}
-        step={0.5}
-        testId="figure-param-b"
-        disabled={disabled}
-        onCommit={(b) => onChange({ ...spec, b })}
-      />
-      <NumberParamInput
-        label="c"
-        value={spec.c}
-        min={-20}
-        max={20}
-        step={0.5}
-        testId="figure-param-c"
-        disabled={disabled}
-        onCommit={(c) => onChange({ ...spec, c })}
-      />
-      <NumberParamInput
-        label="xMin"
-        value={spec.xMin}
-        min={-50}
-        max={50}
-        step={1}
-        testId="figure-param-xmin"
-        disabled={disabled}
-        onCommit={(xMin) => onChange({ ...spec, xMin })}
-      />
-      <NumberParamInput
-        label="xMax"
-        value={spec.xMax}
-        min={-50}
-        max={50}
-        step={1}
-        testId="figure-param-xmax"
-        disabled={disabled}
-        onCommit={(xMax) => onChange({ ...spec, xMax })}
-      />
-    </div>
-  );
-}
-
-function M06Controls({
-  spec,
-  disabled,
-  onChange,
-}: {
-  readonly spec: M06FigureSpec;
-  readonly disabled: boolean;
-  readonly onChange: (next: FigureSpec) => void;
-}): JSX.Element {
-  const firstAux = spec.auxiliaryLines?.[0];
-  const currentKind = firstAux?.kind ?? "altitude";
-
-  return (
-    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" data-testid="figure-controls-m06">
-      <label className="flex flex-col gap-1">
-        <span className="text-xs text-muted">辅助线类型</span>
-        <select
-          data-testid="figure-param-aux-kind"
-          value={currentKind}
-          disabled={disabled}
-          className={INPUT}
-          onChange={(event) => {
-            const kind = event.target.value as M06AuxKind;
-            const existing = spec.auxiliaryLines ?? [];
-            const [first, ...rest] = existing;
-            const updatedFirst =
-              first === undefined
-                ? { kind, fromVertex: "A" as const }
-                : { ...first, kind };
-            onChange({
-              ...spec,
-              auxiliaryLines: [updatedFirst, ...rest],
-            });
-          }}
-        >
-          {M06_AUX_KINDS.map((kind) => (
-            <option key={kind} value={kind}>
-              {M06_AUX_LABELS[kind]}
-            </option>
-          ))}
-        </select>
-      </label>
-    </div>
-  );
-}
-
-function P03Controls({
-  spec,
-  disabled,
-  onChange,
-}: {
-  readonly spec: P03FigureSpec;
-  readonly disabled: boolean;
-  readonly onChange: (next: FigureSpec) => void;
-}): JSX.Element {
-  return (
-    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" data-testid="figure-controls-p03">
-      <NumberParamInput
-        label="斜面倾角 (°)"
-        value={spec.angleDeg}
-        min={10}
-        max={70}
-        step={1}
-        testId="figure-param-angle"
-        disabled={disabled}
-        onCommit={(angleDeg) => onChange({ ...spec, angleDeg })}
-      />
-    </div>
-  );
-}
-
-function P05Controls({
-  spec,
-  disabled,
-  onChange,
-}: {
-  readonly spec: P05FigureSpec;
-  readonly disabled: boolean;
-  readonly onChange: (next: FigureSpec) => void;
-}): JSX.Element {
-  return (
-    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" data-testid="figure-controls-p05">
-      <label className="flex flex-col gap-1">
-        <span className="text-xs text-muted">透镜类型</span>
-        <select
-          data-testid="figure-param-lens-type"
-          value={spec.lensType}
-          disabled={disabled}
-          className={INPUT}
-          onChange={(event) => {
-            const lensType = event.target.value === "concave" ? "concave" : "convex";
-            onChange({ ...spec, lensType });
-          }}
-        >
-          <option value="convex">凸透镜</option>
-          <option value="concave">凹透镜</option>
-        </select>
-      </label>
-      <NumberParamInput
-        label="焦距 f"
-        value={spec.focalLength}
-        min={1}
-        max={8}
-        step={0.5}
-        testId="figure-param-focal"
-        disabled={disabled}
-        onCommit={(focalLength) => onChange({ ...spec, focalLength })}
-      />
-      <NumberParamInput
-        label="物距 u"
-        value={spec.objectDistance}
-        min={0.4}
-        max={20}
-        step={0.5}
-        testId="figure-param-distance"
-        disabled={disabled}
-        onCommit={(objectDistance) => onChange({ ...spec, objectDistance })}
-      />
-    </div>
-  );
-}
-
-function NumberParamInput({
-  label,
-  value,
-  min,
-  max,
-  step,
-  testId,
-  disabled,
-  onCommit,
-}: {
-  readonly label: string;
-  readonly value: number;
-  readonly min: number;
-  readonly max: number;
-  readonly step: number;
-  readonly testId: string;
-  readonly disabled: boolean;
-  readonly onCommit: (next: number) => void;
-}): JSX.Element {
-  const [raw, setRaw] = useState(() => String(value));
-  const lastCommittedRef = useRef(value);
-
-  useEffect(() => {
-    if (value !== lastCommittedRef.current) {
-      lastCommittedRef.current = value;
-      setRaw(String(value));
-    }
-  }, [value]);
-
-  return (
-    <label className="flex flex-col gap-1">
-      <span className="text-xs text-muted">{label}</span>
-      <input
-        type="number"
-        data-testid={testId}
-        min={min}
-        max={max}
-        step={step}
-        value={raw}
-        disabled={disabled}
-        className={`${INPUT} tabular-nums`}
-        onChange={(event) => {
-          const nextRaw = event.target.value;
-          setRaw(nextRaw);
-          if (nextRaw.trim() === "") return;
-          const parsed = Number(nextRaw);
-          if (Number.isFinite(parsed)) {
-            const clamped = Math.min(max, Math.max(min, parsed));
-            lastCommittedRef.current = clamped;
-            onCommit(clamped);
-          }
-        }}
-        onBlur={() => {
-          setRaw(String(value));
-        }}
-      />
-    </label>
   );
 }

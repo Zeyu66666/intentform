@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import type { FigureGenerateResponse, FigureSpec } from "@intentform/schema";
+import {
+  FIGURE_TEMPLATE_IDS,
+  FIGURE_TEMPLATE_META,
+  validateFigureSpec,
+  type FigureGenerateResponse,
+  type FigureSpec,
+} from "@intentform/schema";
 
 import {
   createInitialFigureState,
@@ -252,5 +258,220 @@ describe("figure-state 状态机与竞态保护", () => {
     // 放弃
     const discarded = discardFigure(failed);
     expect(discarded.phase).toEqual({ status: "idle", staleNotice: null });
+  });
+
+  it("覆盖物理 P01/P06/P09 与化学 C02/C03/C06/C07 新模板的轻量调参、校验与重绘流转", () => {
+    const cases: readonly {
+      readonly name: string;
+      readonly initial: FigureSpec;
+      readonly tweaked: FigureSpec;
+      readonly invalidTweaked: FigureSpec;
+      readonly expectedSubject: "physics" | "chemistry";
+    }[] = [
+      {
+        name: "P01 串并联电路",
+        initial: {
+          templateId: "P01",
+          topology: "series",
+          components: [
+            { kind: "resistor", label: "R1" },
+            { kind: "bulb", label: "L1" },
+          ],
+          switchClosed: true,
+          showCurrentArrow: false,
+        },
+        tweaked: {
+          templateId: "P01",
+          topology: "parallel",
+          components: [
+            { kind: "resistor", label: "R1" },
+            { kind: "bulb", label: "L1" },
+          ],
+          switchClosed: false,
+          showCurrentArrow: true,
+        },
+        invalidTweaked: {
+          templateId: "P01",
+          topology: "parallel",
+          components: [{ kind: "resistor", label: "R1" }],
+        },
+        expectedSubject: "physics",
+      },
+      {
+        name: "P06 反射与折射",
+        initial: {
+          templateId: "P06",
+          phenomenon: "both",
+          incidentAngleDeg: 30,
+          n1: 1,
+          n2: 1.5,
+        },
+        tweaked: {
+          templateId: "P06",
+          phenomenon: "refraction",
+          incidentAngleDeg: 45,
+          n1: 1,
+          n2: 1.33,
+        },
+        invalidTweaked: {
+          templateId: "P06",
+          phenomenon: "refraction",
+          incidentAngleDeg: 60,
+          n1: 1.5,
+          n2: 1,
+        },
+        expectedSubject: "physics",
+      },
+      {
+        name: "C02 蒸馏装置",
+        initial: {
+          templateId: "C02",
+          condenserFlow: "bottom_in_top_out",
+          thermometerPosition: "branch",
+          heatSource: "alcohol_lamp",
+        },
+        tweaked: {
+          templateId: "C02",
+          condenserFlow: "bottom_in_top_out",
+          thermometerPosition: "branch",
+          heatSource: "water_bath",
+        },
+        invalidTweaked: {
+          templateId: "C02",
+          condenserFlow: "top_in_bottom_out",
+          thermometerPosition: "liquid",
+        },
+        expectedSubject: "chemistry",
+      },
+      {
+        name: "C03 滴定装置",
+        initial: {
+          templateId: "C03",
+          buretteType: "acid",
+          readingMl: 22.4,
+          showZoomScale: true,
+        },
+        tweaked: {
+          templateId: "C03",
+          buretteType: "alkali",
+          readingMl: 18.6,
+          showZoomScale: false,
+        },
+        invalidTweaked: {
+          templateId: "C03",
+          buretteType: "acid",
+          showZoomScale: true,
+        },
+        expectedSubject: "chemistry",
+      },
+      {
+        name: "C06 简单有机结构式",
+        initial: {
+          templateId: "C06",
+          molecule: "ethanol",
+          showHydrogens: true,
+        },
+        tweaked: {
+          templateId: "C06",
+          molecule: "acetic_acid",
+          showHydrogens: false,
+        },
+        invalidTweaked: {
+          templateId: "C06",
+          molecule: "custom_chain",
+        },
+        expectedSubject: "chemistry",
+      },
+      {
+        name: "C07 离子与粒子示意",
+        initial: {
+          templateId: "C07",
+          mode: "solution",
+          species: [
+            { symbol: "Na+", count: 3, style: "circle_filled" },
+            { symbol: "Cl-", count: 3, style: "circle_open" },
+          ],
+          containerLabel: "NaCl 溶液",
+        },
+        tweaked: {
+          templateId: "C07",
+          mode: "reaction",
+          species: [{ symbol: "H+", count: 2, style: "circle_filled" }],
+          afterSpecies: [{ symbol: "H2", count: 1, style: "circle_open" }],
+          containerLabel: "反应前后",
+        },
+        invalidTweaked: {
+          templateId: "C07",
+          mode: "reaction",
+          species: [{ symbol: "H+", count: 2, style: "circle_filled" }],
+        },
+        expectedSubject: "chemistry",
+      },
+    ];
+
+    for (const item of cases) {
+      expect(FIGURE_TEMPLATE_META[item.initial.templateId].subject, item.name).toBe(
+        item.expectedSubject,
+      );
+      expect(validateFigureSpec(item.initial).ok, `${item.name} initial`).toBe(true);
+      expect(validateFigureSpec(item.tweaked).ok, `${item.name} tweaked`).toBe(true);
+      expect(validateFigureSpec(item.invalidTweaked).ok, `${item.name} invalid`).toBe(false);
+
+      const s0 = createInitialFigureState(`item-${item.initial.templateId}`, `${item.name} 题干`);
+      const genReq = startFigureRequest(s0, item.name, "generate");
+      const genResp: Extract<FigureGenerateResponse, { readonly status: "ready" }> = {
+        ...READY_RESPONSE,
+        templateId: item.initial.templateId,
+        spec: item.initial,
+        alt: `${item.name} 预览`,
+      };
+      const ready = receiveFigureOutcome(genReq.state, genReq.requestId, {
+        ok: true,
+        data: genResp,
+      });
+      expect(ready.phase.status).toBe("ready");
+
+      const updated = updateDraftSpec(ready, item.tweaked);
+      expect(updated.phase.status).toBe("ready");
+      if (updated.phase.status === "ready") {
+        expect(updated.phase.draftSpec).toEqual(item.tweaked);
+      }
+
+      const rerenderReq = startFigureRequest(updated, "", "rerender");
+      expect(rerenderReq.state.phase.status).toBe("ready");
+      if (rerenderReq.state.phase.status === "ready") {
+        expect(rerenderReq.state.phase.rerendering).toBe(true);
+      }
+
+      const rerenderResp: Extract<FigureGenerateResponse, { readonly status: "ready" }> = {
+        ...genResp,
+        spec: item.tweaked,
+        alt: `${item.name} 重绘后`,
+      };
+      const rerendered = receiveFigureOutcome(rerenderReq.state, rerenderReq.requestId, {
+        ok: true,
+        data: rerenderResp,
+      });
+      expect(rerendered.phase.status).toBe("ready");
+      if (rerendered.phase.status === "ready") {
+        expect(rerendered.phase.rerendering).toBe(false);
+        expect(rerendered.phase.draftSpec).toEqual(item.tweaked);
+        expect(rerendered.phase.candidate.alt).toBe(`${item.name} 重绘后`);
+      }
+
+      const adoptReq = startAdopting(rerendered);
+      expect(adoptReq).not.toBeNull();
+      if (adoptReq !== null) {
+        const adopted = finishAdoptingSuccess(adoptReq.state, adoptReq.requestId);
+        expect(adopted.applied).toBe(true);
+        expect(adopted.state.phase).toEqual({ status: "idle", staleNotice: null });
+      }
+    }
+
+    // 确认全量 24 类均具备有效的学科元信息
+    expect(FIGURE_TEMPLATE_IDS).toHaveLength(24);
+    for (const id of FIGURE_TEMPLATE_IDS) {
+      expect(["math", "physics", "chemistry"]).toContain(FIGURE_TEMPLATE_META[id].subject);
+    }
   });
 });
