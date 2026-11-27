@@ -8,9 +8,10 @@
 
 import { useRef, useState } from "react";
 
-import type { ChoiceOption, ItemImage } from "@intentform/schema";
+import type { ChoiceOption, FigureRecipeRecord, ItemImage } from "@intentform/schema";
 
 import type { TeacherApi } from "../api/teacher";
+import type { ReadyFigureCandidate } from "../figure/figure-state";
 import { QuestionImage } from "../render/QuestionImage";
 import { FigurePanel } from "./FigurePanel";
 
@@ -26,6 +27,9 @@ export interface ItemImageEditorProps {
   readonly itemId?: string;
   readonly stem?: string;
   readonly options?: readonly ChoiceOption[] | null;
+  readonly savedRecipe?: FigureRecipeRecord | null;
+  readonly onRecipeSaved?: (recipe: FigureRecipeRecord) => void;
+  readonly batchCandidate?: ReadyFigureCandidate | null;
 }
 
 export function ItemImageEditor({
@@ -37,6 +41,9 @@ export function ItemImageEditor({
   itemId,
   stem,
   options,
+  savedRecipe,
+  onRecipeSaved,
+  batchCandidate,
 }: ItemImageEditorProps): JSX.Element {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -111,6 +118,9 @@ export function ItemImageEditor({
           onFallbackUpload={() => {
             fileInputRef.current?.click();
           }}
+          {...(savedRecipe === undefined ? {} : { savedRecipe })}
+          {...(onRecipeSaved === undefined ? {} : { onRecipeSaved })}
+          {...(batchCandidate === undefined ? {} : { batchCandidate })}
         />
       ) : null}
 

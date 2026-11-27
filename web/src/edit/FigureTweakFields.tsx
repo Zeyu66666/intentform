@@ -11,13 +11,17 @@ import { useEffect, useRef, useState } from "react";
 
 import {
   assertNever,
+  figureTemplateMetaOf,
   type C02FigureSpec,
   type C03FigureSpec,
   type C04FigureSpec,
   type C05FigureSpec,
   type C06FigureSpec,
   type C07FigureSpec,
+  type CustomFigureSpec,
+  type CustomPrimitive,
   type FigureSpec,
+  type FigureSubject,
   type M04FigureSpec,
   type M05FigureSpec,
   type M06FigureSpec,
@@ -196,6 +200,35 @@ const C07_MODES: readonly SelectOption<C07FigureSpec["mode"]>[] = [
   { value: "solution", label: "单一溶液示意" },
   { value: "reaction", label: "反应前后对比" },
 ];
+
+const CUSTOM_SUBJECTS: readonly SelectOption<FigureSubject>[] = [
+  { value: "math", label: "数学" },
+  { value: "physics", label: "物理" },
+  { value: "chemistry", label: "化学" },
+];
+
+const CUSTOM_PRIMITIVE_LABELS: Readonly<Record<CustomPrimitive["kind"], string>> = {
+  point: "点",
+  segment: "线段",
+  polyline: "折线",
+  circle: "圆",
+  arc: "圆弧",
+  curve: "曲线",
+  rect: "矩形",
+  angle_mark: "角标",
+  component: "元件",
+  note: "注释",
+};
+
+function summarizeCustomPrimitives(primitives: readonly CustomPrimitive[]): string {
+  const counts = new Map<CustomPrimitive["kind"], number>();
+  for (const prim of primitives) {
+    counts.set(prim.kind, (counts.get(prim.kind) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([kind, count]) => `${CUSTOM_PRIMITIVE_LABELS[kind]} ${String(count)}`)
+    .join(" · ");
+}
 
 function omitOptionalField<T extends Record<string, unknown>, K extends keyof T>(
   obj: T,
@@ -1147,6 +1180,11 @@ export function FigureTweakFields({ spec, disabled, onChange }: FigureTweakField
         </div>
       );
 
+    case "CUSTOM":
+      return (
+        <CustomSpecFields spec={spec} disabled={disabled} onChange={onChange} />
+      );
+
     default:
       return assertNever(spec);
   }
@@ -1331,5 +1369,101 @@ function TextParamInput({
         }}
       />
     </label>
+  );
+}
+
+function CustomSpecFields({
+  spec,
+  disabled,
+  onChange,
+}: {
+  readonly spec: CustomFigureSpec;
+  readonly disabled: boolean;
+  readonly onChange: (next: CustomFigureSpec) => void;
+}): JSX.Element {
+  const meta = figureTemplateMetaOf(spec);
+  const summary = summarizeCustomPrimitives(spec.primitives);
+
+  return (
+    <div className="flex flex-col gap-2" data-testid="figure-controls-custom">
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+        <span>{meta.name}</span>
+        <span>·</span>
+        <span>{spec.coordinateSystem === "cartesian" ? "笛卡尔坐标系" : "自由画布"}</span>
+        <span>·</span>
+        <span data-testid="figure-custom-primitive-summary">
+          {`原语 ${String(spec.primitives.length)} 项（${summary}）`}
+        </span>
+      </div>
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <TextParamInput
+          label="图题"
+          value={spec.title}
+          maxLength={32}
+          placeholder="自定义配图标题"
+          testId="figure-param-custom-title"
+          disabled={disabled}
+          onCommit={(title) => {
+            if (title === undefined) {
+              onChange(omitOptionalField(spec, "title"));
+            } else {
+              onChange({ ...spec, title });
+            }
+          }}
+        />
+        <SelectParamInput
+          label="学科归属"
+          value={spec.subject}
+          options={CUSTOM_SUBJECTS}
+          testId="figure-param-custom-subject"
+          disabled={disabled}
+          onChange={(subject) => onChange({ ...spec, subject })}
+        />
+      </div>
+      {spec.coordinateSystem === "cartesian" ? (
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <NumberParamInput
+            label="xMin"
+            value={spec.xMin ?? -10}
+            min={-100}
+            max={100}
+            step={1}
+            testId="figure-param-xmin"
+            disabled={disabled}
+            onCommit={(xMin) => onChange({ ...spec, xMin })}
+          />
+          <NumberParamInput
+            label="xMax"
+            value={spec.xMax ?? 10}
+            min={-100}
+            max={100}
+            step={1}
+            testId="figure-param-xmax"
+            disabled={disabled}
+            onCommit={(xMax) => onChange({ ...spec, xMax })}
+          />
+          <NumberParamInput
+            label="yMin"
+            value={spec.yMin ?? -10}
+            min={-100}
+            max={100}
+            step={1}
+            testId="figure-param-ymin"
+            disabled={disabled}
+            onCommit={(yMin) => onChange({ ...spec, yMin })}
+          />
+          <NumberParamInput
+            label="yMax"
+            value={spec.yMax ?? 10}
+            min={-100}
+            max={100}
+            step={1}
+            testId="figure-param-ymax"
+            disabled={disabled}
+            onCommit={(yMax) => onChange({ ...spec, yMax })}
+          />
+        </div>
+      ) : null}
+    </div>
   );
 }

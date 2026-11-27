@@ -1,12 +1,12 @@
 /**
- * CSP 合规 SVG 预览编码与 Canvas PNG 光栅化（含中文图例排版）。
+ * CSP 合规 SVG 预览编码与 Canvas PNG 光栅化（含图内坐标中文标注与中文图例排版）。
  *
  * - 生产 CSP 仅放行 `img-src 'self' data:`，禁止外链或内联脚本，因此所有 SVG 预览与
  *   Canvas 源图一律走 `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`。
  * - 导出 PNG 文件大小上限严格控制在 1 MiB（1024 * 1024 字节）以内，按 DPR 2 → 1.5 → 1 降级。
  */
 
-import type { FigureLegendItem } from "@intentform/schema";
+import type { FigureAnnotation, FigureLegendItem } from "@intentform/schema";
 
 export const RASTER_MAX_BYTES = 1024 * 1024;
 export const RASTER_DPR_STEPS = [2, 1.5, 1] as const;
@@ -18,6 +18,14 @@ const LEGEND_PAD_X = 16;
 const LEGEND_DIVIDER_GAP_TOP = 8;
 const LEGEND_PAD_TOP = 10;
 const LEGEND_PAD_BOTTOM = 12;
+
+const ANNOTATION_FONT_SIZE = 12;
+const ANNOTATION_PAD_X = 6;
+const ANNOTATION_BOX_HEIGHT = 20;
+const ANNOTATION_EDGE_MARGIN = 6;
+const ANNOTATION_STAGGER_GAP = 4;
+const ANNOTATION_FONT_FAMILY =
+  '"PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif';
 
 export function svgToDataUrl(svg: string): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
@@ -53,11 +61,126 @@ export function computeLegendLines(
   return lines;
 }
 
+export interface InFigureAnnotationLayout {
+  readonly annotation: FigureAnnotation;
+  readonly text: string;
+  readonly anchor: "start" | "middle" | "end";
+  readonly boxed: boolean;
+  readonly fontSize: number;
+  readonly boxX: number;
+  readonly boxY: number;
+  readonly boxWidth: number;
+  readonly boxHeight: number;
+  readonly textX: number;
+  readonly textY: number;
+}
+
+function estimateTextWidthPx(text: string, fontSize: number): number {
+  let width = 0;
+  for (const ch of Array.from(text)) {
+    const code = ch.codePointAt(0) ?? 0;
+    width += code > 0xff ? fontSize : fontSize * 0.6;
+  }
+  return Math.max(fontSize, Math.ceil(width));
+}
+
+function boxesOverlap(
+  a: { readonly boxX: number; readonly boxY: number; readonly boxWidth: number; readonly boxHeight: number },
+  b: { readonly boxX: number; readonly boxY: number; readonly boxWidth: number; readonly boxHeight: number },
+): boolean {
+  const pad = 2;
+  return (
+    a.boxX < b.boxX + b.boxWidth + pad &&
+    a.boxX + a.boxWidth + pad > b.boxX &&
+    a.boxY < b.boxY + b.boxHeight + pad &&
+    a.boxY + a.boxHeight + pad > b.boxY
+  );
+}
+
+/**
+ * 纯函数：将归一化图内坐标 `(x, y)` 映射至画布像素、避让四边边缘，并对碰撞标签做纵向错开。
+ */
+export function layoutInFigureAnnotations(
+  annotations: readonly FigureAnnotation[],
+  width: number,
+  height: number,
+): readonly InFigureAnnotationLayout[] {
+  if (annotations.length === 0 || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return [];
+  }
+
+  const edgeX = Math.min(ANNOTATION_EDGE_MARGIN, Math.floor(width / 8));
+  const edgeY = Math.min(ANNOTATION_EDGE_MARGIN, Math.floor(height / 8));
+  const maxAvailWidth = Math.max(24, width - edgeX * 2);
+  const boxHeight = Math.min(ANNOTATION_BOX_HEIGHT, Math.max(14, height - edgeY * 2));
+  const placed: InFigureAnnotationLayout[] = [];
+
+  for (const annotation of annotations) {
+    const text = annotation.text.trim();
+    if (text === "" || !Number.isFinite(annotation.x) || !Number.isFinite(annotation.y)) continue;
+
+    const nx = Math.min(0.98, Math.max(0.02, annotation.x));
+    const ny = Math.min(0.98, Math.max(0.02, annotation.y));
+    const anchor = annotation.anchor ?? "middle";
+    const boxed = annotation.boxed ?? true;
+
+    const estimatedTextWidth = estimateTextWidthPx(text, ANNOTATION_FONT_SIZE);
+    const boxWidth = Math.min(maxAvailWidth, Math.max(24, estimatedTextWidth + ANNOTATION_PAD_X * 2));
+    const px = nx * width;
+    const py = ny * height;
+
+    const rawBoxX =
+      anchor === "start" ? px : anchor === "end" ? px - boxWidth : px - boxWidth / 2;
+    const maxBoxX = Math.max(edgeX, width - edgeX - boxWidth);
+    const boxX = Math.min(maxBoxX, Math.max(edgeX, Math.round(rawBoxX)));
+
+    const maxBoxY = Math.max(edgeY, height - edgeY - boxHeight);
+    let boxY = Math.min(maxBoxY, Math.max(edgeY, Math.round(py - boxHeight / 2)));
+
+    // 若与已排标签重叠，先向下错开；触底后改为向上错开，始终保持在画布边界内。
+    const step = boxHeight + ANNOTATION_STAGGER_GAP;
+    let attempt = 0;
+    while (
+      attempt < 6 &&
+      placed.some((prev) => boxesOverlap({ boxX, boxY, boxWidth, boxHeight }, prev))
+    ) {
+      attempt += 1;
+      const downY = Math.round(py - boxHeight / 2) + attempt * step;
+      if (downY <= maxBoxY) {
+        boxY = Math.max(edgeY, downY);
+      } else {
+        const upY = Math.round(py - boxHeight / 2) - attempt * step;
+        boxY = Math.min(maxBoxY, Math.max(edgeY, upY));
+      }
+    }
+
+    const textX = boxX + ANNOTATION_PAD_X;
+    const textY = boxY + Math.max(1, Math.floor((boxHeight - ANNOTATION_FONT_SIZE) / 2));
+
+    placed.push({
+      annotation,
+      text,
+      anchor,
+      boxed,
+      fontSize: ANNOTATION_FONT_SIZE,
+      boxX,
+      boxY,
+      boxWidth,
+      boxHeight,
+      textX,
+      textY,
+    });
+  }
+
+  return placed;
+}
+
 export interface RasterizeFigureInput {
   readonly svg: string;
   readonly width: number;
   readonly height: number;
   readonly legend: readonly FigureLegendItem[];
+  readonly annotations?: readonly FigureAnnotation[];
   readonly filename?: string;
 }
 
@@ -79,6 +202,9 @@ export interface RasterCanvasContextLike {
   beginPath: () => void;
   moveTo: (x: number, y: number) => void;
   lineTo: (x: number, y: number) => void;
+  quadraticCurveTo?: (cpx: number, cpy: number, x: number, y: number) => void;
+  closePath?: () => void;
+  fill?: () => void;
   stroke: () => void;
   fillText: (text: string, x: number, y: number, maxWidth?: number) => void;
 }
@@ -176,6 +302,9 @@ function defaultCreateCanvas(): RasterCanvasLike {
         beginPath: () => ctx.beginPath(),
         moveTo: (x, y) => ctx.moveTo(x, y),
         lineTo: (x, y) => ctx.lineTo(x, y),
+        quadraticCurveTo: (cpx, cpy, x, y) => ctx.quadraticCurveTo(cpx, cpy, x, y),
+        closePath: () => ctx.closePath(),
+        fill: () => ctx.fill(),
         stroke: () => ctx.stroke(),
         fillText: (text, x, y, maxWidth) => ctx.fillText(text, x, y, maxWidth),
       };
@@ -209,8 +338,72 @@ function canvasToPngBlob(canvas: RasterCanvasLike): Promise<Blob> {
   });
 }
 
+function drawRoundedAnnotationPill(
+  ctx: RasterCanvasContextLike,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): void {
+  const r = Math.min(4, Math.floor(w / 2), Math.floor(h / 2));
+  ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+  ctx.strokeStyle = "#d8d6d0";
+  ctx.lineWidth = 1;
+
+  if (
+    ctx.quadraticCurveTo !== undefined &&
+    ctx.closePath !== undefined &&
+    ctx.fill !== undefined
+  ) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    return;
+  }
+
+  ctx.fillRect(x, y, w, h);
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x + w, y);
+  ctx.lineTo(x + w, y + h);
+  ctx.lineTo(x, y + h);
+  ctx.lineTo(x, y);
+  ctx.stroke();
+}
+
+function drawInFigureAnnotations(
+  ctx: RasterCanvasContextLike,
+  items: readonly InFigureAnnotationLayout[],
+): void {
+  if (items.length === 0) return;
+  ctx.font = `${String(ANNOTATION_FONT_SIZE)}px ${ANNOTATION_FONT_FAMILY}`;
+  ctx.textBaseline = "top";
+  for (const item of items) {
+    if (item.boxed) {
+      drawRoundedAnnotationPill(ctx, item.boxX, item.boxY, item.boxWidth, item.boxHeight);
+    }
+    ctx.fillStyle = "#111827";
+    ctx.fillText(
+      item.text,
+      item.textX,
+      item.textY,
+      Math.max(12, item.boxWidth - ANNOTATION_PAD_X * 2),
+    );
+  }
+}
+
 /**
- * 将 SVG 与中文图例光栅化为白底可打印 PNG `File`（<= 1 MiB）。
+ * 将 SVG、图内坐标中文标注与中文图例光栅化为白底可打印 PNG `File`（<= 1 MiB）。
  */
 export async function rasterizeFigureToPng(
   input: RasterizeFigureInput,
@@ -230,6 +423,11 @@ export async function rasterizeFigureToPng(
 
   const logicalWidth = Math.ceil(input.width);
   const svgHeight = Math.ceil(input.height);
+  const annotationLayouts = layoutInFigureAnnotations(
+    input.annotations ?? [],
+    logicalWidth,
+    svgHeight,
+  );
   const maxChars = Math.max(10, Math.floor((logicalWidth - LEGEND_PAD_X * 2) / (LEGEND_FONT_SIZE + 1)));
   const legendLines = computeLegendLines(input.legend, maxChars);
 
@@ -255,6 +453,7 @@ export async function rasterizeFigureToPng(
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, logicalWidth, totalHeight);
     ctx.drawImage(img, 0, 0, logicalWidth, svgHeight);
+    drawInFigureAnnotations(ctx, annotationLayouts);
 
     if (legendLines.length > 0) {
       const dividerY = svgHeight + LEGEND_DIVIDER_GAP_TOP;
@@ -266,7 +465,7 @@ export async function rasterizeFigureToPng(
       ctx.stroke();
 
       ctx.fillStyle = "#111827";
-      ctx.font = `${String(LEGEND_FONT_SIZE)}px "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif`;
+      ctx.font = `${String(LEGEND_FONT_SIZE)}px ${ANNOTATION_FONT_FAMILY}`;
       ctx.textBaseline = "top";
       const textStartY = dividerY + 1 + LEGEND_PAD_TOP;
       const maxTextWidth = Math.max(40, logicalWidth - LEGEND_PAD_X * 2);

@@ -15,12 +15,15 @@ import {
   type DeleteFormResponse,
   type FigureGenerateRequest,
   type FigureGenerateResponse,
+  type FigureRecipeUpsertRequest,
+  type FigureRenderRequest,
   type FormDetailResponse,
   type FormRosterResponse,
   type FormSettingsRequest,
   type FormSettingsResponse,
   type GradeRequest,
   type GradeResponse,
+  type ListFigureRecipesResponse,
   type ListFormsResponse,
   type LlmSettingsRequest,
   type LlmSettingsResponse,
@@ -35,6 +38,7 @@ import {
   type RedoDraftResponse,
   type RemedialBlueprintRequest,
   type RemedialBlueprintResponse,
+  type SaveFigureRecipeResponse,
   type SubmissionsResponse,
   type SuggestPatchRequest,
   type SuggestPatchResponse,
@@ -100,6 +104,24 @@ export interface TeacherApi {
     formId: string,
     request: FigureGenerateRequest,
   ) => Promise<ApiResult<FigureGenerateResponse>>;
+  /** 独立确定性配图重渲染（P51）：按合法 spec 与标注直接重渲染 SVG，不调用模型。 */
+  readonly renderFigure: (
+    formId: string,
+    request: FigureRenderRequest,
+  ) => Promise<ApiResult<FigureGenerateResponse>>;
+  /** 读取表单下已持久化的全部配图配方（P51）。 */
+  readonly listFigureRecipes: (formId: string) => Promise<ApiResult<ListFigureRecipesResponse>>;
+  /** 写入单题配图配方（P51）。 */
+  readonly saveFigureRecipe: (
+    formId: string,
+    itemId: string,
+    request: FigureRecipeUpsertRequest,
+  ) => Promise<ApiResult<SaveFigureRecipeResponse>>;
+  /** 删除单题配图配方（P51）；不删除已上传资产与表单题图。 */
+  readonly deleteFigureRecipe: (
+    formId: string,
+    itemId: string,
+  ) => Promise<ApiResult<{ readonly ok: true }>>;
   /** 表单详情：编辑页拿它的 `version.id` 当乐观锁的 `baseVersionId`。 */
   readonly getForm: (formId: string, versionId?: string) => Promise<ApiResult<FormDetailResponse>>;
   /**
@@ -204,6 +226,25 @@ export function createTeacherApi(client: HttpClient): TeacherApi {
       client.request<FigureGenerateResponse>(API_PATHS.formFigure(formId), {
         method: "POST",
         body: request,
+        csrf: true,
+      }),
+    renderFigure: (formId, request) =>
+      client.request<FigureGenerateResponse>(API_PATHS.formFigureRender(formId), {
+        method: "POST",
+        body: request,
+        csrf: true,
+      }),
+    listFigureRecipes: (formId) =>
+      client.request<ListFigureRecipesResponse>(API_PATHS.formFigureRecipes(formId)),
+    saveFigureRecipe: (formId, itemId, request) =>
+      client.request<SaveFigureRecipeResponse>(API_PATHS.formFigureRecipe(formId, itemId), {
+        method: "PUT",
+        body: request,
+        csrf: true,
+      }),
+    deleteFigureRecipe: (formId, itemId) =>
+      client.request<{ readonly ok: true }>(API_PATHS.formFigureRecipe(formId, itemId), {
+        method: "DELETE",
         csrf: true,
       }),
     getForm: (formId, versionId) => client.request<FormDetailResponse>(API_PATHS.form(formId, versionId)),

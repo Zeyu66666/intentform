@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   FIGURE_TEMPLATE_IDS,
   FIGURE_TEMPLATE_META,
+  figureTemplateMetaOf,
   validateFigureSpec,
   type FigureGenerateResponse,
+  type FigureRecipeRecord,
   type FigureSpec,
 } from "@intentform/schema";
 
@@ -13,11 +15,14 @@ import {
   discardFigure,
   finishAdoptingFailure,
   finishAdoptingSuccess,
+  loadFigureCandidate,
   receiveFigureOutcome,
+  restoreFigureRecipe,
   startAdopting,
   startFigureRequest,
   syncFigureContext,
   updateDraftAlt,
+  updateDraftAnnotations,
   updateDraftLegend,
   updateDraftSpec,
 } from "./figure-state";
@@ -33,6 +38,18 @@ const M01_SPEC: FigureSpec = {
   showVertex: true,
   showRoots: true,
   showYIntercept: false,
+};
+
+const CUSTOM_SPEC: FigureSpec = {
+  templateId: "CUSTOM",
+  subject: "chemistry",
+  title: "制气并洗气串联",
+  coordinateSystem: "canvas",
+  primitives: [
+    { kind: "component", part: "flask", x: 20, y: 25, label: "发生装置" },
+    { kind: "component", part: "beaker", x: 55, y: 25, label: "洗气瓶" },
+    { kind: "segment", from: [26, 38], to: [48, 38], arrow: "end" },
+  ],
 };
 
 const READY_RESPONSE: Extract<FigureGenerateResponse, { readonly status: "ready" }> = {
@@ -67,6 +84,7 @@ describe("figure-state 状态机与竞态保护", () => {
       expect(ready.phase.draftSpec).toEqual(M01_SPEC);
       expect(ready.phase.draftAlt).toBe("二次函数抛物线");
       expect(ready.phase.draftLegend).toEqual([{ symbol: "V", text: "顶点 (1, -4)" }]);
+      expect(ready.phase.draftAnnotations).toEqual([]);
     }
 
     const req2 = startFigureRequest(ready, "", "generate");
@@ -260,6 +278,77 @@ describe("figure-state 状态机与竞态保护", () => {
     expect(discarded.phase).toEqual({ status: "idle", staleNotice: null });
   });
 
+  it("支持 CUSTOM 长尾模型、图内中文标注 draftAnnotations 更新与跨会话配方恢复 restoreFigureRecipe", () => {
+    expect(figureTemplateMetaOf(CUSTOM_SPEC).id).toBe("CUSTOM");
+    expect(figureTemplateMetaOf(CUSTOM_SPEC).subject).toBe("chemistry");
+    expect(validateFigureSpec(CUSTOM_SPEC).ok).toBe(true);
+
+    const customReady: Extract<FigureGenerateResponse, { readonly status: "ready" }> = {
+      ...READY_RESPONSE,
+      templateId: "CUSTOM",
+      spec: CUSTOM_SPEC,
+      alt: "制气洗气串联装置",
+      annotations: [{ x: 0.25, y: 0.2, text: "发生瓶", anchor: "middle", boxed: true }],
+      engineVersion: "svg-engine.v2",
+      source: "deterministic",
+      promptVersion: "manual",
+    };
+
+    const s0 = createInitialFigureState("q-custom", "制取气体并洗气");
+    const loaded = loadFigureCandidate(s0, customReady);
+    expect(loaded.phase.status).toBe("ready");
+    if (loaded.phase.status !== "ready") return;
+    expect(loaded.phase.draftAnnotations).toEqual([
+      { x: 0.25, y: 0.2, text: "发生瓶", anchor: "middle", boxed: true },
+    ]);
+
+    const withNewAnn = updateDraftAnnotations(loaded, [
+      ...loaded.phase.draftAnnotations,
+      { x: 0.6, y: 0.3, text: "浓硫酸洗气", anchor: "start", boxed: true },
+    ]);
+    expect(withNewAnn.phase.status).toBe("ready");
+    if (withNewAnn.phase.status === "ready") {
+      expect(withNewAnn.phase.draftAnnotations).toHaveLength(2);
+    }
+
+    // 重绘响应未带 annotations 时保留本地正在编辑的 draftAnnotations
+    const rerenderedReq = startFigureRequest(withNewAnn, "", "rerender");
+    const { annotations: _omitted, ...customWithoutAnnotations } = customReady;
+    const rerendered = receiveFigureOutcome(rerenderedReq.state, rerenderedReq.requestId, {
+      ok: true,
+      data: customWithoutAnnotations,
+    });
+    expect(rerendered.phase.status).toBe("ready");
+    if (rerendered.phase.status === "ready") {
+      expect(rerendered.phase.draftAnnotations).toHaveLength(2);
+    }
+
+    // 配方恢复：同题恢复成功，异题恢复被拦截
+    const recipe: FigureRecipeRecord = {
+      itemId: "q-custom",
+      assetId: "asset-1",
+      templateId: "CUSTOM",
+      templateVersion: "svg-engine.v2",
+      spec: CUSTOM_SPEC,
+      alt: "保存的配方图",
+      legend: [{ symbol: "A", text: "分液漏斗" }],
+      annotations: [{ x: 0.3, y: 0.25, text: "已保存标注", anchor: "middle", boxed: true }],
+      updatedAt: "2026-11-28T00:00:00.000Z",
+    };
+    const restored = restoreFigureRecipe(createInitialFigureState("q-custom", "题干"), recipe, customReady);
+    expect(restored.phase.status).toBe("ready");
+    if (restored.phase.status === "ready") {
+      expect(restored.phase.draftSpec).toEqual(CUSTOM_SPEC);
+      expect(restored.phase.draftAlt).toBe("保存的配方图");
+      expect(restored.phase.draftLegend).toEqual([{ symbol: "A", text: "分液漏斗" }]);
+      expect(restored.phase.draftAnnotations).toEqual(recipe.annotations);
+    }
+
+    const otherItem = createInitialFigureState("q-other", "其他题");
+    const crossRestore = restoreFigureRecipe(otherItem, recipe, customReady);
+    expect(crossRestore).toBe(otherItem);
+  });
+
   it("覆盖物理 P01/P06/P09 与化学 C02/C03/C06/C07 新模板的轻量调参、校验与重绘流转", () => {
     const cases: readonly {
       readonly name: string;
@@ -410,7 +499,7 @@ describe("figure-state 状态机与竞态保护", () => {
     ];
 
     for (const item of cases) {
-      expect(FIGURE_TEMPLATE_META[item.initial.templateId].subject, item.name).toBe(
+      expect(figureTemplateMetaOf(item.initial).subject, item.name).toBe(
         item.expectedSubject,
       );
       expect(validateFigureSpec(item.initial).ok, `${item.name} initial`).toBe(true);

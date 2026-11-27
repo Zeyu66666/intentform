@@ -24,12 +24,14 @@ import {
   LIMITS,
   type BloomLevel,
   type ChoiceOption,
+  type FigureRecipeRecord,
   type FormItem,
   type ItemImage,
   type Objective,
 } from "@intentform/schema";
 
 import type { TeacherApi } from "../api/teacher";
+import type { ReadyFigureCandidate } from "../figure/figure-state";
 import { BLOOM_LABELS } from "../bloom";
 import { TYPE_LABELS } from "../render/FieldRegistry";
 import { ItemImageEditor } from "./ItemImageEditor";
@@ -90,6 +92,9 @@ export interface ItemEditorProps {
   readonly baseVersionId?: string;
   readonly api: TeacherApi;
   readonly onImage: (image: ItemImage | null) => void;
+  readonly savedRecipe?: FigureRecipeRecord | null;
+  readonly onRecipeSaved?: (recipe: FigureRecipeRecord) => void;
+  readonly batchCandidate?: ReadyFigureCandidate | null;
   readonly objectives: readonly Objective[];
   /** 上移/下移的**绝对**目标下标；`null` 表示到头了。 */
   readonly upTarget: number | null;
@@ -120,6 +125,9 @@ export function ItemEditor({
   baseVersionId,
   api,
   onImage,
+  savedRecipe,
+  onRecipeSaved,
+  batchCandidate,
   objectives,
   upTarget,
   downTarget,
@@ -239,6 +247,9 @@ export function ItemEditor({
           itemId={item.id}
           stem={draft.stem}
           options={draft.options}
+          {...(savedRecipe === undefined ? {} : { savedRecipe })}
+          {...(onRecipeSaved === undefined ? {} : { onRecipeSaved })}
+          {...(batchCandidate === undefined ? {} : { batchCandidate })}
         />
       </Group>
 

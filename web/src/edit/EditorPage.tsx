@@ -18,13 +18,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
-import { LIMITS, type FormDetailResponse, type FormItem } from "@intentform/schema";
+import {
+  LIMITS,
+  type FigureRecipeRecord,
+  type FormDetailResponse,
+  type FormItem,
+} from "@intentform/schema";
 
 import { describeFailure, isUnauthorized, isVersionConflict } from "../api/failures";
 import { createHttpClient, type ApiFailure } from "../api/http";
 import { createTeacherApi } from "../api/teacher";
+import { findMissingFigureItems, type BatchItemResult } from "../figure/batch";
 import { Link } from "../Link";
 import { ItemEditor } from "./ItemEditor";
+import { MissingFigureBatchPanel } from "./MissingFigureBatchPanel";
 import { SuggestBox } from "./SuggestBox";
 import { SupplementBox } from "./SupplementBox";
 import { parseAddQuery, type AddPrefill } from "./supplement-query";
@@ -95,6 +102,10 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
   const [supplement, setSupplement] = useState<AddPrefill | null>(() => parseAddQuery(window.location.search));
   /** 点「刷新」或换表单时 +1，驱动重新取数；保存/撤销成功后不走这里（就地更新）。 */
   const [reloadToken, setReloadToken] = useState(0);
+  /** 跨会话持久化的单题配图配方（P51），失败时静默降级空表。 */
+  const [recipesByItemId, setRecipesByItemId] = useState<Readonly<Record<string, FigureRecipeRecord>>>({});
+  /** 批量生成的候选题图（全部留在教师端，采用后清除）。 */
+  const [batchResults, setBatchResults] = useState<Readonly<Record<string, BatchItemResult>>>({});
 
   /**
    * 手动发起的请求（保存/撤销）没有 `cancelled` 闭包可用：它们在事件回调里启动，
@@ -113,11 +124,23 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
     setLoad({ status: "loading" });
     setNotice(null);
     setRedoAvailable(false);
-    void api.getForm(formId).then((outcome) => {
+    setRecipesByItemId({});
+    setBatchResults({});
+    void Promise.all([
+      api.getForm(formId),
+      api.listFigureRecipes(formId).catch(() => null),
+    ]).then(([outcome, recipesOutcome]) => {
       if (cancelled) return;
       if (!outcome.ok) {
         setLoad({ status: "error", failure: outcome.failure });
         return;
+      }
+      if (recipesOutcome !== null && recipesOutcome.ok) {
+        const nextMap: Record<string, FigureRecipeRecord> = {};
+        for (const recipe of recipesOutcome.data.recipes) {
+          nextMap[recipe.itemId] = recipe;
+        }
+        setRecipesByItemId(nextMap);
       }
       // `version.id` 是乐观锁基准：从这里之后的所有 op 都声明"我是基于这一版改的"。
       setRedoAvailable(outcome.data.redoAvailable);
@@ -347,6 +370,10 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
   };
 
   const questionCount = preview.items.filter((item) => item.type !== "section").length;
+  const missingFigureItems = findMissingFigureItems(preview.items);
+  const selectedBatchResult = selected === null ? undefined : batchResults[selected.id];
+  const selectedBatchCandidate =
+    selectedBatchResult?.status === "ready" ? selectedBatchResult.candidate : null;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -428,6 +455,18 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
             // 整表建议采用后也尽量停在原题：改同一题的连贯动作不该被打断。
             edit: withSelection(initialEditState(applied.schema, applied.versionId), edit.selectedItemId),
           });
+        }}
+      />
+
+      <MissingFigureBatchPanel
+        formId={formId}
+        baseVersionId={edit.baseVersionId}
+        missingItems={missingFigureItems}
+        api={api}
+        results={batchResults}
+        onResultsChange={setBatchResults}
+        onSelectItem={(itemId) => {
+          update((state) => withSelection(state, itemId));
         }}
       />
 
@@ -589,7 +628,20 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
                 }}
                 onImage={(image) => {
                   update((state) => withImage(state, selected.id, image));
+                  if (image !== null) {
+                    setBatchResults((prev) => {
+                      if (prev[selected.id] === undefined) return prev;
+                      const rest = { ...prev };
+                      delete rest[selected.id];
+                      return rest;
+                    });
+                  }
                 }}
+                savedRecipe={recipesByItemId[selected.id] ?? null}
+                onRecipeSaved={(recipe) => {
+                  setRecipesByItemId((prev) => ({ ...prev, [recipe.itemId]: recipe }));
+                }}
+                batchCandidate={selectedBatchCandidate}
                 onClear={() => {
                   update((state) => withClearItemDraft(state, selected.id));
                 }}

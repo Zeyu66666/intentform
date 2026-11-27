@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   RASTER_MAX_BYTES,
   computeLegendLines,
+  layoutInFigureAnnotations,
   rasterizeFigureToPng,
   svgToDataUrl,
   type RasterCanvasContextLike,
@@ -141,14 +142,61 @@ describe("computeLegendLines（中文图例排版折行）", () => {
   });
 });
 
-describe("rasterizeFigureToPng（白底 Canvas + 图例 + DPR 降级）", () => {
-  it("在 DPR=2 下绘制白底、分割线与 #111827 图例文字并产出 PNG File", async () => {
+describe("layoutInFigureAnnotations（图内坐标中文标注布局与边界夹紧）", () => {
+  it("将归一化坐标映射至画布像素并夹紧在四边安全边距内", () => {
+    const layouts = layoutInFigureAnnotations(
+      [
+        { x: 0.02, y: 0.02, text: "左上角标注", anchor: "end", boxed: true },
+        { x: 0.98, y: 0.98, text: "右下角较长标注", anchor: "start", boxed: true },
+      ],
+      480,
+      320,
+    );
+
+    expect(layouts).toHaveLength(2);
+    for (const item of layouts) {
+      expect(item.boxX).toBeGreaterThanOrEqual(6);
+      expect(item.boxY).toBeGreaterThanOrEqual(6);
+      expect(item.boxX + item.boxWidth).toBeLessThanOrEqual(480 - 6);
+      expect(item.boxY + item.boxHeight).toBeLessThanOrEqual(320 - 6);
+    }
+  });
+
+  it("相同坐标多条标注自动纵向错开避免重叠", () => {
+    const layouts = layoutInFigureAnnotations(
+      [
+        { x: 0.5, y: 0.5, text: "标注一", anchor: "middle", boxed: true },
+        { x: 0.5, y: 0.5, text: "标注二", anchor: "middle", boxed: true },
+        { x: 0.5, y: 0.5, text: "标注三", anchor: "middle", boxed: true },
+      ],
+      480,
+      320,
+    );
+
+    expect(layouts).toHaveLength(3);
+    const [a, b, c] = layouts;
+    expect(a).toBeDefined();
+    expect(b).toBeDefined();
+    expect(c).toBeDefined();
+    if (a && b && c) {
+      expect(b.boxY).toBeGreaterThanOrEqual(a.boxY + a.boxHeight);
+      expect(c.boxY).toBeGreaterThanOrEqual(b.boxY + b.boxHeight);
+    }
+  });
+});
+
+describe("rasterizeFigureToPng（白底 Canvas + 图内标注 + 图例 + DPR 降级）", () => {
+  it("在 DPR=2 下绘制白底、图内白底胶囊中文标注、分割线与 #111827 图例文字并产出 PNG File", async () => {
     const recorded: RecordedDraw[] = [];
     const file = await rasterizeFigureToPng(
       {
         svg: SAMPLE_SVG,
         width: 480,
         height: 320,
+        annotations: [
+          { x: 0.25, y: 0.3, text: "洗气瓶", anchor: "middle", boxed: true },
+          { x: 0.72, y: 0.45, text: "集气瓶", anchor: "middle", boxed: false },
+        ],
         legend: [
           { symbol: "V", text: "顶点 (1, -4)" },
           { symbol: "l", text: "对称轴 x = 1" },
@@ -169,8 +217,14 @@ describe("rasterizeFigureToPng（白底 Canvas + 图例 + DPR 降级）", () => 
     expect(draw?.width).toBe(960);
     expect(draw?.height).toBeGreaterThan(640);
     expect(draw?.fillRects[0]?.fillStyle).toBe("#ffffff");
-    expect(draw?.strokes).toBe(1);
-    expect(draw?.texts.map((t) => t.text)).toEqual(["V：顶点 (1, -4)", "l：对称轴 x = 1"]);
+    // 1 条 boxed 胶囊边框 + 1 条图例分隔线
+    expect(draw?.strokes).toBe(2);
+    expect(draw?.texts.map((t) => t.text)).toEqual([
+      "洗气瓶",
+      "集气瓶",
+      "V：顶点 (1, -4)",
+      "l：对称轴 x = 1",
+    ]);
     expect(draw?.texts.every((t) => t.fillStyle === "#111827")).toBe(true);
   });
 

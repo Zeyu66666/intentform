@@ -1,18 +1,20 @@
 /**
- * P49 AI 学科配图局部状态机与并发/切题竞态守卫（纯函数）。
+ * P49 / P51 AI 学科配图局部状态机与并发/切题竞态守卫（纯函数）。
  *
  * 硬约束：
  * - 单调递增 `requestId` + `activeRequestId` 守卫：切题（`itemId` 变化）、改题干
  *   （`stem` 变化）或发起新生成/重绘请求时，旧请求即使晚到也必须被丢弃。
- * - `ready` 态保存候选题图与草稿参数，未点「采用配图」前绝不改动题目已有 `image`。
+ * - `ready` 态保存候选题图、草稿参数与图内标注，未点「采用配图」前绝不改动题目已有 `image`。
  */
 
 import {
   assertNever,
+  type FigureAnnotation,
+  type FigureGenerateResponse,
   type FigureLegendItem,
+  type FigureRecipeRecord,
   type FigureSource,
   type FigureSpec,
-  type FigureGenerateResponse,
 } from "@intentform/schema";
 
 import { describeFailure, isRetryable, isUnauthorized, isVersionConflict } from "../api/failures";
@@ -35,6 +37,7 @@ export type FigurePhase =
       readonly draftSpec: FigureSpec;
       readonly draftAlt: string;
       readonly draftLegend: readonly FigureLegendItem[];
+      readonly draftAnnotations: readonly FigureAnnotation[];
       readonly rerendering: boolean;
       readonly adopting: boolean;
       readonly adoptError: string | null;
@@ -206,7 +209,13 @@ export function receiveFigureOutcome(
 
   const data = outcome.data;
   switch (data.status) {
-    case "ready":
+    case "ready": {
+      const preservedAnnotations =
+        data.annotations !== undefined
+          ? data.annotations
+          : state.phase.status === "ready" && state.phase.rerendering
+            ? state.phase.draftAnnotations
+            : [];
       return {
         ...state,
         activeRequestId: null,
@@ -216,12 +225,14 @@ export function receiveFigureOutcome(
           draftSpec: data.spec,
           draftAlt: data.alt,
           draftLegend: data.legend,
+          draftAnnotations: preservedAnnotations,
           rerendering: false,
           adopting: false,
           adoptError: null,
           staleNotice: null,
         },
       };
+    }
     case "clarify":
       return {
         ...state,
@@ -249,6 +260,54 @@ export function receiveFigureOutcome(
     default:
       return assertNever(data);
   }
+}
+
+export function loadFigureCandidate(
+  state: FigureMachineState,
+  candidate: ReadyFigureCandidate,
+): FigureMachineState {
+  return {
+    ...state,
+    activeRequestId: null,
+    phase: {
+      status: "ready",
+      candidate,
+      draftSpec: candidate.spec,
+      draftAlt: candidate.alt,
+      draftLegend: candidate.legend,
+      draftAnnotations: candidate.annotations ?? [],
+      rerendering: false,
+      adopting: false,
+      adoptError: null,
+      staleNotice: null,
+    },
+  };
+}
+
+export function restoreFigureRecipe(
+  state: FigureMachineState,
+  recipe: FigureRecipeRecord,
+  rendered: ReadyFigureCandidate,
+): FigureMachineState {
+  if (state.itemId !== recipe.itemId) {
+    return state;
+  }
+  return {
+    ...state,
+    activeRequestId: null,
+    phase: {
+      status: "ready",
+      candidate: rendered,
+      draftSpec: recipe.spec,
+      draftAlt: recipe.alt,
+      draftLegend: recipe.legend,
+      draftAnnotations: recipe.annotations,
+      rerendering: false,
+      adopting: false,
+      adoptError: null,
+      staleNotice: null,
+    },
+  };
 }
 
 export function updateDraftSpec(state: FigureMachineState, draftSpec: FigureSpec): FigureMachineState {
@@ -290,6 +349,22 @@ export function updateDraftLegend(
     phase: {
       ...state.phase,
       draftLegend,
+    },
+  };
+}
+
+export function updateDraftAnnotations(
+  state: FigureMachineState,
+  draftAnnotations: readonly FigureAnnotation[],
+): FigureMachineState {
+  if (state.phase.status !== "ready") {
+    return state;
+  }
+  return {
+    ...state,
+    phase: {
+      ...state.phase,
+      draftAnnotations,
     },
   };
 }

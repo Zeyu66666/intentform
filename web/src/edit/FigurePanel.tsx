@@ -1,15 +1,19 @@
 /**
- * P49 AI 学科配图面板：意图输入 / 四态反馈 / 轻调重绘 / CSP 安全预览 / PNG 光栅化采用。
+ * P49 / P51 AI 学科配图面板：意图输入 / 四态反馈 / 独立重渲染 / 图内中文标注 / 跨会话配方恢复 / 批量候选载入 / PNG 采用。
  */
 
 import { useEffect, useRef, useState } from "react";
 
 import {
-  FIGURE_TEMPLATE_META,
+  FIGURE_ENGINE_VERSION,
   LIMITS,
+  figureTemplateMetaOf,
   validateFigureSpec,
   type ChoiceOption,
+  type FigureAnnotation,
   type FigureGenerateRequest,
+  type FigureRecipeRecord,
+  type FigureRenderRequest,
   type FigureSpec,
   type FigureSubject,
   type ItemImage,
@@ -22,13 +26,17 @@ import {
   finishAdoptingFailure,
   finishAdoptingSuccess,
   isRequestCurrent,
+  loadFigureCandidate,
   receiveFigureOutcome,
+  restoreFigureRecipe,
   startAdopting,
   startFigureRequest,
   syncFigureContext,
   updateDraftAlt,
+  updateDraftAnnotations,
   updateDraftSpec,
   type FigureMachineState,
+  type ReadyFigureCandidate,
 } from "../figure/figure-state";
 import { rasterizeFigureToPng, svgToDataUrl } from "../figure/rasterize";
 import { FigureTweakFields } from "./FigureTweakFields";
@@ -48,6 +56,8 @@ const SUBJECT_LABELS: Readonly<Record<FigureSubject, string>> = {
   chemistry: "化学",
 };
 
+const ANNOTATION_LIMIT = 12;
+
 export interface FigurePanelProps {
   readonly formId: string;
   readonly baseVersionId: string;
@@ -58,6 +68,9 @@ export interface FigurePanelProps {
   readonly currentImage: ItemImage | null;
   readonly onImage: (image: ItemImage | null) => void;
   readonly onFallbackUpload?: () => void;
+  readonly savedRecipe?: FigureRecipeRecord | null;
+  readonly onRecipeSaved?: (recipe: FigureRecipeRecord) => void;
+  readonly batchCandidate?: ReadyFigureCandidate | null;
 }
 
 function buildOverrides(
@@ -80,6 +93,26 @@ function buildOverrides(
   return { ...stemPart, ...optionsPart };
 }
 
+function sanitizeAnnotations(
+  annotations: readonly FigureAnnotation[],
+): FigureAnnotation[] {
+  const result: FigureAnnotation[] = [];
+  for (const ann of annotations) {
+    const text = ann.text.trim().slice(0, 24);
+    if (text === "") continue;
+    const x = Number.isFinite(ann.x) ? Math.min(0.98, Math.max(0.02, ann.x)) : 0.5;
+    const y = Number.isFinite(ann.y) ? Math.min(0.98, Math.max(0.02, ann.y)) : 0.5;
+    result.push({
+      x,
+      y,
+      text,
+      ...(ann.anchor === undefined ? {} : { anchor: ann.anchor }),
+      ...(ann.boxed === undefined ? {} : { boxed: ann.boxed }),
+    });
+  }
+  return result.slice(0, ANNOTATION_LIMIT);
+}
+
 export function FigurePanel({
   formId,
   baseVersionId,
@@ -90,13 +123,20 @@ export function FigurePanel({
   currentImage,
   onImage,
   onFallbackUpload,
+  savedRecipe,
+  onRecipeSaved,
+  batchCandidate,
 }: FigurePanelProps): JSX.Element {
   const [intent, setIntent] = useState("");
+  const [recipeNotice, setRecipeNotice] = useState<string | null>(null);
   const [machine, setMachine] = useState<FigureMachineState>(() =>
     createInitialFigureState(itemId, stem),
   );
   const machineRef = useRef(machine);
   machineRef.current = machine;
+
+  const loadedBatchRef = useRef<ReadyFigureCandidate | null>(null);
+  const prevItemIdRef = useRef(itemId);
 
   const aliveRef = useRef(true);
   useEffect(() => {
@@ -107,12 +147,32 @@ export function FigurePanel({
   }, []);
 
   useEffect(() => {
+    if (prevItemIdRef.current !== itemId) {
+      prevItemIdRef.current = itemId;
+      loadedBatchRef.current = null;
+      setRecipeNotice(null);
+    }
     const synced = syncFigureContext(machineRef.current, itemId, stem);
     if (synced !== machineRef.current) {
       machineRef.current = synced;
       setMachine(synced);
     }
   }, [itemId, stem]);
+
+  useEffect(() => {
+    if (batchCandidate === null || batchCandidate === undefined) {
+      loadedBatchRef.current = null;
+      return;
+    }
+    if (batchCandidate === loadedBatchRef.current) {
+      return;
+    }
+    loadedBatchRef.current = batchCandidate;
+    const next = loadFigureCandidate(machineRef.current, batchCandidate);
+    machineRef.current = next;
+    setMachine(next);
+    setRecipeNotice(null);
+  }, [itemId, batchCandidate]);
 
   const phase = machine.phase;
   const busy =
@@ -121,6 +181,7 @@ export function FigurePanel({
 
   const requestGenerate = (intentText: string): void => {
     if (busy) return;
+    setRecipeNotice(null);
     const trimmedIntent = intentText.trim();
     const started = startFigureRequest(machineRef.current, trimmedIntent, "generate");
     machineRef.current = started.state;
@@ -149,25 +210,59 @@ export function FigurePanel({
     const validation = validateFigureSpec(currentPhase.draftSpec);
     if (!validation.ok) return;
 
+    setRecipeNotice(null);
     const trimmedAlt = currentPhase.draftAlt.trim();
+    const annotations = sanitizeAnnotations(currentPhase.draftAnnotations);
     const started = startFigureRequest(machineRef.current, intent.trim(), "rerender");
     machineRef.current = started.state;
     setMachine(started.state);
 
-    const request: FigureGenerateRequest = {
+    const request: FigureRenderRequest = {
       baseVersionId,
       itemId,
-      specOverride: currentPhase.draftSpec,
-      ...(trimmedAlt === "" ? {} : { altOverride: trimmedAlt.slice(0, LIMITS.optionTextMax) }),
-      legendOverride: [...currentPhase.draftLegend],
-      ...buildOverrides(stem, options),
+      spec: currentPhase.draftSpec,
+      ...(trimmedAlt === "" ? {} : { alt: trimmedAlt.slice(0, LIMITS.optionTextMax) }),
+      legend: [...currentPhase.draftLegend],
+      annotations,
     };
 
-    void api.generateFigure(formId, request).then((outcome) => {
+    void api.renderFigure(formId, request).then((outcome) => {
       if (!aliveRef.current) return;
       const next = receiveFigureOutcome(machineRef.current, started.requestId, outcome);
       machineRef.current = next;
       setMachine(next);
+    });
+  };
+
+  const handleRestoreRecipe = (): void => {
+    if (busy || savedRecipe === null || savedRecipe === undefined) return;
+    setRecipeNotice(null);
+    const started = startFigureRequest(machineRef.current, "", "generate");
+    machineRef.current = started.state;
+    setMachine(started.state);
+
+    const trimmedAlt = savedRecipe.alt.trim();
+    const request: FigureRenderRequest = {
+      baseVersionId,
+      itemId,
+      spec: savedRecipe.spec,
+      ...(trimmedAlt === "" ? {} : { alt: trimmedAlt.slice(0, LIMITS.optionTextMax) }),
+      legend: [...savedRecipe.legend],
+      annotations: sanitizeAnnotations(savedRecipe.annotations),
+    };
+
+    void api.renderFigure(formId, request).then((outcome) => {
+      if (!aliveRef.current) return;
+      if (!isRequestCurrent(machineRef.current, started.requestId)) return;
+      if (!outcome.ok || outcome.data.status !== "ready") {
+        const next = receiveFigureOutcome(machineRef.current, started.requestId, outcome);
+        machineRef.current = next;
+        setMachine(next);
+        return;
+      }
+      const restored = restoreFigureRecipe(machineRef.current, savedRecipe, outcome.data);
+      machineRef.current = restored;
+      setMachine(restored);
     });
   };
 
@@ -179,7 +274,8 @@ export function FigurePanel({
     machineRef.current = started.state;
     setMachine(started.state);
 
-    const { candidate, draftAlt, draftLegend } = currentPhase;
+    const { candidate, draftSpec, draftAlt, draftLegend, draftAnnotations } = currentPhase;
+    const validAnnotations = sanitizeAnnotations(draftAnnotations);
     const filename = `figure-${candidate.templateId.toLowerCase()}.png`;
 
     void (async () => {
@@ -189,6 +285,7 @@ export function FigurePanel({
           width: candidate.width,
           height: candidate.height,
           legend: draftLegend,
+          annotations: validAnnotations,
           filename,
         });
         if (!aliveRef.current || !isRequestCurrent(machineRef.current, started.requestId)) {
@@ -212,6 +309,29 @@ export function FigurePanel({
         if (finished.applied) {
           const alt = draftAlt.trim().slice(0, LIMITS.optionTextMax);
           onImage({ assetId: upload.data.assetId, ...(alt === "" ? {} : { alt }) });
+
+          void api
+            .saveFigureRecipe(formId, itemId, {
+              assetId: upload.data.assetId,
+              templateVersion: candidate.engineVersion ?? FIGURE_ENGINE_VERSION,
+              spec: draftSpec,
+              alt,
+              legend: [...draftLegend],
+              annotations: validAnnotations,
+            })
+            .then((saved) => {
+              if (!aliveRef.current) return;
+              if (saved.ok) {
+                setRecipeNotice(null);
+                onRecipeSaved?.(saved.data.recipe);
+              } else {
+                setRecipeNotice("配图已采用，配方暂未保存");
+              }
+            })
+            .catch(() => {
+              if (!aliveRef.current) return;
+              setRecipeNotice("配图已采用，配方暂未保存");
+            });
         }
       } catch (err: unknown) {
         if (!aliveRef.current) return;
@@ -229,6 +349,11 @@ export function FigurePanel({
     setMachine(reset);
     onFallbackUpload?.();
   };
+
+  const savedRecipeMeta =
+    savedRecipe !== undefined && savedRecipe !== null
+      ? figureTemplateMetaOf(savedRecipe.spec)
+      : null;
 
   return (
     <div className="flex flex-col gap-2 rounded-sm border border-line bg-surface p-2" data-testid="figure-panel">
@@ -271,6 +396,32 @@ export function FigurePanel({
           </span>
         )}
       </div>
+
+      {savedRecipeMeta !== null && phase.status !== "ready" && phase.status !== "loading" ? (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-line bg-bg px-2 py-1.5 text-xs"
+          data-testid="figure-saved-recipe"
+        >
+          <span className="text-muted">
+            {`已有上次配方（${savedRecipeMeta.name}）`}
+          </span>
+          <button
+            type="button"
+            data-testid="figure-restore-recipe"
+            className={BUTTON}
+            disabled={busy}
+            onClick={handleRestoreRecipe}
+          >
+            恢复配方重画
+          </button>
+        </div>
+      ) : null}
+
+      {recipeNotice === null ? null : (
+        <p className="m-0 text-xs text-muted" role="status" data-testid="figure-recipe-notice">
+          {recipeNotice}
+        </p>
+      )}
 
       {phase.status === "idle" && phase.staleNotice !== null ? (
         <p className="m-0 text-xs text-muted" role="status" data-testid="figure-stale">
@@ -356,6 +507,11 @@ export function FigurePanel({
             machineRef.current = next;
             setMachine(next);
           }}
+          onChangeAnnotations={(annotations) => {
+            const next = updateDraftAnnotations(machineRef.current, annotations);
+            machineRef.current = next;
+            setMachine(next);
+          }}
           onRerender={requestRerender}
           onAdopt={handleAdopt}
           onDiscard={() => {
@@ -375,6 +531,7 @@ function ReadyCandidateView({
   phase,
   onChangeSpec,
   onChangeAlt,
+  onChangeAnnotations,
   onRerender,
   onAdopt,
   onDiscard,
@@ -382,14 +539,24 @@ function ReadyCandidateView({
   readonly phase: ReadyPhase;
   readonly onChangeSpec: (spec: FigureSpec) => void;
   readonly onChangeAlt: (alt: string) => void;
+  readonly onChangeAnnotations: (annotations: readonly FigureAnnotation[]) => void;
   readonly onRerender: () => void;
   readonly onAdopt: () => void;
   readonly onDiscard: () => void;
 }): JSX.Element {
-  const { candidate, draftSpec, draftAlt, draftLegend, rerendering, adopting, adoptError } = phase;
+  const {
+    candidate,
+    draftSpec,
+    draftAlt,
+    draftLegend,
+    draftAnnotations,
+    rerendering,
+    adopting,
+    adoptError,
+  } = phase;
   const specValidation = validateFigureSpec(draftSpec);
   const busy = rerendering || adopting;
-  const templateMeta = FIGURE_TEMPLATE_META[draftSpec.templateId];
+  const templateMeta = figureTemplateMetaOf(draftSpec);
 
   return (
     <div className="flex flex-col gap-2 border-t border-line pt-2" data-testid="figure-ready">
@@ -410,12 +577,36 @@ function ReadyCandidateView({
 
       {/* 科学配图以白底纸张容器展示，避免暗色模式下黑线图例对比度失真 */}
       <div className="rounded-sm border border-line bg-white p-2" data-testid="figure-preview-paper">
-        <img
-          src={svgToDataUrl(candidate.svg)}
-          alt={draftAlt.trim() === "" ? "AI 配图预览" : draftAlt}
-          data-testid="figure-preview-img"
-          className="mx-auto block max-h-72 w-auto max-w-full object-contain"
-        />
+        <div className="relative mx-auto w-fit max-w-full" data-testid="figure-preview-stage">
+          <img
+            src={svgToDataUrl(candidate.svg)}
+            alt={draftAlt.trim() === "" ? "AI 配图预览" : draftAlt}
+            data-testid="figure-preview-img"
+            className="block max-h-72 w-auto max-w-full object-contain"
+          />
+          {draftAnnotations.map((ann, idx) => {
+            const text = ann.text.trim();
+            if (text === "") return null;
+            const translateX =
+              ann.anchor === "start" ? "0%" : ann.anchor === "end" ? "-100%" : "-50%";
+            return (
+              <span
+                key={`${String(idx)}-${text}`}
+                data-testid={`figure-annotation-overlay-${String(idx)}`}
+                style={{
+                  left: `${String(ann.x * 100)}%`,
+                  top: `${String(ann.y * 100)}%`,
+                  transform: `translate(${translateX}, -50%)`,
+                }}
+                className={`pointer-events-none absolute max-w-[160px] truncate px-1.5 py-0.5 text-xs leading-tight text-[#111827] ${
+                  ann.boxed !== false ? "rounded-sm border border-[#d8d6d0] bg-white/90" : ""
+                }`}
+              >
+                {text}
+              </span>
+            );
+          })}
+        </div>
         {draftLegend.length > 0 ? (
           <ul
             className="m-0 mt-2 flex list-none flex-wrap gap-x-4 gap-y-1 border-t border-line pt-2 text-xs text-[#111827]"
@@ -438,6 +629,12 @@ function ReadyCandidateView({
       ) : null}
 
       <FigureTweakFields spec={draftSpec} disabled={busy} onChange={onChangeSpec} />
+
+      <AnnotationsEditor
+        annotations={draftAnnotations}
+        disabled={busy}
+        onChange={onChangeAnnotations}
+      />
 
       {!specValidation.ok ? (
         <p className="m-0 text-xs text-danger" role="alert" data-testid="figure-spec-error">
@@ -495,6 +692,126 @@ function ReadyCandidateView({
           放弃
         </button>
       </div>
+    </div>
+  );
+}
+
+function AnnotationsEditor({
+  annotations,
+  disabled,
+  onChange,
+}: {
+  readonly annotations: readonly FigureAnnotation[];
+  readonly disabled: boolean;
+  readonly onChange: (next: readonly FigureAnnotation[]) => void;
+}): JSX.Element {
+  const addAnnotation = (): void => {
+    if (disabled || annotations.length >= ANNOTATION_LIMIT) return;
+    const offset = (annotations.length % 5) * 0.12;
+    onChange([
+      ...annotations,
+      {
+        x: 0.5,
+        y: Math.min(0.85, 0.16 + offset),
+        text: "标注",
+        anchor: "middle",
+        boxed: true,
+      },
+    ]);
+  };
+
+  const updateAt = (index: number, patch: Partial<FigureAnnotation>): void => {
+    onChange(
+      annotations.map((ann, at) => (at === index ? { ...ann, ...patch } : ann)),
+    );
+  };
+
+  const removeAt = (index: number): void => {
+    onChange(annotations.filter((_, at) => at !== index));
+  };
+
+  return (
+    <div className="flex flex-col gap-1.5 rounded-sm border border-line bg-bg p-2" data-testid="figure-annotations-editor">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-medium text-muted">
+          {`图内标注（${String(annotations.length)}/${String(ANNOTATION_LIMIT)}）`}
+        </span>
+        <button
+          type="button"
+          data-testid="figure-annotation-add"
+          className={BUTTON}
+          disabled={disabled || annotations.length >= ANNOTATION_LIMIT}
+          onClick={addAnnotation}
+        >
+          + 添加标注
+        </button>
+      </div>
+      {annotations.map((ann, index) => (
+        <div
+          key={`ann-${String(index)}`}
+          className="grid grid-cols-[minmax(0,1fr)_4.5rem_4.5rem_auto] items-center gap-1.5"
+          data-testid={`figure-annotation-row-${String(index)}`}
+        >
+          <input
+            type="text"
+            aria-label={`标注 ${String(index + 1)} 文案`}
+            data-testid={`figure-annotation-text-${String(index)}`}
+            maxLength={24}
+            value={ann.text}
+            disabled={disabled}
+            placeholder="中文标注"
+            className={INPUT}
+            onChange={(event) => {
+              updateAt(index, { text: event.target.value });
+            }}
+          />
+          <input
+            type="number"
+            aria-label={`标注 ${String(index + 1)} 横坐标`}
+            data-testid={`figure-annotation-x-${String(index)}`}
+            min={0.02}
+            max={0.98}
+            step={0.02}
+            value={ann.x}
+            disabled={disabled}
+            className={`${INPUT} tabular-nums`}
+            onChange={(event) => {
+              const parsed = Number(event.target.value);
+              if (Number.isFinite(parsed)) {
+                updateAt(index, { x: Math.min(0.98, Math.max(0.02, parsed)) });
+              }
+            }}
+          />
+          <input
+            type="number"
+            aria-label={`标注 ${String(index + 1)} 纵坐标`}
+            data-testid={`figure-annotation-y-${String(index)}`}
+            min={0.02}
+            max={0.98}
+            step={0.02}
+            value={ann.y}
+            disabled={disabled}
+            className={`${INPUT} tabular-nums`}
+            onChange={(event) => {
+              const parsed = Number(event.target.value);
+              if (Number.isFinite(parsed)) {
+                updateAt(index, { y: Math.min(0.98, Math.max(0.02, parsed)) });
+              }
+            }}
+          />
+          <button
+            type="button"
+            data-testid={`figure-annotation-remove-${String(index)}`}
+            className="min-h-[36px] rounded-sm border border-line bg-surface px-2 text-xs text-danger hover:border-danger disabled:opacity-50"
+            disabled={disabled}
+            onClick={() => {
+              removeAt(index);
+            }}
+          >
+            删除
+          </button>
+        </div>
+      ))}
     </div>
   );
 }
