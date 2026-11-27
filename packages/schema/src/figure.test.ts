@@ -1817,6 +1817,62 @@ describe("P51 受约束长尾原语（CUSTOM）与辅助元信息", () => {
     }
   });
 
+  it("CUSTOM 负向：cartesian 视口跨度过小（xSpan=5e-304 与 ySpan=0.1）报 E_FIG_CUSTOM_BOUNDS", () => {
+    const tinyX = customFigureSpecSchema.parse({
+      templateId: "CUSTOM",
+      subject: "math",
+      coordinateSystem: "cartesian",
+      xMin: 0,
+      xMax: 5e-304,
+      yMin: 0,
+      yMax: 1,
+      primitives: [
+        { kind: "point", x: 100, y: 0.5 },
+        { kind: "point", x: -100, y: 0.5 },
+        { kind: "circle", cx: 0, cy: 0, r: 60 },
+      ],
+    });
+    const rTinyX = validateFigureSpec(tinyX);
+    expect(rTinyX.ok).toBe(false);
+    if (!rTinyX.ok) {
+      expect(rTinyX.errors).toHaveLength(1);
+      expect(rTinyX.errors[0]?.code).toBe("E_FIG_CUSTOM_BOUNDS");
+      expect(rTinyX.errors[0]?.path).toBe("xMax");
+      expect(rTinyX.errors[0]?.message).toBe("CUSTOM cartesian 坐标系 x 轴跨度过小（< 0.5）");
+    }
+
+    const tinyY = customFigureSpecSchema.parse({
+      templateId: "CUSTOM",
+      subject: "math",
+      coordinateSystem: "cartesian",
+      xMin: -5,
+      xMax: 5,
+      yMin: 2,
+      yMax: 2.1,
+      primitives: [{ kind: "point", x: 0, y: 2.05 }],
+    });
+    const rTinyY = validateFigureSpec(tinyY);
+    expect(rTinyY.ok).toBe(false);
+    if (!rTinyY.ok) {
+      expect(rTinyY.errors).toHaveLength(1);
+      expect(rTinyY.errors[0]?.code).toBe("E_FIG_CUSTOM_BOUNDS");
+      expect(rTinyY.errors[0]?.path).toBe("yMax");
+      expect(rTinyY.errors[0]?.message).toBe("CUSTOM cartesian 坐标系 y 轴跨度过小（< 0.5）");
+    }
+
+    const minValidSpan = customFigureSpecSchema.parse({
+      templateId: "CUSTOM",
+      subject: "math",
+      coordinateSystem: "cartesian",
+      xMin: 0,
+      xMax: 0.5,
+      yMin: -0.25,
+      yMax: 0.25,
+      primitives: [{ kind: "point", x: 0.25, y: 0 }],
+    });
+    expect(validateFigureSpec(minValidSpan)).toEqual({ ok: true });
+  });
+
   it("CUSTOM 负向：canvas 原语顶点/圆心越出 [-15, 115] x [-15, 75] 报 E_FIG_CUSTOM_BOUNDS", () => {
     const outOfCanvas = customFigureSpecSchema.parse({
       templateId: "CUSTOM",

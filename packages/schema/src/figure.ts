@@ -1059,6 +1059,13 @@ function validateCustomFigureSpec(
         message: "cartesian 坐标系必须提供满足 xMin < xMax 的横轴视口范围",
         repair: "在 [-100, 100] 内显式提供 xMin 与 xMax，且使 xMin < xMax",
       });
+    } else if (spec.xMax - spec.xMin < 0.5) {
+      errors.push({
+        code: "E_FIG_CUSTOM_BOUNDS",
+        path: "xMax",
+        message: "CUSTOM cartesian 坐标系 x 轴跨度过小（< 0.5）",
+        repair: "调整 xMin 与 xMax，使横轴视口跨度 xMax - xMin 至少为 0.5",
+      });
     }
     if (spec.yMin === undefined || spec.yMax === undefined || spec.yMin >= spec.yMax) {
       errors.push({
@@ -1066,6 +1073,13 @@ function validateCustomFigureSpec(
         path: "yMax",
         message: "cartesian 坐标系必须提供满足 yMin < yMax 的纵轴视口范围",
         repair: "在 [-100, 100] 内显式提供 yMin 与 yMax，且使 yMin < yMax",
+      });
+    } else if (spec.yMax - spec.yMin < 0.5) {
+      errors.push({
+        code: "E_FIG_CUSTOM_BOUNDS",
+        path: "yMax",
+        message: "CUSTOM cartesian 坐标系 y 轴跨度过小（< 0.5）",
+        repair: "调整 yMin 与 yMax，使纵轴视口跨度 yMax - yMin 至少为 0.5",
       });
     }
   }
