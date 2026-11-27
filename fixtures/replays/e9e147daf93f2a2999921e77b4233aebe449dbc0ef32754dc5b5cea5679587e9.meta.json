@@ -1,0 +1,16 @@
+{
+  "recordedAt": "2026-11-27T08:55:42.752Z",
+  "model": "deepseek-chat",
+  "promptVersion": "figure.v2",
+  "schemaVersion": 1,
+  "requirementHash": "e9e147daf93f2a2999921e77b4233aebe449dbc0ef32754dc5b5cea5679587e9",
+  "requirementPreview": "<question_stem>\n在正四棱锥 S-ABCD 中，底面是正方形 ABCD，顶点 S 在底面中心正上方，请画出该正四棱锥的立体几何线框图，并用虚线标出",
+  "chunks": 156,
+  "totalMs": 1028,
+  "usage": {
+    "promptTokens": 2829,
+    "completionTokens": 156
+  },
+  "upstream": "openai-compatible:api.deepseek.com",
+  "mode": "record"
+}

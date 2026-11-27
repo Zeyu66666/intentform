@@ -1,0 +1,16 @@
+{
+  "recordedAt": "2026-11-27T08:55:43.801Z",
+  "model": "deepseek-chat",
+  "promptVersion": "figure.v2",
+  "schemaVersion": 1,
+  "requirementHash": "ba6c27268ad25e56c9719367e1b854ff4fb08e85a80306bc79da480fd1feb9ab",
+  "requirementPreview": "<question_stem>\n如图，两个灯泡 L1 和 L2 并联在电源 E 两端，干路上接有闭合开关 K，请画出该并联电路图并用箭头标出干路电流方向。\n</",
+  "chunks": 147,
+  "totalMs": 1038,
+  "usage": {
+    "promptTokens": 2832,
+    "completionTokens": 147
+  },
+  "upstream": "openai-compatible:api.deepseek.com",
+  "mode": "record"
+}
