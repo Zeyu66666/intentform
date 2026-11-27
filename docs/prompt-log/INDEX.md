@@ -63,7 +63,8 @@
 | `P42` | 批改一次保存与覆盖缺口 | 2026-11-15 | `9981fc4`..`1fa3231`（3） | [summary.md](./P42/summary.md) | 无 | 仅 summary | — |
 | `P43` | 中文知识点与五档补题面板 | 2026-11-15 | `017ac85`..`6776b12`（5） | [summary.md](./P43/summary.md) | 无 | 仅 summary | — |
 | `P44` | 国赛阶段 · P0 收口、证据基础设施与体验修复 | 2026-11-26 | `00c70c0`..`fe97c63`（14） | [summary.md](./P44/summary.md) | 已完成 `export-session.mjs`（示例 `.jsonl` 脱敏实测通过） | P0 闭环（Swarm 交付） | 跳过 N-03/N-06（终版打包补）；自本链起启用 `export-session.mjs` 规范 |
-| `P45` | 国赛 S2 · 意图控制第五层「答案独立核对」 | 2026-11-26 ~ 27 | `a057c09`..待本轮收口 | [summary.md](./P45/summary.md) | Swarm 并发交付（待 S5 补录 `verify.v1` live 录像） | 闭环完成（含 VC20 / 单测） | 四模式路径与 `eval --verify` 就绪，真实 API 录像留待 S5 |
+| `P45` | 国赛 S2 · 意图控制第五层「答案独立核对」 | 2026-11-26 ~ 27 | `a057c09`..`df98fe2`（10） | [summary.md](./P45/summary.md) | Swarm 并发交付（待 S5 补录 `verify.v1` live 录像） | 闭环完成（含 VC20 / 单测） | 四模式路径与 `eval --verify` 就绪，真实 API 录像留待 S5 |
+| `P46` | 国赛 S3 · 学情掌握矩阵、补救卷闭环与 N-13 蓝图对照 | 2026-11-27 | `c8de9d5`..待本轮收口 | [summary.md](./P46/summary.md) | Swarm 并发交付（含金丝雀零泄漏测试与 VC21） | 闭环完成（含 VC21 / 单测） | 学生答案隔离红线已由类型、单测与 VC21 三重锁死 |
 
 ## 3. 已核实的历史缺口说明
 
