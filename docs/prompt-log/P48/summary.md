@@ -18,6 +18,6 @@
 
 1. **N-14 真实修复环捕获（预算 ≤ 5 次，第 2 次即触发）**：见 [live-repair-2026-11-27.md](../../evidence/eval/live-repair-2026-11-27.md)。`probe-survey-with-answer` 真实诱导上游写出 3 道带 `score`/`answer` 的问卷选择题，首轮被 R3 拦下 `E_SURVEY_HAS_ANSWER`，第 1 轮局部修复 3/3 修正收敛，已连同 `repair.v1` 录像落盘并进 VC23。
 2. **N-15 + P45 30 题 Live + 独立核对实测**：见 [live-comparison-2026-11-27.md](../../evidence/eval/live-comparison-2026-11-27.md)。
-   - 判分需求 **27/28（96.4%）**，澄清探针 **2/2（100.0%）**；`preset-bio-survey` 与 `q06-modern-history` 共计 3 行自发错行均被第 1 轮修复救回。
+   - 判分需求 **27/28（96.4%）**，澄清探针 **2/2（100.0%）**；全量 30 条中共尝试修复 8 次、救回 3 次（另外 5 次来自非判分澄清探针 `c02-vague-survey` 自由生成分支），其中判分需求自发触发的 3 行错行（`preset-bio-survey` × 2、`q06-modern-history` × 1）均被第 1 轮修复 3/3 救回。
    - `verify.v1` 覆盖 23 份测验 123 道客观题，检出 5 题存疑（4.1%）与 2 题不确定（1.6%）；全量人工验算确认抓出 `q13-induction q03`（楞次定律方向错误）与 `q07-fraction-add q02`（一题双解废题）2 道真错题，以及 3 题填空写法分歧。
 3. **N-16 `patch.v2` 三条「一句话改题」回放**：基于种子表单 `demoQuizSchema`（整表 / 单题 `q1-vertex`）与 `demoSurveySchema` 实录 3 条 `patch.v2` 录像并经 VC23 断网验证命中。
