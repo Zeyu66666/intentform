@@ -132,7 +132,7 @@ export function MissingFigureBatchPanel({
       generateFigure: api.generateFigure,
       signal: controller.signal,
       onProgress: (update) => {
-        if (!aliveRef.current) return;
+        if (!aliveRef.current || controller.signal.aborted || abortRef.current !== controller) return;
         setRunningIds((prev) => {
           const next = new Set(prev);
           if (update.state === "running") {
@@ -148,7 +148,7 @@ export function MissingFigureBatchPanel({
         }
       },
     }).finally(() => {
-      if (!aliveRef.current) return;
+      if (!aliveRef.current || abortRef.current !== controller) return;
       abortRef.current = null;
       setRunning(false);
       setRunningIds(new Set());

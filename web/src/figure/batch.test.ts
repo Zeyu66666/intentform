@@ -192,4 +192,48 @@ describe("batch（缺图清单与有界批量候选）", () => {
     expect(summary.results["q-1"]?.status).toBe("ready");
     expect(summary.results["q-3"]).toBeUndefined();
   });
+
+  it("并发在途请求飞行中取消：晚到 resolve 不写回 results 也不触发 done 回调", async () => {
+    const missing = findMissingFigureItems(makeItems(5));
+    const controller = new AbortController();
+    const calledIds: string[] = [];
+    const doneIds: string[] = [];
+    const pendingResolvers: Array<(value: ApiResult<FigureGenerateResponse>) => void> = [];
+
+    const batchPromise = runFigureBatch({
+      items: missing,
+      formId: "form-1",
+      baseVersionId: "ver-1",
+      concurrency: 2,
+      signal: controller.signal,
+      onProgress: (update) => {
+        if (update.state === "done") {
+          doneIds.push(update.itemId);
+        }
+      },
+      generateFigure: (_formId, req) => {
+        calledIds.push(req.itemId);
+        return new Promise<ApiResult<FigureGenerateResponse>>((resolve) => {
+          pendingResolvers.push(resolve);
+        });
+      },
+    });
+
+    // 等两个并发 worker 都进入在途请求
+    await Promise.resolve();
+    expect(calledIds).toEqual(["q-1", "q-3"]);
+    expect(pendingResolvers).toHaveLength(2);
+
+    // 两个在途请求尚未完成时取消
+    controller.abort();
+    for (const resolve of pendingResolvers) {
+      resolve({ ok: true, data: makeReady() });
+    }
+
+    const summary = await batchPromise;
+    expect(summary.cancelled).toBe(true);
+    expect(summary.results).toEqual({});
+    expect(doneIds).toEqual([]);
+    expect(calledIds).toEqual(["q-1", "q-3"]);
+  });
 });

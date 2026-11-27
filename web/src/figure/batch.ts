@@ -178,6 +178,9 @@ export async function runFigureBatch(
           options.formId,
           buildBatchRequest(options.baseVersionId, item),
         );
+        if (isAborted()) {
+          return;
+        }
         result = mapOutcomeToBatchResult(outcome);
       } catch (err: unknown) {
         if (isAborted()) {
