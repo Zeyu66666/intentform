@@ -18,6 +18,7 @@ import { createTeacherApi } from "../api/teacher";
 
 const PLACEHOLDER = "用一句话说你想怎么改，例如：把第二题的分值改成 8 分";
 const MOCK_HINT = "本次由 mock 脚本产生，不是模型读懂了这句话";
+const REPLAY_HINT = "本次来自录制回放（patch.v2）";
 const CONFLICT_TEXT = "这份表单已被改动，请刷新后重试";
 const MAX_INSTRUCTION = 200;
 
@@ -213,9 +214,9 @@ function ProposalCard({
           ? `整份表单 · ${String(suggestion.changes.length)} 条改动`
           : `仅${scopeLabel} · ${String(suggestion.changes.length)} 条改动`}
       </p>
-      {suggestion.source === "mock" ? (
+      {suggestion.source === "mock" || suggestion.source === "replay" ? (
         <p className="m-0 mb-1 text-xs text-muted" data-testid={`${prefix}-source`}>
-          {MOCK_HINT}
+          {suggestion.source === "mock" ? MOCK_HINT : REPLAY_HINT}
         </p>
       ) : null}
       <ChangeList changes={suggestion.changes} prefix={prefix} />
