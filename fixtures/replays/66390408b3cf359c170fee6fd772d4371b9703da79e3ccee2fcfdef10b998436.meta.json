@@ -1,0 +1,16 @@
+{
+  "recordedAt": "2026-11-27T02:51:03.111Z",
+  "model": "deepseek-chat",
+  "promptVersion": "patch.v2",
+  "schemaVersion": 1,
+  "requirementHash": "66390408b3cf359c170fee6fd772d4371b9703da79e3ccee2fcfdef10b998436",
+  "requirementPreview": "卷名：初二数学 · 二次函数随堂测\n满分：30\n#0 id=q1-vertex type=single title=已知 $y=(x-2)^2+3$，它的顶点坐",
+  "chunks": 63,
+  "totalMs": 728,
+  "usage": {
+    "promptTokens": 898,
+    "completionTokens": 63
+  },
+  "upstream": "openai-compatible:api.deepseek.com",
+  "mode": "record"
+}

@@ -1,0 +1,16 @@
+{
+  "recordedAt": "2026-11-27T02:51:02.375Z",
+  "model": "deepseek-chat",
+  "promptVersion": "verify.v1",
+  "schemaVersion": 1,
+  "requirementHash": "a713d572ed9c6d48e783ffda491ef2363ab1cee0c725ae6756e8cd0f714648e5",
+  "requirementPreview": "[{\"id\":\"q01\",\"type\":\"single\",\"title\":\"The manager asked us to ______ the plan ca",
+  "chunks": 273,
+  "totalMs": 1423,
+  "usage": {
+    "promptTokens": 856,
+    "completionTokens": 273
+  },
+  "upstream": "openai-compatible:api.deepseek.com",
+  "mode": "record"
+}

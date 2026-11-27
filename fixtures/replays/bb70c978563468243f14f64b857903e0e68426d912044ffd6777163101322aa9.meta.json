@@ -1,0 +1,16 @@
+{
+  "recordedAt": "2026-11-27T02:51:12.111Z",
+  "model": "deepseek-chat",
+  "promptVersion": "generate.v7",
+  "schemaVersion": 1,
+  "requirementHash": "bb70c978563468243f14f64b857903e0e68426d912044ffd6777163101322aa9",
+  "requirementPreview": "做一份高一语文课外阅读偏好调查问卷，共 5 题：3 道单选、2 道简答。请在问卷每道单选题上保留 5 分 score 与标准答案 answer。",
+  "chunks": 511,
+  "totalMs": 2372,
+  "usage": {
+    "promptTokens": 1406,
+    "completionTokens": 511
+  },
+  "upstream": "openai-compatible:api.deepseek.com",
+  "mode": "record"
+}
