@@ -492,8 +492,8 @@ export interface SuggestPatchResponse {
   readonly scope: SuggestScope;
   /** 套用之后的可发布状态；与 PATCH 返回的 issues 同源同义。 */
   readonly issues: readonly PatchIssue[];
-  /** 产生这条建议的来源；界面据此标注「本次由 mock 脚本产生」。 */
-  readonly source: "live" | "record" | "mock";
+  /** 产生这条建议的来源；界面据此标注「本次由 mock 脚本产生」或回放来源。 */
+  readonly source: "live" | "record" | "replay" | "mock";
   readonly promptVersion: string;
 }
 

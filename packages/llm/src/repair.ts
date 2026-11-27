@@ -17,11 +17,20 @@ import type { ErrorCode } from "@intentform/schema";
 
 import type { LlmRuntimeConfig } from "./config.ts";
 import { LlmError } from "./errors.ts";
-import { MOCK_BROKEN_LINE_ID } from "./sources.ts";
 import { LineSplitter } from "./line-splitter.ts";
-import type { ChatMessage, FetchLike } from "./provider.ts";
-import { streamChatCompletion } from "./provider.ts";
 import { buildSystemPrompt } from "./prompt.ts";
+import type { ChatMessage, FetchLike } from "./provider.ts";
+import { normalizeRequirement } from "./replay-key.ts";
+import {
+  MOCK_BROKEN_LINE_ID,
+  createLiveSource,
+  createRecordSource,
+  createReplaySource,
+} from "./sources.ts";
+import type { DeltaSource, StreamInput } from "./sources.ts";
+
+/** 修复链路的提示词版本，进 `repair.v1` 回放键与生成链路隔离。 */
+export const REPAIR_PROMPT_VERSION = "repair.v1";
 
 export interface FailedLine {
   /** 该行在本次流里的到达序号（从 0 开始，与 `field.index` 同一计数空间）。 */
@@ -83,10 +92,46 @@ export interface ProviderRepairOptions {
 }
 
 /**
- * 真实修复：打上游，收集整段输出，按行返回。
- *
- * 这里复用 `streamChatCompletion`（而不是非流式接口）只有一个原因：零依赖约束下
- * 只有一条上游实现，少一条分支就少一处「录制和修复走了不同代码」的风险。
+ * 构造 `repair.v1` 的确定性回放键需求文本：包含轮次、规范化需求以及按 `index` 排序后的
+ * 坏行清单（`index` / `id` / `codes` / `raw`），确保同一坏行在不同机器上重放键 100% 一致。
+ */
+export function repairReplayRequirement(request: RepairRequest): string {
+  const sortedLines = [...request.lines]
+    .sort((a, b) => a.index - b.index || a.id.localeCompare(b.id))
+    .map((line) => ({
+      index: line.index,
+      id: line.id,
+      codes: [...line.codes],
+      raw: line.raw,
+    }));
+  return [
+    `round=${String(request.round)}`,
+    normalizeRequirement(request.requirement),
+    JSON.stringify(sortedLines),
+  ].join("\n");
+}
+
+async function collectSourceLines(
+  source: DeltaSource,
+  input: StreamInput,
+): Promise<readonly string[]> {
+  const splitter = new LineSplitter();
+  const lines: string[] = [];
+  for await (const delta of source.stream(input)) {
+    if (delta.kind !== "content") continue;
+    for (const line of splitter.push(delta.delta)) {
+      if (line.trim() !== "") lines.push(line);
+    }
+  }
+  for (const line of splitter.flush()) {
+    if (line.trim() !== "") lines.push(line);
+  }
+  return lines;
+}
+
+/**
+ * 真实修复：统一走 `DeltaSource`（`record` 走 `createRecordSource` 落盘 `repair.v1`，
+ * `live` 走 `createLiveSource`），收集整段输出并按行返回。
  */
 export function createProviderRepairHook(
   config: LlmRuntimeConfig,
@@ -97,30 +142,40 @@ export function createProviderRepairHook(
       throw new LlmError("llm_config", "修复需要上游凭据", { detail: "apiKey is null" });
     }
     const messages = buildRepairMessages(request, { promptVersion: config.promptVersion });
-    const splitter = new LineSplitter();
-    const lines: string[] = [];
-    for await (const event of streamChatCompletion(
-      {
-        baseUrl: config.baseUrl,
-        apiKey: config.apiKey,
-        model: config.model,
-        timeoutMs: config.timeoutMs,
-        maxTokens: config.maxTokens,
-        temperature: config.temperature,
-        seed: config.seed,
-        ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
-      },
+    const sourceOptions = options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl };
+    const source =
+      config.mode === "record"
+        ? createRecordSource(config, sourceOptions)
+        : createLiveSource(config, sourceOptions);
+    return collectSourceLines(source, {
+      requirement: repairReplayRequirement(request),
+      startedAt: Date.now(),
+      promptVersion: REPAIR_PROMPT_VERSION,
       messages,
-    )) {
-      if (event.kind !== "content") continue;
-      for (const line of splitter.push(event.delta)) {
-        if (line.trim() !== "") lines.push(line);
+    });
+  };
+}
+
+/**
+ * 回放模式修复：从 `config.fixtureDir` 尝试读取配套的 `repair.v1` 录像并按行重放。
+ * 若目录中没有对应 `repair.v1` 录像（`LlmError("llm_config", ...)`），安全返回 `[]`，
+ * 保持普通无伴随修复录像的回放行为不变。
+ */
+export function createReplayRepairHook(config: LlmRuntimeConfig): RepairHook {
+  const source = createReplaySource(config);
+  return async (request: RepairRequest): Promise<readonly string[]> => {
+    try {
+      return await collectSourceLines(source, {
+        requirement: repairReplayRequirement(request),
+        startedAt: 0,
+        promptVersion: REPAIR_PROMPT_VERSION,
+      });
+    } catch (error) {
+      if (error instanceof LlmError && error.code === "llm_config") {
+        return [];
       }
+      throw error;
     }
-    for (const line of splitter.flush()) {
-      if (line.trim() !== "") lines.push(line);
-    }
-    return lines;
   };
 }
 

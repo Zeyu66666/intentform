@@ -11,8 +11,8 @@
  * 生成是 NDJSON 逐行校验；这里是"整块 JSON → 结构校验 → 应用一次 → 跑一遍全表校验"，
  * 任何一步不过都不把 ops 交给调用方，而是在这里抛 `llm_invalid_output`。
  *
- * 已实现模式：`live` / `record`（同一路）、`mock`（内置脚本）。`replay` 暂缺录像，
- * 会显式报错而不是静默返回空改动——`patch.v1` 需要单独录，见 `docs/prompt-log/P08`。
+ * 已实现模式：`live` / `record` / `replay`（统一经 `DeltaSource`）、`mock`（内置脚本）。
+ * `replay` 下缺少匹配录像时会显式报错而不是静默返回空改动。
  */
 
 import { formSchema, patchOpsSchema, applyPatch, ITEM_SCOPE_PATCH_OPS_SET } from "@intentform/schema";
@@ -20,11 +20,10 @@ import type { FormItem, FormSchema, PatchChange, PatchOp } from "@intentform/sch
 
 import { LlmError } from "./errors.ts";
 import type { LlmRuntimeConfig } from "./config.ts";
-import type { FetchLike } from "./provider.ts";
-import type { SourceLabel } from "./sources.ts";
-import type { ChatMessage } from "./provider.ts";
-import { streamChatCompletion } from "./provider.ts";
-/** 提示词版本进日志与响应，不进回放键（patch 还没有回放）。 */
+import type { ChatMessage, FetchLike } from "./provider.ts";
+import { createLiveSource, createRecordSource, createReplaySource } from "./sources.ts";
+import type { DeltaSource, SourceLabel } from "./sources.ts";
+/** 提示词版本进日志、响应与回放键（`patch.v2`）。 */
 export const PATCH_PROMPT_VERSION = "patch.v2";
 
 /** 一次建议最多接受多少条 op：防止模型把「重排整卷」写成几十条细碎移动。 */
@@ -167,22 +166,34 @@ export function describeItem(schema: FormSchema, item: FormItem): string {
   ].join("\n");
 }
 
-export function buildPatchMessages(
+/**
+ * 构造 `patch.v2` 的回放键需求原文：与发给模型的用户消息完全同源（表单/单题事实块 +
+ * 可选 `SCOPE` + `INSTRUCTION` 定界块），确保表单快照、作用域与指令共同唯一决定 `replayKey`。
+ */
+export function patchReplayRequirement(
   schema: FormSchema,
   instruction: string,
   targetItemId?: string,
-): readonly ChatMessage[] {
+): string {
   const target =
     targetItemId === undefined ? undefined : schema.items.find((item) => item.id === targetItemId);
   const facts =
     target === undefined
       ? describeForm(schema)
       : `${describeItem(schema, target)}\nSCOPE: 只允许修改 id=${target.id}`;
+  return `${facts}\n\n${INSTRUCTION_OPEN}\n${instruction}\n${INSTRUCTION_CLOSE}`;
+}
+
+export function buildPatchMessages(
+  schema: FormSchema,
+  instruction: string,
+  targetItemId?: string,
+): readonly ChatMessage[] {
   return [
     { role: "system", content: buildPatchSystemPrompt() },
     {
       role: "user",
-      content: `${facts}\n\n${INSTRUCTION_OPEN}\n${instruction}\n${INSTRUCTION_CLOSE}`,
+      content: patchReplayRequirement(schema, instruction, targetItemId),
     },
   ];
 }
@@ -290,6 +301,23 @@ export function parseOpsPayload(payload: unknown): readonly PatchOp[] {
   return parsed.data;
 }
 
+function resolvePatchSource(
+  config: LlmRuntimeConfig,
+  fetchImpl: FetchLike | undefined,
+): DeltaSource {
+  const liveOptions = fetchImpl === undefined ? {} : { fetchImpl };
+  switch (config.mode) {
+    case "live":
+      return createLiveSource(config, liveOptions);
+    case "record":
+      return createRecordSource(config, liveOptions);
+    case "replay":
+      return createReplaySource(config);
+    case "mock":
+      throw new LlmError("internal", "mock 模式不应进入 DeltaSource 分支");
+  }
+}
+
 /** 一条建议：模式分派 + 上游聚合 + 三重校验（JSON / ops 结构 / 能否应用）。 */
 export async function suggestPatch(input: PatchSuggestInput): Promise<PatchSuggestResult> {
   const { config, schema, instruction } = input;
@@ -308,35 +336,25 @@ export async function suggestPatch(input: PatchSuggestInput): Promise<PatchSugge
     };
   }
 
-  if (config.mode === "replay") {
-    // 不静默返回空改动：那会让界面显示"改完了但什么都没变"，比报错更难查。
-    throw new LlmError("llm_config", "受限修改建议还没有回放录像（patch.v1），请用 live 或 mock");
-  }
-
   const messages = buildPatchMessages(schema, instruction, input.targetItemId);
+  const requirement = patchReplayRequirement(schema, instruction, input.targetItemId);
+  const source = resolvePatchSource(config, input.fetchImpl);
   let text = "";
-  for await (const event of streamChatCompletion(
-    {
-      baseUrl: config.baseUrl,
-      apiKey: config.apiKey ?? "",
-      model: config.model,
-      timeoutMs: config.timeoutMs,
-      maxTokens: config.maxTokens,
-      temperature: config.temperature,
-      seed: config.seed,
-      ...(input.fetchImpl === undefined ? {} : { fetchImpl: input.fetchImpl }),
-    },
+  for await (const delta of source.stream({
+    requirement,
+    startedAt: Date.now(),
+    promptVersion: PATCH_PROMPT_VERSION,
     messages,
-    input.signal === undefined ? {} : { signal: input.signal },
-  )) {
-    if (event.kind === "content") text += event.delta;
+    ...(input.signal === undefined ? {} : { signal: input.signal }),
+  })) {
+    if (delta.kind === "content") text += delta.delta;
   }
 
   const ops = parseOpsPayload(extractOpsJson(text));
   return {
     ops,
     changes: applySuggestedOps(schema, ops, input.targetItemId),
-    source: config.mode === "record" ? "record" : "live",
+    source: source.label,
     promptVersion: PATCH_PROMPT_VERSION,
   };
 }
