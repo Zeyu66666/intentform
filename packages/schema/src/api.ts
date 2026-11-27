@@ -17,6 +17,7 @@ import {
   FORM_STATUSES,
   FORM_VERSION_SOURCES,
   LIMITS,
+  type BloomLevel,
   type FormKind,
   type FormStatus,
   type FormVersionSource,
@@ -31,6 +32,12 @@ import {
 import { formSchema, type FormItem, type FormSchema } from "./types.ts";
 import type { FormBlueprint } from "./blueprint.ts";
 import type { CoverageMatrix } from "./coverage.ts";
+import type {
+  DerivedFromComparison,
+  MasteryMatrix,
+  QuizOptionStat,
+  remedialBlueprintRequestSchema,
+} from "./remediation.ts";
 import { patchOpsSchema, type PatchChange, type PatchError, type PatchOp } from "./patch.ts";
 import { jsonPatchOpsSchema, type JsonPatchOp } from "./json-patch.ts";
 
@@ -134,6 +141,9 @@ export const API_PATHS = {
   redoDraft: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/redo`,
   suggestPatch: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/suggest`,
   supplementItem: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/supplement`,
+  /** 基于班级薄弱点聚合统计规划巩固卷蓝图（P46）；不读取学生作答原文。 */
+  remedialBlueprint: (formId: string) =>
+    `/api/forms/${encodeURIComponent(formId)}/remedial-blueprint`,
   aiGrade: (formId: string, submissionId: string) =>
     `/api/forms/${encodeURIComponent(formId)}/submissions/${encodeURIComponent(submissionId)}/ai-grade`,
   llmSettings: "/api/settings/llm",
@@ -244,6 +254,8 @@ export const createFormRequestSchema = z.object({
   schema: formSchema,
   /** 缺省视为 `generate`：手动上传的 Schema 也走生成入口，不另开一条路。 */
   source: formVersionSourceSchema.default("generate"),
+  /** 可选：本表单由哪份原表单的薄弱点巩固派生（P46）。 */
+  derivedFrom: z.string().trim().min(1).max(64).optional(),
 });
 
 export type CreateFormRequest = z.infer<typeof createFormRequestSchema>;
@@ -257,6 +269,7 @@ export interface FormSummary {
   readonly slug?: string;
   readonly draftVersionId: string;
   readonly publishedVersionId?: string;
+  readonly derivedFrom?: string;
   readonly updatedAt: string;
 }
 
@@ -734,6 +747,12 @@ export interface ItemStat {
    * 0 会被读成「全班全错」，而 `null` 是「还没有人提交」——与 `avgScore` 同一条口径。
    */
   readonly rate: number | null;
+  /** 选择题各选项作答分布与高频误选项标记（P46）；非选择题省略。 */
+  readonly options?: readonly QuizOptionStat[];
+  /** 关联知识点 id（P46）；未标注时省略。 */
+  readonly knowledgePoint?: string;
+  /** 关联布鲁姆认知层级（P46）；未标注时省略。 */
+  readonly bloom?: BloomLevel;
 }
 
 export interface SubmissionsResponse {
@@ -748,6 +767,10 @@ export interface SubmissionsResponse {
   readonly collectionStats: readonly CollectionStat[];
   /** 由当前版本实际 Schema 计算的知识点 × 布鲁姆覆盖矩阵。 */
   readonly coverageMatrix: CoverageMatrix;
+  /** 班级掌握率矩阵（知识点 × 布鲁姆层级，P46）；阶段 1 可选以兼容既有夹具。 */
+  readonly masteryMatrix?: MasteryMatrix;
+  /** 若本表单由某原表单派生，附带前后测掌握率对比（P46）。 */
+  readonly derivedFrom?: DerivedFromComparison;
 }
 
 /* ------------------------------- 人工批改 -------------------------------- */
@@ -980,4 +1003,16 @@ export interface PlanResponse {
   readonly searchStatus: PlanSearchStatus;
   /** 实际送入规划提示的搜索结果条数（`off`/`failed` 时为 0）。 */
   readonly searchCount: number;
+}
+
+/* --------------------------- 错题巩固蓝图（P46） --------------------------- */
+
+export type RemedialBlueprintRequest = z.infer<typeof remedialBlueprintRequestSchema>;
+
+export interface RemedialBlueprintResponse {
+  readonly ok: true;
+  readonly versionId: string;
+  readonly blueprint: FormBlueprint;
+  readonly requirement: string;
+  readonly weakSummary: string;
 }
