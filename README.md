@@ -189,7 +189,7 @@ LLM_MODE=live LLM_API_KEY=sk-... pnpm dev:server
 ## 验证与质量
 
 <!-- metrics:start -->
-> 指标单一事实源：[`docs/evidence/metrics.json`](docs/evidence/metrics.json)（更新于 2026-11-26 · 99 个测试文件 / 1137 条用例 · HTTP 闭环 VC1–VC20，由 `node scripts/metrics.mjs --sync` 同步）。
+> 指标单一事实源：[`docs/evidence/metrics.json`](docs/evidence/metrics.json)（更新于 2026-11-27 · 103 个测试文件 / 1174 条用例 · HTTP 闭环 VC1–VC21，由 `node scripts/metrics.mjs --sync` 同步）。
 <!-- metrics:end -->
 
 ```bash
@@ -197,7 +197,7 @@ pnpm install --frozen-lockfile
 pnpm check                      # = lint + typecheck + test
 node scripts/secret-scan.mjs    # 工作区密钥扫描
 node scripts/secret-scan.mjs --history   # 全历史扫描
-pnpm verify                     # = node scripts/verify.mjs，VC1–VC20
+pnpm verify                     # = node scripts/verify.mjs，VC1–VC21
 pnpm replay:canonical           # 规范化回放一致性校验（同需求两次 replay SHA-256 一致）
 node scripts/metrics.mjs --check         # 校验 metrics.json 与文档指标一致
 node scripts/browser-closed-loop.mjs     # 生产构建 + 真浏览器闭环
@@ -207,8 +207,8 @@ pnpm eval                       # 整份需求达标率（模式随 LLM_MODE；�
 | 命令 | 覆盖范围 |
 |---|---|
 | `pnpm typecheck` | 四个包全量类型检查 |
-| `pnpm test` | 99 个测试文件 / 1137 条用例（oxlint `--deny-warnings`、Vitest） |
-| `node scripts/verify.mjs` | HTTP 语义闭环 VC1–VC20；自起临时服务与临时库，不碰 `data/intentform.db` |
+| `pnpm test` | 103 个测试文件 / 1174 条用例（oxlint `--deny-warnings`、Vitest） |
+| `node scripts/verify.mjs` | HTTP 语义闭环 VC1–VC21；自起临时服务与临时库，不碰 `data/intentform.db` |
 | `node scripts/replay-canonical.mjs --json` | 规范化回放一致性校验：独立起 `LLM_MODE=replay` 临时服务，两次生成同一预置需求并断言去挥发字段后的规范化 SSE 逐字节与 SHA-256 一致 |
 | `node scripts/metrics.mjs --check` | 快速只读校验 `docs/evidence/metrics.json` 与 `README.md`、`docs/deliverables/README.md` 指标一致（`--sync` 实跑采集并写回） |
 | `node scripts/browser-closed-loop.mjs` | 先构建生产前端、再由同源 Node 托管，用 headless Chrome 点完二十一步（登录优先、流式生成与蓝图/预览就地编辑、保存草稿→编辑器发布、学生页作答与提交、看板、教师批改、一句话改/撤销/重做、意图澄清、收集页问卷闭环、打印版 PDF 与 Word、答案解析、暗色模式、跳过蓝图直生成、单题编辑、覆盖缺口补题、AI 辅助评分、模型设置填 Key 不回显、上传参考试卷与难度分布、删除表单二次确认、题目配图上传→发布→学生页/Word）并写截图到 `docs/evidence/`；同时断言首页 CSP 响应头 |
@@ -238,7 +238,7 @@ pnpm eval                       # 整份需求达标率（模式随 LLM_MODE；�
 [verify] VC17 模型运行设置：登录后可改、立即生效、Key 只回 hasApiKey … 通过
 [verify] VC18 删除表单：列表/详情/学生短链/提交统计同时下线，重复删除 404 … 通过
 [verify] VC19 规范化回放一致性：同需求两次 replay SSE 规范化输出逐字节与 SHA-256 一致 … 通过
-[verify] 全部通过（20/20）
+[verify] 全部通过（21/21）
 ```
 
 `pnpm verify` 证明的是 HTTP 语义闭环，不是浏览器里的真实操作；后者归 `browser-closed-loop.mjs`。两条证据链互不替代。
@@ -380,6 +380,6 @@ AI 辅助评分（A-23）是**教师侧**的另一个数据出口：只有教师
 - `docs/evidence/README.md` —— 两种证据的边界、怎么重跑、最近一次运行的 commit 指针
 - `docs/evidence/video-script.md` —— 七段演示视频的录制清单
 - `docs/evidence/eval/live-quality-summary-2026-11-12.md` —— 历史 live 评测 + 本轮 live 主生成/对抗的单页摘要（含来源、样本、tokens 与口径边界）
-- `docs/prompt-log/` —— 每个迭代的提问记录与 summary（`P00–P45`，总索引见 `docs/prompt-log/INDEX.md`，含被否决的 AI 建议、真实 bug、偏离计划项）
+- `docs/prompt-log/` —— 每个迭代的提问记录与 summary（`P00–P46`，总索引见 `docs/prompt-log/INDEX.md`，含被否决的 AI 建议、真实 bug、偏离计划项）
 - `docs/deliverables/` —— 作品介绍文档（6 页 `作品介绍-意卷IntentForm.docx` / `.pdf`，由 `build_intro_v2.py` 读取 `docs/evidence/metrics.json` 动态生成）；PDF 导出与提交口径见该目录 `README.md`
 - `fixtures/replays/README.md` —— 回放文件格式与录制约定
