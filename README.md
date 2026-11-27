@@ -189,7 +189,7 @@ LLM_MODE=live LLM_API_KEY=sk-... pnpm dev:server
 ## 验证与质量
 
 <!-- metrics:start -->
-> 指标单一事实源：[`docs/evidence/metrics.json`](docs/evidence/metrics.json)（更新于 2026-11-27 · 103 个测试文件 / 1174 条用例 · HTTP 闭环 VC1–VC21，由 `node scripts/metrics.mjs --sync` 同步）。
+> 指标单一事实源：[`docs/evidence/metrics.json`](docs/evidence/metrics.json)（更新于 2026-11-27 · 107 个测试文件 / 1219 条用例 · HTTP 闭环 VC1–VC22，由 `node scripts/metrics.mjs --sync` 同步）。
 <!-- metrics:end -->
 
 ```bash
@@ -197,7 +197,7 @@ pnpm install --frozen-lockfile
 pnpm check                      # = lint + typecheck + test
 node scripts/secret-scan.mjs    # 工作区密钥扫描
 node scripts/secret-scan.mjs --history   # 全历史扫描
-pnpm verify                     # = node scripts/verify.mjs，VC1–VC21
+pnpm verify                     # = node scripts/verify.mjs，VC1–VC22
 pnpm replay:canonical           # 规范化回放一致性校验（同需求两次 replay SHA-256 一致）
 node scripts/metrics.mjs --check         # 校验 metrics.json 与文档指标一致
 node scripts/browser-closed-loop.mjs     # 生产构建 + 真浏览器闭环
@@ -207,8 +207,8 @@ pnpm eval                       # 整份需求达标率（模式随 LLM_MODE；�
 | 命令 | 覆盖范围 |
 |---|---|
 | `pnpm typecheck` | 四个包全量类型检查 |
-| `pnpm test` | 103 个测试文件 / 1174 条用例（oxlint `--deny-warnings`、Vitest） |
-| `node scripts/verify.mjs` | HTTP 语义闭环 VC1–VC21；自起临时服务与临时库，不碰 `data/intentform.db` |
+| `pnpm test` | 107 个测试文件 / 1219 条用例（oxlint `--deny-warnings`、Vitest） |
+| `node scripts/verify.mjs` | HTTP 语义闭环 VC1–VC22；自起临时服务与临时库，不碰 `data/intentform.db` |
 | `node scripts/replay-canonical.mjs --json` | 规范化回放一致性校验：独立起 `LLM_MODE=replay` 临时服务，两次生成同一预置需求并断言去挥发字段后的规范化 SSE 逐字节与 SHA-256 一致 |
 | `node scripts/metrics.mjs --check` | 快速只读校验 `docs/evidence/metrics.json` 与 `README.md`、`docs/deliverables/README.md` 指标一致（`--sync` 实跑采集并写回） |
 | `node scripts/browser-closed-loop.mjs` | 先构建生产前端、再由同源 Node 托管，用 headless Chrome 点完二十一步（登录优先、流式生成与蓝图/预览就地编辑、保存草稿→编辑器发布、学生页作答与提交、看板、教师批改、一句话改/撤销/重做、意图澄清、收集页问卷闭环、打印版 PDF 与 Word、答案解析、暗色模式、跳过蓝图直生成、单题编辑、覆盖缺口补题、AI 辅助评分、模型设置填 Key 不回显、上传参考试卷与难度分布、删除表单二次确认、题目配图上传→发布→学生页/Word）并写截图到 `docs/evidence/`；同时断言首页 CSP 响应头 |
@@ -237,8 +237,10 @@ pnpm eval                       # 整份需求达标率（模式随 LLM_MODE；�
 [verify] VC16 AI 辅助评分：默认关闭、只回建议、不写人工分 … 通过
 [verify] VC17 模型运行设置：登录后可改、立即生效、Key 只回 hasApiKey … 通过
 [verify] VC18 删除表单：列表/详情/学生短链/提交统计同时下线，重复删除 404 … 通过
-[verify] VC19 规范化回放一致性：同需求两次 replay SSE 规范化输出逐字节与 SHA-256 一致 … 通过
-[verify] 全部通过（21/21）
+[verify] VC20 答案独立核对：verify 阶段、E_ANSWER_DISPUTED 争议载荷、非阻断 done 与学生端零泄漏 … 通过
+[verify] VC21 错题巩固闭环：干扰项识别、巩固蓝图配额与隐私隔离、前后测掌握率正增益 … 通过
+[verify] VC22 课堂交付闭环：提交令牌防重放、轻量名单与重交取最后一次、CSV 脱敏与收卷控制 … 通过
+[verify] 全部通过（22/22）
 ```
 
 `pnpm verify` 证明的是 HTTP 语义闭环，不是浏览器里的真实操作；后者归 `browser-closed-loop.mjs`。两条证据链互不替代。
@@ -264,7 +266,8 @@ pnpm eval                       # 整份需求达标率（模式随 LLM_MODE；�
 | `GET` | `/api/assets/:id` | 读取题目配图：已发布表单匿名可读，草稿仅 owner（否则 404） |
 | `DELETE` | `/api/forms/:id` | 逻辑删除表单：写 tombstone，版本与历史提交保留；列表、短链、提交统计同时下线 |
 | `POST` | `/api/forms/:id/publish` | 发布指定版本快照 |
-| `GET` / `POST` | `/api/forms/:id/settings` | 表单设置（提交后展示答案解析、AI 辅助评分；均默认关闭） |
+| `GET` / `POST` | `/api/forms/:id/settings` | 表单设置（展示答案解析、AI 辅助评分、手动/定时收卷控制、名单重交策略） |
+| `GET` / `POST` | `/api/forms/:id/roster` | 表单级轻量花名册：查询、粘贴导入、去重与清空（仅本地库，CSV 支持 `?redact=1` 脱敏） |
 | `PATCH` | `/api/forms/:id` | 受限修改：十二种 op（含配图 `setImage`），或 RFC 6902 `jsonPatch`（翻译回受限 op 后落库）；追加草稿版本，旧 `baseVersionId` 返回 409 |
 | `POST` | `/api/forms/:id/undo` | 撤销一步（当前版本压入重做栈，草稿指针退回父版本） |
 | `POST` | `/api/forms/:id/redo` | 重做一步（按 LIFO 弹栈；撤销后又改则栈清空） |
@@ -274,7 +277,7 @@ pnpm eval                       # 整份需求达标率（模式随 LLM_MODE；�
 | `GET` | `/api/forms/:id/submissions.csv` | 导出 CSV |
 | `POST` | `/api/forms/:id/submissions/:submissionId/grades` | 简答题人工批改 |
 | `POST` | `/api/forms/:id/submissions/:submissionId/ai-grade` | AI 辅助评分：仅简答、仅开关开启时；只回建议分，不落库，限流 |
-| `POST` | `/api/submissions` | 学生提交（匿名，限流） |
+| `POST` | `/api/submissions` | 学生提交（带一次性 HMAC 提交令牌防重放，支持可选名单校重，限流） |
 | `GET` | `/f/:slug` | 学生收集页（HTML 壳或公开视图 JSON） |
 | `GET` | `/healthz` | 健康检查 |
 | `OPTIONS` | `/api/*` | CORS 预检（204） |
@@ -367,7 +370,7 @@ AI 辅助评分（A-23）是**教师侧**的另一个数据出口：只有教师
 - 打印页的「当前草稿 / 已发布版」切换只有 HTTP 用例与组件代码证据，浏览器闭环尚未覆盖该步。
 - `replay` / `mock` 模式证明的是链路通电与确定性，不证明模型输出质量；模型能力以 `docs/evidence/eval/live-quality-summary-2026-11-12.md` 与 `eval/runs/latest.json` 指向的 live 报告为准（`latest.json` 只是最近一次运行，任何模式都会覆盖它）。
 - 浏览器闭环目前只在 Windows + Chrome 156 上验证过；其他平台未取得实测证据。
-- 学生端作答为匿名短链，不含账号体系与防刷除限流之外的措施。
+- 学生端无账号体系，未开启名单时保持匿名短链作答；所有已发布表单均下发一次性 HMAC-SHA256 提交令牌防重放，并可配置轻量名单及手动/定时收卷控制。
 - 「提交后展示答案解析」开启后，交过一次的学生可以把答案转给别人；这是该功能的固有代价，所以默认关闭、由教师逐表单开启。
 - 打印版默认打当前草稿；表单已发布时可在打印页显式选择已发布版（未发布时该选项禁用）。
 - 暗色模式会同步覆盖 KaTeX 公式与错误降级文本的颜色；复杂公式仍应在目标浏览器中目视复核。
@@ -380,6 +383,6 @@ AI 辅助评分（A-23）是**教师侧**的另一个数据出口：只有教师
 - `docs/evidence/README.md` —— 两种证据的边界、怎么重跑、最近一次运行的 commit 指针
 - `docs/evidence/video-script.md` —— 七段演示视频的录制清单
 - `docs/evidence/eval/live-quality-summary-2026-11-12.md` —— 历史 live 评测 + 本轮 live 主生成/对抗的单页摘要（含来源、样本、tokens 与口径边界）
-- `docs/prompt-log/` —— 每个迭代的提问记录与 summary（`P00–P46`，总索引见 `docs/prompt-log/INDEX.md`，含被否决的 AI 建议、真实 bug、偏离计划项）
+- `docs/prompt-log/` —— 每个迭代的提问记录与 summary（`P00–P47`，总索引见 `docs/prompt-log/INDEX.md`，含被否决的 AI 建议、真实 bug、偏离计划项）
 - `docs/deliverables/` —— 作品介绍文档（6 页 `作品介绍-意卷IntentForm.docx` / `.pdf`，由 `build_intro_v2.py` 读取 `docs/evidence/metrics.json` 动态生成）；PDF 导出与提交口径见该目录 `README.md`
 - `fixtures/replays/README.md` —— 回放文件格式与录制约定
