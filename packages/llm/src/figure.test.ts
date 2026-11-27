@@ -1,11 +1,13 @@
 /**
- * P49 AI 学科配图 `@intentform/llm` 单测：
+ * P50 AI 学科配图 `@intentform/llm` 单测（`figure.v2` 全量 24 类模板）：
  *
- * 1. mock 四模板识别与参数提取（M01 / M06 / P03 / P05）+ clarify + unsupported；
- * 2. 零泄漏防线：构造给模型的提示与回放键绝不包含 `answer` / `explanation`；
- * 3. `parseFigureModelPayload` 容忍代码围栏，严格校验 Zod 与 `validateFigureSpec`；
- * 4. 修复环：首次 `a=0`（`E_FIG_QUADRATIC_A_ZERO`）回喂修复后第 2 次收敛；连续 3 次非法降级 `clarify`；
- * 5. `record` → `replay` 临时目录双段往返 + `checkFixtures` 校验 `figure.*` 合法与损坏夹具。
+ * 1. 系统提示词 `figure.v2` 覆盖全部 24 类模板与核心学科禁区；
+ * 2. mock 全量 24 类模板（M01–M08、P01–P09、C01–C07）确定性识别、歧义消解与防答案泄露；
+ * 3. 保留验证既有 M01/M06/P03/P05 细节、clarify 与 unsupported；
+ * 4. 零泄漏防线：构造给模型的提示与回放键绝不包含 `answer` / `explanation`；
+ * 5. `parseFigureModelPayload` 容忍代码围栏，严格校验 Zod 与 `validateFigureSpec`；
+ * 6. 修复环：首次 `a=0`（`E_FIG_QUADRATIC_A_ZERO`）回喂修复后第 2 次收敛；连续 3 次非法降级 `clarify`；
+ * 7. `record` → `replay` 临时目录双段往返 + `checkFixtures` 校验 `figure.*` 合法与损坏夹具。
  */
 
 import { mkdtemp, rm } from "node:fs/promises";
@@ -13,7 +15,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
-import { SCHEMA_VERSION, validateFigureSpec } from "@intentform/schema";
+import {
+  FIGURE_TEMPLATE_IDS,
+  SCHEMA_VERSION,
+  validateFigureSpec,
+  type FigureTemplateId,
+} from "@intentform/schema";
 
 import { MAX_FIXTURES, checkFixtures } from "./check-fixtures.ts";
 import { resolveLlmRuntimeConfig } from "./config.ts";
@@ -21,6 +28,7 @@ import { LlmError } from "./errors.ts";
 import {
   FIGURE_PROMPT_VERSION,
   buildFigureMessages,
+  buildFigureSystemPrompt,
   figureReplayRequirement,
   generateFigurePlan,
   parseFigureModelPayload,
@@ -78,7 +86,115 @@ function scriptedSource(
   };
 }
 
-describe("mock 四类模板提取、clarify 与 unsupported", () => {
+const ALL_24_MOCK_CASES: readonly {
+  readonly templateId: FigureTemplateId;
+  readonly stem: string;
+}[] = [
+  { templateId: "M01", stem: "已知二次函数 y = -x^2 + 2x + 3，画出其图像并标出顶点与对称轴。" },
+  { templateId: "M02", stem: "画出分段函数在区间上的折线图像，标出分段端点。" },
+  { templateId: "M03", stem: "在同一直角坐标系中画出指数函数 y = 2^x 与对数函数 y = log_2 x 的图像。" },
+  { templateId: "M04", stem: "画出正弦函数 y = 2sin(x) 的图像并标出周期刻度与最值点。" },
+  { templateId: "M05", stem: "画出圆锥曲线椭圆 x^2/16 + y^2/9 = 1 的标准图像，标出焦点与顶点。" },
+  { templateId: "M06", stem: "在 △ABC 中，过点 A 作 BC 边上的高 AD，垂足为 D。" },
+  { templateId: "M07", stem: "在圆 O 中画出弦 AB 与过切点 P 的切线，标出圆心角。" },
+  { templateId: "M08", stem: "画出长方体 ABCD-A1B1C1D1 的立体几何线框图，并用虚线连接体对角线 AC1。" },
+  { templateId: "P01", stem: "画出定值电阻 R1 与 R2 串联的串联电路图，含电源和闭合开关。" },
+  { templateId: "P02", stem: "画出伏安法测电阻（电流表外接法）并接入滑动变阻器的测量电路图。" },
+  { templateId: "P03", stem: "质量为 m 的物块静止在倾角为 37° 的粗糙斜面上，画出重力、支持力和摩擦力。" },
+  { templateId: "P04", stem: "画出以 O 为支点的杠杆平衡示意图，标出动力臂与阻力臂。" },
+  { templateId: "P05", stem: "一凸透镜焦距 f=10cm，物体位于物距 u=25cm 处，画出成像光路图。" },
+  { templateId: "P06", stem: "光线从空气以 45° 入射角斜射入水中，画出光的反射与折射光路图。" },
+  { templateId: "P07", stem: "画出物体做匀变速直线运动的 v-t 运动图像，并标出位移对应的面积。" },
+  { templateId: "P08", stem: "画出条形磁铁外部的磁感线与小磁针分布示意图。" },
+  { templateId: "P09", stem: "画出物块漂浮在水面上的浮力与液体压强深度标尺示意图。" },
+  { templateId: "C01", stem: "画出实验室标准过滤装置示意图，注明玻璃棒引流与滤纸。" },
+  { templateId: "C02", stem: "画出实验室蒸馏装置示意图，温度计水银球在支管口，冷凝水下进上出。" },
+  { templateId: "C03", stem: "画出用 NaOH 标准液滴定盐酸的碱式滴定装置，读数为 21.50 mL。" },
+  { templateId: "C04", stem: "画出实验室用排水法收集氧气 O2 的气体收集装置示意图。" },
+  { templateId: "C05", stem: "画出用分液漏斗萃取分液分离四氯化碳和水溶液的示意图。" },
+  { templateId: "C06", stem: "画出乙醇分子的简单有机结构式，并高亮羟基官能团。" },
+  { templateId: "C07", stem: "画出盐酸与氢氧化钠中和反应前后的离子微观示意图。" },
+];
+
+describe("figure.v2 系统提示词覆盖全量 24 类模板与学科禁区", () => {
+  it("FIGURE_PROMPT_VERSION 为 figure.v2，提示词包含全部 24 类 templateId 与核心学科禁区", () => {
+    expect(FIGURE_PROMPT_VERSION).toBe("figure.v2");
+    const prompt = buildFigureSystemPrompt();
+    expect(prompt).toContain("figure.v2");
+    for (const id of FIGURE_TEMPLATE_IDS) {
+      expect(prompt).toContain(id);
+    }
+    expect(prompt).toContain("hideFieldDirection");
+    expect(prompt).toContain("玻璃棒引流");
+    expect(prompt).toContain("bottom_in_top_out");
+    expect(prompt).toContain("全反射");
+  });
+});
+
+describe("mock 全量 24 类模板确定性提取与歧义消解", () => {
+  it("覆盖全部 24 个模板且每个样本均通过 validateFigureSpec 并带非空 alt 与中文 legend", async () => {
+    expect(ALL_24_MOCK_CASES.map((item) => item.templateId)).toEqual([...FIGURE_TEMPLATE_IDS]);
+
+    for (const item of ALL_24_MOCK_CASES) {
+      const result = await generateFigurePlan({
+        config: mockConfig,
+        input: { stem: item.stem },
+      });
+      expect(result.ok).toBe(true);
+      expect(result.status).toBe("ready");
+      expect(result.source).toBe("mock");
+      expect(result.promptVersion).toBe("figure.v2");
+      if (result.status !== "ready") {
+        throw new Error(`expected ready for ${item.templateId}`);
+      }
+      expect(result.spec.templateId).toBe(item.templateId);
+      expect(validateFigureSpec(result.spec)).toEqual({ ok: true });
+      expect(result.alt.trim().length).toBeGreaterThan(0);
+      expect(result.legend.length).toBeGreaterThan(0);
+      expect(result.legend.some((entry) => /[\u4e00-\u9fff]/u.test(entry.text))).toBe(true);
+    }
+  });
+
+  it("抛物线歧义消解：圆锥曲线焦点/准线语境入 M05，二次函数语境入 M01", async () => {
+    const conicParabola = await generateFigurePlan({
+      config: mockConfig,
+      input: { stem: "已知抛物线 y^2 = 8x，标出其焦点与准线。" },
+    });
+    expect(conicParabola.status).toBe("ready");
+    if (conicParabola.status !== "ready" || conicParabola.spec.templateId !== "M05") {
+      throw new Error("expected M05 parabola");
+    }
+    expect(conicParabola.spec.conicType).toBe("parabola");
+    expect(conicParabola.spec.p).toBe(4);
+    expect(validateFigureSpec(conicParabola.spec).ok).toBe(true);
+
+    const quadraticParabola = await generateFigurePlan({
+      config: mockConfig,
+      input: { stem: "画出二次函数抛物线 y = x^2 - 2x - 3 的对称轴与顶点。" },
+    });
+    expect(quadraticParabola.status).toBe("ready");
+    if (quadraticParabola.status !== "ready" || quadraticParabola.spec.templateId !== "M01") {
+      throw new Error("expected M01 quadratic");
+    }
+    expect(validateFigureSpec(quadraticParabola.spec).ok).toBe(true);
+  });
+
+  it("P08 判断磁场方向类题目自动设置 hideFieldDirection: true 防直接标答案", async () => {
+    const result = await generateFigurePlan({
+      config: mockConfig,
+      input: { stem: "根据图中通电螺线管的电流方向，判断周围磁场方向及小磁针北极指向。" },
+    });
+    expect(result.status).toBe("ready");
+    if (result.status !== "ready" || result.spec.templateId !== "P08") {
+      throw new Error("expected P08");
+    }
+    expect(result.spec.source).toBe("solenoid");
+    expect(result.spec.hideFieldDirection).toBe(true);
+    expect(validateFigureSpec(result.spec).ok).toBe(true);
+  });
+});
+
+describe("mock 既有四类模板细节、clarify 与 unsupported", () => {
   it("M01：解析二次函数系数并自动计算包围顶点与根的窗口", async () => {
     const result = await generateFigurePlan({
       config: mockConfig,
@@ -365,7 +481,7 @@ describe("修复环收敛与安全降级", () => {
 });
 
 describe("record → replay 临时目录双段往返与 checkFixtures", () => {
-  it("record 落盘 figure.v1 夹具，断网无 Key 的 replay 精确回放，且通过 checkFixtures 自检", async () => {
+  it("record 落盘 figure.v2 夹具，断网无 Key 的 replay 精确回放，且通过 checkFixtures 自检", async () => {
     expect(MAX_FIXTURES).toBe(24);
     const fixtureDir = await makeTempDir();
     const input: FigurePromptInput = {
@@ -426,7 +542,7 @@ describe("record → replay 临时目录双段往返与 checkFixtures", () => {
     expect(replayed.alt).toBe(recorded.alt);
     expect(replayed.legend).toEqual(recorded.legend);
 
-    // checkFixtures 必须识别并放行 figure.v1 合法录像
+    // checkFixtures 必须识别并放行 figure.v2 合法录像
     const report = await checkFixtures(fixtureDir);
     expect(report.ok).toBe(true);
     expect(report.fixtures).toHaveLength(1);
