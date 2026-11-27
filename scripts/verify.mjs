@@ -2067,6 +2067,414 @@ async function vc21RemedialLoop(request, ctx) {
   );
 }
 
+/**
+ * VC22：课堂交付闭环（P47：N-11 提交防重放 + N-10 轻量名单与脱敏导出 + N-12 收卷控制）。
+ *
+ * 三段验证：
+ * 1. N-11：篡改 submitToken 400、真实 submitToken 201（仅 5 键）、重放同一 submitToken 409 `duplicate_submission`；
+ * 2. N-10：独立测验上传 3 人名单、缺身份 400、首交低分 201、未开重交同人再交 409、
+ *    开启 `rosterAllowResubmit` 后再交满分 201、看板按重交成员取最后一次（`count === 1`、`avgScore === 满分`）、
+ *    `rosterStatus` 与 CSV（含 `student_label` 及 `?redact=1` 脱敏 `学生#01`）；
+ * 3. N-12：手动停止收集（`manual` 403）→ 定时截止（`deadline` 403）→ 清空恢复收集。
+ */
+async function vc22ClassroomControls(request, ctx) {
+  const quizSchema = {
+    meta: {
+      version: 1,
+      kind: "quiz",
+      title: "verify · 课堂交付控制卷",
+      objectives: [{ id: "kp-classroom", name: "课堂基础" }],
+      totalScore: 10,
+    },
+    items: [
+      {
+        id: "c-q1",
+        type: "single",
+        title: "1 + 1 = ?",
+        options: [
+          { id: "a", text: "2" },
+          { id: "b", text: "3" },
+        ],
+        answer: "a",
+        score: 5,
+        required: true,
+      },
+      {
+        id: "c-q2",
+        type: "single",
+        title: "2 + 2 = ?",
+        options: [
+          { id: "a", text: "4" },
+          { id: "b", text: "5" },
+        ],
+        answer: "a",
+        score: 5,
+        required: true,
+      },
+    ],
+  };
+  const fullScore = quizSchema.meta.totalScore;
+  const lowScoreAnswers = { "c-q1": "a", "c-q2": "b" };
+  const fullScoreAnswers = { "c-q1": "a", "c-q2": "a" };
+
+  // ── 1. N-11 一次性提交令牌防重放 ──────────────────────────────────────
+  const createdTokenForm = await request("POST", "/api/forms", {
+    cookie: ctx.cookie,
+    json: { title: `${quizSchema.meta.title}（令牌）`, kind: "quiz", schema: quizSchema },
+  });
+  must(
+    createdTokenForm.status === 201,
+    `VC22 创建令牌测验失败（${String(createdTokenForm.status)}）：${firstLine(createdTokenForm.text)}`,
+  );
+  const tokenFormId = createdTokenForm.json.form.id;
+  const tokenVersionId = createdTokenForm.json.version.id;
+
+  const publishedTokenForm = await request("POST", `/api/forms/${tokenFormId}/publish`, {
+    cookie: ctx.cookie,
+    json: { versionId: tokenVersionId },
+  });
+  must(
+    publishedTokenForm.status === 200,
+    `VC22 发布令牌测验失败（${String(publishedTokenForm.status)}）：${firstLine(publishedTokenForm.text)}`,
+  );
+  const tokenSlug = publishedTokenForm.json.slug;
+
+  const tokenFill = await request("GET", `/f/${tokenSlug}`);
+  must(
+    tokenFill.status === 200,
+    `VC22 GET /f/:slug 失败（${String(tokenFill.status)}）：${firstLine(tokenFill.text)}`,
+  );
+  checkNoLeak("VC22 GET /f/:slug (N-11)", tokenFill.text);
+  const submitToken = tokenFill.json?.submitToken;
+  must(
+    typeof submitToken === "string" && submitToken.length > 0,
+    `VC22 缺少 submitToken：${firstLine(tokenFill.text)}`,
+  );
+  must(
+    tokenFill.json?.collectionStatus?.closed === false,
+    `VC22 collectionStatus.closed 应为 false：${JSON.stringify(tokenFill.json?.collectionStatus)}`,
+  );
+
+  const tampered = await request("POST", "/api/submissions", {
+    json: {
+      slug: tokenSlug,
+      formVersionId: tokenVersionId,
+      answers: fullScoreAnswers,
+      submitToken: "tampered.0.deadbeef",
+    },
+  });
+  must(
+    tampered.status === 400 && tampered.json?.error === "bad_request",
+    `VC22 篡改 submitToken 应返回 400 bad_request，实际 ${String(tampered.status)}：${firstLine(tampered.text)}`,
+  );
+
+  const validSubmit = await request("POST", "/api/submissions", {
+    json: {
+      slug: tokenSlug,
+      formVersionId: tokenVersionId,
+      answers: fullScoreAnswers,
+      submitToken,
+    },
+  });
+  must(
+    validSubmit.status === 201,
+    `VC22 真实 submitToken 提交失败（${String(validSubmit.status)}）：${firstLine(validSubmit.text)}`,
+  );
+  must(
+    JSON.stringify(Object.keys(validSubmit.json).sort()) ===
+      JSON.stringify(["maxScore", "ok", "pendingScore", "score", "submissionId"]),
+    `VC22 提交响应键集合不对：${Object.keys(validSubmit.json).join(", ")}`,
+  );
+  checkNoLeak("VC22 POST /api/submissions (N-11)", validSubmit.text);
+
+  const replaySubmit = await request("POST", "/api/submissions", {
+    json: {
+      slug: tokenSlug,
+      formVersionId: tokenVersionId,
+      answers: fullScoreAnswers,
+      submitToken,
+    },
+  });
+  must(
+    replaySubmit.status === 409 && replaySubmit.json?.error === "duplicate_submission",
+    `VC22 重放 submitToken 应返回 409 duplicate_submission，实际 ${String(replaySubmit.status)}：${firstLine(replaySubmit.text)}`,
+  );
+
+  // ── 2. N-10 轻量名单 + 已交未交统计 + 允许重交取最后一次 + CSV 脱敏 ───────
+  // 使用独立表单，避免 N-11 的匿名提交计入名单看板的 summary.count。
+  const createdRosterForm = await request("POST", "/api/forms", {
+    cookie: ctx.cookie,
+    json: { title: `${quizSchema.meta.title}（名单）`, kind: "quiz", schema: quizSchema },
+  });
+  must(
+    createdRosterForm.status === 201,
+    `VC22 创建名单测验失败（${String(createdRosterForm.status)}）：${firstLine(createdRosterForm.text)}`,
+  );
+  const rosterFormId = createdRosterForm.json.form.id;
+  const rosterVersionId = createdRosterForm.json.version.id;
+
+  const publishedRosterForm = await request("POST", `/api/forms/${rosterFormId}/publish`, {
+    cookie: ctx.cookie,
+    json: { versionId: rosterVersionId },
+  });
+  must(
+    publishedRosterForm.status === 200,
+    `VC22 发布名单测验失败（${String(publishedRosterForm.status)}）：${firstLine(publishedRosterForm.text)}`,
+  );
+  const rosterSlug = publishedRosterForm.json.slug;
+
+  const rosterUpdated = await request("POST", `/api/forms/${rosterFormId}/roster`, {
+    cookie: ctx.cookie,
+    json: { text: "占位成员甲\n占位成员乙, 占位成员丙" },
+  });
+  must(
+    rosterUpdated.status === 200 &&
+      Array.isArray(rosterUpdated.json?.entries) &&
+      rosterUpdated.json.entries.length === 3,
+    `VC22 上传名单失败（${String(rosterUpdated.status)}）：${firstLine(rosterUpdated.text)}`,
+  );
+
+  const rosterFill1 = await request("GET", `/f/${rosterSlug}`);
+  must(
+    rosterFill1.status === 200,
+    `VC22 名单页读取失败（${String(rosterFill1.status)}）：${firstLine(rosterFill1.text)}`,
+  );
+  checkNoLeak("VC22 GET /f/:slug (N-10)", rosterFill1.text);
+  must(
+    rosterFill1.json?.roster?.enabled === true &&
+      Array.isArray(rosterFill1.json?.roster?.entries) &&
+      rosterFill1.json.roster.entries.length === 3,
+    `VC22 公开页 roster 视图不对：${JSON.stringify(rosterFill1.json?.roster)}`,
+  );
+  const rosterToken1 = rosterFill1.json?.submitToken;
+  must(
+    typeof rosterToken1 === "string" && rosterToken1.length > 0,
+    `VC22 名单页缺少 submitToken：${firstLine(rosterFill1.text)}`,
+  );
+  const memberA = rosterFill1.json.roster.entries.find((entry) => entry.label === "占位成员甲");
+  must(memberA !== undefined, `VC22 名单缺少占位成员甲：${JSON.stringify(rosterFill1.json.roster.entries)}`);
+
+  const missingIdentity = await request("POST", "/api/submissions", {
+    json: {
+      slug: rosterSlug,
+      formVersionId: rosterVersionId,
+      answers: lowScoreAnswers,
+      submitToken: rosterToken1,
+    },
+  });
+  must(
+    missingIdentity.status === 400 && missingIdentity.json?.error === "bad_request",
+    `VC22 缺名单身份应返回 400 bad_request，实际 ${String(missingIdentity.status)}：${firstLine(missingIdentity.text)}`,
+  );
+
+  const firstRosterSubmit = await request("POST", "/api/submissions", {
+    json: {
+      slug: rosterSlug,
+      formVersionId: rosterVersionId,
+      answers: lowScoreAnswers,
+      submitToken: rosterToken1,
+      rosterEntryId: memberA.id,
+      rosterLabel: memberA.label,
+    },
+  });
+  must(
+    firstRosterSubmit.status === 201 && firstRosterSubmit.json?.score < fullScore,
+    `VC22 占位成员甲首次低分提交失败（${String(firstRosterSubmit.status)}）：${firstLine(firstRosterSubmit.text)}`,
+  );
+
+  const rosterFill2 = await request("GET", `/f/${rosterSlug}`);
+  must(rosterFill2.status === 200, `VC22 二次读取名单页失败（${String(rosterFill2.status)}）`);
+  const rosterToken2 = rosterFill2.json?.submitToken;
+  must(typeof rosterToken2 === "string" && rosterToken2.length > 0, "VC22 二次读取缺少 submitToken");
+
+  const blockedResubmit = await request("POST", "/api/submissions", {
+    json: {
+      slug: rosterSlug,
+      formVersionId: rosterVersionId,
+      answers: fullScoreAnswers,
+      submitToken: rosterToken2,
+      rosterEntryId: memberA.id,
+      rosterLabel: memberA.label,
+    },
+  });
+  must(
+    blockedResubmit.status === 409 && blockedResubmit.json?.error === "duplicate_submission",
+    `VC22 未开重交再交应返回 409 duplicate_submission，实际 ${String(blockedResubmit.status)}：${firstLine(blockedResubmit.text)}`,
+  );
+
+  const allowResubmit = await request("POST", `/api/forms/${rosterFormId}/settings`, {
+    cookie: ctx.cookie,
+    json: { showAnswersAfterSubmit: false, rosterAllowResubmit: true },
+  });
+  must(
+    allowResubmit.status === 200 && allowResubmit.json?.rosterAllowResubmit === true,
+    `VC22 开启 rosterAllowResubmit 失败（${String(allowResubmit.status)}）：${firstLine(allowResubmit.text)}`,
+  );
+
+  const rosterFill3 = await request("GET", `/f/${rosterSlug}`);
+  must(rosterFill3.status === 200, `VC22 三次读取名单页失败（${String(rosterFill3.status)}）`);
+  const rosterToken3 = rosterFill3.json?.submitToken;
+  must(typeof rosterToken3 === "string" && rosterToken3.length > 0, "VC22 三次读取缺少 submitToken");
+
+  const secondRosterSubmit = await request("POST", "/api/submissions", {
+    json: {
+      slug: rosterSlug,
+      formVersionId: rosterVersionId,
+      answers: fullScoreAnswers,
+      submitToken: rosterToken3,
+      rosterEntryId: memberA.id,
+      rosterLabel: memberA.label,
+    },
+  });
+  must(
+    secondRosterSubmit.status === 201 && secondRosterSubmit.json?.score === fullScore,
+    `VC22 占位成员甲重交满分失败（${String(secondRosterSubmit.status)}）：${firstLine(secondRosterSubmit.text)}`,
+  );
+
+  const rosterDashboard = await request("GET", `/api/forms/${rosterFormId}/submissions`, {
+    cookie: ctx.cookie,
+  });
+  must(
+    rosterDashboard.status === 200,
+    `VC22 读取名单看板失败（${String(rosterDashboard.status)}）：${firstLine(rosterDashboard.text)}`,
+  );
+  must(
+    rosterDashboard.json?.summary?.count === 1,
+    `VC22 重交后看板 summary.count 应为 1，实际 ${String(rosterDashboard.json?.summary?.count)}`,
+  );
+  must(
+    rosterDashboard.json?.summary?.avgScore === fullScore,
+    `VC22 重交后看板 avgScore 应为满分 ${String(fullScore)}，实际 ${String(rosterDashboard.json?.summary?.avgScore)}`,
+  );
+  const rosterStatus = rosterDashboard.json?.rosterStatus;
+  must(
+    rosterStatus?.enabled === true &&
+      rosterStatus.total === 3 &&
+      rosterStatus.submittedCount === 1 &&
+      rosterStatus.missingCount === 2,
+    `VC22 rosterStatus 汇总不对：${JSON.stringify(rosterStatus)}`,
+  );
+  const statusA = (rosterStatus.entries ?? []).find((entry) => entry.label === "占位成员甲");
+  const statusB = (rosterStatus.entries ?? []).find((entry) => entry.label === "占位成员乙");
+  const statusC = (rosterStatus.entries ?? []).find((entry) => entry.label === "占位成员丙");
+  must(
+    statusA?.submitted === true && statusA.submissionCount === 2,
+    `VC22 占位成员甲状态不对：${JSON.stringify(statusA)}`,
+  );
+  must(
+    statusB?.submitted === false && statusC?.submitted === false,
+    `VC22 未交成员状态不对：${JSON.stringify({ statusB, statusC })}`,
+  );
+
+  const csvRaw = await request("GET", `/api/forms/${rosterFormId}/submissions.csv`, {
+    cookie: ctx.cookie,
+  });
+  must(csvRaw.status === 200, `VC22 CSV 导出失败（${String(csvRaw.status)}）`);
+  const csvHeader = (csvRaw.text.split("\r\n")[0] ?? "").split(",");
+  must(
+    JSON.stringify(csvHeader.slice(0, 5)) ===
+      JSON.stringify(["submission_id", "created_at", "score", "max_score", "student_label"]),
+    `VC22 CSV 表头应在 CSV_BASE_COLUMNS 后含 student_label：${firstLine(csvRaw.text)}`,
+  );
+  must(csvRaw.text.includes("占位成员甲"), `VC22 CSV 正文应包含占位成员甲：${firstLine(csvRaw.text)}`);
+
+  const csvRedacted = await request("GET", `/api/forms/${rosterFormId}/submissions.csv?redact=1`, {
+    cookie: ctx.cookie,
+  });
+  must(csvRedacted.status === 200, `VC22 脱敏 CSV 导出失败（${String(csvRedacted.status)}）`);
+  must(
+    csvRedacted.text.includes("学生#01"),
+    `VC22 脱敏 CSV 应包含「学生#01」：${firstLine(csvRedacted.text)}`,
+  );
+  must(
+    !csvRedacted.text.includes("占位成员甲"),
+    `VC22 脱敏 CSV 严格不能包含「占位成员甲」：${firstLine(csvRedacted.text)}`,
+  );
+
+  // ── 3. N-12 收卷控制（手动关闭 + 定时截止 + 恢复） ───────────────────────
+  const manualClosed = await request("POST", `/api/forms/${tokenFormId}/settings`, {
+    cookie: ctx.cookie,
+    json: { showAnswersAfterSubmit: false, collectionClosed: true },
+  });
+  must(
+    manualClosed.status === 200 && manualClosed.json?.collectionClosed === true,
+    `VC22 手动停止收集设置失败（${String(manualClosed.status)}）：${firstLine(manualClosed.text)}`,
+  );
+  const manualFill = await request("GET", `/f/${tokenSlug}`);
+  must(manualFill.status === 200, `VC22 手动关闭后读取公开页失败（${String(manualFill.status)}）`);
+  checkNoLeak("VC22 GET /f/:slug (manual closed)", manualFill.text);
+  must(
+    manualFill.json?.collectionStatus?.closed === true &&
+      manualFill.json?.collectionStatus?.reason === "manual",
+    `VC22 手动关闭状态不对：${JSON.stringify(manualFill.json?.collectionStatus)}`,
+  );
+  const manualSubmit = await request("POST", "/api/submissions", {
+    json: {
+      slug: tokenSlug,
+      formVersionId: tokenVersionId,
+      answers: fullScoreAnswers,
+      ...(typeof manualFill.json?.submitToken === "string"
+        ? { submitToken: manualFill.json.submitToken }
+        : {}),
+    },
+  });
+  must(
+    manualSubmit.status === 403 && manualSubmit.json?.error === "collection_closed",
+    `VC22 手动关闭后提交应返回 403 collection_closed，实际 ${String(manualSubmit.status)}：${firstLine(manualSubmit.text)}`,
+  );
+
+  const deadlineClosed = await request("POST", `/api/forms/${tokenFormId}/settings`, {
+    cookie: ctx.cookie,
+    json: {
+      showAnswersAfterSubmit: false,
+      collectionClosed: false,
+      closesAt: "2020-01-01T00:00:00.000Z",
+    },
+  });
+  must(
+    deadlineClosed.status === 200,
+    `VC22 设置过去截止时间失败（${String(deadlineClosed.status)}）：${firstLine(deadlineClosed.text)}`,
+  );
+  const deadlineFill = await request("GET", `/f/${tokenSlug}`);
+  must(deadlineFill.status === 200, `VC22 定时截止后读取公开页失败（${String(deadlineFill.status)}）`);
+  checkNoLeak("VC22 GET /f/:slug (deadline closed)", deadlineFill.text);
+  must(
+    deadlineFill.json?.collectionStatus?.closed === true &&
+      deadlineFill.json?.collectionStatus?.reason === "deadline",
+    `VC22 定时截止状态不对：${JSON.stringify(deadlineFill.json?.collectionStatus)}`,
+  );
+  const deadlineSubmit = await request("POST", "/api/submissions", {
+    json: {
+      slug: tokenSlug,
+      formVersionId: tokenVersionId,
+      answers: fullScoreAnswers,
+      ...(typeof deadlineFill.json?.submitToken === "string"
+        ? { submitToken: deadlineFill.json.submitToken }
+        : {}),
+    },
+  });
+  must(
+    deadlineSubmit.status === 403 && deadlineSubmit.json?.error === "collection_closed",
+    `VC22 定时截止后提交应返回 403 collection_closed，实际 ${String(deadlineSubmit.status)}：${firstLine(deadlineSubmit.text)}`,
+  );
+
+  const reopened = await request("POST", `/api/forms/${tokenFormId}/settings`, {
+    cookie: ctx.cookie,
+    json: { showAnswersAfterSubmit: false, closesAt: null },
+  });
+  must(
+    reopened.status === 200 && reopened.json?.closesAt === null,
+    `VC22 清空截止时间失败（${String(reopened.status)}）：${firstLine(reopened.text)}`,
+  );
+  const reopenedFill = await request("GET", `/f/${tokenSlug}`);
+  must(reopenedFill.status === 200, `VC22 恢复后读取公开页失败（${String(reopenedFill.status)}）`);
+  checkNoLeak("VC22 GET /f/:slug (reopened)", reopenedFill.text);
+  must(
+    reopenedFill.json?.collectionStatus?.closed === false,
+    `VC22 清空截止时间后应恢复开放：${JSON.stringify(reopenedFill.json?.collectionStatus)}`,
+  );
+}
+
 // ── 主流程 ────────────────────────────────────────────────────────────────
 const CHECKS = [
   ["VC1 发布快照：改草稿不影响已发布版本的收集页", vc1Snapshot],
@@ -2090,6 +2498,7 @@ const CHECKS = [
   ["VC19 规范化回放一致性：同需求两次 replay SSE 规范化输出逐字节与 SHA-256 一致", vc19CanonicalReplay],
   ["VC20 答案独立核对：verify 阶段、E_ANSWER_DISPUTED 争议载荷、非阻断 done 与学生端零泄漏", vc20AnswerVerify],
   ["VC21 错题巩固闭环：干扰项识别、巩固蓝图配额与隐私隔离、前后测掌握率正增益", vc21RemedialLoop],
+  ["VC22 课堂交付闭环：提交令牌防重放、轻量名单与重交取最后一次、CSV 脱敏与收卷控制", vc22ClassroomControls],
 ];
 
 async function main() {
