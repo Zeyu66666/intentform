@@ -16,10 +16,35 @@
  */
 
 import {
+  FIGURE_TEMPLATE_IDS,
   LIMITS,
   assertNever,
+  c01FigureSpecSchema,
+  c02FigureSpecSchema,
+  c03FigureSpecSchema,
+  c04FigureSpecSchema,
+  c05FigureSpecSchema,
+  c06FigureSpecSchema,
+  c07FigureSpecSchema,
   figureLegendItemSchema,
   figureSpecSchema,
+  m01FigureSpecSchema,
+  m02FigureSpecSchema,
+  m03FigureSpecSchema,
+  m04FigureSpecSchema,
+  m05FigureSpecSchema,
+  m06FigureSpecSchema,
+  m07FigureSpecSchema,
+  m08FigureSpecSchema,
+  p01FigureSpecSchema,
+  p02FigureSpecSchema,
+  p03FigureSpecSchema,
+  p04FigureSpecSchema,
+  p05FigureSpecSchema,
+  p06FigureSpecSchema,
+  p07FigureSpecSchema,
+  p08FigureSpecSchema,
+  p09FigureSpecSchema,
   validateFigureSpec,
   type C01FigureSpec,
   type C02FigureSpec,
@@ -698,7 +723,7 @@ function buildMockM01(text: string): ReadyFigurePlanResult {
     xMax = clamp(xMin + 6, -44, 50);
   }
 
-  const spec: M01FigureSpec = figureSpecSchema.parse({
+  const spec: M01FigureSpec = m01FigureSpecSchema.parse({
     templateId: "M01",
     a,
     b,
@@ -709,7 +734,7 @@ function buildMockM01(text: string): ReadyFigurePlanResult {
     showVertex: true,
     showRoots: true,
     showYIntercept: true,
-  }) as M01FigureSpec;
+  });
 
   const axisLabel = `x = ${String(roundTo(vertexX, 2))}`;
   return {
@@ -742,13 +767,13 @@ function buildMockM02(text: string): ReadyFigurePlanResult {
           { k: -0.5, b: 3, xStart: 1, xEnd: 5, startOpen: true },
         ];
     const highlightPoints = isAbs ? [{ label: "O", x: 0, y: 0 }] : [{ label: "P", x: 1, y: 2 }];
-    const spec: M02FigureSpec = figureSpecSchema.parse({
+    const spec: M02FigureSpec = m02FigureSpecSchema.parse({
       templateId: "M02",
       segments,
       xMin: -5,
       xMax: 6,
       highlightPoints,
-    }) as M02FigureSpec;
+    });
 
     return {
       ok: true,
@@ -783,13 +808,13 @@ function buildMockM02(text: string): ReadyFigurePlanResult {
     }
   }
 
-  const spec: M02FigureSpec = figureSpecSchema.parse({
+  const spec: M02FigureSpec = m02FigureSpecSchema.parse({
     templateId: "M02",
     segments: [{ k, b, xStart: -4, xEnd: 4 }],
     xMin: -5,
     xMax: 5,
     highlightPoints,
-  }) as M02FigureSpec;
+  });
 
   const bStr = b === 0 ? "" : b > 0 ? ` + ${String(b)}` : ` - ${String(Math.abs(b))}`;
   return {
@@ -829,7 +854,7 @@ function buildMockM03(text: string): ReadyFigurePlanResult {
   const logLabel = isNatural ? "y=ln x" : `y=log_${String(base)} x`;
 
   if (hasExp && hasLog) {
-    const spec: M03FigureSpec = figureSpecSchema.parse({
+    const spec: M03FigureSpec = m03FigureSpecSchema.parse({
       templateId: "M03",
       curves: [
         { kind: "exp", base, label: expLabel },
@@ -844,7 +869,7 @@ function buildMockM03(text: string): ReadyFigurePlanResult {
         { label: "A", x: 0, y: 1 },
         { label: "B", x: 1, y: 0 },
       ],
-    }) as M03FigureSpec;
+    });
 
     return {
       ok: true,
@@ -862,7 +887,7 @@ function buildMockM03(text: string): ReadyFigurePlanResult {
   }
 
   if (hasLog) {
-    const spec: M03FigureSpec = figureSpecSchema.parse({
+    const spec: M03FigureSpec = m03FigureSpecSchema.parse({
       templateId: "M03",
       curves: [{ kind: "log", base, label: logLabel }],
       xMin: -1,
@@ -871,7 +896,7 @@ function buildMockM03(text: string): ReadyFigurePlanResult {
       yMax: 4,
       showAsymptote: true,
       highlightPoints: [{ label: "A", x: 1, y: 0 }],
-    }) as M03FigureSpec;
+    });
 
     return {
       ok: true,
@@ -888,7 +913,7 @@ function buildMockM03(text: string): ReadyFigurePlanResult {
     };
   }
 
-  const spec: M03FigureSpec = figureSpecSchema.parse({
+  const spec: M03FigureSpec = m03FigureSpecSchema.parse({
     templateId: "M03",
     curves: [{ kind: "exp", base, label: expLabel }],
     xMin: -4,
@@ -897,7 +922,7 @@ function buildMockM03(text: string): ReadyFigurePlanResult {
     yMax: 8,
     showAsymptote: true,
     highlightPoints: [{ label: "A", x: 0, y: 1 }],
-  }) as M03FigureSpec;
+  });
 
   return {
     ok: true,
@@ -954,14 +979,14 @@ function buildMockM04(text: string): ReadyFigurePlanResult {
   }
 
   const halfRange = clamp(roundTo((2 * Math.PI) / omega, 2), 1.5, 12.56);
-  const spec: M04FigureSpec = figureSpecSchema.parse({
+  const spec: M04FigureSpec = m04FigureSpecSchema.parse({
     templateId: "M04",
     waves,
     xMin: -halfRange,
     xMax: halfRange,
     piTicks: true,
     showExtrema: true,
-  }) as M04FigureSpec;
+  });
 
   const waveNames = waves.map((w) => w.label).join(" 与 ");
   return {
@@ -1004,7 +1029,7 @@ function buildMockM05(text: string): ReadyFigurePlanResult {
     const rawP = pMatch?.[1] !== undefined ? Number(pMatch[1]) : twoP / 2;
     const p = clamp(Number.isFinite(rawP) && rawP > 0 ? roundTo(rawP, 2) : 2, 0.5, 8);
 
-    const spec: M05FigureSpec = figureSpecSchema.parse({
+    const spec: M05FigureSpec = m05FigureSpecSchema.parse({
       templateId: "M05",
       conicType: "parabola",
       orientation,
@@ -1013,7 +1038,7 @@ function buildMockM05(text: string): ReadyFigurePlanResult {
       showFoci: true,
       showDirectrix: true,
       showVertices: true,
-    }) as M05FigureSpec;
+    });
 
     return {
       ok: true,
@@ -1051,7 +1076,7 @@ function buildMockM05(text: string): ReadyFigurePlanResult {
       b = clamp(roundTo(Math.sqrt(Number(xFirst[2])), 2), 0.5, 10);
     }
 
-    const spec: M05FigureSpec = figureSpecSchema.parse({
+    const spec: M05FigureSpec = m05FigureSpecSchema.parse({
       templateId: "M05",
       conicType: "hyperbola",
       orientation,
@@ -1060,7 +1085,7 @@ function buildMockM05(text: string): ReadyFigurePlanResult {
       showFoci: true,
       showAsymptotes: true,
       showVertices: true,
-    }) as M05FigureSpec;
+    });
 
     return {
       ok: true,
@@ -1099,7 +1124,7 @@ function buildMockM05(text: string): ReadyFigurePlanResult {
     }
   }
 
-  const spec: M05FigureSpec = figureSpecSchema.parse({
+  const spec: M05FigureSpec = m05FigureSpecSchema.parse({
     templateId: "M05",
     conicType: "ellipse",
     orientation,
@@ -1107,7 +1132,7 @@ function buildMockM05(text: string): ReadyFigurePlanResult {
     b,
     showFoci: true,
     showVertices: true,
-  }) as M05FigureSpec;
+  });
 
   return {
     ok: true,
@@ -1183,7 +1208,7 @@ function buildMockM06(text: string): ReadyFigurePlanResult {
     }
   }
 
-  const spec: M06FigureSpec = figureSpecSchema.parse({
+  const spec: M06FigureSpec = m06FigureSpecSchema.parse({
     templateId: "M06",
     vertices,
     labels: { A: "A", B: "B", C: "C" },
@@ -1196,7 +1221,7 @@ function buildMockM06(text: string): ReadyFigurePlanResult {
       },
     ],
     ...(rightAngleAt === undefined ? {} : { rightAngleAt }),
-  }) as M06FigureSpec;
+  });
 
   return {
     ok: true,
@@ -1219,7 +1244,7 @@ function buildMockM07(text: string): ReadyFigurePlanResult {
 
   const showCentralAngle: [string, string] | undefined = /圆心角/u.test(text) ? ["A", "B"] : undefined;
 
-  const spec: M07FigureSpec = figureSpecSchema.parse({
+  const spec: M07FigureSpec = m07FigureSpecSchema.parse({
     templateId: "M07",
     radius,
     centerLabel: "O",
@@ -1232,7 +1257,7 @@ function buildMockM07(text: string): ReadyFigurePlanResult {
     tangents: [{ atLabel: "P", length: 4, showRightAngle: true }],
     showCenter: true,
     ...(showCentralAngle === undefined ? {} : { showCentralAngle }),
-  }) as M07FigureSpec;
+  });
 
   return {
     ok: true,
@@ -1251,7 +1276,7 @@ function buildMockM07(text: string): ReadyFigurePlanResult {
 
 function buildMockM08(text: string): ReadyFigurePlanResult {
   if (/三棱锥|四面体/u.test(text)) {
-    const spec: M08FigureSpec = figureSpecSchema.parse({
+    const spec: M08FigureSpec = m08FigureSpecSchema.parse({
       templateId: "M08",
       solidType: "triangular_pyramid",
       dimensions: { width: 4, depth: 3.5, height: 4.5 },
@@ -1260,7 +1285,7 @@ function buildMockM08(text: string): ReadyFigurePlanResult {
       vertexLabels: ["P", "A", "B", "C"],
       highlightEdges: [["P", "A"]],
       showHiddenDashed: true,
-    }) as M08FigureSpec;
+    });
 
     return {
       ok: true,
@@ -1277,7 +1302,7 @@ function buildMockM08(text: string): ReadyFigurePlanResult {
   }
 
   if (/四棱锥|金字塔/u.test(text)) {
-    const spec: M08FigureSpec = figureSpecSchema.parse({
+    const spec: M08FigureSpec = m08FigureSpecSchema.parse({
       templateId: "M08",
       solidType: "square_pyramid",
       dimensions: { width: 4, depth: 4, height: 4.5 },
@@ -1286,7 +1311,7 @@ function buildMockM08(text: string): ReadyFigurePlanResult {
       vertexLabels: ["P", "A", "B", "C", "D"],
       auxSegments: [{ from: "A", to: "C", dashed: true }],
       showHiddenDashed: true,
-    }) as M08FigureSpec;
+    });
 
     return {
       ok: true,
@@ -1303,7 +1328,7 @@ function buildMockM08(text: string): ReadyFigurePlanResult {
   }
 
   if (/棱柱/u.test(text)) {
-    const spec: M08FigureSpec = figureSpecSchema.parse({
+    const spec: M08FigureSpec = m08FigureSpecSchema.parse({
       templateId: "M08",
       solidType: "prism",
       dimensions: { width: 4, depth: 3.5, height: 4.5 },
@@ -1311,7 +1336,7 @@ function buildMockM08(text: string): ReadyFigurePlanResult {
       viewElevationDeg: 25,
       vertexLabels: ["A", "B", "C", "A1", "B1", "C1"],
       showHiddenDashed: true,
-    }) as M08FigureSpec;
+    });
 
     return {
       ok: true,
@@ -1328,7 +1353,7 @@ function buildMockM08(text: string): ReadyFigurePlanResult {
   }
 
   const isCube = /正方体|立方体/u.test(text);
-  const spec: M08FigureSpec = figureSpecSchema.parse({
+  const spec: M08FigureSpec = m08FigureSpecSchema.parse({
     templateId: "M08",
     solidType: "cuboid",
     dimensions: isCube ? { width: 4, depth: 4, height: 4 } : { width: 5, depth: 3.5, height: 4 },
@@ -1337,7 +1362,7 @@ function buildMockM08(text: string): ReadyFigurePlanResult {
     vertexLabels: ["A", "B", "C", "D", "A1", "B1", "C1", "D1"],
     auxSegments: [{ from: "A", to: "C1", dashed: true }],
     showHiddenDashed: true,
-  }) as M08FigureSpec;
+  });
 
   return {
     ok: true,
@@ -1368,7 +1393,7 @@ function buildMockP01(text: string): ReadyFigurePlanResult {
       ];
   const switchClosed = !/断开/u.test(text);
 
-  const spec: P01FigureSpec = figureSpecSchema.parse({
+  const spec: P01FigureSpec = p01FigureSpecSchema.parse({
     templateId: "P01",
     topology,
     components,
@@ -1376,7 +1401,7 @@ function buildMockP01(text: string): ReadyFigurePlanResult {
     showSwitch: true,
     switchClosed,
     showCurrentArrow: /电流方向|电流箭头/u.test(text),
-  }) as P01FigureSpec;
+  });
 
   const topoName = topology === "parallel" ? "并联" : "串联";
   const compName = isBulb ? "小灯泡" : "定值电阻";
@@ -1424,7 +1449,7 @@ function buildMockP02(text: string): ReadyFigurePlanResult {
     variantName = "电阻混联电路";
   }
 
-  const spec: P02FigureSpec = figureSpecSchema.parse({
+  const spec: P02FigureSpec = p02FigureSpecSchema.parse({
     templateId: "P02",
     variant,
     resistorLabels,
@@ -1434,7 +1459,7 @@ function buildMockP02(text: string): ReadyFigurePlanResult {
     sourceLabel: "E",
     switchClosed: !/断开/u.test(text),
     meterLabels: { ammeter: "A", voltmeter: "V" },
-  }) as P02FigureSpec;
+  });
 
   const legend: FigureLegendItem[] = [
     { symbol: "E", text: "直流电源" },
@@ -1495,7 +1520,7 @@ function buildMockP03(text: string): ReadyFigurePlanResult {
   }
   legend.push({ symbol: "θ", text: `斜面倾角（${String(angleDeg)}°）` });
 
-  const spec: P03FigureSpec = figureSpecSchema.parse({
+  const spec: P03FigureSpec = p03FigureSpecSchema.parse({
     templateId: "P03",
     angleDeg,
     blockLabel: "m",
@@ -1503,7 +1528,7 @@ function buildMockP03(text: string): ReadyFigurePlanResult {
     showAngleLabel: true,
     showFrictionSurface: !isSmooth,
     showAxes,
-  }) as P03FigureSpec;
+  });
 
   return {
     ok: true,
@@ -1518,13 +1543,13 @@ function buildMockP03(text: string): ReadyFigurePlanResult {
 
 function buildMockP04(text: string): ReadyFigurePlanResult {
   if (/动滑轮/u.test(text)) {
-    const spec: P04FigureSpec = figureSpecSchema.parse({
+    const spec: P04FigureSpec = p04FigureSpecSchema.parse({
       templateId: "P04",
       mechanism: "movable_pulley",
       loadLabel: "G",
       rightForceLabel: "F",
       pullAngleDeg: 0,
-    }) as P04FigureSpec;
+    });
 
     return {
       ok: true,
@@ -1541,13 +1566,13 @@ function buildMockP04(text: string): ReadyFigurePlanResult {
   }
 
   if (/定滑轮|滑轮/u.test(text)) {
-    const spec: P04FigureSpec = figureSpecSchema.parse({
+    const spec: P04FigureSpec = p04FigureSpecSchema.parse({
       templateId: "P04",
       mechanism: "fixed_pulley",
       loadLabel: "G",
       rightForceLabel: "F",
       pullAngleDeg: 30,
-    }) as P04FigureSpec;
+    });
 
     return {
       ok: true,
@@ -1563,7 +1588,7 @@ function buildMockP04(text: string): ReadyFigurePlanResult {
     };
   }
 
-  const spec: P04FigureSpec = figureSpecSchema.parse({
+  const spec: P04FigureSpec = p04FigureSpecSchema.parse({
     templateId: "P04",
     mechanism: "lever",
     leftArm: 4,
@@ -1573,7 +1598,7 @@ function buildMockP04(text: string): ReadyFigurePlanResult {
     fulcrumLabel: "O",
     tiltDeg: 0,
     showArms: true,
-  }) as P04FigureSpec;
+  });
 
   return {
     ok: true,
@@ -1660,7 +1685,7 @@ function buildMockP05(text: string): ReadyFigurePlanResult {
     }
   }
 
-  const spec: P05FigureSpec = figureSpecSchema.parse({
+  const spec: P05FigureSpec = p05FigureSpecSchema.parse({
     templateId: "P05",
     lensType,
     focalLength,
@@ -1672,7 +1697,7 @@ function buildMockP05(text: string): ReadyFigurePlanResult {
     showImage,
     objectLabel: "AB",
     imageLabel: "A'B'",
-  }) as P05FigureSpec;
+  });
 
   const lensName = lensType === "convex" ? "凸透镜" : "凹透镜";
   const legend: FigureLegendItem[] = [
@@ -1724,7 +1749,7 @@ function buildMockP06(text: string): ReadyFigurePlanResult {
     }
   }
 
-  const spec: P06FigureSpec = figureSpecSchema.parse({
+  const spec: P06FigureSpec = p06FigureSpecSchema.parse({
     templateId: "P06",
     phenomenon,
     incidentAngleDeg,
@@ -1734,7 +1759,7 @@ function buildMockP06(text: string): ReadyFigurePlanResult {
     medium2Label,
     showNormal: true,
     showAngles: true,
-  }) as P06FigureSpec;
+  });
 
   const phenoName =
     phenomenon === "both" ? "反射与折射" : phenomenon === "reflection" ? "反射" : "折射";
@@ -1773,7 +1798,7 @@ function buildMockP07(text: string): ReadyFigurePlanResult {
         [7, 0],
       ];
 
-  const spec: P07FigureSpec = figureSpecSchema.parse({
+  const spec: P07FigureSpec = p07FigureSpecSchema.parse({
     templateId: "P07",
     graphType,
     timeUnit: "s",
@@ -1782,7 +1807,7 @@ function buildMockP07(text: string): ReadyFigurePlanResult {
     seriesLabel: isXt ? "x(t)" : "v(t)",
     showArea: !isXt && /面积|位移/u.test(text),
     annotateSegments: true,
-  }) as P07FigureSpec;
+  });
 
   return {
     ok: true,
@@ -1804,7 +1829,7 @@ function buildMockP08(text: string): ReadyFigurePlanResult {
 
   if (/螺线管/u.test(text)) {
     const polarity: "NS" | "SN" = /左\s*S|\bSN\b/u.test(text) ? "SN" : "NS";
-    const spec: P08FigureSpec = figureSpecSchema.parse({
+    const spec: P08FigureSpec = p08FigureSpecSchema.parse({
       templateId: "P08",
       source: "solenoid",
       orientation: "horizontal",
@@ -1812,7 +1837,7 @@ function buildMockP08(text: string): ReadyFigurePlanResult {
       showCompass: true,
       showFieldLines: true,
       hideFieldDirection,
-    }) as P08FigureSpec;
+    });
 
     return {
       ok: true,
@@ -1836,7 +1861,7 @@ function buildMockP08(text: string): ReadyFigurePlanResult {
     else if (/向外|纸面外/u.test(text)) currentDir = "out";
     else if (/向下/u.test(text)) currentDir = "down";
 
-    const spec: P08FigureSpec = figureSpecSchema.parse({
+    const spec: P08FigureSpec = p08FigureSpecSchema.parse({
       templateId: "P08",
       source: "straight_wire",
       orientation: "vertical",
@@ -1844,7 +1869,7 @@ function buildMockP08(text: string): ReadyFigurePlanResult {
       showCompass: /小磁针/u.test(text),
       showFieldLines: true,
       hideFieldDirection,
-    }) as P08FigureSpec;
+    });
 
     return {
       ok: true,
@@ -1864,7 +1889,7 @@ function buildMockP08(text: string): ReadyFigurePlanResult {
 
   const orientation: "horizontal" | "vertical" = /竖直|垂直/u.test(text) ? "vertical" : "horizontal";
   const polarity: "NS" | "SN" = /左\s*S|\bSN\b/u.test(text) ? "SN" : "NS";
-  const spec: P08FigureSpec = figureSpecSchema.parse({
+  const spec: P08FigureSpec = p08FigureSpecSchema.parse({
     templateId: "P08",
     source: "bar_magnet",
     orientation,
@@ -1872,7 +1897,7 @@ function buildMockP08(text: string): ReadyFigurePlanResult {
     showCompass: true,
     showFieldLines: true,
     hideFieldDirection,
-  }) as P08FigureSpec;
+  });
 
   return {
     ok: true,
@@ -1924,7 +1949,7 @@ function buildMockP09(text: string): ReadyFigurePlanResult {
       ]
     : [{ label: "h", depthRatio: 0.55 }];
 
-  const spec: P09FigureSpec = figureSpecSchema.parse({
+  const spec: P09FigureSpec = p09FigureSpecSchema.parse({
     templateId: "P09",
     liquidLabel,
     liquidLevel: 0.72,
@@ -1932,7 +1957,7 @@ function buildMockP09(text: string): ReadyFigurePlanResult {
     objectLabel: "m",
     forces,
     depthMarkers,
-  }) as P09FigureSpec;
+  });
 
   const legend: FigureLegendItem[] = [
     { symbol: "G", text: "物体所受重力" },
@@ -1955,7 +1980,7 @@ function buildMockP09(text: string): ReadyFigurePlanResult {
 
 function buildMockC01(text: string): ReadyFigurePlanResult {
   const allowErrorDemo = /纠错|错误装置|指出错误|缺少玻璃棒|未用玻璃棒/u.test(text);
-  const spec: C01FigureSpec = figureSpecSchema.parse({
+  const spec: C01FigureSpec = c01FigureSpecSchema.parse({
     templateId: "C01",
     showStand: true,
     showGlassRod: !allowErrorDemo,
@@ -1968,7 +1993,7 @@ function buildMockC01(text: string): ReadyFigurePlanResult {
     },
     showFlowArrow: true,
     ...(allowErrorDemo ? { allowErrorDemo: true } : {}),
-  }) as C01FigureSpec;
+  });
 
   return {
     ok: true,
@@ -1999,7 +2024,7 @@ function buildMockC02(text: string): ReadyFigurePlanResult {
       ? "burner"
       : "alcohol_lamp";
 
-  const spec: C02FigureSpec = figureSpecSchema.parse({
+  const spec: C02FigureSpec = c02FigureSpecSchema.parse({
     templateId: "C02",
     condenserFlow,
     thermometerPosition,
@@ -2011,7 +2036,7 @@ function buildMockC02(text: string): ReadyFigurePlanResult {
       receiver: "receiver",
     },
     ...(allowErrorDemo ? { allowErrorDemo: true } : {}),
-  }) as C02FigureSpec;
+  });
 
   return {
     ok: true,
@@ -2041,7 +2066,7 @@ function buildMockC03(text: string): ReadyFigurePlanResult {
   const titrantLabel = buretteType === "alkali" ? "NaOH" : "HCl";
   const analyteLabel = buretteType === "alkali" ? "HCl" : "NaOH";
 
-  const spec: C03FigureSpec = figureSpecSchema.parse({
+  const spec: C03FigureSpec = c03FigureSpecSchema.parse({
     templateId: "C03",
     buretteType,
     titrantLabel,
@@ -2050,7 +2075,7 @@ function buildMockC03(text: string): ReadyFigurePlanResult {
     showZoomScale: true,
     showMeniscus: true,
     showStand: true,
-  }) as C03FigureSpec;
+  });
 
   return {
     ok: true,
@@ -2087,12 +2112,12 @@ function buildMockC04(text: string): ReadyFigurePlanResult {
   else if (/氨气|\bNH3\b/u.test(text)) gasLabel = "NH3";
   else if (/氯气|\bCl2\b/u.test(text)) gasLabel = "Cl2";
 
-  const spec: C04FigureSpec = figureSpecSchema.parse({
+  const spec: C04FigureSpec = c04FigureSpecSchema.parse({
     templateId: "C04",
     method,
     gasLabel,
     tubeDepth: "deep",
-  }) as C04FigureSpec;
+  });
 
   return {
     ok: true,
@@ -2112,13 +2137,13 @@ function buildMockC05(text: string): ReadyFigurePlanResult {
   const isEvaporation = /蒸发|浓缩|结晶|蒸发皿/u.test(text) && !/分液|萃取/u.test(text);
   if (isEvaporation) {
     const soluteLabel = /食盐|氯化钠|\bNaCl\b/u.test(text) ? "NaCl(aq)" : "solution";
-    const spec: C05FigureSpec = figureSpecSchema.parse({
+    const spec: C05FigureSpec = c05FigureSpecSchema.parse({
       templateId: "C05",
       operation: "evaporation",
       soluteLabel,
       showGlassRod: true,
       showBurner: true,
-    }) as C05FigureSpec;
+    });
 
     return {
       ok: true,
@@ -2137,12 +2162,12 @@ function buildMockC05(text: string): ReadyFigurePlanResult {
   const isCCl4 = /四氯化碳|\bCCl4\b/u.test(text);
   const upperLayerLabel = isCCl4 ? "H2O" : "organic";
   const lowerLayerLabel = isCCl4 ? "CCl4" : "H2O";
-  const spec: C05FigureSpec = figureSpecSchema.parse({
+  const spec: C05FigureSpec = c05FigureSpecSchema.parse({
     templateId: "C05",
     operation: "separatory_funnel",
     upperLayerLabel,
     lowerLayerLabel,
-  }) as C05FigureSpec;
+  });
 
   return {
     ok: true,
@@ -2221,7 +2246,7 @@ function buildMockC06(text: string): ReadyFigurePlanResult {
     highlightGroup = customFunctionalGroup === "cooh" ? "-COOH" : customFunctionalGroup === "cho" ? "-CHO" : "-OH";
   }
 
-  const spec: C06FigureSpec = figureSpecSchema.parse({
+  const spec: C06FigureSpec = c06FigureSpecSchema.parse({
     templateId: "C06",
     molecule,
     showHydrogens: true,
@@ -2229,7 +2254,7 @@ function buildMockC06(text: string): ReadyFigurePlanResult {
     ...(highlightGroup === undefined ? {} : { highlightGroup }),
     ...(customCarbons === undefined ? {} : { customCarbons }),
     ...(customFunctionalGroup === undefined ? {} : { customFunctionalGroup }),
-  }) as C06FigureSpec;
+  });
 
   const legend: FigureLegendItem[] = [{ symbol: formulaLabel, text: `${moleculeCn}结构简式` }];
   if (highlightGroup !== undefined) {
@@ -2250,7 +2275,7 @@ function buildMockC06(text: string): ReadyFigurePlanResult {
 function buildMockC07(text: string): ReadyFigurePlanResult {
   const isReaction = /反应前后|反应前|反应后|中和反应|置换反应|复分解/u.test(text);
   if (isReaction) {
-    const spec: C07FigureSpec = figureSpecSchema.parse({
+    const spec: C07FigureSpec = c07FigureSpecSchema.parse({
       templateId: "C07",
       mode: "reaction",
       species: [
@@ -2265,7 +2290,7 @@ function buildMockC07(text: string): ReadyFigurePlanResult {
         { symbol: "H2O", count: 3, style: "circle_filled" },
       ],
       containerLabel: "HCl + NaOH",
-    }) as C07FigureSpec;
+    });
 
     return {
       ok: true,
@@ -2282,7 +2307,7 @@ function buildMockC07(text: string): ReadyFigurePlanResult {
     };
   }
 
-  const spec: C07FigureSpec = figureSpecSchema.parse({
+  const spec: C07FigureSpec = c07FigureSpecSchema.parse({
     templateId: "C07",
     mode: "solution",
     species: [
@@ -2290,7 +2315,7 @@ function buildMockC07(text: string): ReadyFigurePlanResult {
       { symbol: "Cl", charge: "-", count: 4, style: "circle_open" },
     ],
     containerLabel: "NaCl(aq)",
-  }) as C07FigureSpec;
+  });
 
   return {
     ok: true,
@@ -2364,7 +2389,8 @@ function buildMockByTemplateId(templateId: FigureTemplateId, fullText: string): 
 function detectMockTemplateId(primaryText: string): FigureTemplateId | null {
   const explicitMatch = EXPLICIT_TEMPLATE_ID_PATTERN.exec(primaryText);
   if (explicitMatch?.[1] !== undefined) {
-    return explicitMatch[1].toUpperCase() as FigureTemplateId;
+    const upper = explicitMatch[1].toUpperCase();
+    return FIGURE_TEMPLATE_IDS.find((id) => id === upper) ?? null;
   }
 
   // 化学 C01–C07（实验装置与微粒/有机分子）
