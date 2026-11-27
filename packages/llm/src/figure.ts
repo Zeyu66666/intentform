@@ -578,7 +578,8 @@ function parseLeadingCoeff(raw: string | undefined): number {
 }
 
 function isM05ConicText(raw: string): boolean {
-  if (/圆锥曲线|椭圆|双曲线|渐近线/u.test(raw)) return true;
+  if (/圆锥曲线|椭圆|双曲线/u.test(raw)) return true;
+  if (/渐近线/u.test(raw) && !M03_PATTERN.test(raw)) return true;
   const normalized = raw.replace(/[−－–]/gu, "-").replace(/＋/gu, "+").replace(/＝/gu, "=").replace(/²/gu, "^2");
   if (/x\s*\^\s*2\s*\/\s*\d+(?:\.\d+)?\s*[+-]\s*y\s*\^\s*2\s*\/\s*\d+(?:\.\d+)?\s*=\s*1/iu.test(normalized)) {
     return true;

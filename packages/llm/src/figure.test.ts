@@ -601,4 +601,15 @@ describe("record → replay 临时目录双段往返与 checkFixtures", () => {
     expect(report.ok).toBe(false);
     expect(report.problems.some((problem) => problem.includes("E_FIG_QUADRATIC_A_ZERO"))).toBe(true);
   });
+
+  it("含渐近线字样的指数与对数函数题干归类为 M03 而非 M05", async () => {
+    const config = resolveLlmRuntimeConfig("mock", process.env);
+    const result = await generateFigurePlan({
+      config,
+      input: { stem: "画出指数函数 y = 2^x 与对数函数图像及渐近线。" },
+    });
+    expect(result.status).toBe("ready");
+    if (result.status !== "ready") throw new Error("expected ready");
+    expect(result.spec.templateId).toBe("M03");
+  });
 });
