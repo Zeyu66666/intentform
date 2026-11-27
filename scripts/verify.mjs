@@ -3072,6 +3072,287 @@ async function vc24FigureAndAssetClosedLoop(request) {
   );
 }
 
+/**
+ * VC25：G2 全 24 类数理化模板端到端生成与学科负向拦截（P50）。
+ *
+ * 自起独立 `LLM_MODE=mock`、`RATE_SUGGEST_PER_MIN=200` 临时服务（避免共享服务每分钟
+ * 10 次限流干扰 24+4 次连续配图调用，同时不改动 VC1–VC24 的任何行为），验证：
+ * 1. 登录默认演示教师账号并创建含 1 道测验草稿的表单；
+ * 2. 覆盖全 24 类模板（M01–M08、P01–P09、C01–C07）的精准 `stemOverride` 端到端生成：
+ *    全部 200、`status === "ready"`、`templateId` 准确命中、SVG 白底+真实图元+零禁用标签/外链/NaN/Infinity、
+ *    非空 `alt` 与 `legend`；
+ * 3. 跨学科负向防线（`specOverride` 拦截 -> HTTP 422 `unprocessable`）：
+ *    数学 M02 线段重叠、物理 P06 全反射临界错画纯折射、化学 C02 温度计插液面与 C04 导气管过浅；
+ * 4. 化学新模板采用（1×1 PNG）→ `PATCH setImage` → `POST publish` → 匿名 `GET /f/:slug` 与 `GET /api/assets/:id` 200。
+ */
+async function vc25All24CategoriesFigureLoop() {
+  const pngBase64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const workDir = mkdtempSync(join(tmpdir(), "intentform-verify-vc25-"));
+  const dbPath = join(workDir, "verify-vc25.db");
+  let server = null;
+
+  try {
+    const port = await findFreePort();
+    const baseUrl = `http://127.0.0.1:${String(port)}`;
+    const figureEnv = {
+      PORT: String(port),
+      DATABASE_PATH: dbPath,
+      SESSION_SECRET: `verify-vc25-${randomUUID()}`,
+      SESSION_TTL_HOURS: "1",
+      COOKIE_SECURE: "false",
+      APP_ORIGIN: baseUrl,
+      LLM_MODE: "mock",
+      LLM_API_KEY: "",
+      ARGON2_MEMORY_KIB: "8192",
+      RATE_SUGGEST_PER_MIN: "200",
+    };
+
+    const seeded = await runToCompletion(SEED_ENTRY, figureEnv);
+    must(
+      seeded.code === 0,
+      `VC25 写入演示库失败（exit ${String(seeded.code)}）：${firstLine(seeded.stderr || seeded.stdout)}`,
+    );
+
+    server = await spawnServer(figureEnv, port);
+    const request = makeClient(baseUrl);
+
+    const login = await request("POST", "/api/auth/login", {
+      json: { email: DEMO_EMAIL, password: DEMO_PASSWORD },
+    });
+    must(login.status === 200, `VC25 登录失败（${String(login.status)}）：${firstLine(login.text)}`);
+    const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0];
+    must(cookie.startsWith("intentform_session="), `VC25 登录没有下发会话 cookie：${cookie}`);
+
+    const draftSchema = {
+      meta: {
+        version: 1,
+        kind: "quiz",
+        title: "verify · VC25 全 24 类数理化配图测验",
+        objectives: [{ id: "kp-stem-fig", name: "数理化全量配图" }],
+        totalScore: 5,
+      },
+      items: [
+        {
+          id: "vc25-q1",
+          type: "single",
+          title: "下列关于实验室蒸馏装置操作的说法正确的是",
+          options: [
+            { id: "op1", text: "温度计水银球应位于蒸馏烧瓶支管口处" },
+            { id: "op2", text: "冷凝水应从上口进、下口出" },
+          ],
+          answer: "op1",
+          explanation: "温度计水银球位于支管口处以测定馏分蒸气温度，冷凝水遵循下进上出。",
+          knowledgePoint: "kp-stem-fig",
+          score: 5,
+          required: true,
+        },
+      ],
+    };
+
+    const created = await request("POST", "/api/forms", {
+      cookie,
+      json: { title: draftSchema.meta.title, kind: "quiz", schema: draftSchema },
+    });
+    must(created.status === 201, `VC25 创建表单失败（${String(created.status)}）：${firstLine(created.text)}`);
+    const formId = created.json.form.id;
+    const formVersionId = created.json.version.id;
+
+    // 2. 全量 24 类 mock 生成闭环
+    const all24Cases = [
+      ["M01", "已知二次函数 y = -x^2 + 2x + 3，画出其图像并标出顶点与对称轴。"],
+      ["M02", "画出分段函数在区间上的折线图像，标出分段端点。"],
+      ["M03", "在同一直角坐标系中画出指数函数 y = 2^x 与对数函数 y = log_2 x 的图像。"],
+      ["M04", "画出正弦函数 y = 2sin(x) 的图像并标出周期刻度与最值点。"],
+      ["M05", "画出圆锥曲线椭圆 x^2/16 + y^2/9 = 1 的标准图像，标出焦点与顶点。"],
+      ["M06", "在 △ABC 中，过点 A 作 BC 边上的高 AD，垂足为 D。"],
+      ["M07", "在圆 O 中画出弦 AB 与过切点 P 的切线，标出圆心角。"],
+      ["M08", "画出长方体 ABCD-A1B1C1D1 的立体几何线框图，并用虚线连接体对角线 AC1。"],
+      ["P01", "画出定值电阻 R1 与 R2 串联的串联电路图，含电源和闭合开关。"],
+      ["P02", "画出伏安法测电阻（电流表外接法）并接入滑动变阻器的测量电路图。"],
+      ["P03", "质量为 m 的物块静止在倾角为 37° 的粗糙斜面上，画出重力、支持力和摩擦力。"],
+      ["P04", "画出以 O 为支点的杠杆平衡示意图，标出动力臂与阻力臂。"],
+      ["P05", "一凸透镜焦距 f=10cm，物体位于物距 u=25cm 处，画出成像光路图。"],
+      ["P06", "光线从空气以 45° 入射角斜射入水中，画出光的反射与折射光路图。"],
+      ["P07", "画出物体做匀变速直线运动的 v-t 运动图像，并标出位移对应的面积。"],
+      ["P08", "画出条形磁铁外部的磁感线与小磁针分布示意图。"],
+      ["P09", "画出物块漂浮在水面上的浮力与液体压强深度标尺示意图。"],
+      ["C01", "画出实验室标准过滤装置示意图，注明玻璃棒引流与滤纸。"],
+      ["C02", "画出实验室蒸馏装置示意图，温度计水银球在支管口，冷凝水下进上出。"],
+      ["C03", "画出用 NaOH 标准液滴定盐酸的碱式滴定装置，读数为 21.50 mL。"],
+      ["C04", "画出实验室用排水法收集氧气 O2 的气体收集装置示意图。"],
+      ["C05", "画出用分液漏斗萃取分液分离四氯化碳和水溶液的示意图。"],
+      ["C06", "画出乙醇分子的简单有机结构式，并高亮羟基官能团。"],
+      ["C07", "画出盐酸与氢氧化钠中和反应前后的离子微观示意图。"],
+    ];
+
+    for (const [expectedTemplateId, stemOverride] of all24Cases) {
+      const figRes = await request("POST", `/api/forms/${formId}/figure`, {
+        cookie,
+        json: { baseVersionId: formVersionId, itemId: "vc25-q1", stemOverride },
+      });
+      must(
+        figRes.status === 200,
+        `VC25 ${expectedTemplateId} 配图生成失败（${String(figRes.status)}）：${firstLine(figRes.text)}`,
+      );
+      must(
+        figRes.json?.status === "ready",
+        `VC25 ${expectedTemplateId} status 应为 ready，实际 ${String(figRes.json?.status)}`,
+      );
+      must(
+        figRes.json?.templateId === expectedTemplateId,
+        `VC25 ${expectedTemplateId} templateId 不匹配，实际 ${String(figRes.json?.templateId)}`,
+      );
+
+      const svg = figRes.json?.svg;
+      must(
+        typeof svg === "string" && svg.startsWith("<svg") && svg.endsWith("</svg>"),
+        `VC25 ${expectedTemplateId} svg 必须以 <svg 开头并以 </svg> 结尾`,
+      );
+      must(
+        svg.includes('fill="#ffffff"'),
+        `VC25 ${expectedTemplateId} svg 必须包含白色底色 fill="#ffffff"`,
+      );
+      const primitiveMatches = svg.match(/<(rect|line|path|polyline|polygon|circle|ellipse)\b/gu) ?? [];
+      must(
+        primitiveMatches.length >= 2,
+        `VC25 ${expectedTemplateId} svg 必须包含除背景外的真实图元`,
+      );
+      const svgLower = svg.toLowerCase().replaceAll('xmlns="http://www.w3.org/2000/svg"', "");
+      must(
+        !svgLower.includes("<script") &&
+          !svgLower.includes("<foreignobject") &&
+          !svgLower.includes("http://") &&
+          !svgLower.includes("https://") &&
+          !svg.includes("NaN") &&
+          !svg.includes("Infinity"),
+        `VC25 ${expectedTemplateId} svg 包含禁止标签、外链或 NaN/Infinity`,
+      );
+      must(
+        typeof figRes.json?.alt === "string" && figRes.json.alt.trim().length > 0,
+        `VC25 ${expectedTemplateId} alt 应非空`,
+      );
+      must(
+        Array.isArray(figRes.json?.legend) && figRes.json.legend.length > 0,
+        `VC25 ${expectedTemplateId} legend 应非空`,
+      );
+    }
+
+    // 3. 跨学科负向防线（specOverride 拦截 -> HTTP 422）
+    const negativeCases = [
+      [
+        "数学 M02 线段重叠",
+        {
+          templateId: "M02",
+          segments: [
+            { k: 1, b: 0, xStart: -2, xEnd: 2 },
+            { k: -1, b: 1, xStart: 1, xEnd: 4 },
+          ],
+          xMin: -4,
+          xMax: 5,
+        },
+      ],
+      [
+        "物理 P06 全反射临界错画纯折射",
+        {
+          templateId: "P06",
+          phenomenon: "refraction",
+          n1: 1.5,
+          n2: 1.0,
+          incidentAngleDeg: 60,
+        },
+      ],
+      [
+        "化学 C02 蒸馏温度计水银球插入液面",
+        {
+          templateId: "C02",
+          condenserFlow: "bottom_in_top_out",
+          thermometerPosition: "liquid",
+        },
+      ],
+      [
+        "化学 C04 排空气法导气管未伸至瓶底",
+        {
+          templateId: "C04",
+          method: "upward_air",
+          tubeDepth: "shallow",
+        },
+      ],
+    ];
+
+    for (const [caseName, specOverride] of negativeCases) {
+      const negRes = await request("POST", `/api/forms/${formId}/figure`, {
+        cookie,
+        json: { baseVersionId: formVersionId, itemId: "vc25-q1", specOverride },
+      });
+      must(
+        negRes.status === 422 && negRes.json?.error === "unprocessable",
+        `VC25 负向防线 [${caseName}] 应返回 422 unprocessable，实际 ${String(negRes.status)}：${firstLine(negRes.text)}`,
+      );
+    }
+
+    // 4. 化学新模板采用 → 发布 → 学生端验证
+    const adoptedUpload = await request("POST", `/api/forms/${formId}/assets`, {
+      cookie,
+      json: { filename: "adopted-c02.png", data: pngBase64 },
+    });
+    must(
+      adoptedUpload.status === 201 && typeof adoptedUpload.json?.assetId === "string",
+      `VC25 上传 C02 蒸馏配图失败（${String(adoptedUpload.status)}）：${firstLine(adoptedUpload.text)}`,
+    );
+    const adoptedAssetId = adoptedUpload.json.assetId;
+
+    const bindAdopted = await request("PATCH", `/api/forms/${formId}`, {
+      cookie,
+      json: {
+        baseVersionId: formVersionId,
+        ops: [
+          {
+            op: "setImage",
+            itemId: "vc25-q1",
+            image: { assetId: adoptedAssetId, alt: "标准实验室蒸馏装置示意图" },
+          },
+        ],
+      },
+    });
+    must(
+      bindAdopted.status === 200 && typeof bindAdopted.json?.version?.id === "string",
+      `VC25 setImage 绑定 C02 配图失败（${String(bindAdopted.status)}）：${firstLine(bindAdopted.text)}`,
+    );
+    const adoptedVersionId = bindAdopted.json.version.id;
+
+    const published = await request("POST", `/api/forms/${formId}/publish`, {
+      cookie,
+      json: { versionId: adoptedVersionId },
+    });
+    must(
+      published.status === 200 && typeof published.json?.slug === "string",
+      `VC25 发布表单失败（${String(published.status)}）：${firstLine(published.text)}`,
+    );
+    const slug = published.json.slug;
+
+    const studentView = await request("GET", `/f/${slug}`);
+    must(
+      studentView.status === 200,
+      `VC25 匿名读取 /f/${slug} 失败（${String(studentView.status)}）：${firstLine(studentView.text)}`,
+    );
+    checkNoLeak("VC25 GET /f/:slug", studentView.text);
+    must(
+      studentView.json?.form?.items?.[0]?.image?.assetId === adoptedAssetId,
+      `VC25 学生端第一题 image.assetId 应为 ${adoptedAssetId}，实际 ${String(studentView.json?.form?.items?.[0]?.image?.assetId)}`,
+    );
+
+    const anonAsset = await request("GET", `/api/assets/${adoptedAssetId}`);
+    must(
+      anonAsset.status === 200 && anonAsset.headers.get("content-type") === "image/png",
+      `VC25 匿名读取已发布 C02 配图应返回 200 image/png，实际 ${String(anonAsset.status)} ${String(anonAsset.headers.get("content-type"))}`,
+    );
+  } finally {
+    await stopServer(server?.child);
+    rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
 // ── 主流程 ────────────────────────────────────────────────────────────────
 const CHECKS = [
   ["VC1 发布快照：改草稿不影响已发布版本的收集页", vc1Snapshot],
@@ -3098,6 +3379,7 @@ const CHECKS = [
   ["VC22 课堂交付闭环：提交令牌防重放、轻量名单与重交取最后一次、CSV 脱敏与收卷控制", vc22ClassroomControls],
   ["VC23 实录录像零 Key 复现：verify.v1 核对、patch.v2 改题与 N-14 修复环回放", vc23RecordedReplayClosedLoop],
   ["VC24 G1 资产安全边界与 4 类 AI 配图闭环：草稿/跨表隔离、四模板出图重绘、发布可见性", vc24FigureAndAssetClosedLoop],
+  ["VC25 G2 全 24 类数理化模板端到端生成与学科负向拦截", vc25All24CategoriesFigureLoop],
 ];
 
 async function main() {
