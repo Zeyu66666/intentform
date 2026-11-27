@@ -17,4 +17,4 @@
 
 1. **轻量名单零真实 PII 入库与零日志**：所有预置 seed 与验收用例仅使用 `占位成员甲/乙/丙` 占位名，教师本地名单仅落于已 `.gitignore` 的 SQLite 数据目录；`server/src/roster-route.ts` 与 `submissions-route.ts` 的报错和日志严禁回显用户输入的学生姓名/学号。
 2. **CSV 导出确定性脱敏（`?redact=1`）**：调用 `packages/schema/src/classroom.ts` 的 `redactRosterLabel(index)`，将成员列整体映射为 `学生#01` 占位串，不保留原名任何字符片段。
-3. **一次性令牌与原子防重放**：`server/src/submit-token.ts` 使用 HMAC-SHA256 + `timingSafeEqual` 签发纯 `[0-9a-f.]` 格式令牌（严格规避 VC3 禁用关键字），提交落库时在同一 SQLite 事务内顺序完成「未开重交查重（避免误消耗新令牌）→ `used_submit_tokens` 原子消费（409 `duplicate_submission`）→ 写入 `submissions` 与 `submission_identities`」。
+3. **一次性令牌与原子防重放**：`server/src/submit-token.ts` 使用 HMAC-SHA256 + `timingSafeEqual` 签发纯 `[0-9a-f.]` 格式令牌（严格规避 VC3 禁用关键字），提交落库时在同一 SQLite 事务内原子完成「`used_submit_tokens` 单次消费（重放返回 409 `duplicate_submission`）→ 未开重交查重（拦截时事务整体回滚，不误消耗新令牌）→ 写入 `submissions` 与 `submission_identities`」。
