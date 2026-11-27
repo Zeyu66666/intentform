@@ -241,7 +241,8 @@ table([
     ["本轮 HTTP", f"{VC_RANGE} 全部通过（{VC_COUNT}/{VC_COUNT}）", "pnpm verify"],
     ["本轮浏览器", "21 步闭环全绿", "node scripts/browser-closed-loop.mjs"],
     ["本轮安全", "工作区与全历史 0 命中", "pnpm secret-scan；pnpm secret-scan:history"],
-    ["历史 live 评测", "28/28 结构达标；澄清 2/2；计划结构 21/28", "live-quality-summary-2026-11-12.md"],
+    ["最新 live 评测", "27/28 达标（96.4%）；澄清 2/2；答案核对一致率 94.3%（5 存疑全检真错 2/格式 3）", "live-comparison-2026-11-27.md"],
+    ["历史基线评测", "28/28 达标（100.0%，generate.v3）；澄清 2/2；计划一致 21/28", "live-2026-10-28.md"],
 ], [3.5, 6.2, 6.5], 8.6)
 heading("3.1 AI 协同抓到的真实缺陷", 2)
 table([
@@ -294,7 +295,7 @@ heading("附录 复现与证据索引")
 table([
     ["证据", "用途", "位置"],
     ["README", "环境变量、启动、四种模式和限制", "README.md"],
-    ["Prompt 归档", "每轮提问、AI 建议、Bug 引导、结果（含索引）", "docs/prompt-log/INDEX.md（P00–P47）"],
+    ["Prompt 归档", "每轮提问、AI 建议、Bug 引导、结果（含索引）", "docs/prompt-log/INDEX.md（P00–P48）"],
     ["live 摘要", "历史 live 与本轮 live 调用分开说明", "docs/evidence/eval/live-quality-summary-2026-11-12.md"],
     ["HTTP 验收", f"{VC_COUNT} 条 VC 语义闭环（{VC_RANGE}）", "scripts/verify.mjs"],
     ["浏览器验收", "21 步真实 Chrome 闭环与截图", "scripts/browser-closed-loop.mjs / docs/evidence"],
