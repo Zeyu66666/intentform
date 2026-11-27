@@ -1,13 +1,14 @@
 /**
- * P50 AI 学科配图 `@intentform/llm` 单测（`figure.v2` 全量 24 类模板）：
+ * P51 AI 学科配图 `@intentform/llm` 单测（`figure.v3`：全量 24 类标准模板 + CUSTOM 长尾组合图 + `annotations`）：
  *
- * 1. 系统提示词 `figure.v2` 覆盖全部 24 类模板与核心学科禁区；
+ * 1. 系统提示词 `figure.v3` 覆盖全部 24 类标准模板、CUSTOM 10 类原语、18 类器件、坐标与 `annotations` 规范；
  * 2. mock 全量 24 类模板（M01–M08、P01–P09、C01–C07）确定性识别、歧义消解与防答案泄露；
- * 3. 保留验证既有 M01/M06/P03/P05 细节、clarify 与 unsupported；
- * 4. 零泄漏防线：构造给模型的提示与回放键绝不包含 `answer` / `explanation`；
- * 5. `parseFigureModelPayload` 容忍代码围栏，严格校验 Zod 与 `validateFigureSpec`；
- * 6. 修复环：首次 `a=0`（`E_FIG_QUADRATIC_A_ZERO`）回喂修复后第 2 次收敛；连续 3 次非法降级 `clarify`；
- * 7. `record` → `replay` 临时目录双段往返 + `checkFixtures` 校验 `figure.*` 合法与损坏夹具。
+ * 3. mock 长尾组合场景（数学/物理/化学 + 显式 CUSTOM）确定性生成合法 `CUSTOM` spec + 中文 `annotations`；
+ * 4. 保留验证既有 M01/M06/P03/P05 细节、clarify 与 unsupported；
+ * 5. 零泄漏防线：构造给模型的提示与回放键绝不包含 `answer` / `explanation`；
+ * 6. `parseFigureModelPayload` 容忍代码围栏，严格校验 Zod、`validateFigureSpec` 与 `annotations`；
+ * 7. 修复环：M01 `a=0` 与 `CUSTOM` 退化 `segment`（`from===to`）触发回喂修复并收敛，连续 3 次非法降级 `clarify`；
+ * 8. `record` → `replay` 临时目录双段往返 + `checkFixtures` 校验 `figure.*` 合法与损坏夹具。
  */
 
 import { mkdtemp, rm } from "node:fs/promises";
@@ -16,9 +17,11 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  CUSTOM_COMPONENT_PARTS,
   FIGURE_TEMPLATE_IDS,
   SCHEMA_VERSION,
   validateFigureSpec,
+  type FigureSubject,
   type FigureTemplateId,
 } from "@intentform/schema";
 
@@ -116,14 +119,108 @@ const ALL_24_MOCK_CASES: readonly {
   { templateId: "C07", stem: "画出盐酸与氢氧化钠中和反应前后的离子微观示意图。" },
 ];
 
-describe("figure.v2 系统提示词覆盖全量 24 类模板与学科禁区", () => {
-  it("FIGURE_PROMPT_VERSION 为 figure.v2，提示词包含全部 24 类 templateId 与核心学科禁区", () => {
-    expect(FIGURE_PROMPT_VERSION).toBe("figure.v2");
+const CUSTOM_LONG_TAIL_CASES: readonly {
+  readonly label: string;
+  readonly subject: FigureSubject;
+  readonly stem: string;
+  readonly intent?: string;
+}[] = [
+  {
+    label: "数学：反比例函数与矩形面积",
+    subject: "math",
+    stem: "已知反比例函数 y = 4/x 第一象限图像上一点 P，向两坐标轴作垂线围成矩形 OAPB，求矩形面积。",
+  },
+  {
+    label: "数学：圆内接四边形",
+    subject: "math",
+    stem: "画出圆内接四边形 ABCD 及其两条对角线 AC、BD 的示意图。",
+  },
+  {
+    label: "数学：抛物线与直线交点围成区域",
+    subject: "math",
+    stem: "画出抛物线与直线相交的交点 A、B 及围成区域的示意图。",
+  },
+  {
+    label: "数学：直角梯形动点",
+    subject: "math",
+    stem: "在直角梯形 ABCD 中，动点 P 从点 B 出发沿底边 BC 匀速运动。",
+  },
+  {
+    label: "物理：平面镜与凸透镜组合光路",
+    subject: "physics",
+    stem: "画出物体经凸透镜折射后射向平面镜的多级光学成像光路图。",
+  },
+  {
+    label: "物理：三棱镜与凹透镜组合光路",
+    subject: "physics",
+    stem: "一束平行光经三棱镜折射后再通过凹透镜发散，画出组合光路图。",
+  },
+  {
+    label: "物理：惠斯通电桥电路",
+    subject: "physics",
+    stem: "画出利用惠斯通电桥测量未知电阻 Rx 的平衡桥式电路图。",
+  },
+  {
+    label: "物理：斜面滑轮弹簧联用",
+    subject: "physics",
+    stem: "固定斜面上物块下端连轻质弹簧，上端经斜面顶端定滑轮悬挂重物，画出综合示意图。",
+  },
+  {
+    label: "化学：制气除杂干燥收集尾气串接",
+    subject: "chemistry",
+    stem: "实验室制取并收集干燥纯净的氯气，包含发生装置、洗气除杂、干燥与尾气吸收串接装置。",
+  },
+  {
+    label: "化学：原电池与盐桥",
+    subject: "chemistry",
+    stem: "画出锌铜双液原电池及盐桥装置示意图，标出电极与电解质溶液。",
+  },
+  {
+    label: "化学：电解水/电解池",
+    subject: "chemistry",
+    stem: "画出直流电源驱动的电解水电解池实验装置示意图。",
+  },
+  {
+    label: "化学：pH 滴定曲线与指示剂变色区间",
+    subject: "chemistry",
+    stem: "画出强碱滴定强酸的 pH 滴定曲线，并标出酚酞指示剂变色范围与突跃区。",
+  },
+  {
+    label: "显式 CUSTOM 触发",
+    subject: "math",
+    stem: "请按 CUSTOM 模式绘制多元素综合函数示意图。",
+  },
+];
+
+describe("figure.v3 系统提示词覆盖全量 24 类模板、CUSTOM 长尾原语与 annotations", () => {
+  it("FIGURE_PROMPT_VERSION 为 figure.v3，提示词包含全部 24 类 templateId、CUSTOM 原语/器件与核心学科禁区", () => {
+    expect(FIGURE_PROMPT_VERSION).toBe("figure.v3");
     const prompt = buildFigureSystemPrompt();
-    expect(prompt).toContain("figure.v2");
+    expect(prompt).toContain("figure.v3");
     for (const id of FIGURE_TEMPLATE_IDS) {
       expect(prompt).toContain(id);
     }
+    expect(prompt).toContain("CUSTOM");
+    expect(prompt).toContain("cartesian");
+    expect(prompt).toContain("canvas");
+    for (const kind of [
+      "point",
+      "segment",
+      "polyline",
+      "circle",
+      "arc",
+      "curve",
+      "rect",
+      "angle_mark",
+      "component",
+      "note",
+    ]) {
+      expect(prompt).toContain(kind);
+    }
+    for (const part of CUSTOM_COMPONENT_PARTS) {
+      expect(prompt).toContain(part);
+    }
+    expect(prompt).toContain("annotations");
     expect(prompt).toContain("hideFieldDirection");
     expect(prompt).toContain("玻璃棒引流");
     expect(prompt).toContain("bottom_in_top_out");
@@ -143,7 +240,7 @@ describe("mock 全量 24 类模板确定性提取与歧义消解", () => {
       expect(result.ok).toBe(true);
       expect(result.status).toBe("ready");
       expect(result.source).toBe("mock");
-      expect(result.promptVersion).toBe("figure.v2");
+      expect(result.promptVersion).toBe("figure.v3");
       if (result.status !== "ready") {
         throw new Error(`expected ready for ${item.templateId}`);
       }
@@ -191,6 +288,35 @@ describe("mock 全量 24 类模板确定性提取与歧义消解", () => {
     expect(result.spec.source).toBe("solenoid");
     expect(result.spec.hideFieldDirection).toBe(true);
     expect(validateFigureSpec(result.spec).ok).toBe(true);
+  });
+
+  it("mock 长尾组合场景覆盖数理化全部 CUSTOM 模板且带合法中文 annotations", async () => {
+    for (const item of CUSTOM_LONG_TAIL_CASES) {
+      const result = await generateFigurePlan({
+        config: mockConfig,
+        input: { stem: item.stem, ...(item.intent === undefined ? {} : { intent: item.intent }) },
+      });
+      expect(result.ok).toBe(true);
+      expect(result.status).toBe("ready");
+      expect(result.source).toBe("mock");
+      expect(result.promptVersion).toBe("figure.v3");
+      if (result.status !== "ready" || result.spec.templateId !== "CUSTOM") {
+        throw new Error(`expected CUSTOM ready for ${item.label}`);
+      }
+      expect(result.spec.subject).toBe(item.subject);
+      expect(validateFigureSpec(result.spec)).toEqual({ ok: true });
+      expect(result.alt.trim().length).toBeGreaterThan(0);
+      expect(result.legend.length).toBeGreaterThan(0);
+      expect(result.annotations).toBeDefined();
+      expect(result.annotations?.length ?? 0).toBeGreaterThan(0);
+      for (const annotation of result.annotations ?? []) {
+        expect(annotation.x).toBeGreaterThanOrEqual(0.02);
+        expect(annotation.x).toBeLessThanOrEqual(0.98);
+        expect(annotation.y).toBeGreaterThanOrEqual(0.02);
+        expect(annotation.y).toBeLessThanOrEqual(0.98);
+        expect(/[\u4e00-\u9fff]/u.test(annotation.text)).toBe(true);
+      }
+    }
   });
 });
 
@@ -357,13 +483,16 @@ describe("mock 既有四类模板细节、clarify 与 unsupported", () => {
 
 describe("零泄漏防线与 XML 定界符", () => {
   it("即使运行时传入带 answer/explanation 的对象，构造出的消息与回放键也绝不包含它们", () => {
-    const poisonedInput = {
+    const poisonedInput: FigurePromptInput & {
+      readonly answer: string;
+      readonly explanation: string;
+    } = {
       stem: "已知二次函数 y = x^2 - 4x + 3，求顶点坐标。",
       options: ["(2, -1)", "(2, 1)"],
       intent: "画出对称轴",
       answer: "SECRET_ANSWER_TOKEN_9981",
       explanation: "SECRET_EXPLANATION_TOKEN_7742",
-    } as unknown as FigurePromptInput;
+    };
 
     const requirement = figureReplayRequirement(poisonedInput);
     const messages = buildFigureMessages(poisonedInput);
@@ -417,6 +546,85 @@ describe("parseFigureModelPayload", () => {
     if (parsed.ok) throw new Error("expected failure");
     expect(parsed.issues.some((issue) => issue.code === "E_FIG_QUADRATIC_A_ZERO")).toBe(true);
     expect(parsed.issues[0]?.repair.length).toBeGreaterThan(0);
+  });
+
+  it("解析合法 annotations，并在缺省或空数组时省略返回值", () => {
+    const withAnnotations = parseFigureModelPayload(
+      JSON.stringify({
+        status: "ready",
+        spec: {
+          templateId: "CUSTOM",
+          subject: "math",
+          coordinateSystem: "canvas",
+          primitives: [
+            { kind: "point", x: 20, y: 20, label: "A" },
+            { kind: "segment", from: [20, 20], to: [70, 40], arrow: "end" },
+          ],
+        },
+        alt: "自定义坐标向量图",
+        legend: [{ symbol: "A", text: "起点" }],
+        annotations: [
+          { x: 0.25, y: 0.3, text: "起点 A", anchor: "start", boxed: true },
+          { x: 0.72, y: 0.65, text: "有向线段" },
+        ],
+      }),
+    );
+    expect(withAnnotations.ok).toBe(true);
+    if (!withAnnotations.ok || withAnnotations.payload.status !== "ready") {
+      throw new Error("expected ready with annotations");
+    }
+    expect(withAnnotations.payload.spec.templateId).toBe("CUSTOM");
+    expect(withAnnotations.payload.annotations).toEqual([
+      { x: 0.25, y: 0.3, text: "起点 A", anchor: "start", boxed: true },
+      { x: 0.72, y: 0.65, text: "有向线段" },
+    ]);
+
+    const withEmptyAnnotations = parseFigureModelPayload(
+      JSON.stringify({
+        status: "ready",
+        spec: { templateId: "M01", a: 1, b: -2, c: -3, xMin: -3, xMax: 5 },
+        alt: "二次函数图像",
+        legend: [],
+        annotations: [],
+      }),
+    );
+    expect(withEmptyAnnotations.ok).toBe(true);
+    if (!withEmptyAnnotations.ok || withEmptyAnnotations.payload.status !== "ready") {
+      throw new Error("expected ready with empty annotations");
+    }
+    expect(withEmptyAnnotations.payload.annotations).toBeUndefined();
+  });
+
+  it("拦截越界坐标或超量 annotations 并返回 E_FIG_ANNOTATION_INVALID", () => {
+    const outOfBounds = parseFigureModelPayload(
+      JSON.stringify({
+        status: "ready",
+        spec: { templateId: "M01", a: 1, b: -2, c: -3, xMin: -3, xMax: 5 },
+        alt: "二次函数图像",
+        legend: [],
+        annotations: [{ x: 1.2, y: 0.5, text: "越界标注" }],
+      }),
+    );
+    expect(outOfBounds.ok).toBe(false);
+    if (outOfBounds.ok) throw new Error("expected annotation failure");
+    expect(outOfBounds.issues.some((issue) => issue.code === "E_FIG_ANNOTATION_INVALID")).toBe(true);
+
+    const tooMany = parseFigureModelPayload(
+      JSON.stringify({
+        status: "ready",
+        spec: { templateId: "M01", a: 1, b: -2, c: -3, xMin: -3, xMax: 5 },
+        alt: "二次函数图像",
+        legend: [],
+        annotations: Array.from({ length: 13 }, (_, idx) => ({
+          x: 0.5,
+          y: 0.5,
+          text: `标注${String(idx + 1)}`,
+        })),
+      }),
+    );
+    expect(tooMany.ok).toBe(false);
+    if (tooMany.ok) throw new Error("expected max annotations failure");
+    expect(tooMany.issues.some((issue) => issue.code === "E_FIG_ANNOTATION_INVALID")).toBe(true);
   });
 });
 
@@ -478,10 +686,88 @@ describe("修复环收敛与安全降级", () => {
     expect(result.hints.length).toBeGreaterThan(0);
     expect(result.source).toBe("live");
   });
+
+  it("无效 CUSTOM 原语（退化 segment from===to）触发 E_FIG_CUSTOM_PRIMITIVE 回喂修复并收敛", async () => {
+    const badCustom = JSON.stringify({
+      status: "ready",
+      spec: {
+        templateId: "CUSTOM",
+        subject: "physics",
+        coordinateSystem: "canvas",
+        primitives: [
+          { kind: "segment", from: [20, 30], to: [20, 30], arrow: "end" },
+          { kind: "component", part: "convex_lens", x: 50, y: 30, label: "L" },
+        ],
+      },
+      alt: "退化光路",
+      legend: [{ symbol: "L", text: "凸透镜" }],
+    });
+    const fixedCustom = JSON.stringify({
+      status: "ready",
+      spec: {
+        templateId: "CUSTOM",
+        subject: "physics",
+        coordinateSystem: "canvas",
+        primitives: [
+          { kind: "segment", from: [12, 30], to: [50, 30], arrow: "end" },
+          { kind: "component", part: "convex_lens", x: 50, y: 30, label: "L" },
+        ],
+      },
+      alt: "修正后的光路示意图",
+      legend: [{ symbol: "L", text: "凸透镜" }],
+      annotations: [{ x: 0.5, y: 0.14, text: "凸透镜折射", anchor: "middle", boxed: true }],
+    });
+
+    const captured: (readonly ChatMessage[])[] = [];
+    const result = await generateFigurePlan({
+      config: liveConfig,
+      input: { stem: "画出平面镜与凸透镜组合光路图" },
+      deltaSource: scriptedSource([badCustom, fixedCustom], captured, "live"),
+    });
+
+    expect(captured).toHaveLength(2);
+    const secondUserMsg = captured[1]?.at(-1)?.content ?? "";
+    expect(secondUserMsg).toContain("E_FIG_CUSTOM_PRIMITIVE");
+    expect(result.ok).toBe(true);
+    expect(result.status).toBe("ready");
+    if (result.status !== "ready" || result.spec.templateId !== "CUSTOM") {
+      throw new Error("expected repaired CUSTOM spec");
+    }
+    expect(validateFigureSpec(result.spec)).toEqual({ ok: true });
+    expect(result.annotations).toEqual([
+      { x: 0.5, y: 0.14, text: "凸透镜折射", anchor: "middle", boxed: true },
+    ]);
+  });
+
+  it("无效 CUSTOM 原语连续 2 轮修复仍失败时安全降级为 clarify", async () => {
+    const degenerateCustom = JSON.stringify({
+      status: "ready",
+      spec: {
+        templateId: "CUSTOM",
+        subject: "math",
+        coordinateSystem: "canvas",
+        primitives: [{ kind: "segment", from: [10, 10], to: [10, 10] }],
+      },
+      alt: "退化线段",
+      legend: [],
+    });
+
+    const captured: (readonly ChatMessage[])[] = [];
+    const result = await generateFigurePlan({
+      config: liveConfig,
+      input: { stem: "画出圆内接四边形" },
+      deltaSource: scriptedSource([degenerateCustom, degenerateCustom, degenerateCustom], captured, "live"),
+    });
+
+    expect(captured).toHaveLength(3);
+    expect(result.ok).toBe(true);
+    expect(result.status).toBe("clarify");
+    expect(result.source).toBe("live");
+  });
 });
 
 describe("record → replay 临时目录双段往返与 checkFixtures", () => {
-  it("record 落盘 figure.v2 夹具，断网无 Key 的 replay 精确回放，且通过 checkFixtures 自检", async () => {
+  it("record 落盘 figure.v3 夹具（含 annotations），断网无 Key 的 replay 精确回放，且通过 checkFixtures 自检", async () => {
     expect(MAX_FIXTURES).toBe(24);
     const fixtureDir = await makeTempDir();
     const input: FigurePromptInput = {
@@ -509,6 +795,7 @@ describe("record → replay 临时目录双段往返与 checkFixtures", () => {
         { symbol: "N", text: "支持力" },
         { symbol: "f", text: "摩擦力" },
       ],
+      annotations: [{ x: 0.52, y: 0.18, text: "斜面受力分析", anchor: "middle", boxed: true }],
     });
 
     const recordConfig = resolveLlmRuntimeConfig(
@@ -541,8 +828,9 @@ describe("record → replay 临时目录双段往返与 checkFixtures", () => {
     expect(replayed.spec).toEqual(recorded.spec);
     expect(replayed.alt).toBe(recorded.alt);
     expect(replayed.legend).toEqual(recorded.legend);
+    expect(replayed.annotations).toEqual(recorded.annotations);
 
-    // checkFixtures 必须识别并放行 figure.v2 合法录像
+    // checkFixtures 必须识别并放行 figure.v3 合法录像
     const report = await checkFixtures(fixtureDir);
     expect(report.ok).toBe(true);
     expect(report.fixtures).toHaveLength(1);
@@ -562,8 +850,9 @@ describe("record → replay 临时目录双段往返与 checkFixtures", () => {
       (error: unknown) => error,
     );
     expect(caught).toBeInstanceOf(LlmError);
-    expect((caught as LlmError).code).toBe("llm_config");
-    expect((caught as LlmError).message).toContain("回放");
+    if (!(caught instanceof LlmError)) throw new Error("expected LlmError");
+    expect(caught.code).toBe("llm_config");
+    expect(caught.message).toContain("回放");
   });
 
   it("checkFixtures 拦截损坏的 figure.* 录像（如 a=0 语义违规）", async () => {
