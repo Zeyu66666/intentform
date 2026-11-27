@@ -19,6 +19,7 @@ import { handleClarify } from "./clarify-route.ts";
 import { handlePlan } from "./plan-route.ts";
 import { handleExtractReference } from "./reference-route.ts";
 import { handleGetAsset, handleUploadAsset } from "./asset-route.ts";
+import { handleGenerateFigure } from "./figure-route.ts";
 import { checkCsrf, corsHeadersFor } from "./csrf.ts";
 import type { Db } from "./db/index.ts";
 import { isMutatingMethod, type ServerEnv } from "./env.ts";
@@ -90,6 +91,13 @@ export const ROUTES: readonly RouteDef[] = [
     pattern: "/api/forms/:id/assets",
     handler: handleUploadAsset,
     rateLimit: { name: "asset-upload", limitPerWindow: (env) => env.rateSuggestPerMin },
+  },
+  // P49：AI 学科配图生成与确定性重绘（不写库，受配额与渲染队列双重保护）。
+  {
+    method: "POST",
+    pattern: "/api/forms/:id/figure",
+    handler: handleGenerateFigure,
+    rateLimit: { name: "figure", limitPerWindow: (env) => env.rateSuggestPerMin },
   },
   { method: "GET", pattern: "/api/assets/:id", handler: handleGetAsset },
   // 逻辑删除：写 tombstone，不删版本/提交（历史判分依据必须留着）。
