@@ -33,6 +33,7 @@ export * from "./clarify.ts";
 export * from "./blueprint.ts";
 export * from "./coverage.ts";
 export * from "./remediation.ts";
+export * from "./classroom.ts";
 export * from "./api.ts";
 export * from "./patch.ts";
 export * from "./json-patch.ts";

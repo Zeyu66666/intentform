@@ -40,6 +40,14 @@ import type {
 } from "./remediation.ts";
 import { patchOpsSchema, type PatchChange, type PatchError, type PatchOp } from "./patch.ts";
 import { jsonPatchOpsSchema, type JsonPatchOp } from "./json-patch.ts";
+import {
+  ROSTER_LABEL_MAX_CHARS,
+  SUBMIT_TOKEN_MAX_CHARS,
+  isoDateTimeNullableSchema,
+  type CollectionStatus,
+  type PublicRosterView,
+  type RosterStatusSummary,
+} from "./classroom.ts";
 
 /* --------------------------- 模型运行设置（2026-11-03） --------------------------- */
 
@@ -147,8 +155,11 @@ export const API_PATHS = {
   aiGrade: (formId: string, submissionId: string) =>
     `/api/forms/${encodeURIComponent(formId)}/submissions/${encodeURIComponent(submissionId)}/ai-grade`,
   llmSettings: "/api/settings/llm",
+  /** 表单级轻量名单管理（P47 N-10）。 */
+  formRoster: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/roster`,
   submissions: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/submissions`,
-  submissionsCsv: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/submissions.csv`,
+  submissionsCsv: (formId: string, options?: { readonly redact?: boolean }) =>
+    `/api/forms/${encodeURIComponent(formId)}/submissions.csv${options?.redact === true ? "?redact=1" : ""}`,
   /** 教师给某条提交里的某道简答打分（省赛 R-02）。 */
   gradeSubmission: (formId: string, submissionId: string) =>
     `/api/forms/${encodeURIComponent(formId)}/submissions/${encodeURIComponent(submissionId)}/grades`,
@@ -168,6 +179,8 @@ export const API_ERROR_CODES = [
   "forbidden",
   "not_found",
   "version_conflict",
+  "duplicate_submission",
+  "collection_closed",
   "unprocessable",
   "payload_too_large",
   "rate_limited",
@@ -200,6 +213,8 @@ export const API_ERROR_STATUS: Readonly<Record<ApiErrorCode, number>> = {
   forbidden: 403,
   not_found: 404,
   version_conflict: 409,
+  duplicate_submission: 409,
+  collection_closed: 403,
   /** 形状合法、内容不合规（如需求超长）。与 `/api/generate` 的 422 同一语义。 */
   unprocessable: 422,
   payload_too_large: 413,
@@ -347,6 +362,12 @@ export const formSettingsRequestSchema = z.object({
    * 才允许把该题原文发给模型。省略表示不改这一项，兼容老客户端。
    */
   aiGradingEnabled: z.boolean().optional(),
+  /** 手动停止收集开关（P47 N-12）；省略表示保持当前值。 */
+  collectionClosed: z.boolean().optional(),
+  /** 自动截止时间（ISO-8601 或 `null` 清空，P47 N-12）；省略表示保持当前值。 */
+  closesAt: isoDateTimeNullableSchema.optional(),
+  /** 轻量名单是否允许同一人重复提交（P47 N-10）；省略表示保持当前值。 */
+  rosterAllowResubmit: z.boolean().optional(),
 });
 
 export type FormSettingsRequest = z.infer<typeof formSettingsRequestSchema>;
@@ -355,6 +376,10 @@ export interface FormSettingsResponse {
   readonly ok: true;
   readonly showAnswersAfterSubmit: boolean;
   readonly aiGradingEnabled: boolean;
+  /** 阶段 1 可选以兼容既有服务端路由；阶段 2 服务端落库后恒返回。 */
+  readonly collectionClosed?: boolean;
+  readonly closesAt?: string | null;
+  readonly rosterAllowResubmit?: boolean;
 }
 
 /* ------------------------------ 受限修改（R-03） ---------------------------- */
@@ -580,6 +605,12 @@ export interface FillViewResponse {
   readonly versionN: number;
   readonly slug: string;
   readonly form: PublicForm;
+  /** 一次性防重复提交令牌（P47 N-11）；可选以向后兼容。 */
+  readonly submitToken?: string;
+  /** 当前收集开关与截止时间状态（P47 N-12）；可选以向后兼容。 */
+  readonly collectionStatus?: CollectionStatus;
+  /** 已启用轻量名单时返回给学生端的名单视图（P47 N-10）；可选以向后兼容。 */
+  readonly roster?: PublicRosterView;
 }
 
 /**
@@ -601,6 +632,12 @@ export const submitRequestSchema = z.object({
   formVersionId: z.string().min(1).max(64),
   /** 键是字段 id；未知键由服务端拒绝（学生改 DOM 加字段不该静默计 0 分）。 */
   answers: z.record(answerValueSchema),
+  /** 一次性防重复提交令牌（P47 N-11）；可选以兼容旧客户端与既有校验。 */
+  submitToken: z.string().trim().min(1).max(SUBMIT_TOKEN_MAX_CHARS).optional(),
+  /** 轻量名单匹配条目的 id（P47 N-10）；可选。 */
+  rosterEntryId: z.string().trim().min(1).max(64).optional(),
+  /** 轻量名单展示标签（P47 N-10）；可选。 */
+  rosterLabel: z.string().trim().min(1).max(ROSTER_LABEL_MAX_CHARS).optional(),
 });
 
 export type SubmitRequest = z.infer<typeof submitRequestSchema>;
@@ -671,6 +708,12 @@ export interface SubmissionRow {
    * 也不必为此新增一条按 id 读单条提交的路由。
    */
   readonly answers: Readonly<Record<string, string | readonly string[]>>;
+  /** 轻量名单关联条目 id（P47 N-10）；未启用名单或匿名提交时省略。 */
+  readonly rosterEntryId?: string;
+  /** 轻量名单展示标签（P47 N-10）；未启用名单或匿名提交时省略。 */
+  readonly rosterLabel?: string;
+  /** 允许同一人重交时，标记是否为该名单成员的最新有效提交（P47 N-10）。 */
+  readonly isLatest?: boolean;
 }
 
 /** 待批改的一道简答：看板靠它渲染批改表单，不必再拉一次表单详情。 */
@@ -771,6 +814,8 @@ export interface SubmissionsResponse {
   readonly masteryMatrix?: MasteryMatrix;
   /** 若本表单由某原表单派生，附带前后测掌握率对比（P46）。 */
   readonly derivedFrom?: DerivedFromComparison;
+  /** 轻量名单提交状态汇总（P47 N-10）；未启用名单或旧夹具省略。 */
+  readonly rosterStatus?: RosterStatusSummary;
 }
 
 /* ------------------------------- 人工批改 -------------------------------- */
