@@ -2734,6 +2734,344 @@ async function vc23RecordedReplayClosedLoop() {
   }
 }
 
+/**
+ * VC24：G1 资产安全边界与 4 类 AI 配图闭环（P49）。
+ *
+ * 1. 未引用草稿图隔离：owner 200 / 匿名 404；
+ * 2. 跨表单防窃用：用 Form A 的 assetId 向 Form B 发 PATCH setImage 必须 400 拒绝；
+ * 3. 4 类 AI 配图端到端（mock + 确定性重绘）：M01/M06/P03/P05、specOverride、
+ *    409 version_conflict、clarify、unsupported；
+ * 4. 采用落库 → 发布 → 学生端读取：已引用图匿名 200 image/png，同表未引用草稿图匿名仍 404。
+ */
+async function vc24FigureAndAssetClosedLoop(request) {
+  const pngBase64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+  const login = await request("POST", "/api/auth/login", {
+    json: { email: DEMO_EMAIL, password: DEMO_PASSWORD },
+  });
+  must(login.status === 200, `VC24 登录失败（${String(login.status)}）：${firstLine(login.text)}`);
+  const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0];
+  must(cookie.startsWith("intentform_session="), `VC24 登录没有下发会话 cookie：${cookie}`);
+
+  const formASchema = {
+    meta: {
+      version: 1,
+      kind: "quiz",
+      title: "verify · VC24 科学配图测验 A",
+      objectives: [{ id: "kp-sci", name: "数理综合" }],
+      totalScore: 20,
+    },
+    items: [
+      {
+        id: "fig-m01",
+        type: "single",
+        title: "已知二次函数 y = x^2 - 4x + 3 的图像与 x 轴交于两点，其顶点横坐标为",
+        options: [
+          { id: "op1", text: "2" },
+          { id: "op2", text: "-2" },
+        ],
+        answer: "op1",
+        explanation: "对称轴为 x = -b/(2a) = 2。",
+        knowledgePoint: "kp-sci",
+        score: 5,
+        required: true,
+      },
+      {
+        id: "fig-m06",
+        type: "single",
+        title: "在锐角三角形 ABC 中，AD 是 BC 边上的高，若角 B 为 45 度，则角 BAD 为",
+        options: [
+          { id: "op1", text: "45°" },
+          { id: "op2", text: "30°" },
+        ],
+        answer: "op1",
+        explanation: "直角三角形 ABD 中两锐角互余。",
+        knowledgePoint: "kp-sci",
+        score: 5,
+        required: true,
+      },
+      {
+        id: "fig-p03",
+        type: "single",
+        title: "质量为 m 的物块放在倾角为 30° 的斜面上静止，物块受到重力、支持力和摩擦力，其中支持力方向为",
+        options: [
+          { id: "op1", text: "垂直斜面向上" },
+          { id: "op2", text: "竖直向上" },
+        ],
+        answer: "op1",
+        explanation: "弹力方向垂直于接触面指向受力物体。",
+        knowledgePoint: "kp-sci",
+        score: 5,
+        required: true,
+      },
+      {
+        id: "fig-p05",
+        type: "single",
+        title: "用焦距 f=10cm 的凸透镜成像，当物距 u=25cm 时，光屏上成",
+        options: [
+          { id: "op1", text: "倒立缩小的实像" },
+          { id: "op2", text: "正立放大的虚像" },
+        ],
+        answer: "op1",
+        explanation: "当 u > 2f 时，凸透镜成倒立、缩小的实像。",
+        knowledgePoint: "kp-sci",
+        score: 5,
+        required: true,
+      },
+    ],
+  };
+
+  const formBSchema = {
+    meta: {
+      version: 1,
+      kind: "quiz",
+      title: "verify · VC24 隔离对照测验 B",
+      objectives: [{ id: "kp-iso", name: "隔离校验" }],
+      totalScore: 5,
+    },
+    items: [
+      {
+        id: "fb-q1",
+        type: "single",
+        title: "对照题：1 + 2 = ?",
+        options: [
+          { id: "op1", text: "3" },
+          { id: "op2", text: "4" },
+        ],
+        answer: "op1",
+        explanation: "1 + 2 = 3。",
+        knowledgePoint: "kp-iso",
+        score: 5,
+        required: true,
+      },
+    ],
+  };
+
+  const createdA = await request("POST", "/api/forms", {
+    cookie,
+    json: { title: formASchema.meta.title, kind: "quiz", schema: formASchema },
+  });
+  must(createdA.status === 201, `VC24 创建 Form A 失败（${String(createdA.status)}）：${firstLine(createdA.text)}`);
+  const formAId = createdA.json.form.id;
+  const formAVersionId = createdA.json.version.id;
+
+  const createdB = await request("POST", "/api/forms", {
+    cookie,
+    json: { title: formBSchema.meta.title, kind: "quiz", schema: formBSchema },
+  });
+  must(createdB.status === 201, `VC24 创建 Form B 失败（${String(createdB.status)}）：${firstLine(createdB.text)}`);
+  const formBId = createdB.json.form.id;
+  const formBVersionId = createdB.json.version.id;
+
+  // 2. 未引用草稿图隔离
+  const draftUpload = await request("POST", `/api/forms/${formAId}/assets`, {
+    cookie,
+    json: { filename: "draft-figure.png", data: pngBase64 },
+  });
+  must(
+    draftUpload.status === 201 && typeof draftUpload.json?.assetId === "string",
+    `VC24 上传草稿图失败（${String(draftUpload.status)}）：${firstLine(draftUpload.text)}`,
+  );
+  const draftAssetId = draftUpload.json.assetId;
+
+  const ownerDraftAsset = await request("GET", `/api/assets/${draftAssetId}`, { cookie });
+  must(
+    ownerDraftAsset.status === 200,
+    `VC24 owner 访问未引用草稿图应返回 200，实际 ${String(ownerDraftAsset.status)}`,
+  );
+  const anonDraftAssetBefore = await request("GET", `/api/assets/${draftAssetId}`);
+  must(
+    anonDraftAssetBefore.status === 404,
+    `VC24 匿名访问未引用草稿图应返回 404，实际 ${String(anonDraftAssetBefore.status)}`,
+  );
+
+  // 3. 跨表单防窃用
+  const crossPatch = await request("PATCH", `/api/forms/${formBId}`, {
+    cookie,
+    json: {
+      baseVersionId: formBVersionId,
+      ops: [{ op: "setImage", itemId: "fb-q1", image: { assetId: draftAssetId, alt: "stolen" } }],
+    },
+  });
+  must(
+    crossPatch.status === 400,
+    `VC24 跨表单绑定他人/别表 assetId 应返回 400 拒绝，实际 ${String(crossPatch.status)}：${firstLine(crossPatch.text)}`,
+  );
+  const formBAfter = await request("GET", `/api/forms/${formBId}`, { cookie });
+  must(
+    formBAfter.status === 200 &&
+      formBAfter.json?.form?.draftVersionId === formBVersionId &&
+      (formBAfter.json?.schema?.items?.[0]?.image ?? null) === null,
+    "VC24 跨表单 PATCH 被拒后不应写入版本或绑定别表 assetId",
+  );
+
+  // 4. 4 类 AI 配图端到端接口（Mock 模式 + 确定性引擎）
+  const expectedTemplates = [
+    ["fig-m01", "M01"],
+    ["fig-m06", "M06"],
+    ["fig-p03", "P03"],
+    ["fig-p05", "P05"],
+  ];
+  let q1Spec = null;
+  let q1Svg = "";
+
+  for (const [itemId, expectedTemplateId] of expectedTemplates) {
+    const figRes = await request("POST", `/api/forms/${formAId}/figure`, {
+      cookie,
+      json: { baseVersionId: formAVersionId, itemId },
+    });
+    must(
+      figRes.status === 200,
+      `VC24 ${itemId} 配图生成失败（${String(figRes.status)}）：${firstLine(figRes.text)}`,
+    );
+    must(
+      figRes.json?.status === "ready",
+      `VC24 ${itemId} 配图 status 应为 ready，实际 ${String(figRes.json?.status)}`,
+    );
+    must(
+      figRes.json?.templateId === expectedTemplateId,
+      `VC24 ${itemId} templateId 应为 ${expectedTemplateId}，实际 ${String(figRes.json?.templateId)}`,
+    );
+    const svg = figRes.json?.svg;
+    must(typeof svg === "string" && svg.startsWith("<svg"), `VC24 ${itemId} svg 必须以 <svg 开头`);
+    const svgWithoutNs = svg.toLowerCase().replaceAll('xmlns="http://www.w3.org/2000/svg"', "");
+    must(
+      !svgWithoutNs.includes("<script") &&
+        !svgWithoutNs.includes("<foreignobject") &&
+        !svgWithoutNs.includes("http://") &&
+        !svgWithoutNs.includes("https://"),
+      `VC24 ${itemId} svg 包含禁止标签或外链`,
+    );
+    must(
+      typeof figRes.json?.alt === "string" && figRes.json.alt.trim().length > 0,
+      `VC24 ${itemId} alt 应非空`,
+    );
+    must(
+      Array.isArray(figRes.json?.legend) && figRes.json.legend.length > 0,
+      `VC24 ${itemId} legend 应非空`,
+    );
+    if (itemId === "fig-m01") {
+      q1Spec = figRes.json.spec;
+      q1Svg = svg;
+    }
+  }
+
+  const rerender = await request("POST", `/api/forms/${formAId}/figure`, {
+    cookie,
+    json: {
+      baseVersionId: formAVersionId,
+      itemId: "fig-m01",
+      specOverride: {
+        ...q1Spec,
+        a: q1Spec.a === 2 ? 1 : 2,
+        xMin: -6,
+        xMax: 8,
+      },
+    },
+  });
+  must(
+    rerender.status === 200 && rerender.json?.status === "ready",
+    `VC24 specOverride 重绘失败（${String(rerender.status)}）：${firstLine(rerender.text)}`,
+  );
+  must(
+    rerender.json?.source === "deterministic" && rerender.json?.promptVersion === "manual",
+    `VC24 specOverride 应返回 source=deterministic & promptVersion=manual，实际 ${JSON.stringify({ source: rerender.json?.source, promptVersion: rerender.json?.promptVersion })}`,
+  );
+  must(
+    typeof rerender.json?.svg === "string" && rerender.json.svg !== q1Svg,
+    "VC24 specOverride 重绘后的 SVG 应与原 SVG 不同",
+  );
+
+  const staleConflict = await request("POST", `/api/forms/${formAId}/figure`, {
+    cookie,
+    json: { baseVersionId: "ver_stale_vc24", itemId: "fig-m01" },
+  });
+  must(
+    staleConflict.status === 409 && staleConflict.json?.error === "version_conflict",
+    `VC24 过期 baseVersionId 应返回 409 version_conflict，实际 ${String(staleConflict.status)}：${firstLine(staleConflict.text)}`,
+  );
+
+  const clarifyRes = await request("POST", `/api/forms/${formAId}/figure`, {
+    cookie,
+    json: { baseVersionId: formAVersionId, itemId: "fig-m01", stemOverride: "请画一张图" },
+  });
+  must(
+    clarifyRes.status === 200 && clarifyRes.json?.status === "clarify",
+    `VC24 模糊题干应返回 200 status=clarify，实际 ${String(clarifyRes.status)}：${firstLine(clarifyRes.text)}`,
+  );
+
+  const unsupportedRes = await request("POST", `/api/forms/${formAId}/figure`, {
+    cookie,
+    json: {
+      baseVersionId: formAVersionId,
+      itemId: "fig-m01",
+      stemOverride: "请提供一张历史人物真实照片",
+    },
+  });
+  must(
+    unsupportedRes.status === 200 && unsupportedRes.json?.status === "unsupported",
+    `VC24 真实照片请求应返回 200 status=unsupported，实际 ${String(unsupportedRes.status)}：${firstLine(unsupportedRes.text)}`,
+  );
+
+  // 5. 采用落库 → 发布 → 学生端与资产访问精细控制
+  const adoptedUpload = await request("POST", `/api/forms/${formAId}/assets`, {
+    cookie,
+    json: { filename: "adopted-m01.png", data: pngBase64 },
+  });
+  must(
+    adoptedUpload.status === 201 && typeof adoptedUpload.json?.assetId === "string",
+    `VC24 上传已采用图失败（${String(adoptedUpload.status)}）：${firstLine(adoptedUpload.text)}`,
+  );
+  const adoptedAssetId = adoptedUpload.json.assetId;
+
+  const bindAdopted = await request("PATCH", `/api/forms/${formAId}`, {
+    cookie,
+    json: {
+      baseVersionId: formAVersionId,
+      ops: [{ op: "setImage", itemId: "fig-m01", image: { assetId: adoptedAssetId, alt: "二次函数图像" } }],
+    },
+  });
+  must(
+    bindAdopted.status === 200 && typeof bindAdopted.json?.version?.id === "string",
+    `VC24 绑定已采用图失败（${String(bindAdopted.status)}）：${firstLine(bindAdopted.text)}`,
+  );
+  const adoptedVersionId = bindAdopted.json.version.id;
+
+  const publishedA = await request("POST", `/api/forms/${formAId}/publish`, {
+    cookie,
+    json: { versionId: adoptedVersionId },
+  });
+  must(
+    publishedA.status === 200 && typeof publishedA.json?.slug === "string",
+    `VC24 发布 Form A 失败（${String(publishedA.status)}）：${firstLine(publishedA.text)}`,
+  );
+  const slugA = publishedA.json.slug;
+
+  const studentView = await request("GET", `/f/${slugA}`);
+  must(
+    studentView.status === 200,
+    `VC24 匿名读取 /f/${slugA} 失败（${String(studentView.status)}）：${firstLine(studentView.text)}`,
+  );
+  checkNoLeak("VC24 GET /f/:slug", studentView.text);
+  must(
+    studentView.json?.form?.items?.[0]?.image?.assetId === adoptedAssetId,
+    `VC24 学生端第一题 image.assetId 应为 ${adoptedAssetId}，实际 ${String(studentView.json?.form?.items?.[0]?.image?.assetId)}`,
+  );
+
+  const anonAdoptedAsset = await request("GET", `/api/assets/${adoptedAssetId}`);
+  must(
+    anonAdoptedAsset.status === 200 && anonAdoptedAsset.headers.get("content-type") === "image/png",
+    `VC24 匿名读取已发布配图应返回 200 image/png，实际 ${String(anonAdoptedAsset.status)} ${String(anonAdoptedAsset.headers.get("content-type"))}`,
+  );
+
+  const anonDraftAssetAfter = await request("GET", `/api/assets/${draftAssetId}`);
+  must(
+    anonDraftAssetAfter.status === 404,
+    `VC24 匿名访问同表未进已发布快照的草稿图应仍返回 404，实际 ${String(anonDraftAssetAfter.status)}`,
+  );
+}
+
 // ── 主流程 ────────────────────────────────────────────────────────────────
 const CHECKS = [
   ["VC1 发布快照：改草稿不影响已发布版本的收集页", vc1Snapshot],
@@ -2759,6 +3097,7 @@ const CHECKS = [
   ["VC21 错题巩固闭环：干扰项识别、巩固蓝图配额与隐私隔离、前后测掌握率正增益", vc21RemedialLoop],
   ["VC22 课堂交付闭环：提交令牌防重放、轻量名单与重交取最后一次、CSV 脱敏与收卷控制", vc22ClassroomControls],
   ["VC23 实录录像零 Key 复现：verify.v1 核对、patch.v2 改题与 N-14 修复环回放", vc23RecordedReplayClosedLoop],
+  ["VC24 G1 资产安全边界与 4 类 AI 配图闭环：草稿/跨表隔离、四模板出图重绘、发布可见性", vc24FigureAndAssetClosedLoop],
 ];
 
 async function main() {
