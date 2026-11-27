@@ -1,9 +1,9 @@
 {
   "generatedAt": "2026-11-27",
-  "commit": "a1022a0",
-  "commitCount": 323,
+  "commit": "96cbf91",
+  "commitCount": 327,
   "testFiles": 118,
-  "tests": 1495,
+  "tests": 1500,
   "vcCount": 26,
   "vcRange": "VC1–VC26"
 }
