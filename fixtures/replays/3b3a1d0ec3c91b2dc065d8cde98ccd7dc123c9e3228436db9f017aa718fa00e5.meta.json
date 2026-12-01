@@ -1,0 +1,16 @@
+{
+  "recordedAt": "2026-12-01T13:54:55.658Z",
+  "model": "deepseek-chat",
+  "promptVersion": "figure.v3",
+  "schemaVersion": 1,
+  "requirementHash": "3b3a1d0ec3c91b2dc065d8cde98ccd7dc123c9e3228436db9f017aa718fa00e5",
+  "requirementPreview": "<question_stem>\n焦距 $f=10\\,\\text{cm}$ 的凸透镜主光轴上，物体位于距透镜 $u=25\\,\\text{cm}$ 处，作其成像光路",
+  "chunks": 210,
+  "totalMs": 1560,
+  "usage": {
+    "promptTokens": 4382,
+    "completionTokens": 210
+  },
+  "upstream": "openai-compatible:api.deepseek.com",
+  "mode": "record"
+}

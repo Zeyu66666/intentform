@@ -3813,6 +3813,253 @@ async function vc26LongTailRenderRecipeAndCjkLoop() {
   }
 }
 
+/**
+ * VC27：无 Key `figure.v3` 实录回放命中、未命中显式报错与学生端只读隔离（P52）。
+ *
+ * 独立启动临时 `LLM_MODE=replay`、`LLM_REPLAY_SPEED=instant`、`LLM_API_KEY=""` 服务，验证：
+ * 1. 种子数据 + 登录演示教师，读取演示卷（标题含「二次函数随堂测」）第 1 题 `q1-vertex`；
+ * 2. 按前端 `FigurePanel` 同口径（`stemOverride` + `optionsOverride`，不传 `subject`/`intent`）
+ *    调用 `POST /api/forms/:id/figure`：200、`status === "ready"`、`source === "replay"`、
+ *    `spec.templateId === "M01"`、SVG 合法且零脚本/外链；
+ * 3. 同载荷二次调用，`svg` 逐字节完全一致；
+ * 4. 未录制的自由题干调用 `POST /api/forms/:id/figure`：返回非 200 显式错误，绝不静默返回 mock/假图；
+ * 5. 上传模拟 PNG + 保存配方 + `PATCH setImage` + `POST publish` 后，匿名 `GET /f/:slug` 可读新版本与图片，
+ *    且不含 `answer` / `explanation` 或教师侧配方泄漏；匿名读 `/figure/recipes` 返回 401。
+ */
+async function vc27ZeroKeyFigureReplayLoop() {
+  const pngBase64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const workDir = mkdtempSync(join(tmpdir(), "intentform-verify-vc27-"));
+  const dbPath = join(workDir, "verify-vc27.db");
+  let server = null;
+
+  try {
+    const port = await findFreePort();
+    const baseUrl = `http://127.0.0.1:${String(port)}`;
+    const replayEnv = {
+      PORT: String(port),
+      DATABASE_PATH: dbPath,
+      SESSION_SECRET: `verify-vc27-${randomUUID()}`,
+      SESSION_TTL_HOURS: "1",
+      COOKIE_SECURE: "false",
+      APP_ORIGIN: baseUrl,
+      LLM_MODE: "replay",
+      LLM_REPLAY_SPEED: "instant",
+      LLM_CHAT_MODEL: "deepseek-chat",
+      LLM_API_KEY: "",
+      ARGON2_MEMORY_KIB: "8192",
+    };
+
+    const seeded = await runToCompletion(SEED_ENTRY, replayEnv);
+    must(
+      seeded.code === 0,
+      `VC27 写入演示库失败（exit ${String(seeded.code)}）：${firstLine(seeded.stderr || seeded.stdout)}`,
+    );
+
+    server = await spawnServer(replayEnv, port);
+    const request = makeClient(baseUrl);
+
+    const login = await request("POST", "/api/auth/login", {
+      json: { email: DEMO_EMAIL, password: DEMO_PASSWORD },
+    });
+    must(login.status === 200, `VC27 登录失败（${String(login.status)}）：${firstLine(login.text)}`);
+    const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0];
+    must(cookie.startsWith("intentform_session="), `VC27 登录没有下发会话 cookie：${cookie}`);
+
+    // 1. 定位种子演示卷「二次函数随堂测」与第 1 题 q1-vertex
+    const listed = await request("GET", "/api/forms", { cookie });
+    must(listed.status === 200, `VC27 读取表单列表失败（${String(listed.status)}）：${firstLine(listed.text)}`);
+    const quizForm = (listed.json?.forms ?? []).find(
+      (form) => typeof form.title === "string" && form.title.includes("二次函数随堂测"),
+    );
+    must(quizForm !== undefined, `VC27 种子库缺少标题含「二次函数随堂测」的测验：${firstLine(listed.text)}`);
+
+    const detail = await request("GET", `/api/forms/${quizForm.id}`, { cookie });
+    must(detail.status === 200, `VC27 读取演示卷详情失败（${String(detail.status)}）：${firstLine(detail.text)}`);
+    const baseVersionId = detail.json?.form?.draftVersionId;
+    must(typeof baseVersionId === "string" && baseVersionId.length > 0, "VC27 演示卷缺少 draftVersionId");
+
+    const q1Item = (detail.json?.schema?.items ?? []).find((item) => item.id === "q1-vertex");
+    must(
+      q1Item !== undefined && typeof q1Item.title === "string" && Array.isArray(q1Item.options),
+      `VC27 演示卷缺少 q1-vertex 题目：${firstLine(detail.text)}`,
+    );
+
+    const figurePayload = {
+      baseVersionId,
+      itemId: "q1-vertex",
+      stemOverride: q1Item.title,
+      optionsOverride: q1Item.options.map((option) => option.text),
+    };
+
+    // 2. 首次回放命中 figure.v3（无 Key）
+    const firstFig = await request("POST", `/api/forms/${quizForm.id}/figure`, {
+      cookie,
+      json: figurePayload,
+    });
+    must(
+      firstFig.status === 200,
+      `VC27 q1-vertex 配图回放失败（${String(firstFig.status)}）：${firstLine(firstFig.text)}`,
+    );
+    must(
+      firstFig.json?.ok === true && firstFig.json?.status === "ready",
+      `VC27 q1-vertex 应返回 ready，实际 ${firstLine(firstFig.text)}`,
+    );
+    must(
+      firstFig.json?.source === "replay",
+      `VC27 q1-vertex source 应为 replay，实际 ${String(firstFig.json?.source)}`,
+    );
+    must(
+      firstFig.json?.spec?.templateId === "M01" && firstFig.json?.templateId === "M01",
+      `VC27 q1-vertex spec.templateId 应为 M01，实际 ${JSON.stringify({ templateId: firstFig.json?.templateId, specTemplateId: firstFig.json?.spec?.templateId })}`,
+    );
+    assertSafeFigureSvg(firstFig.json?.svg, "VC27 replay q1-vertex");
+
+    // 3. 同载荷二次调用，断言 SVG 逐字节完全一致
+    const secondFig = await request("POST", `/api/forms/${quizForm.id}/figure`, {
+      cookie,
+      json: figurePayload,
+    });
+    must(
+      secondFig.status === 200 &&
+        secondFig.json?.status === "ready" &&
+        secondFig.json?.source === "replay" &&
+        secondFig.json?.spec?.templateId === "M01",
+      `VC27 q1-vertex 二次回放失败（${String(secondFig.status)}）：${firstLine(secondFig.text)}`,
+    );
+    must(
+      secondFig.json?.svg === firstFig.json?.svg,
+      "VC27 同载荷两次回放输出的 svg 必须逐字节完全一致",
+    );
+
+    // 4. 未录制自由题干在 LLM_MODE=replay 下必须显式报错，绝不静默返回 mock/假图
+    const missFig = await request("POST", `/api/forms/${quizForm.id}/figure`, {
+      cookie,
+      json: {
+        baseVersionId,
+        itemId: "q1-vertex",
+        stemOverride: "未录制自由题干：请绘制任意未知自定义实验对比示意图（VC27-UNRECORDED）",
+        optionsOverride: ["选项甲", "选项乙"],
+      },
+    });
+    must(
+      missFig.status >= 400 && missFig.status !== 200,
+      `VC27 未录制题干在 replay 下应返回非 200 错误，实际 ${String(missFig.status)}：${firstLine(missFig.text)}`,
+    );
+    must(
+      missFig.json?.ok === false &&
+        typeof missFig.json?.error === "string" &&
+        missFig.json.error.length > 0 &&
+        typeof missFig.json?.message === "string" &&
+        missFig.json.message.trim().length > 0,
+      `VC27 未录制题干应返回明确错误结构，实际 ${firstLine(missFig.text)}`,
+    );
+    must(
+      !missFig.text.includes("<svg") &&
+        missFig.json?.source !== "mock" &&
+        missFig.json?.status !== "ready",
+      `VC27 未录制题干绝不可静默返回 mock 或假图：${firstLine(missFig.text)}`,
+    );
+
+    // 5. 上传模拟 PNG + 持久化配方 + PATCH setImage + POST publish → 学生端只读隔离校验
+    const uploaded = await request("POST", `/api/forms/${quizForm.id}/assets`, {
+      cookie,
+      json: { filename: "vc27-replay-m01.png", data: pngBase64 },
+    });
+    must(
+      uploaded.status === 201 && typeof uploaded.json?.assetId === "string",
+      `VC27 上传模拟 PNG 失败（${String(uploaded.status)}）：${firstLine(uploaded.text)}`,
+    );
+    const assetId = uploaded.json.assetId;
+
+    const teacherOnlyAnnotation = "仅教师可见VC27配方标注";
+    const savedRecipe = await request("PUT", `/api/forms/${quizForm.id}/figure/recipes/q1-vertex`, {
+      cookie,
+      json: {
+        assetId,
+        spec: firstFig.json.spec,
+        alt: firstFig.json.alt,
+        legend: firstFig.json.legend,
+        annotations: [{ x: 0.5, y: 0.16, text: teacherOnlyAnnotation, anchor: "middle", boxed: true }],
+      },
+    });
+    must(
+      savedRecipe.status === 200 && savedRecipe.json?.ok === true,
+      `VC27 保存配图配方失败（${String(savedRecipe.status)}）：${firstLine(savedRecipe.text)}`,
+    );
+
+    const patched = await request("PATCH", `/api/forms/${quizForm.id}`, {
+      cookie,
+      json: {
+        baseVersionId,
+        ops: [
+          {
+            op: "setImage",
+            itemId: "q1-vertex",
+            image: { assetId, alt: firstFig.json.alt },
+          },
+        ],
+      },
+    });
+    must(
+      patched.status === 200 && typeof patched.json?.version?.id === "string",
+      `VC27 PATCH setImage 失败（${String(patched.status)}）：${firstLine(patched.text)}`,
+    );
+    const adoptedVersionId = patched.json.version.id;
+
+    const published = await request("POST", `/api/forms/${quizForm.id}/publish`, {
+      cookie,
+      json: { versionId: adoptedVersionId },
+    });
+    must(
+      published.status === 200 && typeof published.json?.slug === "string",
+      `VC27 发布新版本失败（${String(published.status)}）：${firstLine(published.text)}`,
+    );
+    const slug = published.json.slug;
+
+    const studentView = await request("GET", `/f/${slug}`);
+    must(
+      studentView.status === 200,
+      `VC27 匿名读取 /f/${slug} 失败（${String(studentView.status)}）：${firstLine(studentView.text)}`,
+    );
+    must(
+      studentView.json?.versionId === adoptedVersionId,
+      `VC27 学生端版本应为 ${adoptedVersionId}，实际 ${String(studentView.json?.versionId)}`,
+    );
+    const studentQ1 = (studentView.json?.form?.items ?? []).find((item) => item.id === "q1-vertex");
+    must(
+      studentQ1?.image?.assetId === assetId,
+      `VC27 学生端 q1-vertex image.assetId 应为 ${assetId}，实际 ${String(studentQ1?.image?.assetId)}`,
+    );
+    checkNoLeak("VC27 GET /f/:slug", studentView.text);
+    for (const forbiddenKey of ["spec", "annotations", "recipe", "recipes"]) {
+      must(
+        !studentView.text.includes(`"${forbiddenKey}"`),
+        `VC27 学生端 /f/${slug} 绝不可泄漏教师侧配方键 "${forbiddenKey}"`,
+      );
+    }
+    must(
+      !studentView.text.includes(teacherOnlyAnnotation),
+      "VC27 学生端 /f/:slug 绝不可泄漏教师配方标注文本",
+    );
+
+    const anonAsset = await request("GET", `/api/assets/${assetId}`);
+    must(
+      anonAsset.status === 200 && anonAsset.headers.get("content-type") === "image/png",
+      `VC27 匿名读取已发布配图应返回 200 image/png，实际 ${String(anonAsset.status)} ${String(anonAsset.headers.get("content-type"))}`,
+    );
+
+    const anonRecipes = await request("GET", `/api/forms/${quizForm.id}/figure/recipes`);
+    must(
+      anonRecipes.status === 401,
+      `VC27 匿名读取教师配方接口应返回 401，实际 ${String(anonRecipes.status)}`,
+    );
+  } finally {
+    await stopServer(server?.child);
+    rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
 // ── 主流程 ────────────────────────────────────────────────────────────────
 const CHECKS = [
   ["VC1 发布快照：改草稿不影响已发布版本的收集页", vc1Snapshot],
@@ -3841,6 +4088,7 @@ const CHECKS = [
   ["VC24 G1 资产安全边界与 4 类 AI 配图闭环：草稿/跨表隔离、四模板出图重绘、发布可见性", vc24FigureAndAssetClosedLoop],
   ["VC25 G2 全 24 类数理化模板端到端生成与学科负向拦截", vc25All24CategoriesFigureLoop],
   ["VC26 G3 长尾原语 CUSTOM、独立重渲染、跨会话配方隔离与图内中文闭环", vc26LongTailRenderRecipeAndCjkLoop],
+  ["VC27 无 Key figure.v3 回放命中、未命中显式报错与学生端零泄漏", vc27ZeroKeyFigureReplayLoop],
 ];
 
 async function main() {
