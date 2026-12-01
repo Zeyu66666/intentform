@@ -4,7 +4,7 @@
 
 | 文件 | 用途 | 页数 |
 |---|---|---|
-| `作品介绍-意卷IntentForm.pdf` / `.docx` | 官方提交页「作品介绍文档」（兼作 2.3「技术文档（≤30 页）」）：合并技术文档 2.3 三项重点与作品介绍 2.4 七项要求，封面标明适用环节（全国总决赛），历史/本轮数字分栏，由 `build_intro_v3.py` 读取 `docs/evidence/metrics.json` 与评测原始 JSON 动态生成 | 24 |
+| `作品介绍-意卷IntentForm.pdf` / `.docx` | 官方提交页「作品介绍与技术说明」（20–28 页区间）：面向首次阅读的评委与教师，以通俗可读语言完整覆盖产品场景、核心机制、四模块架构、可复现指南、真实评测与原创声明，由 `build_intro_v3.py` 读取 `docs/evidence/metrics.json` 与评测原始 JSON 动态生成 | 20 |
 
 若提交页把「作品介绍文档」与「技术文档」分两个上传栏，同一份文件分别上传即可。
 
@@ -33,7 +33,7 @@ soffice --headless --convert-to pdf --outdir "docs/deliverables" "docs/deliverab
 node scripts/metrics.mjs --check
 ```
 
-页数以 PDF 实际导出页数（`24` 页，位于 20–28 页区间）为准；表格行统一加 `w:cantSplit` 并配置 `w:tblHeader`，避免跨页断行。
+页数以 PDF 实际导出页数（`20` 页，位于 20–28 页区间）为准；表格行统一加 `w:cantSplit` 并配置 `w:tblHeader`（短表同时加 `keep_with_next`），避免跨页断行。
 
 ## 内容口径
 
