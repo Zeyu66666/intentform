@@ -191,7 +191,7 @@ LLM_MODE=live LLM_API_KEY=sk-... pnpm dev:server
 ## 验证与质量
 
 <!-- metrics:start -->
-> 指标单一事实源：[`docs/evidence/metrics.json`](docs/evidence/metrics.json)（更新于 2026-11-27 · 118 个测试文件 / 1500 条用例 · HTTP 闭环 VC1–VC26，由 `node scripts/metrics.mjs --sync` 同步）。
+> 指标单一事实源：[`docs/evidence/metrics.json`](docs/evidence/metrics.json)（更新于 2026-12-01 · 119 个测试文件 / 1514 条用例 · HTTP 闭环 VC1–VC27，由 `node scripts/metrics.mjs --sync` 同步）。
 <!-- metrics:end -->
 
 ```bash
@@ -199,7 +199,7 @@ pnpm install --frozen-lockfile
 pnpm check                      # = lint + typecheck + test
 node scripts/secret-scan.mjs    # 工作区密钥扫描
 node scripts/secret-scan.mjs --history   # 全历史扫描
-pnpm verify                     # = node scripts/verify.mjs，VC1–VC26
+pnpm verify                     # = node scripts/verify.mjs，VC1–VC27
 pnpm replay:canonical           # 规范化回放一致性校验（同需求两次 replay SHA-256 一致）
 node --experimental-strip-types packages/llm/src/check-fixtures.ts  # 24/24 实录回放夹具自检
 node scripts/metrics.mjs --check         # 校验 metrics.json 与文档指标一致
@@ -211,8 +211,8 @@ node --experimental-strip-types eval/run-figure.mjs --mode mock      # 36 题全
 | 命令 | 覆盖范围 |
 |---|---|
 | `pnpm typecheck` | 四个包全量类型检查 |
-| `pnpm test` | 118 个测试文件 / 1500 条用例（oxlint `--deny-warnings`、Vitest） |
-| `node scripts/verify.mjs` | HTTP 语义闭环 VC1–VC26；自起临时服务与临时库，不碰 `data/intentform.db` |
+| `pnpm test` | 119 个测试文件 / 1514 条用例（oxlint `--deny-warnings`、Vitest） |
+| `node scripts/verify.mjs` | HTTP 语义闭环 VC1–VC27；自起临时服务与临时库，不碰 `data/intentform.db` |
 | `node scripts/replay-canonical.mjs --json` | 规范化回放一致性校验：独立起 `LLM_MODE=replay` 临时服务，两次生成同一预置需求并断言去挥发字段后的规范化 SSE 逐字节与 SHA-256 一致 |
 | `node --experimental-strip-types packages/llm/src/check-fixtures.ts` | 24/24 条真实 `api.deepseek.com` 实录夹具协议与时长核验（覆盖 `plan.v3` / `generate.v7` / `verify.v1` / `patch.v2` / `repair.v1` / `figure.v1–v3`） |
 | `node scripts/metrics.mjs --check` | 快速只读校验 `docs/evidence/metrics.json` 与 `README.md`、`docs/deliverables/README.md` 指标一致（`--sync` 实跑采集并写回） |
@@ -252,7 +252,7 @@ node --experimental-strip-types eval/run-figure.mjs --mode mock      # 36 题全
 [verify] VC25 G2 全 24 类数理化模板端到端生成与学科负向拦截 … 通过
 [verify] VC26 G3 长尾原语 CUSTOM、独立重渲染、跨会话配方隔离与图内中文闭环 … 通过
 [verify] VC27 无 Key figure.v3 回放命中、未命中显式报错与学生端零泄漏 … 通过
-[verify] 全部通过（26/26）
+[verify] 全部通过（27/27）
 ```
 
 `pnpm verify` 证明的是 HTTP 语义闭环，不是浏览器里的真实操作；后者归 `browser-closed-loop.mjs`。两条证据链互不替代。
