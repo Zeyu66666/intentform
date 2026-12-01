@@ -301,9 +301,18 @@ class Cdp {
     this.socket = socket;
     this.nextId = 1;
     this.pending = new Map();
+    this.listeners = new Map();
     socket.addEventListener("message", (event) => {
       const message = JSON.parse(String(event.data));
-      if (typeof message.id !== "number") return;
+      if (typeof message.id !== "number") {
+        if (typeof message.method === "string") {
+          const handlers = this.listeners.get(message.method);
+          if (handlers !== undefined) {
+            for (const handler of handlers) handler(message.params ?? {});
+          }
+        }
+        return;
+      }
       const entry = this.pending.get(message.id);
       if (entry === undefined) return;
       this.pending.delete(message.id);
@@ -316,6 +325,12 @@ class Cdp {
       }
       this.pending.clear();
     });
+  }
+
+  on(method, handler) {
+    const list = this.listeners.get(method);
+    if (list === undefined) this.listeners.set(method, [handler]);
+    else list.push(handler);
   }
 
   static async connect(wsUrl) {
@@ -848,8 +863,49 @@ async function main() {
     children.push(browser.child);
 
     cdp = await Cdp.connect(browser.target.webSocketDebuggerUrl);
+    const cspViolations = [];
+    const consoleErrors = [];
+    const cspPattern = /Content Security Policy|Content-Security-Policy|Refused to load/i;
+    const recordCspIfMatched = (source, text) => {
+      if (typeof text !== "string" || text === "") return;
+      if (cspPattern.test(text)) {
+        cspViolations.push({ source, text: text.slice(0, 300) });
+      }
+    };
+    cdp.on("Runtime.consoleAPICalled", (params) => {
+      const args = Array.isArray(params.args) ? params.args : [];
+      const text = args
+        .map((arg) =>
+          typeof arg.value === "string"
+            ? arg.value
+            : typeof arg.description === "string"
+              ? arg.description
+              : "",
+        )
+        .filter((part) => part !== "")
+        .join(" ");
+      if (params.type === "error") {
+        consoleErrors.push({ source: "console", text: text.slice(0, 300) });
+      }
+      recordCspIfMatched("console", text);
+    });
+    cdp.on("Runtime.exceptionThrown", (params) => {
+      const detail = params.exceptionDetails ?? {};
+      const text = String(detail.exception?.description ?? detail.text ?? "");
+      consoleErrors.push({ source: "exception", text: text.slice(0, 300) });
+      recordCspIfMatched("exception", text);
+    });
+    cdp.on("Log.entryAdded", (params) => {
+      const entry = params.entry ?? {};
+      const text = String(entry.text ?? "");
+      if (entry.level === "error") {
+        consoleErrors.push({ source: "log", text: text.slice(0, 300) });
+      }
+      recordCspIfMatched("log", text);
+    });
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
+    await cdp.send("Log.enable");
     await cdp.send("Emulation.setDeviceMetricsOverride", DESKTOP_VIEWPORT);
     const page = new Page(cdp);
 
@@ -2961,6 +3017,539 @@ async function main() {
       };
     });
 
+    // 22) AI 学科配图生产闭环：缺图批量面板 → 生成预览 → 图内中文标注 → 确定性重渲染
+    // → 采用合成 PNG & 配方跨会话恢复 → 不支持重画保留原图 → 手机/暗色/打印/Word 双嵌图 & 零 CSP 报错。
+    const aiFigureStep = await step("AI 学科配图：批量缺图 → 标注重绘 → 配方恢复 → 发布双图与零 CSP", async () => {
+      const cspViolationsBefore = cspViolations.length;
+      const consoleErrorsBefore = consoleErrors.length;
+
+      // 1. 桌面视口打开编辑页
+      await page.viewport(DESKTOP_VIEWPORT);
+      await page.goto(`${webBase}/forms/${publish.formId}/edit`);
+      await waitFor(
+        async () => (await page.evaluate("return byTestId('edit-item-editor') !== null && byTestId('missing-figure-batch-toggle') !== null")),
+        "编辑页与缺图批量面板入口渲染",
+        20_000,
+      );
+
+      // 2. 缺图批量面板测试：先给缺图题 q_number 补上可识别物理题干（草稿未保存态即可驱动缺图清单），
+      // 切回 q_fill 后在批量面板仅勾选 q_number 跑出 1 题候选，点跳转验证预览图载入再放弃。
+      const selectNumber = await page.tap('[data-testid="edit-item-q_number"]');
+      must(selectNumber.ok === true, `点不到数值题 q_number：${JSON.stringify(selectNumber)}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(
+            "var ed = byTestId('edit-item-editor'); return ed !== null && ed.textContent.indexOf('q_number') >= 0 && byTestId('edit-stem') !== null;",
+          )),
+        "切到 q_number 编辑面板",
+        10_000,
+      );
+      const batchStem = "倾角 30° 斜面上物块受力分析，求支持力大小";
+      const batchStemSet = await page.evaluate(
+        `return setValue('[data-testid="edit-stem"]', ${JSON.stringify(batchStem)});`,
+      );
+      must(batchStemSet.ok === true, `设置 q_number 题干失败：${JSON.stringify(batchStemSet)}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(
+            `var el = byTestId('edit-stem'); return el !== null && el.value === ${JSON.stringify(batchStem)};`,
+          )),
+        "q_number 临时题干写入受控输入框",
+        10_000,
+      );
+
+      const selectFillBeforeBatch = await page.tap('[data-testid="edit-item-q_fill"]');
+      must(selectFillBeforeBatch.ok === true, `点不到填空题 q_fill：${JSON.stringify(selectFillBeforeBatch)}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(
+            "var ed = byTestId('edit-item-editor'); return ed !== null && ed.textContent.indexOf('q_fill') >= 0;",
+          )),
+        "切到 q_fill 以验证批量面板跳转",
+        10_000,
+      );
+
+      const batchToggleOpen = await page.tap('[data-testid="missing-figure-batch-toggle"]');
+      must(batchToggleOpen.ok === true, `点不到缺图批量展开按钮：${JSON.stringify(batchToggleOpen)}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(
+            "return byTestId('missing-figure-batch-panel') !== null && byTestId('missing-figure-batch-run') !== null;",
+          )),
+        "缺图批量面板展开",
+        10_000,
+      );
+
+      const batchCheckboxes = await page.evaluate(`
+        return Array.prototype.map.call(
+          document.querySelectorAll('[data-testid^="missing-figure-check-"]'),
+          function (el) {
+            var testid = el.getAttribute('data-testid') || '';
+            return {
+              itemId: testid.slice('missing-figure-check-'.length),
+              checked: el.checked === true,
+              disabled: el.disabled === true,
+            };
+          }
+        );
+      `);
+      must(batchCheckboxes.length >= 1, "缺图批量面板应至少列出 1 道缺图题");
+      must(
+        !batchCheckboxes.some((entry) => entry.itemId === "q_single"),
+        `已配图的 q_single 不应出现在缺图清单中：${JSON.stringify(batchCheckboxes)}`,
+      );
+      const initialBatchChecked = batchCheckboxes.filter((entry) => entry.checked).length;
+      must(
+        initialBatchChecked <= 5,
+        `缺图批量默认勾选数应 <= 5，实际 ${String(initialBatchChecked)}`,
+      );
+      must(
+        batchCheckboxes.some((entry) => entry.itemId === "q_number"),
+        `缺图清单中找不到 q_number：${JSON.stringify(batchCheckboxes)}`,
+      );
+
+      for (const entry of batchCheckboxes) {
+        if (entry.itemId !== "q_number" && entry.checked) {
+          const unchecked = await page.tap(`[data-testid="missing-figure-check-${entry.itemId}"]`);
+          must(unchecked.ok === true, `取消勾选 ${entry.itemId} 失败：${JSON.stringify(unchecked)}`);
+        }
+      }
+      const qNumberChecked = await page.evaluate(
+        "var el = byTestId('missing-figure-check-q_number'); return el !== null && el.checked === true;",
+      );
+      if (!qNumberChecked) {
+        const checked = await page.tap('[data-testid="missing-figure-check-q_number"]');
+        must(checked.ok === true, `勾选 q_number 失败：${JSON.stringify(checked)}`);
+      }
+      await waitFor(
+        async () =>
+          (await page.evaluate(
+            "var el = byTestId('missing-figure-selected-count'); return el !== null && el.textContent.indexOf('已选 1 / 5') >= 0;",
+          )),
+        "缺图批量面板仅选中 1 题（q_number）",
+        10_000,
+      );
+
+      const batchRunTap = await page.tap('[data-testid="missing-figure-batch-run"]');
+      must(batchRunTap.ok === true, `点不到批量生成候选按钮：${JSON.stringify(batchRunTap)}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(`
+            var ready = byTestId('missing-figure-ready-count');
+            var status = byTestId('missing-figure-status-q_number');
+            return ready !== null &&
+              ready.textContent.indexOf('1') >= 0 &&
+              status !== null &&
+              status.textContent.trim() === '已出图';
+          `)),
+        "批量生成 q_number 状态变为已出图且就绪计数更新",
+        20_000,
+      );
+
+      const batchJumpTap = await page.tap('[data-testid="missing-figure-jump-q_number"]');
+      must(batchJumpTap.ok === true, `点不到缺图跳转按钮 q_number：${JSON.stringify(batchJumpTap)}`);
+      const batchPreviewWidth = await waitFor(
+        async () =>
+          (await page.evaluate(`
+            var img = byTestId('figure-preview-img');
+            if (img === null) return null;
+            var src = img.getAttribute('src') || '';
+            return src.indexOf('data:image/svg+xml') === 0 && img.complete && img.naturalWidth > 0
+              ? img.naturalWidth
+              : null;
+          `)),
+        "从批量面板跳转 q_number 后候选预览图显示",
+        15_000,
+      );
+
+      const batchDiscardTap = await page.tap('[data-testid="figure-discard"]');
+      must(batchDiscardTap.ok === true, `点不到批量候选放弃按钮：${JSON.stringify(batchDiscardTap)}`);
+      await waitFor(
+        async () => (await page.evaluate("return byTestId('figure-ready') === null")),
+        "放弃批量候选后预览区收起",
+        10_000,
+      );
+      const clearNumberDraft = await page.tap('[data-testid="edit-item-clear"]');
+      must(clearNumberDraft.ok === true, `还原 q_number 临时草稿失败：${JSON.stringify(clearNumberDraft)}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate("var b = byTestId('edit-item-clear'); return b !== null && b.disabled === true;")),
+        "q_number 临时题干草稿已清空",
+        10_000,
+      );
+      const batchToggleClose = await page.tap('[data-testid="missing-figure-batch-toggle"]');
+      must(batchToggleClose.ok === true, `收起缺图批量面板失败：${JSON.stringify(batchToggleClose)}`);
+
+      // 3. 在 q_fill 上生成二次函数预览 → 添加图内中文标注 → 修改 alt → 确定性重渲染（/figure/render）
+      const selectFill = await page.tap('[data-testid="edit-item-q_fill"]');
+      must(selectFill.ok === true, `点不到 q_fill：${JSON.stringify(selectFill)}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(
+            "var ed = byTestId('edit-item-editor'); return ed !== null && ed.textContent.indexOf('q_fill') >= 0 && byTestId('figure-intent') !== null;",
+          )),
+        "切到 q_fill 并渲染配图面板",
+        10_000,
+      );
+
+      const intentText = "二次函数 y=(x-2)^2+3，标出顶点与对称轴";
+      const intentSet = await page.evaluate(
+        `return setValue('[data-testid="figure-intent"]', ${JSON.stringify(intentText)});`,
+      );
+      must(intentSet.ok === true, `填入配图意图失败：${JSON.stringify(intentSet)}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(
+            `var el = byTestId('figure-intent'); return el !== null && el.value === ${JSON.stringify(intentText)};`,
+          )),
+        "配图意图进入受控输入框",
+        10_000,
+      );
+
+      const genTap = await page.tap('[data-testid="figure-generate"]');
+      must(genTap.ok === true, `点不到「AI 生成配图」：${JSON.stringify(genTap)}`);
+      const initialPreviewWidth = await waitFor(
+        async () =>
+          (await page.evaluate(`
+            var ready = byTestId('figure-ready');
+            var img = byTestId('figure-preview-img');
+            if (ready === null || img === null) return null;
+            var src = img.getAttribute('src') || '';
+            return src.indexOf('data:image/svg+xml') === 0 && img.complete && img.naturalWidth > 0
+              ? img.naturalWidth
+              : null;
+          `)),
+        "AI 配图预览就绪（data:image/svg+xml 且 naturalWidth > 0）",
+        20_000,
+      );
+
+      const addAnnTap = await page.tap('[data-testid="figure-annotation-add"]');
+      must(addAnnTap.ok === true, `点不到「+ 添加标注」：${JSON.stringify(addAnnTap)}`);
+      await waitFor(
+        async () => (await page.evaluate("return byTestId('figure-annotation-text-0') !== null")),
+        "图内标注第 1 行输入框出现",
+        10_000,
+      );
+      const annText = "对称轴 x=2";
+      const annSet = await page.evaluate(
+        `return setValue('[data-testid="figure-annotation-text-0"]', ${JSON.stringify(annText)});`,
+      );
+      must(annSet.ok === true, `填写图内中文标注失败：${JSON.stringify(annSet)}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(`
+            var ov = byTestId('figure-annotation-overlay-0');
+            if (ov === null) return false;
+            var rect = ov.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0 && (ov.textContent || '').trim() === ${JSON.stringify(annText)};
+          `)),
+        "图内标注叠加层可见且显示「对称轴 x=2」",
+        10_000,
+      );
+
+      const customAlt = "二次函数抛物线示意图";
+      const altSet = await page.evaluate(
+        `return setValue('[data-testid="figure-alt"]', ${JSON.stringify(customAlt)});`,
+      );
+      must(altSet.ok === true, `修改 alt 失败：${JSON.stringify(altSet)}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(
+            `var el = byTestId('figure-alt'); return el !== null && el.value === ${JSON.stringify(customAlt)};`,
+          )),
+        "alt 文案已更新",
+        10_000,
+      );
+
+      const rerenderTap = await page.tap('[data-testid="figure-rerender"]');
+      must(rerenderTap.ok === true, `点不到「更新预览」：${JSON.stringify(rerenderTap)}`);
+      const rerenderPreviewWidth = await waitFor(
+        async () =>
+          (await page.evaluate(`
+            var btn = byTestId('figure-rerender');
+            var srcBadge = byTestId('figure-source');
+            var img = byTestId('figure-preview-img');
+            var ov = byTestId('figure-annotation-overlay-0');
+            if (btn === null || btn.disabled || srcBadge !== null || img === null || ov === null) return null;
+            var src = img.getAttribute('src') || '';
+            if (src.indexOf('data:image/svg+xml') !== 0 || !img.complete || img.naturalWidth <= 0) return null;
+            if ((ov.textContent || '').trim() !== ${JSON.stringify(annText)}) return null;
+            return img.naturalWidth;
+          `)),
+        "确定性重渲染（/figure/render）完成且预览图与标注完好",
+        20_000,
+      );
+
+      // 4. 采用合成 PNG → 保存新草稿 → 刷新编辑页 → 跨会话配方恢复 → 放弃并保留已采用 PNG
+      const adoptTap = await page.tap('[data-testid="figure-adopt"]');
+      must(adoptTap.ok === true, `点不到「采用配图」：${JSON.stringify(adoptTap)}`);
+      const aiAssetId = await waitFor(
+        async () =>
+          (await page.evaluate(`
+            var img = document.querySelector('[data-testid^="question-image-"]');
+            var recipe = byTestId('figure-saved-recipe');
+            if (img === null || recipe === null) return null;
+            if (!img.complete || img.naturalWidth <= 0) return null;
+            return (img.getAttribute('data-testid') || '').replace('question-image-', '');
+          `)),
+        "采用配图后出现合成 PNG 与已保存配方提示",
+        20_000,
+      );
+      must(
+        aiAssetId !== "" && aiAssetId !== imageStep.assetId,
+        `AI 配图 assetId 应独立于 Step 21 上传图，实际 ${JSON.stringify(aiAssetId)}`,
+      );
+
+      const versionBeforeSave = await draftVersionOf(page);
+      await waitFor(
+        async () => (await page.evaluate("var b = byTestId('edit-save'); return b !== null && b.disabled === false;")),
+        "保存按钮因采用 AI 配图变为可用",
+        10_000,
+      );
+      const saveTap = await page.tap('[data-testid="edit-save"]');
+      must(saveTap.ok === true, `点不到「保存为新草稿」：${JSON.stringify(saveTap)}`);
+      const versionAfterSave = await waitFor(
+        async () => {
+          const n = await draftVersionOf(page);
+          const hasNotice = (await page.text()).includes("已生成 v");
+          return hasNotice && typeof n === "number" && (versionBeforeSave === null || n > versionBeforeSave)
+            ? n
+            : null;
+        },
+        "AI 配图保存为新草稿",
+        20_000,
+      );
+
+      // 重新加载编辑页，验证跨会话配方持久化与一键恢复
+      await page.goto(`${webBase}/forms/${publish.formId}/edit`);
+      await waitFor(
+        async () => (await page.evaluate("return byTestId('edit-item-editor') !== null")),
+        "刷新后编辑页重新渲染",
+        20_000,
+      );
+      const reselectFill = await page.tap('[data-testid="edit-item-q_fill"]');
+      must(reselectFill.ok === true, `刷新后点不到 q_fill：${JSON.stringify(reselectFill)}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(`
+            var ed = byTestId('edit-item-editor');
+            var recipe = byTestId('figure-saved-recipe');
+            var img = byTestId(${JSON.stringify(`question-image-${aiAssetId}`)});
+            return ed !== null && ed.textContent.indexOf('q_fill') >= 0 && recipe !== null && img !== null;
+          `)),
+        "刷新后 q_fill 仍展示上次配方提示与已保存配图",
+        20_000,
+      );
+
+      const restoreTap = await page.tap('[data-testid="figure-restore-recipe"]');
+      must(restoreTap.ok === true, `点不到「恢复配方重画」：${JSON.stringify(restoreTap)}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(`
+            var ready = byTestId('figure-ready');
+            var img = byTestId('figure-preview-img');
+            var ov = byTestId('figure-annotation-overlay-0');
+            if (ready === null || img === null || ov === null) return false;
+            var src = img.getAttribute('src') || '';
+            return src.indexOf('data:image/svg+xml') === 0 &&
+              img.complete &&
+              img.naturalWidth > 0 &&
+              (ov.textContent || '').trim() === ${JSON.stringify(annText)};
+          `)),
+        "跨会话恢复配方后重建候选图与图内中文标注",
+        20_000,
+      );
+
+      const discardRestoredTap = await page.tap('[data-testid="figure-discard"]');
+      must(discardRestoredTap.ok === true, `点不到恢复后的「放弃」：${JSON.stringify(discardRestoredTap)}`);
+      await waitFor(
+        async () => (await page.evaluate("return byTestId('figure-ready') === null")),
+        "收起恢复的候选预览",
+        10_000,
+      );
+      const imageAfterDiscard = await page.evaluate(`
+        var img = byTestId(${JSON.stringify(`question-image-${aiAssetId}`)});
+        return img !== null && img.complete && img.naturalWidth > 0 ? img.naturalWidth : 0;
+      `);
+      must(imageAfterDiscard > 0, "收起候选后原已采用配图应完好保留");
+
+      // 5. 重画触发 unsupported（真人照片），验证原图完好保留
+      const unsupportedIntent = "画一张真人照片";
+      const unsupportedSet = await page.evaluate(
+        `return setValue('[data-testid="figure-intent"]', ${JSON.stringify(unsupportedIntent)});`,
+      );
+      must(unsupportedSet.ok === true, `填入 unsupported 意图失败：${JSON.stringify(unsupportedSet)}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(
+            `var el = byTestId('figure-intent'); return el !== null && el.value === ${JSON.stringify(unsupportedIntent)};`,
+          )),
+        "unsupported 意图进入受控输入框",
+        10_000,
+      );
+      const unsupportedGenTap = await page.tap('[data-testid="figure-generate"]');
+      must(unsupportedGenTap.ok === true, `点不到重画按钮：${JSON.stringify(unsupportedGenTap)}`);
+      await waitFor(
+        async () => (await page.evaluate("return byTestId('figure-unsupported') !== null")),
+        "触发 unsupported 提示卡片",
+        20_000,
+      );
+      const imageAfterUnsupported = await page.evaluate(`
+        var img = byTestId(${JSON.stringify(`question-image-${aiAssetId}`)});
+        return img !== null && img.complete && img.naturalWidth > 0 ? img.naturalWidth : 0;
+      `);
+      must(imageAfterUnsupported > 0, "重画触发 unsupported 后原图必须完好保留");
+
+      // 6. 发布 → 编辑器截图 → 手机窄屏 → 暗色主题 → 打印 & Word 嵌图（2 张真实图片）
+      await waitFor(
+        async () => (await page.evaluate("var b = byTestId('edit-publish'); return b !== null && b.disabled === false;")),
+        "发布按钮变为可用",
+        10_000,
+      );
+      const publishTap = await page.tap('[data-testid="edit-publish"]');
+      must(publishTap.ok === true, `点不到编辑器「发布」：${JSON.stringify(publishTap)}`);
+      await waitFor(
+        async () => (await page.text()).includes("已发布 v"),
+        "含 AI 配图的新版本发布成功",
+        20_000,
+      );
+      artifacts.push(await page.screenshot(nextArtifactName("ai-figure-editor")));
+
+      // 手机窄屏学生端（浅色 + 暗色）
+      await page.viewport(MOBILE_VIEWPORT);
+      await page.goto(`${webBase}/f/${publish.slug}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(
+            `return byTestId(${JSON.stringify(`question-image-${aiAssetId}`)}) !== null;`,
+          )),
+        "手机学生页渲染出 AI 配图元素",
+        20_000,
+      );
+      await page.evaluate(
+        `var el = byTestId(${JSON.stringify(`question-image-${aiAssetId}`)}); if (el !== null) el.scrollIntoView({ block: 'center' });`,
+      );
+      const studentLightImage = await waitFor(
+        async () =>
+          (await page.evaluate(`
+            var img = byTestId(${JSON.stringify(`question-image-${aiAssetId}`)});
+            if (img === null || !img.complete || img.naturalWidth <= 0) return null;
+            return { width: img.naturalWidth, alt: img.getAttribute('alt') || '' };
+          `)),
+        "手机学生页浅色模式加载出 AI 配图",
+        20_000,
+      );
+      must(
+        studentLightImage.alt.includes(customAlt),
+        `学生页 AI 配图 alt 应包含「${customAlt}」，实际 ${JSON.stringify(studentLightImage.alt)}`,
+      );
+
+      await page.emulateMedia({ colorScheme: "dark" });
+      await waitFor(
+        async () => (await page.evaluate("return document.documentElement.dataset.theme === 'dark'")),
+        "手机学生页切到暗色主题",
+        10_000,
+      );
+      await page.evaluate(
+        `var el = byTestId(${JSON.stringify(`question-image-${aiAssetId}`)}); if (el !== null) el.scrollIntoView({ block: 'center' });`,
+      );
+      const studentDarkWidth = await waitFor(
+        async () =>
+          (await page.evaluate(`
+            var img = byTestId(${JSON.stringify(`question-image-${aiAssetId}`)});
+            return img !== null && img.complete && img.naturalWidth > 0 ? img.naturalWidth : null;
+          `)),
+        "手机学生页暗色主题下 AI 配图仍完好可见",
+        10_000,
+      );
+      artifacts.push(await page.screenshot(nextArtifactName("ai-figure-student-mobile")));
+      await page.emulateMedia({});
+      await waitFor(
+        async () => (await page.evaluate("return document.documentElement.dataset.theme === 'light'")),
+        "手机学生页恢复浅色主题",
+        10_000,
+      );
+
+      // 切回桌面视口：打印页与 Word 导出（含 Step 21 与 Step 22 共 2 张真实图片）
+      await page.viewport(DESKTOP_VIEWPORT);
+      await page.goto(`${webBase}/forms/${publish.formId}/print`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(
+            `return byTestId(${JSON.stringify(`question-image-${aiAssetId}`)}) !== null;`,
+          )),
+        "打印页渲染出 AI 配图元素",
+        20_000,
+      );
+      await page.evaluate(
+        `var el = byTestId(${JSON.stringify(`question-image-${aiAssetId}`)}); if (el !== null) el.scrollIntoView({ block: 'center' });`,
+      );
+      const printAiImage = await waitFor(
+        async () =>
+          (await page.evaluate(`
+            var img = byTestId(${JSON.stringify(`question-image-${aiAssetId}`)});
+            if (img === null || !img.complete || img.naturalWidth <= 0) return null;
+            return {
+              width: img.naturalWidth,
+              totalImages: document.querySelectorAll('[data-testid^="question-image-"]').length,
+            };
+          `)),
+        "打印页加载出 AI 配图",
+        20_000,
+      );
+      must(
+        printAiImage.totalImages >= 2,
+        `打印页应同时包含 Step 21 与 Step 22 两张配图，实际 ${String(printAiImage.totalImages)}`,
+      );
+
+      const downloadDir = join(runDir, "downloads-ai-figure");
+      mkdirSync(downloadDir, { recursive: true });
+      await page.cdp.send("Page.setDownloadBehavior", {
+        behavior: "allow",
+        downloadPath: downloadDir,
+      });
+      const docxTap = await page.tap('[data-testid="print-docx"]');
+      must(docxTap.ok === true, `点不到「下载 Word」：${JSON.stringify(docxTap)}`);
+      const docxName = await waitFor(
+        () => {
+          const name = readdirSync(downloadDir).find((entry) => entry.endsWith(".docx"));
+          if (name === undefined) return null;
+          return statSync(join(downloadDir, name)).size > 2_000 ? name : null;
+        },
+        "含两张配图的 Word 下载完成",
+        15_000,
+      );
+      const docxLatin1 = readFileSync(join(downloadDir, docxName)).toString("latin1");
+      must(
+        docxLatin1.includes("word/media/image0.png") && docxLatin1.includes("word/media/image1.png"),
+        "Word 文件应同时包含 word/media/image0.png 与 word/media/image1.png 两张嵌图",
+      );
+
+      const step22CspViolations = cspViolations.slice(cspViolationsBefore);
+      must(
+        step22CspViolations.length === 0,
+        `Step 22 期间出现 CSP 违规（${String(step22CspViolations.length)} 条）：${JSON.stringify(step22CspViolations)}`,
+      );
+
+      return {
+        batchPreviewWidth,
+        initialPreviewWidth,
+        rerenderPreviewWidth,
+        assetId: aiAssetId,
+        versionAfterSave,
+        recipeRestored: true,
+        unsupportedPreservedOriginal: true,
+        studentLightWidth: studentLightImage.width,
+        studentAlt: studentLightImage.alt,
+        studentDarkWidth,
+        printAiImageWidth: printAiImage.width,
+        printImageCount: printAiImage.totalImages,
+        wordHasSecondMedia: true,
+        cspViolations: step22CspViolations.length,
+        consoleErrorsInStep: consoleErrors.length - consoleErrorsBefore,
+      };
+    });
+
     const summary = {
       ok: true,
       chrome,
@@ -2988,6 +3577,7 @@ async function main() {
       reference: referenceStep,
       deletedForm,
       image: imageStep,
+      aiFigure: aiFigureStep,
       dashboard,
       graded,
       steps,
