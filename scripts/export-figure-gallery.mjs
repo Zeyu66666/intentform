@@ -1836,6 +1836,7 @@ function buildGalleryMarkdown({ date, standardResults, customResults, summary, d
     `- 净室与白底高对比检查：全部通过（白底 \`#ffffff\`、高对比墨色 \`#111827\`、体积 \`< 128 KiB\`、节点数 \`<= 800\`）`,
     `- 平均冷渲染耗时：**${summary.avgRenderMs.toFixed(2)} ms**（最大 ${summary.maxRenderMs.toFixed(2)} ms）`,
     `- 3 科打印样卷 \`.docx\`：${docxInfo.exported ? `已生成 \`${docxInfo.filename}\`（${String(docxInfo.bytes)} 字节，含 M08 / P05 / C02 光栅化 PNG）` : "本次执行传入 `--skip-docx` 跳过浏览器光栅化导出"}`,
+    `- 3 科打印样卷 \`.pdf\`：${docxInfo.pdfExported ? `已生成 \`${docxInfo.pdfFilename}\`（${String(docxInfo.pdfBytes)} 字节，Chrome CDP A4 矢量/PNG 印刷排版）` : "本次执行传入 `--skip-docx` 跳过 PDF 导出"}`,
     "",
     "> 说明：本报告仅记录脚本自动化校验与渲染度量，不包含外部人工审阅签名。",
     "",
@@ -2017,7 +2018,7 @@ class CdpClient {
  * 在真实 Chrome/Edge 离屏 `<canvas>` 中执行与 `web/src/figure/rasterize.ts`
  * 完全一致的白底 + SVG + 圆角胶囊标注 + 中文图例光栅化逻辑，输出 PNG `Uint8Array`。
  */
-async function rasterizeBatchViaBrowser(items) {
+async function rasterizeBatchViaBrowser(items, samplePdfHtml) {
   const executable = resolveChrome();
   const debugPort = await findFreePort();
   const userDataDir = mkdtempSync(join(tmpdir(), "intentform-gallery-chrome-"));
@@ -2211,10 +2212,31 @@ async function rasterizeBatchViaBrowser(items) {
         mime: "image/png",
         width: dims.width,
         height: dims.height,
+        dataUrl: `data:image/png;base64,${value.base64}`,
       });
     }
 
-    return results;
+    let pdfBytes = null;
+    if (samplePdfHtml !== undefined && samplePdfHtml !== "") {
+      const tree = await cdp.send("Page.getFrameTree");
+      await cdp.send("Page.setDocumentContent", {
+        frameId: tree.frameTree.frame.id,
+        html: samplePdfHtml,
+      });
+      await cdp.send("Runtime.evaluate", {
+        expression:
+          "Promise.all(Array.from(document.images).map((img) => img.complete ? Promise.resolve() : new Promise((r) => { img.onload = r; img.onerror = r; })))",
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      const printed = await cdp.send("Page.printToPDF", {
+        printBackground: true,
+        preferCSSPageSize: true,
+      });
+      pdfBytes = new Uint8Array(Buffer.from(printed.data, "base64"));
+    }
+
+    return { results, pdfBytes };
   } finally {
     if (cdp !== undefined) {
       await cdp.send("Browser.close").catch(() => {});
@@ -2332,6 +2354,75 @@ function buildThreeSubjectExamSchema() {
   return formSchema.parse(validated.data);
 }
 
+function buildSampleExamPdfHtml(m08, p05, c02, date) {
+  const schema = buildThreeSubjectExamSchema();
+  const svgs = new Map([
+    ["a_0000000000000001", m08.repRender.svg],
+    ["a_0000000000000002", p05.repRender.svg],
+    ["a_0000000000000003", c02.repRender.svg],
+  ]);
+  const blocks = [];
+  let qNo = 0;
+  for (const item of schema.items) {
+    if (item.type === "section") {
+      blocks.push(`<h2 class="sec">${escapeHtml(item.title)}</h2>`);
+      if (item.description) {
+        blocks.push(`<p class="sec-desc">${escapeHtml(item.description)}</p>`);
+      }
+      continue;
+    }
+    qNo += 1;
+    const svg = item.image ? svgs.get(item.image.assetId) ?? "" : "";
+    const opts =
+      "options" in item && Array.isArray(item.options)
+        ? `<ol class="opts">${item.options
+            .map((o, idx) => `<li>${String.fromCharCode(65 + idx)}. ${escapeHtml(o.text)}</li>`)
+            .join("")}</ol>`
+        : `<p class="blank-line">作答区：______________________ ／ ______________________</p>`;
+    const ans =
+      "answer" in item
+        ? Array.isArray(item.answer)
+          ? item.answer.join("；")
+          : item.answer
+        : "";
+    blocks.push(`<article class="q">
+      <div class="q-stem"><strong>${String(qNo)}.</strong>（${String(item.score ?? 10)} 分）${escapeHtml(item.title)}</div>
+      <div class="q-fig">${svg}</div>
+      ${opts}
+      <div class="q-ans">【参考答案】${escapeHtml(String(ans))}　【解析】${escapeHtml(item.explanation ?? "")}</div>
+    </article>`);
+  }
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>${escapeHtml(schema.meta.title)}</title>
+<style>
+  @page { size: A4; margin: 16mm 18mm; }
+  body { font-family: "Microsoft YaHei", "SimSun", system-ui, sans-serif; color: #111827; background: #fff; margin: 0; font-size: 13px; line-height: 1.55; }
+  header { border-bottom: 1.5px solid #111827; padding-bottom: 8px; margin-bottom: 14px; }
+  h1 { margin: 0 0 4px; font-size: 18px; text-align: center; }
+  .sub { text-align: center; font-size: 11px; color: #4b5563; margin: 0; }
+  .sec { font-size: 14px; margin: 14px 0 4px; border-left: 3px solid #111827; padding-left: 8px; }
+  .sec-desc { font-size: 11px; color: #4b5563; margin: 0 0 8px; }
+  .q { break-inside: avoid; border: 1px solid #e5e7eb; border-radius: 4px; padding: 10px 12px; margin-bottom: 10px; }
+  .q-fig { text-align: center; margin: 8px 0; }
+  .q-fig svg { max-width: 440px; height: auto; border: 1px solid #d1d5db; background: #fff; }
+  .opts { list-style: none; padding: 0; margin: 6px 0; display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; font-size: 12px; }
+  .blank-line { margin: 8px 0; font-size: 12px; }
+  .q-ans { margin-top: 6px; padding-top: 6px; border-top: 1px dashed #d1d5db; font-size: 11.5px; color: #374151; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>${escapeHtml(schema.meta.title)}</h1>
+    <p class="sub">G4 真实渲染黑白可辨打印样卷（满分 30 分 · 生成日期 ${escapeHtml(date)} · 含教师答案与解析）</p>
+  </header>
+  ${blocks.join("\n")}
+</body>
+</html>`;
+}
+
 // ── 主流程 ────────────────────────────────────────────────────────────────
 
 async function main() {
@@ -2401,7 +2492,15 @@ async function main() {
   mkdirSync(outDir, { recursive: true });
 
   const docxFilename = "g4-sample-exam-3subjects.docx";
-  const docxInfo = { exported: false, filename: docxFilename, bytes: 0 };
+  const pdfFilename = "g4-sample-exam-3subjects.pdf";
+  const docxInfo = {
+    exported: false,
+    filename: docxFilename,
+    bytes: 0,
+    pdfExported: false,
+    pdfFilename,
+    pdfBytes: 0,
+  };
 
   if (!skipDocx) {
     const m08 = standardResults.find((r) => r.templateId === "M08");
@@ -2411,7 +2510,8 @@ async function main() {
       throw new Error("缺少 M08/P05/C02 代表渲染输出");
     }
 
-    const rasterImages = await rasterizeBatchViaBrowser([
+    const samplePdfHtml = buildSampleExamPdfHtml(m08, p05, c02, date);
+    const { results: rasterImages, pdfBytes } = await rasterizeBatchViaBrowser([
       {
         assetId: "a_0000000000000001",
         svg: m08.repRender.svg,
@@ -2444,7 +2544,7 @@ async function main() {
           { x: 0.65, y: 0.82, text: "冷水下进上出", anchor: "middle", boxed: true },
         ],
       },
-    ]);
+    ], samplePdfHtml);
 
     const schema = buildThreeSubjectExamSchema();
     const rows = buildPrintSheet(schema, { withAnswers: true });
@@ -2454,6 +2554,13 @@ async function main() {
 
     docxInfo.exported = true;
     docxInfo.bytes = docxBytes.byteLength;
+
+    if (pdfBytes !== null && pdfBytes.byteLength > 0) {
+      const pdfPath = join(outDir, pdfFilename);
+      writeFileSync(pdfPath, pdfBytes);
+      docxInfo.pdfExported = true;
+      docxInfo.pdfBytes = pdfBytes.byteLength;
+    }
   }
 
   const htmlContent = buildGalleryHtml({ date, standardResults, customResults, summary });
@@ -2479,6 +2586,7 @@ async function main() {
       `  - HTML 画册：${htmlPath}`,
       `  - Markdown 报告：${mdPath}`,
       `  - 3 科样卷 .docx：${docxInfo.exported ? `${join(outDir, docxFilename)} (${String(docxInfo.bytes)} B)` : "已跳过 (--skip-docx)"}`,
+      `  - 3 科样卷 .pdf：${docxInfo.pdfExported ? `${join(outDir, pdfFilename)} (${String(docxInfo.pdfBytes)} B)` : "已跳过 (--skip-docx)"}`,
     ].join("\n") + "\n",
   );
 }

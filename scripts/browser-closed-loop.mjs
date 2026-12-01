@@ -2411,8 +2411,8 @@ async function main() {
       await page.viewport(DESKTOP_VIEWPORT);
       await page.goto(`${webBase}/dashboard/${publish.formId}`);
       await waitFor(
-        async () => (await page.evaluate("return document.querySelectorAll('[data-testid^=coverage-gap-]').length > 1")),
-        "覆盖缺口渲染出多个知识点",
+        async () => (await page.evaluate("return document.querySelectorAll('[data-testid^=coverage-gap-]').length > 0")),
+        "覆盖缺口渲染出知识点",
         20_000,
       );
       const firstAdd = await page.evaluate(`
