@@ -57,6 +57,9 @@ export default defineConfig({
     outDir: "dist",
     sourcemap: true,
     target: "es2022",
+    // Keep tiny KaTeX woff2 fonts as external static files rather than data: URIs
+    // so production pages strictly satisfy `font-src 'self'` CSP with 0 violations.
+    assetsInlineLimit: 0,
     rollupOptions: {
       output: {
         // KaTeX carries the full math font/rendering table. Keep it in a
