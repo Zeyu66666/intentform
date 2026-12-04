@@ -2258,17 +2258,23 @@ async function vc22ClassroomControls(request, ctx) {
   checkNoLeak("VC22 GET /f/:slug (N-10)", rosterFill1.text);
   must(
     rosterFill1.json?.roster?.enabled === true &&
-      Array.isArray(rosterFill1.json?.roster?.entries) &&
-      rosterFill1.json.roster.entries.length === 3,
-    `VC22 公开页 roster 视图不对：${JSON.stringify(rosterFill1.json?.roster)}`,
+      rosterFill1.json.roster.entries === undefined &&
+      !rosterFill1.text.includes("占位成员"),
+    "VC22 公开页不应返回名单或姓名",
   );
   const rosterToken1 = rosterFill1.json?.submitToken;
   must(
     typeof rosterToken1 === "string" && rosterToken1.length > 0,
     `VC22 名单页缺少 submitToken：${firstLine(rosterFill1.text)}`,
   );
-  const memberA = rosterFill1.json.roster.entries.find((entry) => entry.label === "占位成员甲");
-  must(memberA !== undefined, `VC22 名单缺少占位成员甲：${JSON.stringify(rosterFill1.json.roster.entries)}`);
+  const memberA = rosterUpdated.json.entries.find((entry) => entry.label === "占位成员甲");
+  must(typeof memberA?.submitCode === "string", "VC22 教师名单缺少个人提交码");
+  must(!rosterFill1.text.includes(memberA.submitCode), "VC22 公开页不应返回提交码");
+
+  const missingToken = await request("POST", "/api/submissions", {
+    json: { slug: rosterSlug, formVersionId: rosterVersionId, answers: lowScoreAnswers, rosterSubmitCode: memberA.submitCode },
+  });
+  must(missingToken.status === 400, "VC22 名单卷缺提交令牌应拒绝");
 
   const missingIdentity = await request("POST", "/api/submissions", {
     json: {
@@ -2289,8 +2295,7 @@ async function vc22ClassroomControls(request, ctx) {
       formVersionId: rosterVersionId,
       answers: lowScoreAnswers,
       submitToken: rosterToken1,
-      rosterEntryId: memberA.id,
-      rosterLabel: memberA.label,
+      rosterSubmitCode: memberA.submitCode,
     },
   });
   must(
@@ -2309,8 +2314,7 @@ async function vc22ClassroomControls(request, ctx) {
       formVersionId: rosterVersionId,
       answers: fullScoreAnswers,
       submitToken: rosterToken2,
-      rosterEntryId: memberA.id,
-      rosterLabel: memberA.label,
+      rosterSubmitCode: memberA.submitCode,
     },
   });
   must(
@@ -2338,8 +2342,7 @@ async function vc22ClassroomControls(request, ctx) {
       formVersionId: rosterVersionId,
       answers: fullScoreAnswers,
       submitToken: rosterToken3,
-      rosterEntryId: memberA.id,
-      rosterLabel: memberA.label,
+      rosterSubmitCode: memberA.submitCode,
     },
   });
   must(
@@ -3914,6 +3917,13 @@ async function vc27ZeroKeyFigureReplayLoop() {
       `VC27 q1-vertex spec.templateId 应为 M01，实际 ${JSON.stringify({ templateId: firstFig.json?.templateId, specTemplateId: firstFig.json?.spec?.templateId })}`,
     );
     assertSafeFigureSvg(firstFig.json?.svg, "VC27 replay q1-vertex");
+    must(
+      firstFig.json.spec.showVertex === false &&
+        firstFig.json.spec.showAxisOfSymmetry === false &&
+        firstFig.json.legend.length === 0 &&
+        (firstFig.json.annotations?.length ?? 0) === 0,
+      "VC27 求顶点题的旧实录须隐藏待求答案及标注",
+    );
 
     // 3. 同载荷二次调用，断言 SVG 逐字节完全一致
     const secondFig = await request("POST", `/api/forms/${quizForm.id}/figure`, {
