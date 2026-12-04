@@ -831,7 +831,7 @@ describe("全量 24 类模板正向用例矩阵（>= 48 条有效用例）", () 
     }
   });
 
-  it.each(VALID_CASES)("$id 正向：$name", ({ id, input }) => {
+  it.each(VALID_CASES)("$id 正向：$name", ({ id, input }: ValidFixtureCase) => {
     const parsed = figureSpecSchema.parse(input);
     expect(parsed.templateId).toBe(id);
     expect(validateFigureSpec(parsed)).toEqual({ ok: true });
@@ -1112,7 +1112,7 @@ describe("全量 24 类模板负向/越界反例矩阵（>= 24 条规则反例�
     }
   });
 
-  it.each(NEGATIVE_RULE_CASES)("$id 负向：$name -> $expectedCode", ({ input, expectedCode }) => {
+  it.each(NEGATIVE_RULE_CASES)("$id 负向：$name -> $expectedCode", ({ input, expectedCode }: NegativeRuleCase) => {
     const parsed = figureSpecSchema.parse(input);
     const res = validateFigureSpec(parsed);
     expect(res.ok).toBe(false);

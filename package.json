@@ -6,8 +6,8 @@
   "description": "意卷 IntentForm — 自然语言驱动的表单 / 考卷生成引擎",
   "license": "UNLICENSED",
   "engines": {
-    "node": ">=20.11.0",
-    "pnpm": ">=9"
+    "node": "24.x",
+    "pnpm": "11.24.0"
   },
   "packageManager": "pnpm@11.24.0",
   "scripts": {

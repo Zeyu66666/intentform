@@ -23,6 +23,9 @@ data/
 *.sqlite3
 fixtures/replays/*.tmp
 
+# Microsoft Word 正在编辑时生成的锁文件
+~$*.docx
+
 # ---- 编辑器与系统 ----
 .idea/
 .vscode/*

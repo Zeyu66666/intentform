@@ -6,10 +6,10 @@
 ## 1. 项目与不可协商的技术基线
 
 - 产品：**意卷 IntentForm** —— 教师粘贴课程大纲 → 流式生成可发布测验（含 LaTeX）→ 学生手机作答 → 自动判分 + 看板。
-- 运行时：Node 20 LTS（`engines: >=20.11.0`）、pnpm（`engines: >=9`）、TypeScript 全栈、pnpm monorepo。
-- 版本锁定三件套：`.nvmrc`（`20`）、`package.json` 的 `engines` 与 `packageManager`。三者必须一致，改一个就同步改另外两个。
+- 运行时：Node 24 LTS（`engines: 24.x`）、pnpm 11.24.0、TypeScript 全栈、pnpm monorepo。
+- 版本锁定三件套：`.nvmrc`（`24`）、`package.json` 的 `engines` 与 `packageManager`。三者必须一致，改一个就同步改另外两个。
 - 前端：React 18 + Vite 5 + Tailwind 3 + KaTeX。**不引 Radix / ECharts**（现状即如此，看板用数字表 + CSS 条）。**系统字体栈，KaTeX 字体随包发布，不引外部 CDN**——除 live 模式外复现过程零外网依赖。
-- 后端：零框架 `node:http`（**不引 Hono**，I4 已按此交付）+ better-sqlite3（只用预编译语句，版本固定在有 Node 20 预编译包的版本上）+ Zod（在 `packages/schema`）+ **`@node-rs/argon2`（预编译二进制，免 node-gyp；备选 `crypto.scrypt`）**。
+- 后端：零框架 `node:http`（**不引 Hono**，I4 已按此交付）+ better-sqlite3（只用预编译语句，使用支持 Node 24 的原生预编译包）+ Zod（在 `packages/schema`）+ **`@node-rs/argon2`（预编译二进制，免 node-gyp；备选 `crypto.scrypt`）**。
   id 用 `node:crypto` 的 `randomBytes`（`server/src/ids.ts`），**不引 nanoid**。
   不用 `argon2`：它要靠 node-gyp 在评委机器上现场编译，那是「10 分钟复现」最大的不确定项。
 - LLM：OpenAI 兼容协议；上游 SSE **手写 `fetch` 流式读取**，不引任何厂商 SDK。
@@ -58,7 +58,7 @@
 
 | 项 | 红线 |
 |---|---|
-| 密钥 | 启动时只从服务端 `.env` / 进程环境读取；`.env` 永不入库，只提交 `.env.example`。**唯一例外（A-24）**：已登录教师可在网页「模型设置」提交 API Key 供当前进程使用；Key 只存内存，不写 `.env`、不落库、不进日志，任何响应只回 `hasApiKey`，重启后回到启动配置；`ADMIN_EMAIL` 非空时只有该邮箱可写。**搜索 Key（P24）同 A-24 规则**：与模型 Key 同一路由/同一内存生命周期，只回 `hasSearchKey`，不进日志与响应；搜索只在 `live ∧ 请求勾选 ∧ 端点非空 ∧ Key 非空` 时外呼，离线模式零外呼 |
+| 密钥 | 启动时只从服务端 `.env` / 进程环境读取；`.env` 永不入库，只提交 `.env.example`。**唯一例外（A-24）**：已登录教师可在网页「模型设置」提交 API Key 供当前进程使用；Key 只存内存，不写盘或日志，响应只回 `hasApiKey`。生产只允许 `ADMIN_EMAIL` 写入，端点由部署配置指定。更换端点须重新提供凭据。**搜索 Key（P24）同 A-24 规则**：只回 `hasSearchKey`；搜索只在 `live ∧ 请求勾选 ∧ 端点非空 ∧ Key 非空` 时外呼，离线模式零外呼 |
 | 日志 | 不记录 Key、密码、`Authorization`、完整答卷；AI 辅助评分不得记录学生答案或模型原文 |
 | SQL | 只用 better-sqlite3 预编译语句，禁止字符串拼接 |
 | XSS | 禁止 `dangerouslySetInnerHTML`，唯一例外是 KaTeX 输出（`trust:false`、`strict`） |
