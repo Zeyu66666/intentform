@@ -71,7 +71,7 @@
 
 | 层 | 选型 |
 |---|---|
-| 运行时 | Node 20 LTS（`>=20.11.0`，靠 `--experimental-strip-types` 直跑 TS）、pnpm（`>=9`） |
+| 运行时 | Node 24 LTS（`24.x`，直接运行 TypeScript）、pnpm 11.24.0 |
 | 语言 | TypeScript 全栈，`strict` + `noUncheckedIndexedAccess` + `exactOptionalPropertyTypes` |
 | 前端 | React 18 + Vite 5 + Tailwind 3 + KaTeX（系统字体栈，KaTeX 字体随包发布，不引外部 CDN）；生产构建把 KaTeX 拆成独立 chunk（主入口 426.78 kB，低于 500 kB 警告线） |
 | 服务端 | 零框架 `node:http` + better-sqlite3（只用预编译语句）+ Zod + `@node-rs/argon2` |
@@ -101,14 +101,23 @@ docs              证据、留痕、交付文档
 
 ### 前置要求
 
-- Node ≥ 20.11（`.nvmrc` 固定为 `20`）
-- pnpm ≥ 9（`packageManager` 固定为 `pnpm@11.24.0`）
+- Node 24 LTS（`.nvmrc` 固定为 `24`）
+- pnpm 11.24.0（`npm install --global pnpm@11.24.0`）
 
 ### 启动
 
+`pnpm seed` 会重建所指数据库。新开两个终端分别运行后端和前端，在后端终端先指定独立的演示库。
+
+```powershell
+$env:DATABASE_PATH = "./data/intentform-demo.db"
+$env:LLM_MODE = "replay"
+```
+
+在 Bash 中使用 `export DATABASE_PATH=./data/intentform-demo.db LLM_MODE=replay`。
+
 ```bash
-pnpm install
-pnpm seed                     # 重建 demo 库，打印演示账号与两个学生短链
+pnpm install --frozen-lockfile
+pnpm seed                     # 仅在演示库运行，重建后打印账号与两个学生短链
 pnpm dev:server               # http://127.0.0.1:8787
 pnpm dev:web                  # http://127.0.0.1:5173
 ```
@@ -123,7 +132,7 @@ pnpm dev:web                  # http://127.0.0.1:5173
 teacher@example.com / intentform-demo
 ```
 
-`pnpm seed` 会重建 `data/intentform.db`，生成 1 份「初二数学 · 二次函数随堂测」、1 份「课程反馈 · 第 3 周」问卷与 30 条虚构提交（24 条测验 + 6 条问卷）。所有内容均为虚构：邮箱用 `example.com` 保留域，学生 IP 用 `192.0.2.0/24`（RFC 5737 文档专用段）。
+`pnpm seed` 生成 1 份「初二数学 · 二次函数随堂测」、1 份「课程反馈 · 第 3 周」问卷与 30 条虚构提交（24 条测验 + 6 条问卷）。邮箱用 `example.com` 保留域，学生 IP 用 `192.0.2.0/24`（RFC 5737 文档专用段）。
 
 ### Docker 部署
 
@@ -167,7 +176,7 @@ LLM_MODE=live LLM_API_KEY=sk-... pnpm dev:server
 | 看问卷收集页 | 首页把表单类型切到「问卷」→ 生成 → 发布 → 学生端填写 → 看板按字段回收统计（不出现平均分、满分；单选/多选/量表附各选项计数与占比） |
 | 删掉一份表单 | `/dashboard` 选中表单 →「删除表单」→ 就地二次确认；列表、学生短链与提交统计一起下线，历史版本与提交仍保留（逻辑删除） |
 | 只玩数据（不看生成） | `pnpm seed` 后登录 → `/dashboard`，已有 2 份表单与 30 条提交 |
-| 10 分钟零 Key 体验 AI 配图 | `pnpm seed` 启动后用 `teacher@example.com` 登录 → 打开演示卷「初二数学 · 二次函数随堂测」编辑页 → 选中第 1 题（`q1-vertex`）点击「生成 AI 配图」直接命中已录制的 `figure.v3`（`a1b29895...`）零 Key 回放 → 调参/隐藏顶点或添加图内中文标注（走确定性 `/figure/render`）→ 采用保存、发布并在手机端 `/f/:slug`、打印页与 Word 导出查看 |
+| 10 分钟零 Key 体验 AI 配图 | `pnpm seed` 后启动并登录 → 打开「初二数学 · 二次函数随堂测」编辑页 → 选中第 1 题（`q1-vertex`），「生成 AI 配图」命中 `figure.v3` 实录，求顶点题自动隐藏答案标注 → 采用、保存、发布 → 在学生端、打印页和 Word 中核对同一张图 |
 
 前端路由共七条：`/`（生成页）、`/login`、`/dashboard`（可带表单 id）、`/forms/:id/edit`、`/forms/:id/print`（打印版考卷）、`/settings`（模型设置）、`/f/:slug`（学生收集页）。教师页统一先确认登录；`/f/:slug` 保持匿名可填。
 
@@ -203,7 +212,8 @@ pnpm verify                     # = node scripts/verify.mjs，VC1–VC27
 pnpm replay:canonical           # 规范化回放一致性校验（同需求两次 replay SHA-256 一致）
 node --experimental-strip-types packages/llm/src/check-fixtures.ts  # 24/24 实录回放夹具自检
 node scripts/metrics.mjs --check         # 校验 metrics.json 与文档指标一致
-node scripts/browser-closed-loop.mjs     # 生产构建 + 真浏览器 22 步闭环
+node scripts/browser-closed-loop.mjs     # 生产构建 + 真浏览器，最后验证零 Key 题图回放
+node --experimental-strip-types eval/classroom-load.mjs  # 50 份批次和千份看板的单进程基准
 pnpm eval                       # 整份需求达标率（模式随 LLM_MODE；未设置时为 mock，replay/mock 不用 Key）
 node --experimental-strip-types eval/run-figure.mjs --mode mock      # 36 题全科目 AI 配图基准 + 4 探针（默认 mock）
 ```
@@ -216,7 +226,8 @@ node --experimental-strip-types eval/run-figure.mjs --mode mock      # 36 题全
 | `node scripts/replay-canonical.mjs --json` | 规范化回放一致性校验：独立起 `LLM_MODE=replay` 临时服务，两次生成同一预置需求并断言去挥发字段后的规范化 SSE 逐字节与 SHA-256 一致 |
 | `node --experimental-strip-types packages/llm/src/check-fixtures.ts` | 24/24 条真实 `api.deepseek.com` 实录夹具协议与时长核验（覆盖 `plan.v3` / `generate.v7` / `verify.v1` / `patch.v2` / `repair.v1` / `figure.v1–v3`） |
 | `node scripts/metrics.mjs --check` | 快速只读校验 `docs/evidence/metrics.json` 与 `README.md`、`docs/deliverables/README.md` 指标一致（`--sync` 实跑采集并写回） |
-| `node scripts/browser-closed-loop.mjs` | 先构建生产前端、再由同源 Node 托管，用 headless Chrome 点完二十二步（含 AI 学科配图闭环：缺图批量、图内中文标注、确定性重渲染、跨会话配方恢复、不支持重画保留原图、手机/暗色/打印/Word 双嵌图及零 CSP 违规）并写截图到 `docs/evidence/`；同时断言首页 CSP 响应头与零控制台 CSP 报错 |
+| `node scripts/browser-closed-loop.mjs` | 同源生产构建的 23 步浏览器脚本。第 21 步检查 WebP 转 PNG 后嵌入 Word，第 23 步检查零 Key 回放图、发布、手机交卷及 PDF／Word 内嵌。历史 22 步截图见 `docs/evidence/` |
+| `node --experimental-strip-types eval/classroom-load.mjs` | 使用临时 SQLite 文件和应用路由，在单进程完成 50 份批次和 1,000 份累计写入，报告看板延迟 |
 | `pnpm eval` | 30 条需求集（28 条可判定需求 + 2 条澄清探针）的整份达标率，报告写入 `eval/runs/<runId>/` 并更新 `eval/runs/latest.json`；`latest.json` 记录最近一次运行，任何模式都会覆盖它（可能指向 mock/replay，不保证是 live） |
 | `node --experimental-strip-types eval/run-figure.mjs --mode mock` | 36 题全科目 AI 配图基准（覆盖全 24 类模板、5 题防泄题/纠错检查）+ 4 条独立澄清/超范围探针（实测 live 报告见 `docs/evidence/figure/g4-live-36-eval-2026-12-01.md`） |
 | `node --experimental-strip-types scripts/export-figure-gallery.mjs` | 导出 24 类（48 正向 / 24 反例）+ 12 类 `CUSTOM` 静态白底审阅画册与三科打印样卷（`.docx`/`.pdf`） |
@@ -340,7 +351,7 @@ AI 辅助评分（A-23）是**教师侧**的另一个数据出口：只有教师
 | `SESSION_TTL_HOURS` | `72` | 会话有效期 |
 | `COOKIE_SECURE` | `false` | 仅 HTTPS 部署开启；本地 `http://127.0.0.1` 必须关闭 |
 | `ARGON2_MEMORY_KIB` | `65536` | argon2id 内存成本，下限 8192 |
-| `ADMIN_EMAIL` | 空 | 允许在网页「模型设置」里改全局模型配置的教师邮箱；空 = 任意已登录教师可改（单教师演示），生产建议填写 |
+| `ADMIN_EMAIL` | 空 | 允许修改全局模型配置的教师邮箱。留空时生产环境为只读，开发环境允许已登录教师修改。生产端点由部署配置指定 |
 | `RATE_GENERATE_PER_MIN` | `10` | 生成 / 澄清 / 规划 / 参考试卷解析的每分钟配额（按来源 IP 哈希） |
 | `RATE_SUBMIT_PER_MIN` | `30` | 学生提交每分钟配额 |
 | `RATE_SUGGEST_PER_MIN` | `10` | 一句话改题 / 覆盖矩阵补题 / AI 辅助评分 / 配图上传的每分钟配额（服务端识别，模板未列） |
@@ -385,7 +396,7 @@ AI 辅助评分（A-23）是**教师侧**的另一个数据出口：只有教师
 - 打印页的「当前草稿 / 已发布版」切换只有 HTTP 用例与组件代码证据，浏览器闭环尚未覆盖该步。
 - `replay` / `mock` 模式证明的是链路通电与确定性，不证明模型输出质量；模型能力以 `docs/evidence/eval/live-quality-summary-2026-11-12.md` 与 `eval/runs/latest.json` 指向的 live 报告为准（`latest.json` 只是最近一次运行，任何模式都会覆盖它）。
 - 浏览器闭环目前只在 Windows + Chrome 156 上验证过；其他平台未取得实测证据。
-- 学生端无账号体系，未开启名单时保持匿名短链作答；所有已发布表单均下发一次性 HMAC-SHA256 提交令牌防重放，并可配置轻量名单及手动/定时收卷控制。
+- 学生端支持匿名短链作答和名单收卷。开启名单后，请从教师看板逐人私发提交码。名单卷要求个人提交码和页面下发的一次性令牌。重新配置 `SESSION_SECRET` 后应重新发码，本地要跨重启使用同一批提交码时也须设置稳定的密钥。
 - 「提交后展示答案解析」开启后，交过一次的学生可以把答案转给别人；这是该功能的固有代价，所以默认关闭、由教师逐表单开启。
 - 打印版默认打当前草稿；表单已发布时可在打印页显式选择已发布版（未发布时该选项禁用）。
 - 暗色模式会同步覆盖 KaTeX 公式与错误降级文本的颜色；复杂公式仍应在目标浏览器中目视复核。
@@ -398,6 +409,7 @@ AI 辅助评分（A-23）是**教师侧**的另一个数据出口：只有教师
 - `AGENTS.md` —— 模块边界、类型契约、提交纪律、安全红线（改代码前先读）
 - `docs/evidence/README.md` —— 两种证据的边界、怎么重跑、最近一次运行的 commit 指针
 - `docs/evidence/video-script.md` —— 七段演示视频的录制清单
+- `docs/evidence/video.md` —— 已核验成片及国赛视频登记
 - `docs/evidence/eval/live-quality-summary-2026-11-12.md` —— 历次 live 评测与对比索引（含 2026-10-28 基线与 2026-11-27 全量核对实测 `live-comparison-2026-11-27.md` / `live-repair-2026-11-27.md`）
 - `docs/evidence/figure/` —— AI 学科配图全套实证（[`g4-live-36-eval-2026-12-01.md`](docs/evidence/figure/g4-live-36-eval-2026-12-01.md) 36 题 Live 36/36 + 探针 4/4、[`g3-longtail-eval-2026-11-27.md`](docs/evidence/figure/g3-longtail-eval-2026-11-27.md) 12 题长尾 12/12、[`g4-24-gallery-2026-12-01.html`](docs/evidence/figure/g4-24-gallery-2026-12-01.html) 与 [`g4-sample-gallery-2026-12-01.md`](docs/evidence/figure/g4-sample-gallery-2026-12-01.md) 24 类画册 48 正向 / 24 反例、[`g4-sample-exam-3subjects.pdf`](docs/evidence/figure/g4-sample-exam-3subjects.pdf) / [`.docx`](docs/evidence/figure/g4-sample-exam-3subjects.docx) 三科打印样卷、[`g4-teacher-cost-and-review-2026-12-01.md`](docs/evidence/figure/g4-teacher-cost-and-review-2026-12-01.md) 教师效率实测对照与审阅边界）
 - `docs/prompt-log/` —— 每个迭代的提问记录与 summary（`P00–P52`，总索引见 `docs/prompt-log/INDEX.md`，含被否决的 AI 建议、真实 bug、偏离计划项）
