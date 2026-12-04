@@ -2950,13 +2950,19 @@ async function vc24FigureAndAssetClosedLoop(request) {
       typeof figRes.json?.alt === "string" && figRes.json.alt.trim().length > 0,
       `VC24 ${itemId} alt 应非空`,
     );
-    must(
-      Array.isArray(figRes.json?.legend) && figRes.json.legend.length > 0,
-      `VC24 ${itemId} legend 应非空`,
-    );
     if (itemId === "fig-m01") {
       q1Spec = figRes.json.spec;
       q1Svg = svg;
+      must(
+        q1Spec.showVertex === false && q1Spec.showAxisOfSymmetry === false &&
+          Array.isArray(figRes.json.legend) && figRes.json.legend.length === 0,
+        "VC24 学生待求顶点时应隐藏答案标记和图例",
+      );
+    } else {
+      must(
+        Array.isArray(figRes.json?.legend) && figRes.json.legend.length > 0,
+        `VC24 ${itemId} legend 应非空`,
+      );
     }
   }
 

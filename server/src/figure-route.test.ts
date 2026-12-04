@@ -238,7 +238,12 @@ describe("POST /api/forms/:id/figure", () => {
       expect(res.json.width).toBe(560);
       expect(res.json.height).toBe(340);
       expect(res.json.alt.length).toBeGreaterThan(0);
-      expect(res.json.legend.length).toBeGreaterThan(0);
+      if (entry.expectedTemplate === "M01") {
+        expect(res.json.spec).toMatchObject({ showVertex: false, showAxisOfSymmetry: false });
+        expect(res.json.legend).toEqual([]);
+      } else {
+        expect(res.json.legend.length).toBeGreaterThan(0);
+      }
       expect(validateGeneratedSvg(res.json.svg)).toEqual({ ok: true });
     }
 
@@ -320,7 +325,14 @@ describe("POST /api/forms/:id/figure", () => {
     if (redrawn.json.status === "ready") {
       expect(redrawn.json.source).toBe("deterministic");
       expect(redrawn.json.promptVersion).toBe("manual");
-      expect(redrawn.json.alt).toBe("开口向下的抛物线");
+      expect(redrawn.json.alt).toBe("二次函数在坐标系中的图像");
+      expect(redrawn.json.spec).toMatchObject({
+        showVertex: false,
+        showAxisOfSymmetry: false,
+        showRoots: false,
+        showYIntercept: false,
+      });
+      expect(redrawn.json.legend).toEqual([]);
       expect(redrawn.json.svg).not.toBe(originalSvg);
       expect(validateGeneratedSvg(redrawn.json.svg)).toEqual({ ok: true });
     }
