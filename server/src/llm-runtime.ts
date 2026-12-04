@@ -14,6 +14,7 @@ import {
   type LlmMode,
   type LlmRuntimeConfig,
 } from "@intentform/llm";
+import { isProductionEnvironment } from "./security.ts";
 
 export interface LlmSettingsInput {
   readonly mode: LlmMode;
@@ -81,6 +82,7 @@ export function createLlmRuntime(initial: LlmRuntimeConfig, rawEnv: NodeJS.Proce
   // 搜索配置与模型配置分开存：它不参与 `resolveLlmRuntimeConfig`（那是上游模型的配置），
   // 但同样只活在进程内存里，重启后回到环境变量。
   let searchBaseUrl = normalizeSearchBaseUrl(rawEnv["SEARCH_BASE_URL"] ?? "");
+  const deployedSearchBaseUrl = searchBaseUrl;
   let searchApiKey = (rawEnv["SEARCH_API_KEY"] ?? "").trim();
 
   const rebuild = (
@@ -113,9 +115,10 @@ export function createLlmRuntime(initial: LlmRuntimeConfig, rawEnv: NodeJS.Proce
     }),
     searchSettings: () => ({ baseUrl: searchBaseUrl, apiKey: searchApiKey }),
     update: (input) => {
+      const modelEndpointChanges = input.baseUrl.trim().replace(/\/+$/, "") !== current.baseUrl;
       const nextKey =
         input.apiKey === undefined
-          ? apiKey
+          ? (modelEndpointChanges ? null : apiKey)
           : input.apiKey.trim() === ""
             ? null
             : input.apiKey.trim();
@@ -125,10 +128,16 @@ export function createLlmRuntime(initial: LlmRuntimeConfig, rawEnv: NodeJS.Proce
           ? searchBaseUrl
           : normalizeSearchBaseUrl(input.searchBaseUrl);
       const nextSearchKey =
-        input.searchApiKey === undefined ? searchApiKey : input.searchApiKey.trim();
+        input.searchApiKey === undefined
+          ? (nextSearchBaseUrl === searchBaseUrl ? searchApiKey : "")
+          : input.searchApiKey.trim();
       // 先解析成功再赋值：非法端点/缺 Key 时连「下一次重试要用的端点」也不能被改脏，
       // 否则教师改回合法值时会带着上一笔坏输入一起失败。
       const next = rebuild(input.mode, input.baseUrl, input.model, nextKey);
+      if (isProductionEnvironment(rawEnv) &&
+          (next.baseUrl !== initial.baseUrl || nextSearchBaseUrl !== deployedSearchBaseUrl)) {
+        throw new LlmError("llm_config", "生产环境请在部署配置中修改模型和搜索端点");
+      }
       apiKey = nextKey;
       searchBaseUrl = nextSearchBaseUrl;
       searchApiKey = nextSearchKey;

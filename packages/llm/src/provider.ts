@@ -54,7 +54,7 @@ export interface StreamChatOptions {
   readonly signal?: AbortSignal;
 }
 
-const defaultFetch: FetchLike = (url, init) => fetch(url, init);
+const defaultFetch: FetchLike = (url, init) => fetch(url, { ...init, redirect: "error" });
 
 /** `baseUrl` 允许带或不带结尾斜杠，也允许已经写到 `/v1`。 */
 export function chatCompletionsUrl(baseUrl: string): string {
