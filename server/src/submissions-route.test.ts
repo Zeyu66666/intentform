@@ -386,44 +386,28 @@ describe("P47 课堂交付：收卷控制、一次性令牌防重放与轻量名
     expect(zhang).toBeDefined();
     expect(li).toBeDefined();
 
-    // 缺少名单身份 -> 400
-    const missingIdentity = await call(app, "POST", "/api/submissions", {
-      body: submitBody(quiz.slug, quiz.versionId, CORRECT_ANSWERS),
-    });
-    expect(missingIdentity.status).toBe(400);
-
-    // 不在名单中 -> 400 且绝不回显输入姓名
-    const unknownName = await call(app, "POST", "/api/submissions", {
-      body: {
-        ...submitBody(quiz.slug, quiz.versionId, CORRECT_ANSWERS),
-        rosterLabel: "陌生人SecretName",
-      },
-    });
-    expect(unknownName.status).toBe(400);
-    expect(unknownName.text).not.toContain("陌生人SecretName");
-    expect(unknownName.json).toMatchObject({
-      ok: false,
-      error: "bad_request",
-      message: "该成员不在当前名单中，请核对后重试",
-    });
-
-    // rosterEntryId 与 rosterLabel 不指向同一人 -> 400
-    const mismatched = await call(app, "POST", "/api/submissions", {
-      body: {
-        ...submitBody(quiz.slug, quiz.versionId, CORRECT_ANSWERS),
-        rosterEntryId: zhang?.id,
-        rosterLabel: li?.label,
-      },
-    });
-    expect(mismatched.status).toBe(400);
-
-    // 正常提交（使用归一化姓名匹配）
     const fill1 = await call<FillViewResponse>(app, "GET", `/f/${quiz.slug}`);
+    expect(fill1.json.roster).toEqual({ enabled: true, allowResubmit: false });
+    expect(fill1.text).not.toContain(zhang?.label);
+    expect(fill1.text).not.toContain(zhang?.submitCode);
+
+    const answer = submitBody(quiz.slug, quiz.versionId, CORRECT_ANSWERS);
+    const missingToken = await call(app, "POST", "/api/submissions", {
+      body: { ...answer, rosterSubmitCode: zhang?.submitCode },
+    });
+    expect(missingToken.status).toBe(400);
+
+    const invalidCode = await call(app, "POST", "/api/submissions", {
+      body: { ...answer, submitToken: fill1.json.submitToken, rosterSubmitCode: zhang?.id },
+    });
+    expect(invalidCode.status).toBe(400);
+    expect(invalidCode.text).not.toContain(zhang?.id);
+
     const first = await call<SubmitResponse>(app, "POST", "/api/submissions", {
       body: {
         ...submitBody(quiz.slug, quiz.versionId, { "q-single": "op1" }),
         submitToken: fill1.json.submitToken,
-        rosterLabel: "  张三  ",
+        rosterSubmitCode: zhang?.submitCode,
       },
     });
     expect(first.status).toBe(201);
@@ -434,7 +418,7 @@ describe("P47 课堂交付：收卷控制、一次性令牌防重放与轻量名
       body: {
         ...submitBody(quiz.slug, quiz.versionId, CORRECT_ANSWERS),
         submitToken: fill2.json.submitToken,
-        rosterEntryId: zhang?.id,
+        rosterSubmitCode: zhang?.submitCode,
       },
     });
     expect(blockedResubmit.status).toBe(409);
@@ -448,7 +432,7 @@ describe("P47 课堂交付：收卷控制、一次性令牌防重放与轻量名
       body: {
         ...submitBody(quiz.slug, quiz.versionId, CORRECT_ANSWERS),
         submitToken: fill2.json.submitToken,
-        rosterEntryId: li?.id,
+        rosterSubmitCode: li?.submitCode,
       },
     });
     expect(liOk.status).toBe(201);
@@ -463,7 +447,7 @@ describe("P47 课堂交付：收卷控制、一次性令牌防重放与轻量名
       body: {
         ...submitBody(quiz.slug, quiz.versionId, CORRECT_ANSWERS),
         submitToken: fill3.json.submitToken,
-        rosterEntryId: zhang?.id,
+        rosterSubmitCode: zhang?.submitCode,
       },
     });
     expect(secondZhang.status).toBe(201);

@@ -16,7 +16,7 @@ import {
   COLLECTION_CLOSED_MESSAGE,
   DUPLICATE_SUBMISSION_MESSAGE,
   VERSION_CONFLICT_MESSAGE,
-  normalizeRosterLabel,
+  ROSTER_SUBMIT_CODE_MAX_CHARS,
   type AnswerValue,
   type FillViewResponse,
   type FormKind,
@@ -90,69 +90,33 @@ export function toWireAnswers(
   return wire;
 }
 
-export interface SelectedRosterIdentity {
-  readonly rosterEntryId?: string;
-  readonly rosterLabel?: string;
-}
-
 export type RosterSelectionResult =
-  | { readonly ok: true; readonly identity: SelectedRosterIdentity | undefined }
+  | { readonly ok: true; readonly code?: string }
   | { readonly ok: false; readonly message: string };
 
-/**
- * 解析学生端轻量名单身份：未启用名单时返回 `identity: undefined`；
- * 启用名单时优先匹配下拉框 `selectedEntryId`，其次用归一化标签匹配 `typedLabel`。
- */
 export function resolveRosterSelection(
   roster: PublicRosterView | undefined,
-  selectedEntryId: string,
-  typedLabel: string,
+  value: string,
 ): RosterSelectionResult {
-  if (roster === undefined || !roster.enabled) {
-    return { ok: true, identity: undefined };
+  if (roster === undefined) return { ok: true };
+  const code = value.trim();
+  if (code === "" || code.length > ROSTER_SUBMIT_CODE_MAX_CHARS) {
+    return { ok: false, message: "请输入老师发放的个人提交码" };
   }
-
-  const trimmedId = selectedEntryId.trim();
-  if (trimmedId !== "") {
-    const matchedById = roster.entries.find((entry) => entry.id === trimmedId);
-    if (matchedById !== undefined) {
-      return {
-        ok: true,
-        identity: { rosterEntryId: matchedById.id, rosterLabel: matchedById.label },
-      };
-    }
-  }
-
-  const normalized = normalizeRosterLabel(typedLabel);
-  if (normalized === "") {
-    return { ok: false, message: "请选择或填写你的姓名/学号" };
-  }
-
-  const matchedByLabel = roster.entries.find(
-    (entry) => normalizeRosterLabel(entry.label) === normalized,
-  );
-  if (matchedByLabel === undefined) {
-    return { ok: false, message: "名单中未找到该姓名/学号，请从列表选择或核对输入" };
-  }
-
-  return {
-    ok: true,
-    identity: { rosterEntryId: matchedByLabel.id, rosterLabel: matchedByLabel.label },
-  };
+  return { ok: true, code };
 }
 
 export function buildSubmitRequest(
   view: FillViewResponse,
   answers: AnswerState,
-  identity?: SelectedRosterIdentity,
+  rosterSubmitCode?: string,
 ): SubmitRequest {
   return {
     slug: view.slug,
     formVersionId: view.versionId,
     answers: toWireAnswers(view.form.items, answers),
     ...(view.submitToken === undefined ? {} : { submitToken: view.submitToken }),
-    ...(identity?.rosterEntryId === undefined ? {} : { rosterEntryId: identity.rosterEntryId }),
-    ...(identity?.rosterLabel === undefined ? {} : { rosterLabel: identity.rosterLabel }),
+    ...(rosterSubmitCode === undefined ? {} : { rosterSubmitCode }),
   };
 }
 

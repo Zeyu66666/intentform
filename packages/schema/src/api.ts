@@ -41,7 +41,7 @@ import type {
 import { patchOpsSchema, type PatchChange, type PatchError, type PatchOp } from "./patch.ts";
 import { jsonPatchOpsSchema, type JsonPatchOp } from "./json-patch.ts";
 import {
-  ROSTER_LABEL_MAX_CHARS,
+  ROSTER_SUBMIT_CODE_MAX_CHARS,
   SUBMIT_TOKEN_MAX_CHARS,
   isoDateTimeNullableSchema,
   type CollectionStatus,
@@ -650,12 +650,10 @@ export const submitRequestSchema = z.object({
   formVersionId: z.string().min(1).max(64),
   /** 键是字段 id；未知键由服务端拒绝（学生改 DOM 加字段不该静默计 0 分）。 */
   answers: z.record(answerValueSchema),
-  /** 一次性防重复提交令牌（P47 N-11）；可选以兼容旧客户端与既有校验。 */
+  /** 名单卷必须提供；匿名卷保留旧客户端兼容。 */
   submitToken: z.string().trim().min(1).max(SUBMIT_TOKEN_MAX_CHARS).optional(),
-  /** 轻量名单匹配条目的 id（P47 N-10）；可选。 */
-  rosterEntryId: z.string().trim().min(1).max(64).optional(),
-  /** 轻量名单展示标签（P47 N-10）；可选。 */
-  rosterLabel: z.string().trim().min(1).max(ROSTER_LABEL_MAX_CHARS).optional(),
+  /** 教师单独发放的名单提交码。 */
+  rosterSubmitCode: z.string().trim().min(1).max(ROSTER_SUBMIT_CODE_MAX_CHARS).optional(),
 });
 
 export type SubmitRequest = z.infer<typeof submitRequestSchema>;

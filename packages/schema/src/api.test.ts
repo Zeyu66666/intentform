@@ -421,27 +421,24 @@ describe("课堂交付契约（P47：N-10 / N-11 / N-12）", () => {
     ).toBe(false);
   });
 
-  it("submitRequestSchema 的 submitToken / rosterEntryId / rosterLabel 均可选且做边界校验", () => {
+  it("submitRequestSchema 的提交令牌与个人提交码支持裁剪和长度校验", () => {
     const legacy = submitRequestSchema.parse({
       slug: "k3x9",
       formVersionId: "v_1",
       answers: { q_one: "a" },
     });
     expect(legacy.submitToken).toBeUndefined();
-    expect(legacy.rosterEntryId).toBeUndefined();
-    expect(legacy.rosterLabel).toBeUndefined();
+    expect(legacy.rosterSubmitCode).toBeUndefined();
 
     const withAll = submitRequestSchema.parse({
       slug: "k3x9",
       formVersionId: "v_1",
       answers: { q_one: "a" },
       submitToken: "  tok_abc  ",
-      rosterEntryId: "  r_1  ",
-      rosterLabel: "  张三  ",
+      rosterSubmitCode: "  personal-code  ",
     });
     expect(withAll.submitToken).toBe("tok_abc");
-    expect(withAll.rosterEntryId).toBe("r_1");
-    expect(withAll.rosterLabel).toBe("张三");
+    expect(withAll.rosterSubmitCode).toBe("personal-code");
 
     expect(
       submitRequestSchema.safeParse({
@@ -464,7 +461,7 @@ describe("课堂交付契约（P47：N-10 / N-11 / N-12）", () => {
         slug: "k3x9",
         formVersionId: "v_1",
         answers: { q_one: "a" },
-        rosterLabel: "x".repeat(65),
+        rosterSubmitCode: "x".repeat(129),
       }).success,
     ).toBe(false);
   });

@@ -131,7 +131,9 @@ describe("GET /f/:slug", () => {
     });
     expect(closedRosterView.json.roster?.enabled).toBe(true);
     expect(closedRosterView.json.roster?.allowResubmit).toBe(true);
-    expect(closedRosterView.json.roster?.entries.map((e) => e.label)).toEqual(["张三", "李四"]);
+    expect(closedRosterView.json.roster).toEqual({ enabled: true, allowResubmit: true });
+    expect(closedRosterView.text).not.toContain("张三");
+    expect(closedRosterView.text).not.toContain("李四");
 
     for (const key of FORBIDDEN_KEYS) {
       expect(closedRosterView.text).not.toContain(key);

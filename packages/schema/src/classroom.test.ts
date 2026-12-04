@@ -185,7 +185,6 @@ describe("VC3 字节级零泄漏红线（学生端公共契约字段名检查）
     const roster: PublicRosterView = {
       enabled: true,
       allowResubmit: false,
-      entries: [{ id: "r_1", label: "张三" }],
     };
     const fillView: FillViewResponse = {
       ok: true,

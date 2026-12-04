@@ -119,10 +119,9 @@ export async function handleFillView(ctx: RouteContext): Promise<void> {
           roster: {
             enabled: true,
             allowResubmit: control.rosterAllowResubmit,
-            entries: rosterEntries,
           },
         }
       : {}),
   };
-  sendJson(ctx.res, 200, response);
+  sendJson(ctx.res, 200, response, { "cache-control": "no-store" });
 }

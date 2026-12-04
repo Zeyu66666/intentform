@@ -24,7 +24,6 @@ import {
   evaluateCollectionStatus,
   formSchema,
   LIMITS,
-  normalizeRosterLabel,
   submitRequestSchema,
   VERSION_CONFLICT_MESSAGE,
   type RosterEntry,
@@ -33,7 +32,6 @@ import {
 import {
   consumeSubmitToken,
   findRosterEntryById,
-  findRosterEntryByNormalizedLabel,
   getCollectionControl,
   hasRosterSubmission,
   insertSubmissionIdentity,
@@ -52,6 +50,7 @@ import {
 import { gradeSubmission, type AnswerValue } from "./grading.ts";
 import { newId } from "./ids.ts";
 import { buildSubmitReview } from "./review.ts";
+import { verifyRosterSubmitCode } from "./roster-submit-code.ts";
 import { verifySubmitToken } from "./submit-token.ts";
 
 class DuplicateSubmissionError extends Error {
@@ -101,6 +100,12 @@ export async function handleSubmit(ctx: RouteContext): Promise<void> {
     return;
   }
 
+  const rosterEnabled = listRosterEntries(ctx.db, form.id).length > 0;
+  if (rosterEnabled && request.submitToken === undefined) {
+    sendApiError(ctx.res, "bad_request", "缺少提交令牌，请刷新页面后重试");
+    return;
+  }
+
   let verifiedToken: { readonly tokenId: string; readonly expiresAtSec: number } | undefined;
   if (request.submitToken !== undefined) {
     const verdict = verifySubmitToken(
@@ -116,39 +121,14 @@ export async function handleSubmit(ctx: RouteContext): Promise<void> {
     verifiedToken = { tokenId: verdict.tokenId, expiresAtSec: verdict.expiresAtSec };
   }
 
-  const rosterEntries = listRosterEntries(ctx.db, form.id);
   let matchedEntry: RosterEntry | undefined;
-  if (rosterEntries.length > 0) {
-    const hasId = request.rosterEntryId !== undefined;
-    const hasLabel = request.rosterLabel !== undefined;
-    if (!hasId && !hasLabel) {
-      sendApiError(ctx.res, "bad_request", "请选择或填写正确的名单身份");
-      return;
-    }
-    const byId =
-      request.rosterEntryId === undefined
-        ? undefined
-        : findRosterEntryById(ctx.db, form.id, request.rosterEntryId);
-    const byLabel =
-      request.rosterLabel === undefined
-        ? undefined
-        : findRosterEntryByNormalizedLabel(
-            ctx.db,
-            form.id,
-            normalizeRosterLabel(request.rosterLabel),
-          );
-    if (
-      (hasId && byId === undefined) ||
-      (hasLabel && byLabel === undefined) ||
-      (byId !== undefined && byLabel !== undefined && byId.id !== byLabel.id)
-    ) {
-      // 隐私红线：绝不将输入值回显到错误响应或日志中。
-      sendApiError(ctx.res, "bad_request", "该成员不在当前名单中，请核对后重试");
-      return;
-    }
-    matchedEntry = byId ?? byLabel;
+  if (rosterEnabled) {
+    const entryId = request.rosterSubmitCode === undefined
+      ? undefined
+      : verifyRosterSubmitCode(form.id, request.rosterSubmitCode, ctx.env.sessionSecret);
+    matchedEntry = entryId === undefined ? undefined : findRosterEntryById(ctx.db, form.id, entryId);
     if (matchedEntry === undefined) {
-      sendApiError(ctx.res, "bad_request", "该成员不在当前名单中，请核对后重试");
+      sendApiError(ctx.res, "bad_request", "请核对老师发放的个人提交码");
       return;
     }
   }

@@ -4,7 +4,7 @@
  * 硬约束：
  * 1. 只依赖 `zod`，不接触任何 Node / 浏览器 API。
  * 2. VC3 字节级零泄漏红线：学生端可触达的所有类型与字段名（`CollectionStatus`、
- *    `RosterEntry`、`PublicRosterView`）及其文案常量绝不含
+ *    `PublicRosterView`）及其文案常量绝不含
  *    `answer` / `explanation` / `bloom` / `knowledgePoint` / `objectives`。
  */
 
@@ -16,6 +16,7 @@ export const ROSTER_MAX_ENTRIES = 500;
 export const ROSTER_LABEL_MAX_CHARS = 64;
 export const ROSTER_TEXT_MAX_CHARS = 32_000;
 export const SUBMIT_TOKEN_MAX_CHARS = 256;
+export const ROSTER_SUBMIT_CODE_MAX_CHARS = 128;
 
 export const DUPLICATE_SUBMISSION_MESSAGE = "请勿重复提交，如需重新作答请刷新页面";
 export const COLLECTION_CLOSED_MESSAGE = "本表单已停止收集，无法提交";
@@ -87,7 +88,10 @@ export interface RosterEntry {
 export interface PublicRosterView {
   readonly enabled: true;
   readonly allowResubmit: boolean;
-  readonly entries: readonly RosterEntry[];
+}
+
+export interface TeacherRosterEntry extends RosterEntry {
+  readonly submitCode: string;
 }
 
 export interface RosterMemberStatus {
@@ -111,7 +115,7 @@ export interface RosterStatusSummary {
 
 export interface FormRosterResponse {
   readonly ok: true;
-  readonly entries: readonly RosterEntry[];
+  readonly entries: readonly TeacherRosterEntry[];
   readonly allowResubmit: boolean;
 }
 

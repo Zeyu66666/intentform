@@ -60,14 +60,12 @@ export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
   const [attempt, setAttempt] = useState(0);
   const [answers, dispatch] = useReducer(answerReducer, EMPTY_ANSWERS);
   const [submit, setSubmit] = useState<SubmitState>({ kind: "idle" });
-  const [selectedEntryId, setSelectedEntryId] = useState("");
-  const [typedRosterLabel, setTypedRosterLabel] = useState("");
+  const [rosterCode, setRosterCode] = useState("");
 
   useEffect(() => {
     let cancelled = false;
     setLoad(null);
-    setSelectedEntryId("");
-    setTypedRosterLabel("");
+    setRosterCode("");
     void api.load(slug).then((outcome) => {
       // 组件已卸载或 slug 变了：这次响应作废，不 setState（否则会把新 slug 的界面写脏）。
       if (cancelled) return;
@@ -84,7 +82,7 @@ export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
     event.preventDefault();
     if (view === null) return;
 
-    const rosterCheck = resolveRosterSelection(view.roster, selectedEntryId, typedRosterLabel);
+    const rosterCheck = resolveRosterSelection(view.roster, rosterCode);
     if (!rosterCheck.ok) {
       setSubmit({ kind: "failed", message: rosterCheck.message });
       return;
@@ -94,7 +92,7 @@ export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
     setSubmit(next);
     if (next.kind !== "submitting") return;
 
-    void api.submit(buildSubmitRequest(view, answers, rosterCheck.identity)).then((outcome) => {
+    void api.submit(buildSubmitRequest(view, answers, rosterCheck.code)).then((outcome) => {
       setSubmit(mapSubmitOutcome(outcome, view.form.meta.kind));
     });
   };
@@ -259,57 +257,24 @@ export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
             className="rounded-md border border-line bg-surface p-3"
             data-testid="fill-roster-picker"
           >
-            <div className="flex flex-col gap-2">
-              <div>
-                <label
-                  htmlFor="fill-roster-select"
-                  className="block text-sm font-medium text-ink"
-                >
-                  选择名单成员
-                </label>
-                <select
-                  id="fill-roster-select"
-                  data-testid="fill-roster-select"
-                  className="mt-1 min-h-[44px] w-full rounded-sm border border-line bg-surface px-2 text-sm text-ink"
-                  value={selectedEntryId}
-                  onChange={(event) => {
-                    const nextId = event.target.value;
-                    setSelectedEntryId(nextId);
-                    if (nextId !== "") setTypedRosterLabel("");
-                    if (submit.kind === "failed") setSubmit({ kind: "idle" });
-                  }}
-                >
-                  <option value="">请选择…</option>
-                  {roster.entries.map((entry) => (
-                    <option key={entry.id} value={entry.id}>
-                      {entry.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label
-                  htmlFor="fill-roster-input"
-                  className="block text-sm font-medium text-ink"
-                >
-                  或输入姓名/学号
-                </label>
-                <input
-                  id="fill-roster-input"
-                  type="text"
-                  data-testid="fill-roster-input"
-                  placeholder="输入名单中的姓名/学号"
-                  className="mt-1 min-h-[44px] w-full rounded-sm border border-line bg-surface px-2 text-sm text-ink"
-                  value={typedRosterLabel}
-                  onChange={(event) => {
-                    const nextValue = event.target.value;
-                    setTypedRosterLabel(nextValue);
-                    if (nextValue.trim() !== "") setSelectedEntryId("");
-                    if (submit.kind === "failed") setSubmit({ kind: "idle" });
-                  }}
-                />
-              </div>
-            </div>
+            <label htmlFor="fill-roster-input" className="block text-sm font-medium text-ink">
+              个人提交码
+            </label>
+            <input
+              id="fill-roster-input"
+              type="text"
+              data-testid="fill-roster-input"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder="粘贴老师发放的提交码"
+              className="mt-1 min-h-[44px] w-full rounded-sm border border-line bg-surface px-2 text-sm text-ink"
+              value={rosterCode}
+              onChange={(event) => {
+                setRosterCode(event.target.value);
+                if (submit.kind === "failed") setSubmit({ kind: "idle" });
+              }}
+            />
           </section>
         ) : null}
 

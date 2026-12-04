@@ -18,6 +18,7 @@ import {
   replaceRosterEntries,
 } from "./db/classroom.ts";
 import { requireOwnedForm } from "./forms-route.ts";
+import { issueRosterSubmitCode } from "./roster-submit-code.ts";
 import {
   describeZodError,
   readJsonBody,
@@ -43,10 +44,10 @@ export async function handleGetFormRoster(ctx: RouteContext): Promise<void> {
   const control = getCollectionControl(ctx.db, form.id);
   const response: FormRosterResponse = {
     ok: true,
-    entries,
+    entries: entries.map((entry) => ({ ...entry, submitCode: issueRosterSubmitCode(form.id, entry.id, ctx.env.sessionSecret) })),
     allowResubmit: control.rosterAllowResubmit,
   };
-  sendJson(ctx.res, 200, response);
+  sendJson(ctx.res, 200, response, { "cache-control": "no-store" });
 }
 
 export async function handleUpdateFormRoster(ctx: RouteContext): Promise<void> {
@@ -79,8 +80,8 @@ export async function handleUpdateFormRoster(ctx: RouteContext): Promise<void> {
   const control = getCollectionControl(ctx.db, form.id);
   const response: FormRosterResponse = {
     ok: true,
-    entries,
+    entries: entries.map((entry) => ({ ...entry, submitCode: issueRosterSubmitCode(form.id, entry.id, ctx.env.sessionSecret) })),
     allowResubmit: control.rosterAllowResubmit,
   };
-  sendJson(ctx.res, 200, response);
+  sendJson(ctx.res, 200, response, { "cache-control": "no-store" });
 }

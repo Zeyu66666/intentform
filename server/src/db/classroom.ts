@@ -167,19 +167,6 @@ export function findRosterEntryById(
   return row === undefined ? undefined : { id: row.id, label: row.label };
 }
 
-export function findRosterEntryByNormalizedLabel(
-  db: Db,
-  formId: string,
-  normalizedLabel: string,
-): RosterEntry | undefined {
-  const row = db
-    .prepare<[string, string], { id: string; label: string }>(
-      "SELECT id, label FROM form_roster_entries WHERE form_id = ? AND normalized_label = ?",
-    )
-    .get(formId, normalizedLabel);
-  return row === undefined ? undefined : { id: row.id, label: row.label };
-}
-
 export function insertSubmissionIdentity(db: Db, input: SubmissionIdentityRecord): void {
   db.prepare(
     `INSERT INTO submission_identities

@@ -4,7 +4,7 @@
 
 import { useEffect, useState } from "react";
 
-import type { RosterEntry, RosterStatusSummary } from "@intentform/schema";
+import type { TeacherRosterEntry, RosterStatusSummary } from "@intentform/schema";
 
 import { describeFailure } from "../api/failures";
 import type { TeacherApi } from "../api/teacher";
@@ -20,7 +20,7 @@ export interface RosterCardProps {
 type LoadState =
   | { readonly kind: "loading" }
   | { readonly kind: "error"; readonly message: string }
-  | { readonly kind: "ready"; readonly entries: readonly RosterEntry[] };
+  | { readonly kind: "ready"; readonly entries: readonly TeacherRosterEntry[] };
 
 export function RosterCard({
   formId,
@@ -176,6 +176,26 @@ export function RosterCard({
               }}
             />
           </div>
+
+          {entries.length === 0 ? null : (
+            <details className="rounded-sm border border-line p-2">
+              <summary className="cursor-pointer text-sm font-medium text-ink">个人提交码 · 逐人私发</summary>
+              <ul className="m-0 mt-2 list-none space-y-2 p-0">
+                {entries.map((entry) => (
+                  <li key={entry.id} className="flex flex-col gap-1 text-sm">
+                    <label htmlFor={`submit-code-${entry.id}`}>{entry.label}</label>
+                    <input
+                      id={`submit-code-${entry.id}`}
+                      className="w-full rounded-sm border border-line bg-bg px-2 py-1 font-mono text-xs"
+                      readOnly
+                      value={entry.submitCode}
+                      onFocus={(event) => event.currentTarget.select()}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
 
           {error === null ? null : (
             <p className="m-0 text-sm text-danger" role="alert" data-testid="dash-roster-error">

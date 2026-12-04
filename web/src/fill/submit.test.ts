@@ -81,48 +81,19 @@ describe("buildSubmitRequest", () => {
 
   it("有 submitToken 与名单身份时按需附带字段", () => {
     const view = { ...quizView(), submitToken: "tok-123" };
-    const request = buildSubmitRequest(view, EMPTY_ANSWERS, {
-      rosterEntryId: "r-1",
-      rosterLabel: "张三",
-    });
+    const request = buildSubmitRequest(view, EMPTY_ANSWERS, "private-code");
     expect(request.submitToken).toBe("tok-123");
-    expect(request.rosterEntryId).toBe("r-1");
-    expect(request.rosterLabel).toBe("张三");
+    expect(request.rosterSubmitCode).toBe("private-code");
   });
 });
 
 describe("resolveRosterSelection", () => {
-  const roster: PublicRosterView = {
-    enabled: true,
-    allowResubmit: false,
-    entries: [
-      { id: "e-1", label: "Alice Chen" },
-      { id: "e-2", label: "张三" },
-    ],
-  };
+  const roster: PublicRosterView = { enabled: true, allowResubmit: false };
 
-  it("未开名单时直接放行且 identity 为 undefined", () => {
-    expect(resolveRosterSelection(undefined, "", "")).toEqual({ ok: true, identity: undefined });
-  });
-
-  it("优先按 selectedEntryId 匹配，其次用归一化姓名匹配", () => {
-    expect(resolveRosterSelection(roster, "e-2", "Alice Chen")).toEqual({
-      ok: true,
-      identity: { rosterEntryId: "e-2", rosterLabel: "张三" },
-    });
-    expect(resolveRosterSelection(roster, "", "  alice   chen ")).toEqual({
-      ok: true,
-      identity: { rosterEntryId: "e-1", rosterLabel: "Alice Chen" },
-    });
-  });
-
-  it("缺少身份或不在名单中时返回失败提示", () => {
-    const missing = resolveRosterSelection(roster, "", "   ");
-    expect(missing.ok).toBe(false);
-    if (!missing.ok) expect(missing.message).toBe("请选择或填写你的姓名/学号");
-
-    const unknown = resolveRosterSelection(roster, "", "李四");
-    expect(unknown.ok).toBe(false);
+  it("匿名卷忽略提交码，名单卷要求填写个人提交码", () => {
+    expect(resolveRosterSelection(undefined, "ignored")).toEqual({ ok: true });
+    expect(resolveRosterSelection(roster, "   ")).toMatchObject({ ok: false });
+    expect(resolveRosterSelection(roster, " private-code ")).toEqual({ ok: true, code: "private-code" });
   });
 });
 

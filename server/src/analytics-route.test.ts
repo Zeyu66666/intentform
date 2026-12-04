@@ -13,6 +13,7 @@ import {
   CSV_BASE_COLUMNS,
   formSchema,
   type CreateFormResponse,
+  type FillViewResponse,
   type FormRosterResponse,
   type PublishResponse,
   type SubmissionsResponse,
@@ -787,32 +788,38 @@ describe("P47 轻量名单看板、重交取最新口径与脱敏 CSV 导出", (
     });
 
     // 张三先交 5 分，再重交 20 分；李四交 10 分（单选+多选）；王五未交
+    const page_z1 = await call<FillViewResponse>(app, "GET", `/f/${quiz.slug}`);
     const z1 = await call<SubmitResponse>(app, "POST", "/api/submissions", {
       body: {
         slug: quiz.slug,
         formVersionId: quiz.versionId,
         answers: { "q-single": "op1" },
-        rosterEntryId: zhang?.id,
+        rosterSubmitCode: zhang?.submitCode,
+        submitToken: page_z1.json.submitToken,
       },
     });
     expect(z1.status).toBe(201);
 
+    const page_z2 = await call<FillViewResponse>(app, "GET", `/f/${quiz.slug}`);
     const z2 = await call<SubmitResponse>(app, "POST", "/api/submissions", {
       body: {
         slug: quiz.slug,
         formVersionId: quiz.versionId,
         answers: ANSWERS,
-        rosterEntryId: zhang?.id,
+        rosterSubmitCode: zhang?.submitCode,
+        submitToken: page_z2.json.submitToken,
       },
     });
     expect(z2.status).toBe(201);
 
+    const page_l1 = await call<FillViewResponse>(app, "GET", `/f/${quiz.slug}`);
     const l1 = await call<SubmitResponse>(app, "POST", "/api/submissions", {
       body: {
         slug: quiz.slug,
         formVersionId: quiz.versionId,
         answers: { "q-single": "op1", "q-multi": ["op1", "op3"] },
-        rosterEntryId: li?.id,
+        rosterSubmitCode: li?.submitCode,
+        submitToken: page_l1.json.submitToken,
       },
     });
     expect(l1.status).toBe(201);
