@@ -11,7 +11,7 @@
  * 打印样式在 `styles/index.css` 的 `@media print`：藏外壳、去阴影、一题不跨页。
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { API_PATHS, type FormSchema } from "@intentform/schema";
 
@@ -31,8 +31,7 @@ const PAGE = "mx-auto w-full max-w-[800px] px-3 py-4";
 /**
  * Word 里的配图要从资产接口取字节。
  *
- * 只收 PNG/JPEG：它们的文件头能直接读出像素尺寸，`docx` 不需要 canvas；
- * WebP 在屏幕上照常显示，但 Word 版本可能认不出，导出时跳过（不阻塞整份文档）。
+ * Word 内嵌 PNG/JPEG。上传的 WebP 在浏览器中转为 PNG。
  */
 async function loadWordImages(
   rows: ReturnType<typeof buildPrintSheet>,
@@ -47,14 +46,32 @@ async function loadWordImages(
       try {
         const response = await fetch(API_PATHS.asset(assetId), { credentials: "include" });
         if (!response.ok) return;
-        const mime = response.headers.get("content-type")?.split(";")[0]?.trim();
+        let mime = response.headers.get("content-type")?.split(";")[0]?.trim();
+        let blob = await response.blob();
+        if (mime === "image/webp") {
+          const bitmap = await createImageBitmap(blob);
+          try {
+            const canvas = document.createElement("canvas");
+            canvas.width = bitmap.width;
+            canvas.height = bitmap.height;
+            const ctx = canvas.getContext("2d");
+            if (ctx === null) return;
+            ctx.drawImage(bitmap, 0, 0);
+            const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+            if (png === null) return;
+            blob = png;
+            mime = "image/png";
+          } finally {
+            bitmap.close();
+          }
+        }
         if (mime !== "image/png" && mime !== "image/jpeg") return;
-        const bytes = new Uint8Array(await response.arrayBuffer());
+        const bytes = new Uint8Array(await blob.arrayBuffer());
         const size = imageSize(bytes, mime);
         if (size === null) return;
         images.set(assetId, { bytes, mime, width: size.width, height: size.height });
       } catch {
-        // 单张图取不到不阻止导出：正文与公式仍然可用，缺图在 Word 里表现为少一张。
+        // 下载前汇总缺图题号，由教师修正后重试。
       }
     }),
   );
@@ -72,6 +89,11 @@ async function downloadWord(
   rows: ReturnType<typeof buildPrintSheet>,
 ): Promise<void> {
   const images = await loadWordImages(rows);
+  const missing = rows.filter((row) => row.image !== null && !images.has(row.image.assetId));
+  if (missing.length > 0) {
+    const labels = missing.map((row) => row.kind === "question" ? `第 ${String(row.no)} 题` : row.title);
+    throw new Error(`${labels.join("、")}的图片无法导出，请检查图片后重试。`);
+  }
   const blob = new Blob([buildDocx(schema, rows, images)], { type: DOCX_MIME });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
@@ -104,9 +126,13 @@ export function PrintPage({ formId }: { readonly formId: string }): JSX.Element 
   const [withAnswers, setWithAnswers] = useState(false);
   const [printVersion, setPrintVersion] = useState<"draft" | "published">("draft");
   const [load, setLoad] = useState<LoadState>({ status: "loading" });
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const printSheet = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    setExportError(null);
     setLoad({ status: "loading" });
     const loadVersion = async (): Promise<void> => {
       const initial = await api.getForm(formId);
@@ -181,6 +207,29 @@ export function PrintPage({ formId }: { readonly formId: string }): JSX.Element 
   const rows = buildPrintSheet(schema, { withAnswers });
   const isSurvey = schema.meta.kind === "survey";
 
+  async function runExport(type: "print" | "word"): Promise<void> {
+    if (exporting) return;
+    const sheet = printSheet.current;
+    if (sheet === null) return;
+    setExporting(true);
+    setExportError(null);
+    try {
+      if (type === "word") {
+        await downloadWord(schema, rows);
+        return;
+      }
+      await Promise.all(Array.from(sheet.querySelectorAll("img"), (img) => img.decode()));
+      if (sheet.isConnected) window.print();
+    } catch (error) {
+      if (sheet.isConnected) {
+        setExportError(type === "print" ? "卷面图片未能加载，请检查图片后重试。" :
+          (error instanceof Error ? error.message : "Word 导出失败，请重试。"));
+      }
+    } finally {
+      setExporting(false);
+    }
+  }
+
   return (
     <main className={`${PAGE} text-ink`}>
       <div className="no-print mb-3 flex flex-wrap items-center gap-2 rounded-md border border-line bg-surface p-2">
@@ -188,6 +237,7 @@ export function PrintPage({ formId }: { readonly formId: string }): JSX.Element 
           版本
           <select
             data-testid="print-version"
+            disabled={exporting}
             className="min-h-[36px] rounded-sm border border-line bg-surface px-2"
             value={printVersion}
             onChange={(event) => {
@@ -206,7 +256,7 @@ export function PrintPage({ formId }: { readonly formId: string }): JSX.Element 
             data-testid="print-with-answers"
             className="size-4 accent-accent"
             checked={withAnswers}
-            disabled={isSurvey}
+            disabled={isSurvey || exporting}
             onChange={(event) => {
               setWithAnswers(event.target.checked);
             }}
@@ -216,9 +266,10 @@ export function PrintPage({ formId }: { readonly formId: string }): JSX.Element 
         <button
           type="button"
           data-testid="print-run"
+          disabled={exporting}
           className="min-h-[44px] rounded-sm border border-accent px-3 text-sm text-accent"
           onClick={() => {
-            window.print();
+            void runExport("print");
           }}
         >
           打印
@@ -226,9 +277,10 @@ export function PrintPage({ formId }: { readonly formId: string }): JSX.Element 
         <button
           type="button"
           data-testid="print-docx"
+          disabled={exporting}
           className="min-h-[44px] rounded-sm border border-line px-3 text-sm text-ink"
           onClick={() => {
-            void downloadWord(schema, rows);
+            void runExport("word");
           }}
         >
           下载 Word
@@ -242,7 +294,9 @@ export function PrintPage({ formId }: { readonly formId: string }): JSX.Element 
         </Link>
       </div>
 
-      <article data-testid="print-sheet" className="print-sheet rounded-md border border-line bg-surface p-4 print:border-0 print:p-0">
+      {exportError === null ? null : <p className="no-print text-sm text-danger" role="alert">{exportError}</p>}
+
+      <article ref={printSheet} data-testid="print-sheet" className="print-sheet rounded-md border border-line bg-surface p-4 print:border-0 print:p-0">
         <header className="mb-3 border-b border-line pb-2 text-center">
           <h1 className="m-0 text-xl font-semibold">
             <MathText text={schema.meta.title} />
@@ -262,7 +316,7 @@ export function PrintPage({ formId }: { readonly formId: string }): JSX.Element 
                   <MathText text={row.description} />
                 </p>
               )}
-              <QuestionImage image={row.image} />
+              <QuestionImage image={row.image} eager />
             </section>
           ) : (
             <section key={row.id} className="print-question mt-3" data-testid={`print-q-${row.id}`}>
@@ -275,7 +329,7 @@ export function PrintPage({ formId }: { readonly formId: string }): JSX.Element 
                 <span className="ml-1 text-xs text-muted">{`[${TYPE_LABELS[row.type]}]`}</span>
               </p>
 
-              <QuestionImage image={row.image} />
+              <QuestionImage image={row.image} eager />
 
               {row.options.length === 0 ? null : (
                 <ol className="m-0 mt-1 grid list-none grid-cols-1 gap-1 p-0 sm:grid-cols-2 print:grid-cols-2">
