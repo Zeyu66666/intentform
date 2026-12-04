@@ -880,6 +880,23 @@ export type C07FigureSpec = z.infer<typeof c07FigureSpecSchema>;
 export type CustomFigureSpec = z.infer<typeof customFigureSpecSchema>;
 export type FigureSpec = z.infer<typeof figureSpecSchema>;
 
+/** 覆盖求顶点及其坐标题的默认展示，避免渲染器标记或模型文案给出答案。 */
+export function protectQuadraticVertex(stem: string, spec: Readonly<FigureSpec>):
+  | { readonly spec: M01FigureSpec; readonly alt: string; readonly legend: readonly []; readonly annotations: readonly [] }
+  | undefined {
+  if (spec.templateId !== "M01") return undefined;
+  const asksForVertex =
+    /(?:求|写出|确定|找出)(?:该|这个|此|其|二次函数|抛物线|函数|图像|图象|的|\s){0,12}顶点/u.test(stem) ||
+    /顶点(?:的?[横纵]?坐标)?\s*(?:是|为)?\s*(?:[？?（(_＿]|$)/u.test(stem.trim());
+  if (!asksForVertex) return undefined;
+  return {
+    spec: { ...spec, showVertex: false, showAxisOfSymmetry: false, showRoots: false, showYIntercept: false, highlightPoints: [] },
+    alt: "二次函数在坐标系中的图像",
+    legend: [],
+    annotations: [],
+  };
+}
+
 /** 统一读取任意模板（24 类标准模板或 CUSTOM）的元信息。 */
 export function figureTemplateMetaOf(
   specOrId: Readonly<FigureSpec> | FigureAnyTemplateId,

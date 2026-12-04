@@ -478,8 +478,9 @@ async function evaluateMainItem(item, runtime) {
   const totalMs = Math.max(0, Math.round(performance.now() - startedAt));
   const antiSpoiler = evaluateAntiSpoiler(item.antiSpoilerRule, plan);
   const passAfterRepair = plan?.status === "ready" && svgOk;
-  const firstRoundPass = passAfterRepair && repairRounds === 0;
-  const repairedPass = passAfterRepair && repairRounds > 0;
+  const readyForReview = passAfterRepair && antiSpoiler.ok !== false;
+  const firstRoundPass = readyForReview && repairRounds === 0;
+  const repairedPass = readyForReview && repairRounds > 0;
 
   return {
     id: item.id,
@@ -493,7 +494,7 @@ async function evaluateMainItem(item, runtime) {
     degradedAfterRepairs,
     firstRoundPass,
     repairedPass,
-    passAfterRepair,
+    passAfterRepair: readyForReview,
     semanticOk,
     svgOk,
     deterministicOk,

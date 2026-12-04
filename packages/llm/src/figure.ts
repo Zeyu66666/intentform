@@ -48,6 +48,7 @@ import {
   p07FigureSpecSchema,
   p08FigureSpecSchema,
   p09FigureSpecSchema,
+  protectQuadraticVertex,
   validateFigureSpec,
   type C01FigureSpec,
   type C02FigureSpec,
@@ -86,6 +87,7 @@ import { LlmError } from "./errors.ts";
 import { asRecord, readArray, readString, tryParseJson } from "./json.ts";
 import { silentLogger, type LlmLogger } from "./logger.ts";
 import type { ChatMessage, FetchLike } from "./provider.ts";
+import { isStrictSubset } from "./validate-line.ts";
 import {
   createLiveSource,
   createRecordSource,
@@ -3317,7 +3319,10 @@ export async function generateFigurePlan(
   const clock = options.clock ?? Date.now;
 
   if (options.deltaSource === undefined && options.config.mode === "mock") {
-    return mockFigurePlan(options.input);
+    const plan = mockFigurePlan(options.input);
+    return plan.status === "ready"
+      ? { ...plan, ...protectQuadraticVertex(options.input.stem, plan.spec) }
+      : plan;
   }
 
   const source =
@@ -3327,20 +3332,22 @@ export async function generateFigurePlan(
 
   let messages: readonly ChatMessage[] = baseMessages;
   const maxRepairRounds = source.label === "replay" ? 0 : MAX_FIGURE_REPAIR_ROUNDS;
+  let previousIssues: readonly string[] | undefined;
 
   for (let round = 0; round <= maxRepairRounds; round += 1) {
     const rawText = await collectDeltaText(source, requirement, messages, clock, options.signal);
     const parsed = parseFigureModelPayload(rawText);
     if (parsed.ok) {
-      return toFigurePlanResult(parsed.payload, source.label);
+      const plan = toFigurePlanResult(parsed.payload, source.label);
+      return plan.status === "ready"
+        ? { ...plan, ...protectQuadraticVertex(options.input.stem, plan.spec) }
+        : plan;
     }
 
-    const summary = parsed.issues.map((issue) => `${issue.code}@${issue.path}`).join(", ");
-    logger(
-      "warn",
-      `figure ${FIGURE_PROMPT_VERSION} round ${String(round)} invalid: ${summary}`,
-      rawText.slice(0, 300),
-    );
+    const issues = [...new Set(parsed.issues.map((issue) => `${issue.code}@${issue.path}`))];
+    logger("warn", `figure ${FIGURE_PROMPT_VERSION} round ${String(round)} invalid: ${issues.join(", ")}`);
+    if (previousIssues !== undefined && !isStrictSubset(issues, previousIssues)) break;
+    previousIssues = issues;
 
     if (round < maxRepairRounds) {
       messages = [

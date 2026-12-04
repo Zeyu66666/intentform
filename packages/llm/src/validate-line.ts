@@ -232,10 +232,10 @@ export function validateLine(raw: string, options: ValidateLineOptions = {}): Li
  * （可能换成了另一个错），`after ⊆ before` 也不够（可能一个没修好）。
  */
 export function isStrictSubset(
-  after: readonly ErrorCode[],
-  before: readonly ErrorCode[],
+  after: readonly string[],
+  before: readonly string[],
 ): boolean {
-  const beforeSet = new Set<ErrorCode>(before);
+  const beforeSet = new Set(before);
   if (after.length >= before.length) return false;
   return after.every((code) => beforeSet.has(code));
 }

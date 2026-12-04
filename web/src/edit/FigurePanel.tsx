@@ -8,6 +8,7 @@ import {
   FIGURE_ENGINE_VERSION,
   LIMITS,
   figureTemplateMetaOf,
+  protectQuadraticVertex,
   validateFigureSpec,
   type ChoiceOption,
   type FigureAnnotation,
@@ -213,6 +214,7 @@ export function FigurePanel({
     setRecipeNotice(null);
     const trimmedAlt = currentPhase.draftAlt.trim();
     const annotations = sanitizeAnnotations(currentPhase.draftAnnotations);
+    const protection = protectQuadraticVertex(stem, currentPhase.draftSpec);
     const started = startFigureRequest(machineRef.current, intent.trim(), "rerender");
     machineRef.current = started.state;
     setMachine(started.state);
@@ -220,10 +222,11 @@ export function FigurePanel({
     const request: FigureRenderRequest = {
       baseVersionId,
       itemId,
-      spec: currentPhase.draftSpec,
+      spec: protection?.spec ?? currentPhase.draftSpec,
       ...(trimmedAlt === "" ? {} : { alt: trimmedAlt.slice(0, LIMITS.optionTextMax) }),
-      legend: [...currentPhase.draftLegend],
-      annotations,
+      ...(protection === undefined ? {} : { alt: protection.alt }),
+      legend: [...(protection?.legend ?? currentPhase.draftLegend)],
+      annotations: protection === undefined ? annotations : [],
     };
 
     void api.renderFigure(formId, request).then((outcome) => {
@@ -241,14 +244,15 @@ export function FigurePanel({
     machineRef.current = started.state;
     setMachine(started.state);
 
-    const trimmedAlt = savedRecipe.alt.trim();
+    const safeRecipe = { ...savedRecipe, ...protectQuadraticVertex(stem, savedRecipe.spec) };
+    const trimmedAlt = safeRecipe.alt.trim();
     const request: FigureRenderRequest = {
       baseVersionId,
       itemId,
-      spec: savedRecipe.spec,
+      spec: safeRecipe.spec,
       ...(trimmedAlt === "" ? {} : { alt: trimmedAlt.slice(0, LIMITS.optionTextMax) }),
-      legend: [...savedRecipe.legend],
-      annotations: sanitizeAnnotations(savedRecipe.annotations),
+      legend: [...safeRecipe.legend],
+      annotations: sanitizeAnnotations(safeRecipe.annotations),
     };
 
     void api.renderFigure(formId, request).then((outcome) => {
@@ -260,7 +264,7 @@ export function FigurePanel({
         setMachine(next);
         return;
       }
-      const restored = restoreFigureRecipe(machineRef.current, savedRecipe, outcome.data);
+      const restored = restoreFigureRecipe(machineRef.current, safeRecipe, outcome.data);
       machineRef.current = restored;
       setMachine(restored);
     });
@@ -275,7 +279,9 @@ export function FigurePanel({
     setMachine(started.state);
 
     const { candidate, draftSpec, draftAlt, draftLegend, draftAnnotations } = currentPhase;
-    const validAnnotations = sanitizeAnnotations(draftAnnotations);
+    const protection = protectQuadraticVertex(stem, draftSpec);
+    const validAnnotations = sanitizeAnnotations(protection?.annotations ?? draftAnnotations);
+    const legend = protection?.legend ?? draftLegend;
     const filename = `figure-${candidate.templateId.toLowerCase()}.png`;
 
     void (async () => {
@@ -284,7 +290,7 @@ export function FigurePanel({
           svg: candidate.svg,
           width: candidate.width,
           height: candidate.height,
-          legend: draftLegend,
+          legend,
           annotations: validAnnotations,
           filename,
         });
@@ -307,16 +313,16 @@ export function FigurePanel({
         machineRef.current = finished.state;
         setMachine(finished.state);
         if (finished.applied) {
-          const alt = draftAlt.trim().slice(0, LIMITS.optionTextMax);
+          const alt = (protection?.alt ?? draftAlt).trim().slice(0, LIMITS.optionTextMax);
           onImage({ assetId: upload.data.assetId, ...(alt === "" ? {} : { alt }) });
 
           void api
             .saveFigureRecipe(formId, itemId, {
               assetId: upload.data.assetId,
               templateVersion: candidate.engineVersion ?? FIGURE_ENGINE_VERSION,
-              spec: draftSpec,
+              spec: protection?.spec ?? draftSpec,
               alt,
-              legend: [...draftLegend],
+              legend: [...legend],
               annotations: validAnnotations,
             })
             .then((saved) => {

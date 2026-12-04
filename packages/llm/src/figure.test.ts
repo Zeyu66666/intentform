@@ -344,7 +344,11 @@ describe("mock 既有四类模板细节、clarify 与 unsupported", () => {
     expect(result.spec.xMax).toBeGreaterThan(3);
     expect(validateFigureSpec(result.spec).ok).toBe(true);
     expect(result.alt.length).toBeGreaterThan(0);
-    expect(result.legend.length).toBeGreaterThan(0);
+    expect(result.spec.showVertex).toBe(false);
+    expect(result.spec.showAxisOfSymmetry).toBe(false);
+    expect(result.spec.showRoots).toBe(false);
+    expect(result.legend).toEqual([]);
+    expect(result.annotations).toEqual([]);
   });
 
   it("M01：未给出显式解析式时回退默认 a=1, b=-2, c=-3", async () => {
@@ -666,7 +670,7 @@ describe("修复环收敛与安全降级", () => {
     expect(result.source).toBe("live");
   });
 
-  it("连续 3 次返回非法结果时，安全降级为 clarify 而不是抛出异常", async () => {
+  it("错误集合换成另一类错误时立即降级为 clarify", async () => {
     const bad1 = "这不是 JSON";
     const bad2 = JSON.stringify({ status: "ready", spec: { templateId: "M01", a: 0, b: 0, c: 0, xMin: -4, xMax: 4 }, alt: "错" });
     const bad3 = JSON.stringify({ status: "unknown" });
@@ -678,7 +682,7 @@ describe("修复环收敛与安全降级", () => {
       deltaSource: scriptedSource([bad1, bad2, bad3], captured, "live"),
     });
 
-    expect(captured).toHaveLength(3);
+    expect(captured).toHaveLength(2);
     expect(result.ok).toBe(true);
     expect(result.status).toBe("clarify");
     if (result.status !== "clarify") throw new Error("expected clarify fallback");
@@ -739,7 +743,7 @@ describe("修复环收敛与安全降级", () => {
     ]);
   });
 
-  it("无效 CUSTOM 原语连续 2 轮修复仍失败时安全降级为 clarify", async () => {
+  it("无效 CUSTOM 原语的错误不收敛时停止修复", async () => {
     const degenerateCustom = JSON.stringify({
       status: "ready",
       spec: {
@@ -759,7 +763,7 @@ describe("修复环收敛与安全降级", () => {
       deltaSource: scriptedSource([degenerateCustom, degenerateCustom, degenerateCustom], captured, "live"),
     });
 
-    expect(captured).toHaveLength(3);
+    expect(captured).toHaveLength(2);
     expect(result.ok).toBe(true);
     expect(result.status).toBe("clarify");
     expect(result.source).toBe("live");

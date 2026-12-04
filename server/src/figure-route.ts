@@ -24,6 +24,7 @@ import {
   figureRenderRequestSchema,
   figureTemplateMetaOf,
   formSchema,
+  protectQuadraticVertex,
   validateFigureSpec,
   VERSION_CONFLICT_MESSAGE,
   type FigureAnnotation,
@@ -255,8 +256,9 @@ async function renderDeterministicSpec(
   ctx: RouteContext,
   executor: FigureExecutor,
   teacherId: string,
-  options: {
+  input: {
     readonly spec: FigureSpec;
+    readonly stem: string;
     readonly alt?: string | undefined;
     readonly legend?: readonly FigureLegendItem[] | undefined;
     readonly annotations?: readonly FigureAnnotation[] | undefined;
@@ -264,6 +266,7 @@ async function renderDeterministicSpec(
     readonly promptVersion: string;
   },
 ): Promise<void> {
+  const options = { ...input, ...protectQuadraticVertex(input.stem, input.spec) };
   const checked = validateFigureSpec(options.spec);
   if (!checked.ok) {
     sendApiError(
@@ -363,6 +366,7 @@ export function createFigureHandler(deps: FigureRouteDeps = {}): RouteHandler {
     if (parsed.data.specOverride !== undefined) {
       await renderDeterministicSpec(ctx, executor, form.teacher_id, {
         spec: parsed.data.specOverride,
+        stem: buildSafePromptInput(item, { stemOverride: parsed.data.stemOverride }).stem,
         alt: altOverride,
         legend: legendOverride,
         annotations: annotationsOverride,
@@ -427,6 +431,7 @@ export function createFigureHandler(deps: FigureRouteDeps = {}): RouteHandler {
         const effectiveAnnotations = annotationsOverride ?? annotationsOfPlan(plan);
         await renderDeterministicSpec(ctx, executor, form.teacher_id, {
           spec: plan.spec,
+          stem: promptInput.stem,
           alt: altOverride ?? plan.alt,
           legend: legendOverride ?? plan.legend,
           annotations: effectiveAnnotations,
@@ -480,6 +485,7 @@ export function createFigureRenderHandler(
 
     await renderDeterministicSpec(ctx, executor, form.teacher_id, {
       spec: parsed.data.spec,
+      stem: item.title,
       alt: parsed.data.alt,
       legend: parsed.data.legend,
       annotations: parsed.data.annotations,
