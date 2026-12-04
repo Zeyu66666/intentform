@@ -44,7 +44,6 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { deflateSync } from "node:zlib";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const SERVER_ENTRY = join(ROOT, "server", "src", "main.ts");
@@ -81,6 +80,8 @@ const SURVEY_REQUIREMENT = "做一份课程反馈问卷，3 道题：2 道简答
  * 点「生成表单」会直接进入字段流——这一步要证明的就是"不出现蓝图卡"。
  */
 const DIRECT_REQUIREMENT = "出一份二次函数随堂测：5 道单选，共 25 分，覆盖顶点坐标";
+
+const SCORED_TYPES = new Set(["single", "multi", "fill", "number", "short"]);
 
 /** 桌面视口（教师侧）与学生手机视口（学生侧）。 */
 const DESKTOP_VIEWPORT = { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false };
@@ -539,7 +540,7 @@ class Page {
   }
 }
 
-// ── 教师侧 HTTP（Node 里那份"带外"调用，只在 UI 按钮缺失时兜底）──────────────
+// ── 测试数据读取与运行时配置 ──────────────────────────────────────────
 
 function makeApi(baseUrl, appOrigin) {
   return async function request(method, path, options = {}) {
@@ -559,50 +560,6 @@ function makeApi(baseUrl, appOrigin) {
       parsed = null;
     }
     return { status: response.status, text, json: parsed, headers: response.headers };
-  };
-}
-
-/** 把 SSE 文本切成事件对象。注释帧（心跳）没有 data，自然被丢掉。 */
-function parseSse(text) {
-  const events = [];
-  for (const block of text.split("\n\n")) {
-    let name = null;
-    let data = null;
-    for (const line of block.split("\n")) {
-      if (line.startsWith("event: ")) name = line.slice("event: ".length).trim();
-      else if (line.startsWith("data: ")) data = line.slice("data: ".length);
-    }
-    if (name === null || data === null) continue;
-    events.push(JSON.parse(data));
-  }
-  return events;
-}
-
-// 进 totalScore 的题型：省赛 R-01 之后简答也带分值（它是"要老师批"的分，不是"自动判"的分）。
-const SCORED_TYPES = new Set(["single", "multi", "fill", "number", "short"]);
-
-/** 与 `scripts/verify.mjs` 同源的组装规则：节点顺序、objectives 去重、totalScore 求和（R6）。 */
-function buildGeneratedQuiz(nodes) {
-  const objectiveIds = [];
-  for (const node of nodes) {
-    const knowledgePoint = node.knowledgePoint;
-    if (typeof knowledgePoint === "string" && !objectiveIds.includes(knowledgePoint)) {
-      objectiveIds.push(knowledgePoint);
-    }
-  }
-  const totalScore = nodes
-    .filter((node) => SCORED_TYPES.has(node.type))
-    .reduce((sum, node) => sum + node.score, 0);
-  return {
-    meta: {
-      // scripts 不依赖业务包，所以这里是字面量；与 `SCHEMA_VERSION` 的一致性由 schema 包测试保证。
-      version: 1,
-      kind: "quiz",
-      title: "浏览器闭环 · mock 生成卷",
-      objectives: objectiveIds.map((id) => ({ id, name: id })),
-      totalScore,
-    },
-    items: nodes,
   };
 }
 
@@ -669,56 +626,11 @@ function makeReferenceDocx(marker) {
   return Buffer.concat([local, data, central, end]);
 }
 
-/** 生成一张带边框和斜线的 PNG（160×100），让截图里真的看得见「配图」。 */
-function makePng(width = 160, height = 100) {
-  const crcTable = new Uint32Array(256);
-  for (let index = 0; index < 256; index += 1) {
-    let value = index;
-    for (let bit = 0; bit < 8; bit += 1) {
-      value = (value & 1) === 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
-    }
-    crcTable[index] = value >>> 0;
-  }
-  const crc32 = (buffer) => {
-    let crc = 0xffffffff;
-    for (const byte of buffer) crc = (crc >>> 8) ^ crcTable[(crc ^ byte) & 0xff];
-    return (crc ^ 0xffffffff) >>> 0;
-  };
-  const chunk = (type, data) => {
-    const length = Buffer.alloc(4);
-    length.writeUInt32BE(data.length);
-    const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
-    const crc = Buffer.alloc(4);
-    crc.writeUInt32BE(crc32(body));
-    return Buffer.concat([length, body, crc]);
-  };
-
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(width, 0);
-  ihdr.writeUInt32BE(height, 4);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 2; // RGB
-  const raw = Buffer.alloc((width * 3 + 1) * height);
-  for (let y = 0; y < height; y += 1) {
-    const row = y * (width * 3 + 1);
-    raw[row] = 0;
-    for (let x = 0; x < width; x += 1) {
-      const at = row + 1 + x * 3;
-      const border = x < 4 || y < 4 || x >= width - 4 || y >= height - 4;
-      const diagonal = Math.abs(y - (height / width) * x) < 3;
-      const blue = border || diagonal;
-      raw[at] = blue ? 30 : 245;
-      raw[at + 1] = blue ? 90 : 245;
-      raw[at + 2] = blue ? 200 : 245;
-    }
-  }
-  return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    chunk("IHDR", ihdr),
-    chunk("IDAT", deflateSync(raw)),
-    chunk("IEND", Buffer.alloc(0)),
-  ]);
-}
+// 160×100 无损 WebP 测试图，白底、蓝边框与斜线。
+const QUESTION_IMAGE_WEBP = Buffer.from(
+  "UklGRvwAAABXRUJQVlA4TO8AAAAvn8AYAA/wsvqn1H+6fv7jAZAjya7bPBQ/74gQkIhcLzQgMH8QCkLAkZRe4R09JSUQ0f8JkLf1AO3DNvn/wzNixHclHisRlxIzE90ICWQl4lJiFKIbIYH4RlxKjEK0SkggvhEzE8OIVglZibiUmJnoRkggKxGXEqMQ3QgJxDfiUmIUolVCAvGNmJkYhWiVkJUI34iZiW5Eq4SsRFxKzEx0IySQlYhLiVGIboQE4htxKTEK0SohgfhGzEyMQrRKyEqEKzEz0Y2QQFYiLiVGIboREohvxKXEKESrhATiGzEzMQrRKiHri3AjpnmAHyZvCwA=",
+  "base64",
+);
 
 // ── 主流程 ────────────────────────────────────────────────────────────────
 
@@ -760,14 +672,15 @@ async function draftVersionOf(page) {
 /**
  * P25 起的两步发布：生成页「保存为草稿」→ 编辑器「发布」。
  *
- * 生成页没有保存按钮时返回 `null`，调用方走 API 兜底（旧构建/旧界面）。
- * 保存按钮在但后续步骤失败时必须抛错，不能静默改走 API——那会把
- * 「先保存后发布」这条链路测成假的。
+ * 保存按钮和后续交互都须存在，才能证明浏览器发布闭环。
  */
 async function saveDraftAndPublishViaEditor(page, webBase) {
   const hasSave = await page.evaluate("return byTestId('save-draft') !== null");
-  if (!hasSave) return null;
-
+  must(hasSave, "生成页缺少保存草稿按钮");
+  if (await page.evaluate("return byTestId('accept-score-deviation') !== null")) {
+    const acceptance = await page.tap('[data-testid="accept-score-deviation"]');
+    must(acceptance.ok === true, "无法确认卷面与蓝图的分值偏差");
+  }
   const saved = await page.tap('[data-testid="save-draft"]');
   must(saved.ok === true, `点不到「保存为草稿」：${JSON.stringify(saved)}`);
 
@@ -823,6 +736,66 @@ function must(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+async function answerQuizOnPage(page, items) {
+  // 全部答对：这样看板上的那一行分数是个确定的数字，能被断死。
+  //
+  // 选项类用 `tap`（可信鼠标事件，走浏览器默认行为），文本类用原型 setter + input 事件
+  // （React 的 value tracker 只认这条路径）。点完立刻回读 DOM，不看返回值自说自话。
+  const touched = [];
+  for (const item of items) {
+    if (item.type === "single" && typeof item.answer === "string") {
+      const hit = await page.tap(`[data-testid="fill-${item.id}-${item.answer}"]`);
+      must(hit.ok === true, `点不到单选选项 ${item.id}/${item.answer}：${JSON.stringify(hit)}`);
+      const state = await page.evaluate(`
+        var label = byTestId(${JSON.stringify(`fill-${item.id}-${item.answer}`)});
+        var input = label === null ? null : label.querySelector('input');
+        return {
+          checked: input === null ? null : input.checked === true,
+          touchTarget: label === null ? 0 : Math.round(label.getBoundingClientRect().height),
+        };
+      `);
+      must(state.checked === true, `单选 ${item.id} 点完仍未选中`);
+      touched.push({ id: item.id, kind: "single", touchTarget: state.touchTarget });
+    } else if (item.type === "multi" && Array.isArray(item.answer)) {
+      for (const optionId of item.answer) {
+        const hit = await page.tap(`[data-testid="fill-${item.id}-${optionId}"]`);
+        must(hit.ok === true, `点不到多选选项 ${item.id}/${optionId}：${JSON.stringify(hit)}`);
+        const checked = await page.evaluate(`
+          var label = byTestId(${JSON.stringify(`fill-${item.id}-${optionId}`)});
+          var input = label === null ? null : label.querySelector('input');
+          return input !== null && input.checked === true;
+        `);
+        must(checked === true, `多选 ${item.id}/${optionId} 点完仍未选中`);
+      }
+      touched.push({ id: item.id, kind: "multi" });
+    } else if (item.type === "number" && item.answer !== undefined && item.answer !== null) {
+      const value = String(item.answer.value);
+      const filled = await page.evaluate(
+        `return setValue('[data-testid="fill-${item.id}"]', ${JSON.stringify(value)});`,
+      );
+      must(filled.ok === true, `数字题 ${item.id} 没填进去：${JSON.stringify(filled)}`);
+      must(filled.value === value, `数字题 ${item.id} 的 value 回读不一致：${String(filled.value)}`);
+      touched.push({ id: item.id, kind: "number", value });
+    } else if (item.type === "fill" && Array.isArray(item.answer)) {
+      const value = item.answer.join("／");
+      const filled = await page.evaluate(
+        `return setValue('[data-testid="fill-${item.id}"]', ${JSON.stringify(value)});`,
+      );
+      must(filled.ok === true, `填空题 ${item.id} 没填进去：${JSON.stringify(filled)}`);
+      must(filled.value === value, `填空题 ${item.id} 的 value 回读不一致`);
+      touched.push({ id: item.id, kind: "fill", value });
+    } else if (item.type === "short") {
+      const filled = await page.evaluate(
+        `return setValue('[data-testid="fill-${item.id}"]', "浏览器闭环脚本填写");`,
+      );
+      must(filled.ok === true, `简答题 ${item.id} 没填进去：${JSON.stringify(filled)}`);
+      touched.push({ id: item.id, kind: "short" });
+    }
+  }
+
+  return touched;
+}
+
 async function main() {
   const chrome = resolveChrome();
   mkdirSync(EVIDENCE_DIR, { recursive: true });
@@ -847,6 +820,11 @@ async function main() {
     NODE_ENV: "production",
     WEB_INDEX_HTML: join(ROOT, "web", "dist", "index.html"),
     LLM_MODE: "mock",
+    LLM_API_KEY: "",
+    LLM_CHAT_MODEL: "deepseek-chat",
+    LLM_REPLAY_SPEED: "instant",
+    ADMIN_EMAIL: "teacher@example.com",
+    LLM_BASE_URL: "https://api.example.com/v1",
     ARGON2_MEMORY_KIB: "8192",
   };
 
@@ -1292,63 +1270,29 @@ async function main() {
     });
 
     // 3) 先保存草稿，再进编辑器发布
-    //
-    // P25 起生成页的按钮是「保存为草稿」，发布入口在编辑器。旧构建没有这个按钮时
-    // 仍退回 API（用教师同一份凭据在 Node 侧创建并发布，表单内容仍来自同一条 mock 流），
-    // 但按钮存在时后续步骤失败必须抛错，不能静默改走 API 把链路测成假的。
     const publish = await step("保存草稿 → 编辑器发布（取学生短链 slug）", async () => {
-      const viaUi = await saveDraftAndPublishViaEditor(page, webBase);
-      const mode = viaUi === null ? "api" : "ui";
-      let formId = "";
-      let versionId = "";
-      let slug = "";
+      const { formId, slug } = await saveDraftAndPublishViaEditor(page, webBase);
+      const list = await request("GET", "/api/forms", { cookie });
+      must(list.status === 200, `读表单列表失败（${String(list.status)}）`);
+      const matched = (list.json.forms ?? []).find((form) => form.id === formId);
+      must(matched !== undefined, `表单列表里找不到刚保存的 formId=${formId}`);
+      const versionId = matched.publishedVersionId ?? "";
 
-      if (viaUi !== null) {
-        formId = viaUi.formId;
-        slug = viaUi.slug;
-        const list = await request("GET", "/api/forms", { cookie });
-        must(list.status === 200, `读表单列表失败（${String(list.status)}）`);
-        const matched = (list.json.forms ?? []).find((form) => form.id === formId);
-        must(matched !== undefined, `表单列表里找不到刚保存的 formId=${formId}`);
-        versionId = matched.publishedVersionId ?? "";
-
-        // 生成页里就地改过的题干必须真的进发布快照——这就是「发布前能直接改题」的证据。
-        const detail = await request("GET", `/api/forms/${formId}`, { cookie });
-        must(detail.status === 200, `读已发布表单失败（${String(detail.status)}）：${detail.text}`);
-        const editedItem = (detail.json.schema.items ?? []).find(
-          (item) => item.id === generate.editedItemId,
-        );
-        must(editedItem !== undefined, `发布快照里找不到就地编辑的题 ${generate.editedItemId}`);
-        must(
-          editedItem.title === generate.editedTitle,
-          `发布快照没有带上改过的题干：${JSON.stringify(editedItem.title)}`,
-        );
-      } else {
-        const sse = await request("POST", "/api/generate", { json: { requirement: REQUIREMENT } });
-        must(sse.status === 200, `兜底生成失败（${String(sse.status)}）：${sse.text}`);
-        const nodes = parseSse(sse.text)
-          .filter((event) => event.type === "field")
-          .map((event) => event.node);
-        must(nodes.length >= 4, `兜底生成只拿到 ${String(nodes.length)} 个节点`);
-        const schema = buildGeneratedQuiz(nodes);
-
-        const created = await request("POST", "/api/forms", {
-          cookie,
-          json: { title: schema.meta.title, kind: "quiz", schema, source: "generate" },
-        });
-        must(created.status === 201, `兜底建表单失败（${String(created.status)}）：${created.text}`);
-        formId = created.json.form.id;
-        versionId = created.json.version.id;
-        const published = await request("POST", `/api/forms/${formId}/publish`, { cookie, json: { versionId } });
-        must(published.status === 200, `兜底发布失败（${String(published.status)}）：${published.text}`);
-        slug = published.json.slug;
-        must(typeof slug === "string" && slug.length > 0, "发布没有返回 slug");
-      }
-
+      // 生成页里就地改过的题干必须真的进发布快照——这就是「发布前能直接改题」的证据。
+      const detail = await request("GET", `/api/forms/${formId}`, { cookie });
+      must(detail.status === 200, `读已发布表单失败（${String(detail.status)}）：${detail.text}`);
+      const editedItem = (detail.json.schema.items ?? []).find(
+        (item) => item.id === generate.editedItemId,
+      );
+      must(editedItem !== undefined, `发布快照里找不到就地编辑的题 ${generate.editedItemId}`);
+      must(
+        editedItem.title === generate.editedTitle,
+        `发布快照没有带上改过的题干：${JSON.stringify(editedItem.title)}`,
+      );
       // 两张截图证明的是两件不同的事，不能合成一张：
       //   03a 生成页上的「已发布 + 学生链接」= 我确实点了发布；
       //   03b 看板里能查到同一张表单     = 发布的结果真的落库了。
-      if (mode === "ui") artifacts.push(await page.screenshot("03a-publish-panel.png"));
+      artifacts.push(await page.screenshot("03a-publish-panel.png"));
       await page.goto(`${webBase}/dashboard/${formId}`);
       await waitFor(async () => (await page.text()).includes(`/f/${slug}`), "看板显示学生链接", 20_000);
       // 零提交时的每题正确率（R-04）：区块在，但每行的正确率必须是 `—`。
@@ -1408,7 +1352,7 @@ async function main() {
       );
       artifacts.push(await page.screenshot("03b-published-dashboard.png"));
       return {
-        mode,
+        mode: "ui",
         formId,
         versionId,
         slug,
@@ -1454,61 +1398,7 @@ async function main() {
         .filter((item) => SCORED_TYPES.has(item.type))
         .reduce((sum, item) => sum + item.score, 0);
 
-      // 全部答对：这样看板上的那一行分数是个确定的数字，能被断死。
-      //
-      // 选项类用 `tap`（可信鼠标事件，走浏览器默认行为），文本类用原型 setter + input 事件
-      // （React 的 value tracker 只认这条路径）。点完立刻回读 DOM，不看返回值自说自话。
-      const touched = [];
-      for (const item of schema.items) {
-        if (item.type === "single" && typeof item.answer === "string") {
-          const hit = await page.tap(`[data-testid="fill-${item.id}-${item.answer}"]`);
-          must(hit.ok === true, `点不到单选选项 ${item.id}/${item.answer}：${JSON.stringify(hit)}`);
-          const state = await page.evaluate(`
-            var label = byTestId(${JSON.stringify(`fill-${item.id}-${item.answer}`)});
-            var input = label === null ? null : label.querySelector('input');
-            return {
-              checked: input === null ? null : input.checked === true,
-              touchTarget: label === null ? 0 : Math.round(label.getBoundingClientRect().height),
-            };
-          `);
-          must(state.checked === true, `单选 ${item.id} 点完仍未选中`);
-          touched.push({ id: item.id, kind: "single", touchTarget: state.touchTarget });
-        } else if (item.type === "multi" && Array.isArray(item.answer)) {
-          for (const optionId of item.answer) {
-            const hit = await page.tap(`[data-testid="fill-${item.id}-${optionId}"]`);
-            must(hit.ok === true, `点不到多选选项 ${item.id}/${optionId}：${JSON.stringify(hit)}`);
-            const checked = await page.evaluate(`
-              var label = byTestId(${JSON.stringify(`fill-${item.id}-${optionId}`)});
-              var input = label === null ? null : label.querySelector('input');
-              return input !== null && input.checked === true;
-            `);
-            must(checked === true, `多选 ${item.id}/${optionId} 点完仍未选中`);
-          }
-          touched.push({ id: item.id, kind: "multi" });
-        } else if (item.type === "number" && item.answer !== undefined && item.answer !== null) {
-          const value = String(item.answer.value);
-          const filled = await page.evaluate(
-            `return setValue('[data-testid="fill-${item.id}"]', ${JSON.stringify(value)});`,
-          );
-          must(filled.ok === true, `数字题 ${item.id} 没填进去：${JSON.stringify(filled)}`);
-          must(filled.value === value, `数字题 ${item.id} 的 value 回读不一致：${String(filled.value)}`);
-          touched.push({ id: item.id, kind: "number", value });
-        } else if (item.type === "fill" && Array.isArray(item.answer)) {
-          const value = item.answer.join("／");
-          const filled = await page.evaluate(
-            `return setValue('[data-testid="fill-${item.id}"]', ${JSON.stringify(value)});`,
-          );
-          must(filled.ok === true, `填空题 ${item.id} 没填进去：${JSON.stringify(filled)}`);
-          must(filled.value === value, `填空题 ${item.id} 的 value 回读不一致`);
-          touched.push({ id: item.id, kind: "fill", value });
-        } else if (item.type === "short") {
-          const filled = await page.evaluate(
-            `return setValue('[data-testid="fill-${item.id}"]', "浏览器闭环脚本填写");`,
-          );
-          must(filled.ok === true, `简答题 ${item.id} 没填进去：${JSON.stringify(filled)}`);
-          touched.push({ id: item.id, kind: "short" });
-        }
-      }
+      const touched = await answerQuizOnPage(page, schema.items);
 
       artifacts.push(await page.screenshot("05-student-answered.png"));
       return { slug: publish.slug, maxScore, answeredFields: touched.length, touched };
@@ -1900,7 +1790,6 @@ async function main() {
 
       // 发布：与第 3 步同一入口（生成页保存草稿 → 编辑器发布）。
       const surveyPublish = await saveDraftAndPublishViaEditor(page, webBase);
-      must(surveyPublish !== null, "问卷生成后没有「保存为草稿」入口");
       const slug = surveyPublish.slug;
       const list = await request("GET", "/api/forms", { cookie });
       must(list.status === 200, `读取表单列表失败（${String(list.status)}）`);
@@ -2904,9 +2793,9 @@ async function main() {
 
     // 21) 题目配图：编辑器上传 → 保存新草稿 → 发布 → 学生页与打印页都能看到图。
     // 这是「几何/实验题需要看图作答」的端到端证据；配图不能靠模型生成，由教师上传。
-    const imageStep = await step("题目配图：上传 → 保存 → 发布 → 学生页可见", async () => {
-      const pngPath = join(runDir, "question-image.png");
-      writeFileSync(pngPath, makePng());
+    const imageStep = await step("WebP 题图：上传、发布、学生页展示与 Word 转 PNG", async () => {
+      const imagePath = join(runDir, "question-image.webp");
+      writeFileSync(imagePath, QUESTION_IMAGE_WEBP);
 
       await page.viewport(DESKTOP_VIEWPORT);
       await page.goto(`${webBase}/forms/${publish.formId}/edit`);
@@ -2922,7 +2811,7 @@ async function main() {
         "配图上传控件出现",
         10_000,
       );
-      const fileSet = await page.setFiles('[data-testid="edit-image-file"]', [pngPath]);
+      const fileSet = await page.setFiles('[data-testid="edit-image-file"]', [imagePath]);
       must(fileSet.ok === true, `配图文件没选上：${JSON.stringify(fileSet)}`);
       const assetId = await waitFor(
         async () =>
@@ -3007,6 +2896,11 @@ async function main() {
       must(
         docxBytes.toString("latin1").includes("word/media/image0.png"),
         "Word 文件没有带配图 media 部件",
+      );
+
+      must(
+        docxBytes.includes(Buffer.from("89504e470d0a1a0a", "hex")),
+        "上传的 WebP 应转换成 PNG 后嵌入 Word",
       );
 
       return {
@@ -3550,6 +3444,81 @@ async function main() {
       };
     });
 
+    const replayFigure = await step("零 Key 实录回放：求顶点题出图、发布、手机交卷与双格式导出", async () => {
+      const modeChange = await request("POST", "/api/settings/llm", {
+        cookie,
+        json: { mode: "replay", baseUrl: env.LLM_BASE_URL, model: env.LLM_CHAT_MODEL, apiKey: "" },
+      });
+      must(modeChange.status === 200 && modeChange.json.mode === "replay" &&
+        modeChange.json.hasApiKey === false, "必须切换到零 Key 回放");
+      const list = await request("GET", "/api/forms", { cookie });
+      const demo = list.json?.forms?.find((form) => form.title === "初二数学 · 二次函数随堂测");
+      must(list.status === 200 && typeof demo?.slug === "string", "找不到出厂演示卷");
+      const violationsBefore = cspViolations.length;
+
+      await page.viewport(DESKTOP_VIEWPORT);
+      await page.goto(`${webBase}/forms/${demo.id}/edit`);
+      await waitFor(async () => page.evaluate("return byTestId('edit-item-q1-vertex') !== null"), "演示卷编辑器", 20_000);
+      must((await page.tap('[data-testid="edit-item-q1-vertex"]')).ok, "无法选中求顶点题");
+      must((await page.tap('[data-testid="figure-generate"]')).ok, "无法生成回放候选图");
+      await waitFor(async () => page.evaluate(`
+        var source = byTestId('figure-source');
+        var img = byTestId('figure-preview-img');
+        return source !== null && source.textContent.trim() === '回放' &&
+          img !== null && img.complete && img.naturalWidth > 0 &&
+          byTestId('figure-legend') === null && byTestId('figure-annotation-overlay-0') === null;
+      `), "回放图加载且没有答案图例或标注", 20_000);
+      artifacts.push(await page.screenshot(nextArtifactName("replay-figure-candidate")));
+
+      must((await page.tap('[data-testid="figure-adopt"]')).ok, "无法采用回放图");
+      await waitFor(async () => page.evaluate("var b = byTestId('edit-save'); return b !== null && !b.disabled;"), "回放图进入待保存草稿", 10_000);
+      const previousVersion = await draftVersionOf(page);
+      must((await page.tap('[data-testid="edit-save"]')).ok, "无法保存回放图");
+      await waitFor(async () => {
+        const version = await draftVersionOf(page);
+        return version !== null && version !== previousVersion;
+      }, "含回放图的草稿已保存", 20_000);
+      must((await page.tap('[data-testid="edit-publish"]')).ok, "无法发布含回放图的新版本");
+      const detail = await waitFor(async () => {
+        const response = await request("GET", `/api/forms/${demo.id}`, { cookie });
+        const form = response.json?.form;
+        return response.status === 200 && typeof form?.publishedVersionId === "string" &&
+          form.publishedVersionId === form.draftVersionId ? response.json : null;
+      }, "教师编辑器完成发布", 20_000);
+      const assetId = detail.schema.items.find((item) => item.id === "q1-vertex")?.image?.assetId;
+      must(typeof assetId === "string", "发布版本缺少回放图片引用");
+      const publicView = await request("GET", `/f/${demo.slug}`);
+      must(publicView.status === 200 && publicView.json?.versionId === detail.form.publishedVersionId &&
+        publicView.json.form.items.find((item) => item.id === "q1-vertex")?.image?.assetId === assetId,
+      "匿名题面未引用新发布图片");
+
+      await page.viewport(MOBILE_VIEWPORT);
+      await page.goto(`${webBase}/f/${demo.slug}`);
+      const imageId = JSON.stringify(`question-image-${assetId}`);
+      const imageLoaded = `var img = byTestId(${imageId}); return img !== null && img.complete && img.naturalWidth > 0;`;
+      await waitFor(async () => page.evaluate(imageLoaded), "手机加载回放图", 20_000);
+      await answerQuizOnPage(page, detail.schema.items);
+      must((await page.tap('[data-testid="fill-submit"]')).ok, "无法提交演示卷");
+      await waitFor(async () => (await page.text()).includes("答案已记录"), "手机交卷成功", 20_000);
+      artifacts.push(await page.screenshot(nextArtifactName("replay-figure-submitted")));
+
+      await page.viewport(DESKTOP_VIEWPORT);
+      await page.goto(`${webBase}/forms/${demo.id}/print`);
+      await waitFor(async () => page.evaluate(imageLoaded), "打印版加载回放图", 20_000);
+      const pdf = await page.printToPdf(nextArtifactName("replay-figure-sheet").replace(/\.png$/, ".pdf"));
+      must(/\/Subtype\s*\/Image\b/.test(readFileSync(pdf).toString("latin1")), "回放试卷 PDF 缺少内嵌图");
+      artifacts.push(pdf);
+
+      const downloads = join(runDir, "downloads-replay");
+      mkdirSync(downloads, { recursive: true });
+      await page.cdp.send("Page.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
+      must((await page.tap('[data-testid="print-docx"]')).ok, "无法下载回放试卷 Word");
+      const docx = await waitFor(() => readdirSync(downloads).find((name) => name.endsWith(".docx")), "回放试卷 Word 已下载", 15_000);
+      must(readFileSync(join(downloads, docx)).toString("latin1").includes("word/media/image0.png"), "回放试卷 Word 缺少内嵌图");
+      must(cspViolations.length === violationsBefore, "实录浏览器闭环出现 CSP 违规");
+      return { source: "replay", assetId, publishedVersionId: detail.form.publishedVersionId, pdfEmbeddedImage: true, wordEmbeddedImage: true };
+    });
+
     const summary = {
       ok: true,
       chrome,
@@ -3578,6 +3547,7 @@ async function main() {
       deletedForm,
       image: imageStep,
       aiFigure: aiFigureStep,
+      replayFigure,
       dashboard,
       graded,
       steps,
