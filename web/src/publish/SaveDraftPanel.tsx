@@ -46,6 +46,7 @@ export interface SaveDraftPanelProps {
   readonly pendingDisputes?: number;
   /** P46 补救卷派生来源表单 id。 */
   readonly derivedFrom?: string | null;
+  readonly plannedTotalScore?: number | null;
 }
 
 export function SaveDraftPanel({
@@ -58,9 +59,11 @@ export function SaveDraftPanel({
   onSaved,
   pendingDisputes = 0,
   derivedFrom,
+  plannedTotalScore = null,
 }: SaveDraftPanelProps): JSX.Element {
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<PublishFailureView | null>(null);
+  const [acceptedScore, setAcceptedScore] = useState<{ readonly actual: number; readonly planned: number } | null>(null);
 
   // 卸载后不再 setState：请求还在路上时用户可能已经清空重来。
   // 挂载时置回 true —— StrictMode 的双挂载会先跑一次 cleanup，不置回就永远拿不到结果。
@@ -82,9 +85,13 @@ export function SaveDraftPanel({
     derivedFrom ?? undefined,
   );
   const blocked = draft.ok ? null : describeDraftFailure(draft);
+  const actualScore = draft.ok ? draft.totalScore : null;
+  const scoreDiffers = actualScore !== null && plannedTotalScore !== null && actualScore !== plannedTotalScore;
+  const needsScoreConfirmation =
+    scoreDiffers && (acceptedScore?.actual !== actualScore || acceptedScore.planned !== plannedTotalScore);
 
   async function handleSave(): Promise<void> {
-    if (saving) return;
+    if (saving || needsScoreConfirmation) return;
     setFailure(null);
 
     const current = buildPublishDraft(
@@ -153,6 +160,20 @@ export function SaveDraftPanel({
       ) : null}
       <p className="m-0 text-xs text-muted">先保存，再在编辑器里改到满意后发布。</p>
 
+      {scoreDiffers ? (
+        <label className="flex items-start gap-2 text-xs text-ink">
+          <input
+            type="checkbox"
+            data-testid="accept-score-deviation"
+            checked={!needsScoreConfirmation}
+            onChange={(event) => {
+              setAcceptedScore(event.target.checked ? { actual: actualScore, planned: plannedTotalScore } : null);
+            }}
+          />
+          { `蓝图满分 ${String(plannedTotalScore)} 分，当前卷面 ${String(actualScore)} 分。确认按当前分值保存。` }
+        </label>
+      ) : null}
+
       {pendingDisputes > 0 ? (
         <p
           role="alert"
@@ -169,7 +190,7 @@ export function SaveDraftPanel({
         onClick={() => {
           void handleSave();
         }}
-        disabled={saving || blocked !== null}
+        disabled={saving || blocked !== null || needsScoreConfirmation}
         className="w-full rounded-sm bg-accent px-2 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
       >
         {saving ? "正在保存草稿…" : "保存为草稿"}

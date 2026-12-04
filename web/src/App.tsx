@@ -577,6 +577,7 @@ export function App(): JSX.Element {
               saved={saved}
               onSaved={setSaved}
               pendingDisputes={disputes.size}
+              plannedTotalScore={activeBlueprint?.totalScore ?? null}
               derivedFrom={derivedFromFormId}
             />
           ) : null}
