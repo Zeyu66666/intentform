@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { JUDGE_VERSION, countTypes, judgeForm, summarize, sumScore } from "./judge.mjs";
+import { JUDGE_VERSION, countTypes, judgeForm, summarize, summarizeAnswerVerify, sumScore } from "./judge.mjs";
 
 /**
  * 判定器是「尺子」，它自己出错比被测产品出错更危险——错误的方向永远是「看着更好」。
@@ -311,5 +311,70 @@ describe("辅助函数", () => {
 
   it("判定器版本是显式常量，便于报告标注", () => {
     expect(JUDGE_VERSION).toMatch(/^fitness\.v\d+$/u);
+  });
+});
+
+describe("summarizeAnswerVerify", () => {
+  it("0 道核对题时三个比例均返回 null（不伪造 0%）", () => {
+    expect(summarizeAnswerVerify([])).toEqual({
+      rowsWithVerify: 0,
+      checkedItems: 0,
+      agree: 0,
+      disagree: 0,
+      unsure: 0,
+      agreeRate: null,
+      disagreeRate: null,
+      unsureRate: null,
+    });
+
+    expect(
+      summarizeAnswerVerify([
+        { verifySummary: null },
+        {},
+        { verifySummary: { total: 0, agree: 0, disagree: 0, unsure: 0 } },
+      ]),
+    ).toEqual({
+      rowsWithVerify: 1,
+      checkedItems: 0,
+      agree: 0,
+      disagree: 0,
+      unsure: 0,
+      agreeRate: null,
+      disagreeRate: null,
+      unsureRate: null,
+    });
+  });
+
+  it("全部一致时 agreeRate 为 1，disagreeRate 与 unsureRate 为 0", () => {
+    const result = summarizeAnswerVerify([
+      { verifySummary: { total: 3, agree: 3, disagree: 0, unsure: 0 } },
+      { verifySummary: null },
+      { verifySummary: { total: 2, agree: 2, disagree: 0, unsure: 0 } },
+    ]);
+    expect(result).toEqual({
+      rowsWithVerify: 2,
+      checkedItems: 5,
+      agree: 5,
+      disagree: 0,
+      unsure: 0,
+      agreeRate: 1,
+      disagreeRate: 0,
+      unsureRate: 0,
+    });
+  });
+
+  it("混合一致/存疑/不确定时正确累加并计算三项比例", () => {
+    const result = summarizeAnswerVerify([
+      { verifySummary: { total: 4, agree: 2, disagree: 1, unsure: 1 } },
+      { verifySummary: { total: 6, agree: 4, disagree: 1, unsure: 1 } },
+    ]);
+    expect(result.rowsWithVerify).toBe(2);
+    expect(result.checkedItems).toBe(10);
+    expect(result.agree).toBe(6);
+    expect(result.disagree).toBe(2);
+    expect(result.unsure).toBe(2);
+    expect(result.agreeRate).toBeCloseTo(0.6, 5);
+    expect(result.disagreeRate).toBeCloseTo(0.2, 5);
+    expect(result.unsureRate).toBeCloseTo(0.2, 5);
   });
 });

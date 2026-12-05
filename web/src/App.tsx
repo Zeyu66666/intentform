@@ -34,6 +34,7 @@ import { describeFailure } from "./api/failures";
 import { createHttpClient } from "./api/http";
 import { readRuntimeMode } from "./api/runtime";
 import { createTeacherApi } from "./api/teacher";
+import { consumeRemedialHandoff } from "./dashboard/remediation";
 import { BlueprintCard } from "./panels/BlueprintCard";
 import { ClarifyForm } from "./panels/ClarifyForm";
 import {
@@ -46,34 +47,17 @@ import {
 import { RequirementPanel, type ReferenceUploadState } from "./panels/RequirementPanel";
 import { PreviewPanel, type PreviewMode } from "./panels/PreviewPanel";
 import { TimelinePanel } from "./panels/TimelinePanel";
+import {
+  applySuggestedAnswer,
+  extractDisputes,
+  type DisputeNotice,
+} from "./panels/verify-dispute";
 import { SaveDraftPanel } from "./publish/SaveDraftPanel";
 import { readWebConfig } from "./config";
-import { selectPreviewFields, selectUnresolvedErrors, type RunStatus } from "./stream/generate-machine";
+import { selectPreviewFields, selectUnresolvedErrors } from "./stream/generate-machine";
 import { createDemoStreamSource, DEMO_NOTICE } from "./stream/demo-source";
 import { createFetchStreamSource, selectStreamMode, type StreamSource } from "./stream/source";
 import { useGenerateStream } from "./stream/useGenerateStream";
-
-const TERMINAL_TEXT: Record<RunStatus, string | null> = {
-  idle: null,
-  streaming: null,
-  done: "生成完成",
-  error: "生成失败：见右侧时间线",
-  cancelled: "已取消：上游请求已中断，不当作错误",
-};
-
-/** 上游模式的中文说法。未知就写未知，不猜。 */
-const UPSTREAM_MODE_LABELS: Readonly<Record<string, string>> = {
-  live: "真实上游",
-  record: "录制上游",
-  replay: "回放录像（不调模型）",
-  mock: "内置假数据",
-};
-
-function describeSource(streamMode: "live" | "fixture", upstreamMode: string | null): string {
-  if (streamMode === "fixture") return "假帧（未联调）";
-  if (upstreamMode === null) return "未知（等待响应头回执）";
-  return UPSTREAM_MODE_LABELS[upstreamMode] ?? `未知模式 ${upstreamMode}`;
-}
 
 /**
  * 澄清的四个状态（R-05）。
@@ -127,20 +111,11 @@ export function App(): JSX.Element {
   const config = useMemo(() => readWebConfig({ VITE_API_BASE: import.meta.env.VITE_API_BASE }), []);
   const mode = useMemo(() => selectStreamMode(window.location.search, import.meta.env.DEV), []);
 
-  // 上游模式来自服务端响应头（`x-intentform-llm-mode`）：回放与真实上游在事件流上
-  // 完全一样，只有服务端知道自己在哪个模式，界面必须如实显示，不能让演示"看起来在调模型"。
-  const [upstreamMode, setUpstreamMode] = useState<string | null>(null);
-
   const source = useMemo<StreamSource>(
     () =>
       mode === "fixture"
         ? createDemoStreamSource()
-        : createFetchStreamSource({
-            apiBase: config.apiBase,
-            onUpstreamMode: (value) => {
-              setUpstreamMode(value);
-            },
-          }),
+        : createFetchStreamSource({ apiBase: config.apiBase }),
     [mode, config.apiBase],
   );
 
@@ -172,14 +147,21 @@ export function App(): JSX.Element {
    * 关掉之后两阶段对照不会出现——界面上如实写明，而不是让时间线"少一段"。
    */
   const [planFirst, setPlanFirst] = useState(true);
+  /** P45 答案独立核对开关（默认关闭，保持已有生成路径与回放键不变）。 */
+  const [verifyAnswers, setVerifyAnswers] = useState(false);
 
   // 保存结果留在 App：`SaveDraftPanel` 只在 done 之后挂载，把结果存在它自己里面的化，
   // 下面任何一次重渲染（预览视角切换、时间线更新）都可能把刚拿到的编辑入口弄丢。
   const [saved, setSaved] = useState<CreateFormResponse | null>(null);
   /** 保存前就地改过的题：按字段 id 覆盖生成结果，保存时一起带走。 */
   const [fieldEdits, setFieldEdits] = useState<Readonly<Record<string, FormItem>>>({});
+  /** 教师已处理（采纳 / 保留 / 手改）的争议题目 id。 */
+  const [resolvedDisputeIds, setResolvedDisputeIds] = useState<ReadonlySet<string>>(() => new Set());
   /** 生成蓝图里的知识点，供预览里的「教学标注」下拉使用。 */
   const [objectives, setObjectives] = useState<readonly Objective[]>([]);
+  /** P46 补救卷派生来源表单 id 与当前生成所使用的蓝图（N-13 对照用）。 */
+  const [derivedFromFormId, setDerivedFromFormId] = useState<string | null>(null);
+  const [activeBlueprint, setActiveBlueprint] = useState<FormBlueprint | null>(null);
 
   // 唯一的 HTTP 出口（`credentials: "include"` + CSRF 头都在 `http.ts` 里）。
   const api = useMemo(() => createTeacherApi(createHttpClient()), []);
@@ -243,6 +225,27 @@ export function App(): JSX.Element {
   /** 澄清请求的序号：需求被改动后，迟到的追问不再覆盖界面。 */
   const clarifyTokenRef = useRef(0);
 
+  // 从看板「生成补救卷」跳转过来时，消费单次交接包并预填需求与蓝图。
+  useEffect(() => {
+    const handoff = consumeRemedialHandoff();
+    if (handoff === null) return;
+    setRequirement(handoff.requirement);
+    setKind("quiz");
+    setDerivedFromFormId(handoff.sourceFormId);
+    setActiveBlueprint(handoff.blueprint);
+    setObjectives(handoff.blueprint.knowledgePoints);
+    setClarify({ status: "idle" });
+    setPlan({
+      status: "ready",
+      blueprint: handoff.blueprint,
+      summary: summarizeBlueprint(handoff.blueprint),
+      clarifications: [],
+      searchStatus: "off",
+      searchCount: 0,
+      usedReference: false,
+    });
+  }, []);
+
   const beginGeneration = useCallback(
     (
       requirementText: string,
@@ -251,7 +254,9 @@ export function App(): JSX.Element {
     ): void => {
       setSaved(null);
       setFieldEdits({});
+      setResolvedDisputeIds(new Set());
       setObjectives(blueprint?.knowledgePoints ?? []);
+      setActiveBlueprint(blueprint ?? null);
       setClarify({ status: "idle" });
       setPlan({ status: "idle" });
       setDrafts(EMPTY_DRAFTS);
@@ -260,9 +265,9 @@ export function App(): JSX.Element {
         clarifications,
         ...(blueprint === undefined ? {} : { blueprint }),
       };
-      start(requirementText, clarifications, blueprint, kind);
+      start(requirementText, clarifications, blueprint, kind, kind === "quiz" && verifyAnswers);
     },
-    [start, kind],
+    [start, kind, verifyAnswers],
   );
 
   /**
@@ -360,6 +365,32 @@ export function App(): JSX.Element {
   );
   const fieldNodes = useMemo(() => editedFields.map((entry) => entry.node), [editedFields]);
   const errors = selectUnresolvedErrors(state);
+  const disputes = useMemo(
+    () => extractDisputes(editedFields, errors, resolvedDisputeIds),
+    [editedFields, errors, resolvedDisputeIds],
+  );
+  const markDisputeResolved = useCallback((id: string): void => {
+    setResolvedDisputeIds((current) => {
+      if (current.has(id)) return current;
+      const next = new Set(current);
+      next.add(id);
+      return next;
+    });
+  }, []);
+  const handleAcceptDispute = useCallback(
+    (notice: DisputeNotice): void => {
+      const updated = applySuggestedAnswer(notice.item, notice.payload);
+      setFieldEdits((current) => ({ ...current, [notice.item.id]: updated }));
+      markDisputeResolved(notice.item.id);
+    },
+    [markDisputeResolved],
+  );
+  const handleKeepDispute = useCallback(
+    (id: string): void => {
+      markDisputeResolved(id);
+    },
+    [markDisputeResolved],
+  );
   const retryGeneration = useCallback((): void => {
     const last = lastGenerationRef.current;
     if (last === null) return;
@@ -484,26 +515,8 @@ export function App(): JSX.Element {
         ? "未读到服务端运行模式：联网参考只在 live 模式可用，暂不可勾选。"
         : "当前为离线演示模式，联网参考不会生效。";
 
-  const terminalText = TERMINAL_TEXT[state.status];
-  const terminalTone =
-    state.status === "error" ? "text-danger" : state.status === "done" ? "text-success" : "text-muted";
-
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex flex-wrap items-baseline gap-2 border-b border-line bg-surface px-2 py-1">
-        {/* 品牌与主导航在登录后的顶栏里，这里只留本页的运行状态，避免两行重复的站名。 */}
-        <div className="ml-auto flex min-w-0 flex-wrap items-baseline justify-end gap-2">
-          {terminalText === null ? null : (
-            <span className={`text-xs ${terminalTone}`} aria-live="polite">
-              {terminalText}
-            </span>
-          )}
-          <span className="text-xs text-muted" data-testid="data-source">
-            数据源：{describeSource(mode, upstreamMode)} · {config.apiBase}/generate
-          </span>
-        </div>
-      </header>
-
       <main className="grid min-h-0 flex-1 grid-cols-1 gap-[var(--layout-gap)] overflow-y-auto p-2 xl:grid-cols-[var(--layout-left)_minmax(0,1fr)_var(--layout-right)] xl:overflow-hidden">
         <section
           aria-label="需求输入"
@@ -528,7 +541,13 @@ export function App(): JSX.Element {
                 setReference("");
                 setReferenceUpload({ status: "idle" });
                 setWebSearch(false);
+                setVerifyAnswers(false);
                 setSaved(null);
+                setFieldEdits({});
+                setResolvedDisputeIds(new Set());
+                setObjectives([]);
+                setDerivedFromFormId(null);
+                setActiveBlueprint(null);
                 setClarify({ status: "idle" });
                 setPlan({ status: "idle" });
                 setDrafts(EMPTY_DRAFTS);
@@ -537,6 +556,8 @@ export function App(): JSX.Element {
               preStepSlot={preStepSlot}
               planFirst={planFirst}
               onPlanFirstChange={setPlanFirst}
+              verifyAnswers={kind === "survey" ? false : verifyAnswers}
+              onVerifyAnswersChange={setVerifyAnswers}
               reference={reference}
               referenceUpload={referenceUpload}
               onReferenceFileChange={handleReferenceFile}
@@ -555,6 +576,9 @@ export function App(): JSX.Element {
               api={api}
               saved={saved}
               onSaved={setSaved}
+              pendingDisputes={disputes.size}
+              plannedTotalScore={activeBlueprint?.totalScore ?? null}
+              derivedFrom={derivedFromFormId}
             />
           ) : null}
         </section>
@@ -567,12 +591,17 @@ export function App(): JSX.Element {
             fields={editedFields}
             errors={errors}
             objectives={objectives}
+            disputes={disputes}
+            onAcceptDispute={handleAcceptDispute}
+            onKeepDispute={handleKeepDispute}
             onFieldChange={(item) => {
               setFieldEdits((current) => ({ ...current, [item.id]: item }));
+              markDisputeResolved(item.id);
             }}
             mode={previewMode}
             status={state.status}
             onModeChange={setPreviewMode}
+            blueprint={activeBlueprint}
           />
         </section>
 

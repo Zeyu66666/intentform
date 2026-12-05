@@ -70,6 +70,7 @@ export const PHASE_NAMES = [
   "generate",
   "validate",
   "repair",
+  "verify",
   "done",
 ] as const;
 

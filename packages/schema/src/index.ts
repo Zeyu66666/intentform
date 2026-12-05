@@ -32,9 +32,13 @@ export * from "./presets.ts";
 export * from "./clarify.ts";
 export * from "./blueprint.ts";
 export * from "./coverage.ts";
+export * from "./remediation.ts";
+export * from "./classroom.ts";
+export * from "./figure.ts";
 export * from "./api.ts";
 export * from "./patch.ts";
 export * from "./json-patch.ts";
+export * from "./verify.ts";
 
 /**
  * 生产装配：R7 使用真实的 KaTeX 校验。

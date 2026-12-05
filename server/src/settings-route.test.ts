@@ -137,6 +137,75 @@ describe("表单展示设置", () => {
     });
     expect(bad.status).toBe(400);
   });
+
+  it("收卷控制与名单重交策略往返读写一致：未传保持原值，closesAt: null 显式清空", async () => {
+    const { app, cookie, quiz } = await boot();
+    const initial = await call<{
+      ok: true;
+      collectionClosed: boolean;
+      closesAt: string | null;
+      rosterAllowResubmit: boolean;
+    }>(app, "GET", `/api/forms/${quiz.formId}/settings`, { cookie });
+    expect(initial.status).toBe(200);
+    expect(initial.json).toMatchObject({
+      collectionClosed: false,
+      closesAt: null,
+      rosterAllowResubmit: false,
+    });
+
+    const deadline = "2099-12-31T12:00:00.000Z";
+    const updated = await call<{
+      ok: true;
+      collectionClosed: boolean;
+      closesAt: string | null;
+      rosterAllowResubmit: boolean;
+    }>(app, "POST", `/api/forms/${quiz.formId}/settings`, {
+      body: {
+        showAnswersAfterSubmit: false,
+        collectionClosed: true,
+        closesAt: deadline,
+        rosterAllowResubmit: true,
+      },
+      cookie,
+    });
+    expect(updated.status).toBe(200);
+    expect(updated.json).toMatchObject({
+      collectionClosed: true,
+      closesAt: deadline,
+      rosterAllowResubmit: true,
+    });
+
+    // 省略可选字段时保持原值不变
+    const legacy = await setShowAnswers(app, cookie, quiz.formId, true);
+    expect(legacy.status).toBe(200);
+    expect(legacy.json).toMatchObject({
+      showAnswersAfterSubmit: true,
+      collectionClosed: true,
+      closesAt: deadline,
+      rosterAllowResubmit: true,
+    });
+
+    // closesAt: null 显式清空
+    const cleared = await call<{
+      ok: true;
+      collectionClosed: boolean;
+      closesAt: string | null;
+      rosterAllowResubmit: boolean;
+    }>(app, "POST", `/api/forms/${quiz.formId}/settings`, {
+      body: {
+        showAnswersAfterSubmit: true,
+        collectionClosed: false,
+        closesAt: null,
+      },
+      cookie,
+    });
+    expect(cleared.status).toBe(200);
+    expect(cleared.json).toMatchObject({
+      collectionClosed: false,
+      closesAt: null,
+      rosterAllowResubmit: true,
+    });
+  });
 });
 
 describe("提交后答案解析", () => {

@@ -1,5 +1,6 @@
 """Build the competition-ready IntentForm project introduction DOCX."""
 
+import json
 from pathlib import Path
 
 from docx import Document
@@ -11,12 +12,29 @@ from docx.shared import Cm, Pt, RGBColor
 
 ROOT = Path(__file__).resolve().parents[2]
 EVIDENCE = ROOT / "docs" / "evidence"
-OUT = ROOT / "docs" / "deliverables" / "作品介绍-意卷IntentForm-v2.docx"
+METRICS_PATH = EVIDENCE / "metrics.json"
+OUT = ROOT / "docs" / "deliverables" / "作品介绍-意卷IntentForm.docx"
 INK = RGBColor(0x1F, 0x23, 0x28)
 MUTED = RGBColor(0x5B, 0x63, 0x6B)
 BLUE = RGBColor(0x1D, 0x4E, 0xD8)
 CJK = "Microsoft YaHei"
 LATIN = "Segoe UI"
+
+
+def load_metrics(path: Path) -> dict:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for key in ("generatedAt", "testFiles", "tests", "vcCount", "vcRange"):
+        if key not in data:
+            raise KeyError(f"metrics.json missing required field: {key}")
+    return data
+
+
+METRICS = load_metrics(METRICS_PATH)
+TEST_FILES = int(METRICS["testFiles"])
+TESTS = int(METRICS["tests"])
+VC_COUNT = int(METRICS["vcCount"])
+VC_RANGE = str(METRICS["vcRange"])
+GENERATED_DATE = str(METRICS["generatedAt"])[:10]
 
 
 def set_font(run, size=10, bold=False, color=INK):
@@ -178,7 +196,7 @@ add_footer(section)
 para("意卷 IntentForm", 30, True, BLUE, 2)
 para("自然语言驱动的智能表单与试卷生成引擎", 14, True, MUTED, 14)
 para("项目介绍文档", 15, True, INK, 3)
-para("传智杯 · AI 创新应用挑战赛 · 赛道 10039", 10, False, MUTED, 20)
+para(f"传智杯 · AI 创新应用挑战赛 · 赛道 10039 · {GENERATED_DATE}", 10, False, MUTED, 20)
 table([
     ["项目", "意卷 IntentForm"],
     ["一句话定位", "教师用一句话描述课程需求，系统生成可填写、可判分、可发布的表单或试卷"],
@@ -211,20 +229,22 @@ table([
     ["确定性复现", "replay 键由规范化需求、Prompt 版本、Schema 版本和模型共同决定；未命中显式报错"],
     ["版本安全", "发布快照追加写入；草稿可继续改，学生链接和历史提交仍指向原版本"],
     ["双场景闭环", "quiz 自动判分 + short 人工批改；survey 统计回收，不显示平均分/满分"],
+    ["AI 学科配图", "24 类数理化模板 + CUSTOM 长尾原语 + 确定性 <2ms SVG + 词法净室校验 + 白底中文 PNG 光栅化，零依赖全链路"],
     ["安全边界", "学生端白名单投影、CSRF、归属校验、提交限流、Prompt 定界、全历史 secret scan"],
 ], [3.4, 12.8], 8.7)
 
 page_break()
 heading("3 AI 测试技术落地使用情况概述")
-para("AI 在本项目测试中的角色是扩展用例、提出假设和帮助定位，不是替人宣布通过。每个数字都保留来源；历史交付快照与本轮复验分开记录。")
+para(f"AI 在本项目测试中的角色是扩展用例、提出假设和帮助定位，不是替人宣布通过。每个数字都保留来源；历史交付快照与本轮复验分开记录（本轮指标由 docs/evidence/metrics.json 动态注入，更新日期 {GENERATED_DATE}）。")
 table([
     ["口径", "结果", "复核方式"],
-    ["本轮测试", "92 个测试文件 / 1055 条用例通过", "pnpm test"],
-    ["本轮 HTTP", "VC1–VC18 全部通过", "pnpm verify"],
-    ["本轮浏览器", "21 步闭环全绿", "node scripts/browser-closed-loop.mjs"],
+    ["本轮测试", f"{TEST_FILES} 个测试文件 / {TESTS} 条用例通过", "pnpm test"],
+    ["本轮 HTTP", f"{VC_RANGE} 全部通过（{VC_COUNT}/{VC_COUNT}）", "pnpm verify"],
+    ["本轮浏览器", "22 步闭环全绿（含 AI 配图 CSP/打印/Word 闭环）", "node scripts/browser-closed-loop.mjs"],
     ["本轮安全", "工作区与全历史 0 命中", "pnpm secret-scan；pnpm secret-scan:history"],
-    ["历史 live 评测", "28/28 结构达标；澄清 2/2；计划结构 21/28", "live-quality-summary-2026-11-12.md"],
-], [3.5, 6.2, 6.5], 8.6)
+    ["最新 live 评测", "27/28 达标（96.4%）；澄清 2/2；答案核对 94.3%（5 存疑全检真错 2/格式 3）；AI 配图 36 题 Live：选型 36/36 · 首轮 26/36 → 自动修复 36/36 · 防泄题 5/5 · 长尾 12/12", "live-comparison-2026-11-27.md / g4-live-36-eval-2026-12-01.md"],
+    ["历史基线评测", "28/28 达标（100.0%，generate.v3）；澄清 2/2；计划一致 21/28", "live-2026-10-28.md"],
+], [3.5, 6.2, 6.5], 8.0)
 heading("3.1 AI 协同抓到的真实缺陷", 2)
 table([
     ["缺陷", "发现方式", "修复结果"],
@@ -234,8 +254,11 @@ table([
     ["单选选中态算法只认数组，页面不亮", "Chrome 浏览器截图", "增加渲染断言并修复状态算法"],
     ["评测器空成品被判结构通过", "对照判定树自审", "fitness.v3 要求判定条数完整"],
     ["前后端简答分值不一致", "学生分数与服务端对账", "分值进入请求体与总分计算"],
-], [6.0, 4.2, 6.0], 8.4)
-para("失败案例也被保留：历史 live 评测曾发现问卷输出带答案/分值、模型结构偏差和产品表达缺口。报告不把这些失败删出分母，而是区分模型没做到和 Schema 暂时表达不了。")
+    ["SVG sanitize 实体/CSS 转义与 CUSTOM 极小跨度 Infinity 溢出", "对抗 Fuzz 单测捕获", "4 轮不动点实体解码 + cartesian 最小跨度 0.5 + 钳制拦截"],
+    ["Vite <4KB KaTeX woff2 内联触发 font-src 'self' CSP 违规", "浏览器 Step 22 CSP 监听", "设置 assetsInlineLimit: 0，生产构建零 CSP 报错"],
+    ["浏览器第 16 步 coverage-gap 历史错断言（P43 遗留）", "22 步全流程重跑", "改为 >=1 个缺口知识点匹配当前覆盖缺口口径"],
+], [6.0, 4.2, 6.0], 7.8)
+para("失败案例也被保留：历史 live 评测曾发现问卷输出带答案/分值、模型结构偏差和产品表达缺口。报告不把这些失败删出分母，而是区分模型没做到和 Schema 暂时表达不了。", after=4)
 
 page_break()
 heading("4 项目关键技术")
@@ -255,33 +278,39 @@ table([
 
 page_break()
 heading("5 项目相关图片与场景")
-para("以下截图来自真实 Chrome 156 闭环运行，生成步骤使用 mock 以保证截图可复现；它们证明界面和数据链路可点通，不冒充 live 模型质量。")
-image("02-generate.png", 15.0, "图 1：三栏生成页，逐字段预览与思考时间线")
+para("以下截图来自真实 Chrome 生产构建 22 步闭环运行，生成步骤使用 mock 以保证截图可复现；它们证明界面和数据链路可点通，不冒充 live 模型质量。")
+image("02-generate.png", 13.0, "图 1：三栏生成页，逐字段预览与思考时间线")
 image_pair(
-    "07-dashboard.png", 7.1, "图 2：教师看板与逐题统计",
-    "04-student.png", 4.0, "图 3：学生手机视口",
+    "07-dashboard.png", 6.8, "图 2：教师看板与逐题统计",
+    "04-student.png", 3.5, "图 3：学生手机视口",
 )
 image_pair(
-    "13-survey-generated.png", 7.1, "图 4：问卷生成与收集",
-    "18-dark-dashboard.png", 7.1, "图 5：暗色主题",
+    "13-survey-generated.png", 6.8, "图 4：问卷生成与收集",
+    "18-dark-dashboard.png", 6.8, "图 5：暗色主题",
+)
+image_pair(
+    "36-ai-figure-editor.png", 7.0, "图 6：编辑器 AI 配图与图内中文标注",
+    "37-ai-figure-student-mobile.png", 3.6, "图 7：学生手机端 AI 配图作答",
 )
 
 heading("6 项目此前是否发表或获奖")
 para("本项目为本次比赛的首次提交作品。此前未作为论文、公开产品、应用商店成品或获奖项目发表。项目未使用商用图片、音频或视频素材；界面、测试数据和演示数据库均为自制或虚构数据。")
 
 heading("7 是否基于其他项目优化")
-para("本项目不是在其他参赛项目、课程模板或商业脚手架上改造而来。React、Vite、SQLite、Zod、KaTeX 等是通用开源依赖，核心 Schema DSL、流式协议、校验规则、修复环、版本快照和验收脚本由本项目实现。AI 助手参与代码和测试迭代，但每个功能由本人通过类型检查、单元测试、HTTP 验收和浏览器闭环裁定。")
+para("本项目不是在其他参赛项目、课程模板或商业脚手架上改造而来。运行期开源依赖仅包括 React、KaTeX、better-sqlite3、@node-rs/argon2 与 Zod，构建与质量工具链使用 Vite、Tailwind CSS、TypeScript、Vitest 与 oxlint；零 HTTP 框架、零大模型厂商 SDK、零外部绘图/TikZ/Word 库，核心 Schema DSL、流式 SSE 协议、校验规则、修复环、版本快照、24 类与 CUSTOM 受约束 SVG 渲染引擎、白底 PNG 光栅化、OMML Word 导出和验收脚本均由本项目自主实现。AI 助手参与代码和测试迭代，但每个功能由本人通过类型检查、单元测试、HTTP 验收和浏览器闭环裁定。")
 
 heading("附录 复现与证据索引")
 table([
     ["证据", "用途", "位置"],
-    ["README", "环境变量、启动、四种模式和限制", "README.md"],
-    ["Prompt 归档", "每轮提问、AI 建议、Bug 引导、结果", "docs/prompt-log/P00–P40"],
+    ["README", "环境变量、启动、四种模式、10 分钟零 Key 配图体验与限制", "README.md"],
+    ["Prompt 归档", "每轮提问、AI 建议、Bug 引导、结果（含索引）", "docs/prompt-log/INDEX.md（P00–P52）"],
     ["live 摘要", "历史 live 与本轮 live 调用分开说明", "docs/evidence/eval/live-quality-summary-2026-11-12.md"],
-    ["HTTP 验收", "18 条 VC 语义闭环", "scripts/verify.mjs"],
-    ["浏览器验收", "21 步真实 Chrome 闭环与截图", "scripts/browser-closed-loop.mjs / docs/evidence"],
-], [3.0, 7.0, 6.2], 8.6)
-para("提交前注意：现有 PDF/DOCX 是旧版快照。请运行 python docs/deliverables/build_intro_v2.py 重新生成 DOCX，再用文档技能渲染并逐页检查；未重新导出前不要上传旧版 PDF。", 9.5, True, MUTED)
+    ["AI 配图实测与样张", "36 题 Live（36/36）+ 12 题长尾 + 24 类画册 + 3 科样卷 + 教师成本对照", "eval/run-figure.mjs / docs/evidence/figure/"],
+    ["回放夹具校验", "24/24 条真实 DeepSeek 实录夹具协议与时长核验", "packages/llm/src/check-fixtures.ts"],
+    ["HTTP 验收", f"{VC_COUNT} 条 VC 语义闭环（{VC_RANGE}）", "scripts/verify.mjs"],
+    ["浏览器验收", "22 步真实 Chrome 闭环（含 AI 配图与零 CSP 校验）与截图", "scripts/browser-closed-loop.mjs / docs/evidence"],
+], [3.2, 6.8, 6.2], 8.5)
+
 
 doc.core_properties.title = "意卷 IntentForm 项目介绍文档"
 doc.core_properties.subject = "传智杯 AI 创新应用挑战赛赛道 10039"

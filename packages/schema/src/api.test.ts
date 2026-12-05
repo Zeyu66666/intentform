@@ -324,3 +324,145 @@ describe("planRequestSchema · 参考卷与联网参考", () => {
     expect(result.success).toBe(false);
   });
 });
+
+describe("错题巩固与派生契约（P46）", () => {
+  it("API_PATHS.remedialBlueprint 正确转义 formId", () => {
+    expect(API_PATHS.remedialBlueprint("f_1")).toBe("/api/forms/f_1/remedial-blueprint");
+    expect(API_PATHS.remedialBlueprint("f 1/2")).toBe("/api/forms/f%201%2F2/remedial-blueprint");
+  });
+
+  it("createFormRequestSchema 接受可选 derivedFrom 并校验长度", () => {
+    const withoutDerived = createFormRequestSchema.parse({
+      title: "普通测验",
+      kind: "quiz",
+      schema: quizForm,
+    });
+    expect(withoutDerived.derivedFrom).toBeUndefined();
+
+    const withDerived = createFormRequestSchema.parse({
+      title: "巩固测验",
+      kind: "quiz",
+      schema: quizForm,
+      derivedFrom: "  f_src_1  ",
+    });
+    expect(withDerived.derivedFrom).toBe("f_src_1");
+
+    expect(
+      createFormRequestSchema.safeParse({
+        title: "巩固测验",
+        kind: "quiz",
+        schema: quizForm,
+        derivedFrom: "   ",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      createFormRequestSchema.safeParse({
+        title: "巩固测验",
+        kind: "quiz",
+        schema: quizForm,
+        derivedFrom: "x".repeat(65),
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("课堂交付契约（P47：N-10 / N-11 / N-12）", () => {
+  it("API_PATHS.formRoster 与 submissionsCsv redact 选项按约定编码", () => {
+    expect(API_PATHS.formRoster("f_1")).toBe("/api/forms/f_1/roster");
+    expect(API_PATHS.formRoster("f 1/2")).toBe("/api/forms/f%201%2F2/roster");
+    expect(API_PATHS.submissionsCsv("f_1")).toBe("/api/forms/f_1/submissions.csv");
+    expect(API_PATHS.submissionsCsv("f_1", {})).toBe("/api/forms/f_1/submissions.csv");
+    expect(API_PATHS.submissionsCsv("f_1", { redact: false })).toBe(
+      "/api/forms/f_1/submissions.csv",
+    );
+    expect(API_PATHS.submissionsCsv("f_1", { redact: true })).toBe(
+      "/api/forms/f_1/submissions.csv?redact=1",
+    );
+  });
+
+  it("duplicate_submission 映射 409，collection_closed 映射 403", () => {
+    expect(API_ERROR_STATUS.duplicate_submission).toBe(409);
+    expect(API_ERROR_STATUS.collection_closed).toBe(403);
+    expect(
+      isApiErrorBody({ ok: false, error: "duplicate_submission", message: "重复提交" }),
+    ).toBe(true);
+    expect(
+      isApiErrorBody({ ok: false, error: "collection_closed", message: "已停止收集" }),
+    ).toBe(true);
+  });
+
+  it("formSettingsRequestSchema 保持向后兼容并支持收卷与名单重交字段", () => {
+    expect(formSettingsRequestSchema.safeParse({ showAnswersAfterSubmit: false }).success).toBe(
+      true,
+    );
+    const parsed = formSettingsRequestSchema.parse({
+      showAnswersAfterSubmit: true,
+      collectionClosed: true,
+      closesAt: "2026-12-01T10:00:00Z",
+      rosterAllowResubmit: true,
+    });
+    expect(parsed.collectionClosed).toBe(true);
+    expect(parsed.closesAt).toBe("2026-12-01T10:00:00Z");
+    expect(parsed.rosterAllowResubmit).toBe(true);
+
+    expect(
+      formSettingsRequestSchema.parse({
+        showAnswersAfterSubmit: false,
+        closesAt: null,
+      }).closesAt,
+    ).toBeNull();
+
+    expect(
+      formSettingsRequestSchema.safeParse({
+        showAnswersAfterSubmit: false,
+        closesAt: "2026-12-01",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("submitRequestSchema 的提交令牌与个人提交码支持裁剪和长度校验", () => {
+    const legacy = submitRequestSchema.parse({
+      slug: "k3x9",
+      formVersionId: "v_1",
+      answers: { q_one: "a" },
+    });
+    expect(legacy.submitToken).toBeUndefined();
+    expect(legacy.rosterSubmitCode).toBeUndefined();
+
+    const withAll = submitRequestSchema.parse({
+      slug: "k3x9",
+      formVersionId: "v_1",
+      answers: { q_one: "a" },
+      submitToken: "  tok_abc  ",
+      rosterSubmitCode: "  personal-code  ",
+    });
+    expect(withAll.submitToken).toBe("tok_abc");
+    expect(withAll.rosterSubmitCode).toBe("personal-code");
+
+    expect(
+      submitRequestSchema.safeParse({
+        slug: "k3x9",
+        formVersionId: "v_1",
+        answers: { q_one: "a" },
+        submitToken: "   ",
+      }).success,
+    ).toBe(false);
+    expect(
+      submitRequestSchema.safeParse({
+        slug: "k3x9",
+        formVersionId: "v_1",
+        answers: { q_one: "a" },
+        submitToken: "x".repeat(257),
+      }).success,
+    ).toBe(false);
+    expect(
+      submitRequestSchema.safeParse({
+        slug: "k3x9",
+        formVersionId: "v_1",
+        answers: { q_one: "a" },
+        rosterSubmitCode: "x".repeat(129),
+      }).success,
+    ).toBe(false);
+  });
+});

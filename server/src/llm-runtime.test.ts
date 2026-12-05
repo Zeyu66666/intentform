@@ -29,7 +29,7 @@ describe("createLlmRuntime", () => {
 
     const mock = runtime.update({
       mode: "mock",
-      baseUrl: "https://api.example.com/v1",
+      baseUrl: runtime.config.baseUrl,
       model: "model-a",
     });
     expect(mock.mode).toBe("mock");
@@ -39,7 +39,7 @@ describe("createLlmRuntime", () => {
 
     const replay = runtime.update({
       mode: "replay",
-      baseUrl: "https://api.example.com/v1",
+      baseUrl: runtime.config.baseUrl,
       model: "model-a",
     });
     expect(replay.mode).toBe("replay");
@@ -47,12 +47,20 @@ describe("createLlmRuntime", () => {
     // 不传 apiKey = 保持原 Key。
     const live = runtime.update({
       mode: "live",
-      baseUrl: "https://api.example.com/v1",
+      baseUrl: runtime.config.baseUrl,
       model: "model-a",
     });
     expect(live.mode).toBe("live");
     expect(runtime.config.apiKey).toBe(TEST_KEY);
-    expect(runtime.config.baseUrl).toBe("https://api.example.com/v1");
+    expect(runtime.config.baseUrl).toBe("https://api.deepseek.com/v1");
+  });
+
+  it("更换端点时停止沿用旧端点的凭据", () => {
+    const runtime = liveRuntime();
+    expect(() => runtime.update({ mode: "live", baseUrl: "https://api.example.com/v1", model: "m" })).toThrow();
+    expect(runtime.config.apiKey).toBe(TEST_KEY);
+    const mock = runtime.update({ mode: "mock", baseUrl: "https://api.example.com/v1", model: "m" });
+    expect(mock.hasApiKey).toBe(false);
   });
 
   it("公开设置不含 Key 字段", () => {

@@ -7,12 +7,34 @@
  * - `replay` 模式没有 `patch.v1` 录像时明确报错，不静默回空改动。
  */
 
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { CreateFormResponse, FormDetailResponse, SuggestPatchResponse } from "@intentform/schema";
-import { createFormBody } from "./testing/fixtures.ts";
+import {
+  SCHEMA_VERSION,
+  type CreateFormResponse,
+  type FormDetailResponse,
+  type SuggestPatchResponse,
+} from "@intentform/schema";
+import {
+  PATCH_PROMPT_VERSION,
+  createFixtureMeta,
+  patchReplayRequirement,
+  replayKey,
+  resolveLlmRuntimeConfig,
+  silentLogger,
+  writeFixture,
+  type LlmRuntimeConfig,
+} from "@intentform/llm";
+import { createApiApp } from "./app.ts";
+import { openDatabase } from "./db/index.ts";
+import { createFormBody, quizSchema } from "./testing/fixtures.ts";
 import { call, login, seedTeacher, startTestServer, createTestEnv, type TestServer } from "./testing/harness.ts";
 
 let server: TestServer | undefined;
+const tempDirs: string[] = [];
 
 async function boot(mode: string): Promise<{ app: TestServer; cookie: string }> {
   server = await startTestServer(createTestEnv({ LLM_MODE: mode }));
@@ -21,9 +43,47 @@ async function boot(mode: string): Promise<{ app: TestServer; cookie: string }> 
   return { app: server, cookie };
 }
 
+async function bootWithConfig(config: LlmRuntimeConfig): Promise<{ app: TestServer; cookie: string }> {
+  const env = createTestEnv({ LLM_MODE: config.mode });
+  const db = openDatabase(env.databasePath);
+  const apiApp = createApiApp({ db, env, llm: { config, logger: silentLogger } });
+  const httpServer = createServer((req, res) => {
+    if (apiApp.handle(req, res)) return;
+    res.writeHead(404, { "content-type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify({ ok: false, error: "not_found" }));
+  });
+  await new Promise<void>((resolve) => {
+    httpServer.listen(0, "127.0.0.1", resolve);
+  });
+  const address = httpServer.address();
+  if (address === null || typeof address === "string") {
+    throw new Error("test server failed to bind");
+  }
+  server = {
+    baseUrl: `http://127.0.0.1:${String(address.port)}`,
+    db,
+    env,
+    close: async (): Promise<void> => {
+      httpServer.closeAllConnections();
+      await new Promise<void>((resolve) => {
+        httpServer.close(() => {
+          resolve();
+        });
+      });
+      db.close();
+    },
+  };
+  seedTeacher(server.db);
+  const cookie = await login(server);
+  return { app: server, cookie };
+}
+
 afterEach(async () => {
   await server?.close();
   server = undefined;
+  for (const dir of tempDirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 async function createForm(app: TestServer, cookie: string): Promise<CreateFormResponse> {
@@ -93,6 +153,50 @@ describe("POST /api/forms/:id/suggest", () => {
     });
     expect(response.status).toBe(400);
     expect(String((response.json as { message?: string }).message)).toContain("回放");
+  });
+
+  it("replay 模式命中临时 fixtureDir 录像 → 返回 source=replay 且版本库不动", async () => {
+    const fixtureDir = mkdtempSync(join(tmpdir(), "intentform-suggest-replay-"));
+    tempDirs.push(fixtureDir);
+    const config = resolveLlmRuntimeConfig("replay", {}, { fixtureDir });
+    const { app, cookie } = await bootWithConfig(config);
+    const created = await createForm(app, cookie);
+    const before = countVersions(app, created.form.id);
+
+    const instruction = "把第一道单选题分值改成 8";
+    const requirement = patchReplayRequirement(quizSchema(), instruction);
+    const hash = replayKey({
+      requirement,
+      model: config.model,
+      promptVersion: PATCH_PROMPT_VERSION,
+      schemaVersion: SCHEMA_VERSION,
+    });
+    const chunks = [{ d: '{"ops":[{"op":"setScore","itemId":"q-single","score":8}]}', dt: 0 }] as const;
+    await writeFixture(
+      fixtureDir,
+      hash,
+      chunks,
+      createFixtureMeta(chunks, {
+        requirement,
+        model: config.model,
+        promptVersion: PATCH_PROMPT_VERSION,
+        schemaVersion: SCHEMA_VERSION,
+        upstream: config.upstreamLabel,
+        recordedAt: new Date("2026-11-27T00:00:00.000Z"),
+        usage: null,
+      }),
+    );
+
+    const hit = await call<SuggestPatchResponse>(app, "POST", `/api/forms/${created.form.id}/suggest`, {
+      body: { baseVersionId: created.version.id, instruction },
+      cookie,
+    });
+    expect(hit.status).toBe(200);
+    expect(hit.json.source).toBe("replay");
+    expect(hit.json.promptVersion).toBe(PATCH_PROMPT_VERSION);
+    expect(hit.json.ops).toEqual([{ op: "setScore", itemId: "q-single", score: 8 }]);
+    expect(hit.json.changes.length).toBeGreaterThanOrEqual(1);
+    expect(countVersions(app, created.form.id)).toBe(before);
   });
 
   it("整表建议的 scope 是 form（旧行为不变）", async () => {

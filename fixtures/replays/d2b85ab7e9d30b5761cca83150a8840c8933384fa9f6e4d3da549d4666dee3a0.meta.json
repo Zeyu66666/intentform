@@ -1,0 +1,16 @@
+{
+  "recordedAt": "2026-11-27T02:51:04.619Z",
+  "model": "deepseek-chat",
+  "promptVersion": "patch.v2",
+  "schemaVersion": 1,
+  "requirementHash": "d2b85ab7e9d30b5761cca83150a8840c8933384fa9f6e4d3da549d4666dee3a0",
+  "requirementPreview": "目标题（唯一可改）：#0 id=q1-vertex type=single required=true score=5 bloom=understand kp=",
+  "chunks": 271,
+  "totalMs": 1461,
+  "usage": {
+    "promptTokens": 930,
+    "completionTokens": 271
+  },
+  "upstream": "openai-compatible:api.deepseek.com",
+  "mode": "record"
+}

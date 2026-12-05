@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { VERSION_CONFLICT_MESSAGE } from "@intentform/schema";
+import {
+  COLLECTION_CLOSED_MESSAGE,
+  DUPLICATE_SUBMISSION_MESSAGE,
+  VERSION_CONFLICT_MESSAGE,
+  type PublicRosterView,
+} from "@intentform/schema";
 
 import { EMPTY_ANSWERS, type AnswerState } from "./answers";
 import {
@@ -11,6 +16,7 @@ import {
   canSubmit,
   formatSuccess,
   mapSubmitOutcome,
+  resolveRosterSelection,
   splitBlanks,
   toWireAnswers,
 } from "./submit";
@@ -71,6 +77,23 @@ describe("buildSubmitRequest", () => {
   it("形状与 SubmitRequest 一致：只有 slug / formVersionId / answers 三个键", () => {
     const request = buildSubmitRequest(quizView(), EMPTY_ANSWERS);
     expect(Object.keys(request).sort()).toEqual(["answers", "formVersionId", "slug"]);
+  });
+
+  it("有 submitToken 与名单身份时按需附带字段", () => {
+    const view = { ...quizView(), submitToken: "tok-123" };
+    const request = buildSubmitRequest(view, EMPTY_ANSWERS, "private-code");
+    expect(request.submitToken).toBe("tok-123");
+    expect(request.rosterSubmitCode).toBe("private-code");
+  });
+});
+
+describe("resolveRosterSelection", () => {
+  const roster: PublicRosterView = { enabled: true, allowResubmit: false };
+
+  it("匿名卷忽略提交码，名单卷要求填写个人提交码", () => {
+    expect(resolveRosterSelection(undefined, "ignored")).toEqual({ ok: true });
+    expect(resolveRosterSelection(roster, "   ")).toMatchObject({ ok: false });
+    expect(resolveRosterSelection(roster, " private-code ")).toEqual({ ok: true, code: "private-code" });
   });
 });
 
@@ -147,6 +170,28 @@ describe("mapSubmitOutcome", () => {
       "quiz",
     );
     expect(state.kind).toBe("conflict");
+  });
+
+  it("409 duplicate_submission 进 duplicate 态并禁止直接重提", () => {
+    const state = mapSubmitOutcome(
+      { ok: false, failure: { status: 409, code: "duplicate_submission", message: "" } },
+      "quiz",
+    );
+    expect(state.kind).toBe("duplicate");
+    if (state.kind !== "duplicate") return;
+    expect(state.message).toBe(DUPLICATE_SUBMISSION_MESSAGE);
+    expect(canSubmit(state)).toBe(false);
+  });
+
+  it("403 collection_closed 进 closed 态并禁止提交", () => {
+    const state = mapSubmitOutcome(
+      { ok: false, failure: { status: 403, code: "collection_closed", message: "" } },
+      "quiz",
+    );
+    expect(state.kind).toBe("closed");
+    if (state.kind !== "closed") return;
+    expect(state.message).toBe(COLLECTION_CLOSED_MESSAGE);
+    expect(canSubmit(state)).toBe(false);
   });
 
   it("断网 → failed，可重试", () => {

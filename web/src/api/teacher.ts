@@ -13,11 +13,17 @@ import {
   type CreateFormRequest,
   type CreateFormResponse,
   type DeleteFormResponse,
+  type FigureGenerateRequest,
+  type FigureGenerateResponse,
+  type FigureRecipeUpsertRequest,
+  type FigureRenderRequest,
   type FormDetailResponse,
+  type FormRosterResponse,
   type FormSettingsRequest,
   type FormSettingsResponse,
   type GradeRequest,
   type GradeResponse,
+  type ListFigureRecipesResponse,
   type ListFormsResponse,
   type LlmSettingsRequest,
   type LlmSettingsResponse,
@@ -30,6 +36,9 @@ import {
   type PublishResponse,
   type RedoDraftRequest,
   type RedoDraftResponse,
+  type RemedialBlueprintRequest,
+  type RemedialBlueprintResponse,
+  type SaveFigureRecipeResponse,
   type SubmissionsResponse,
   type SuggestPatchRequest,
   type SuggestPatchResponse,
@@ -37,6 +46,7 @@ import {
   type SupplementItemResponse,
   type UndoDraftRequest,
   type UndoDraftResponse,
+  type UpdateRosterRequest,
 } from "@intentform/schema";
 
 import { createAssetApi } from "./assets";
@@ -89,6 +99,29 @@ export interface TeacherApi {
     formId: string,
     file: ReferenceFileLike,
   ) => Promise<ApiResult<AssetUploadResponse>>;
+  /** AI 学科配图生成（P49）：按题干与意图生成模板参数与确定性 SVG。 */
+  readonly generateFigure: (
+    formId: string,
+    request: FigureGenerateRequest,
+  ) => Promise<ApiResult<FigureGenerateResponse>>;
+  /** 独立确定性配图重渲染（P51）：按合法 spec 与标注直接重渲染 SVG，不调用模型。 */
+  readonly renderFigure: (
+    formId: string,
+    request: FigureRenderRequest,
+  ) => Promise<ApiResult<FigureGenerateResponse>>;
+  /** 读取表单下已持久化的全部配图配方（P51）。 */
+  readonly listFigureRecipes: (formId: string) => Promise<ApiResult<ListFigureRecipesResponse>>;
+  /** 写入单题配图配方（P51）。 */
+  readonly saveFigureRecipe: (
+    formId: string,
+    itemId: string,
+    request: FigureRecipeUpsertRequest,
+  ) => Promise<ApiResult<SaveFigureRecipeResponse>>;
+  /** 删除单题配图配方（P51）；不删除已上传资产与表单题图。 */
+  readonly deleteFigureRecipe: (
+    formId: string,
+    itemId: string,
+  ) => Promise<ApiResult<{ readonly ok: true }>>;
   /** 表单详情：编辑页拿它的 `version.id` 当乐观锁的 `baseVersionId`。 */
   readonly getForm: (formId: string, versionId?: string) => Promise<ApiResult<FormDetailResponse>>;
   /**
@@ -100,6 +133,13 @@ export interface TeacherApi {
     formId: string,
     request: FormSettingsRequest,
   ) => Promise<ApiResult<FormSettingsResponse>>;
+  /** 读取表单轻量名单（P47 N-10）。 */
+  readonly getRoster: (formId: string) => Promise<ApiResult<FormRosterResponse>>;
+  /** 更新或清空表单轻量名单（P47 N-10）。 */
+  readonly updateRoster: (
+    formId: string,
+    request: UpdateRosterRequest,
+  ) => Promise<ApiResult<FormRosterResponse>>;
   /**
    * 提交一批 op 生成新草稿版本（省赛 R-03）。
    *
@@ -133,6 +173,11 @@ export interface TeacherApi {
     formId: string,
     request: SupplementItemRequest,
   ) => Promise<ApiResult<SupplementItemResponse>>;
+  /** 基于班级薄弱点聚合统计规划巩固卷蓝图（P46）；不读取学生作答原文。 */
+  readonly remedialBlueprint: (
+    formId: string,
+    body: RemedialBlueprintRequest,
+  ) => Promise<ApiResult<RemedialBlueprintResponse>>;
 }
 
 export function createTeacherApi(client: HttpClient): TeacherApi {
@@ -177,10 +222,42 @@ export function createTeacherApi(client: HttpClient): TeacherApi {
         csrf: true,
       }),
     uploadAsset: (formId, file) => assetApi.upload(formId, file),
+    generateFigure: (formId, request) =>
+      client.request<FigureGenerateResponse>(API_PATHS.formFigure(formId), {
+        method: "POST",
+        body: request,
+        csrf: true,
+      }),
+    renderFigure: (formId, request) =>
+      client.request<FigureGenerateResponse>(API_PATHS.formFigureRender(formId), {
+        method: "POST",
+        body: request,
+        csrf: true,
+      }),
+    listFigureRecipes: (formId) =>
+      client.request<ListFigureRecipesResponse>(API_PATHS.formFigureRecipes(formId)),
+    saveFigureRecipe: (formId, itemId, request) =>
+      client.request<SaveFigureRecipeResponse>(API_PATHS.formFigureRecipe(formId, itemId), {
+        method: "PUT",
+        body: request,
+        csrf: true,
+      }),
+    deleteFigureRecipe: (formId, itemId) =>
+      client.request<{ readonly ok: true }>(API_PATHS.formFigureRecipe(formId, itemId), {
+        method: "DELETE",
+        csrf: true,
+      }),
     getForm: (formId, versionId) => client.request<FormDetailResponse>(API_PATHS.form(formId, versionId)),
     getSettings: (formId) => client.request<FormSettingsResponse>(API_PATHS.formSettings(formId)),
     updateSettings: (formId, request) =>
       client.request<FormSettingsResponse>(API_PATHS.formSettings(formId), {
+        method: "POST",
+        body: request,
+        csrf: true,
+      }),
+    getRoster: (formId) => client.request<FormRosterResponse>(API_PATHS.formRoster(formId)),
+    updateRoster: (formId, request) =>
+      client.request<FormRosterResponse>(API_PATHS.formRoster(formId), {
         method: "POST",
         body: request,
         csrf: true,
@@ -221,6 +298,12 @@ export function createTeacherApi(client: HttpClient): TeacherApi {
       client.request<SupplementItemResponse>(API_PATHS.supplementItem(formId), {
         method: "POST",
         body: request,
+        csrf: true,
+      }),
+    remedialBlueprint: (formId, body) =>
+      client.request<RemedialBlueprintResponse>(API_PATHS.remedialBlueprint(formId), {
+        method: "POST",
+        body,
         csrf: true,
       }),
   };

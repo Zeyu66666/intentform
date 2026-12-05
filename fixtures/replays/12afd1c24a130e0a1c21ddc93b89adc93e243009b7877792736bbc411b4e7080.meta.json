@@ -1,0 +1,16 @@
+{
+  "recordedAt": "2026-11-27T08:18:11.164Z",
+  "model": "deepseek-chat",
+  "promptVersion": "figure.v1",
+  "schemaVersion": 1,
+  "requirementHash": "12afd1c24a130e0a1c21ddc93b89adc93e243009b7877792736bbc411b4e7080",
+  "requirementPreview": "<question_stem>\n已知二次函数 y = x^2 - 2x - 3，求其图像顶点坐标、对称轴以及与 x 轴的两个交点坐标。\n</question_s",
+  "chunks": 180,
+  "totalMs": 1163,
+  "usage": {
+    "promptTokens": 1327,
+    "completionTokens": 180
+  },
+  "upstream": "openai-compatible:api.deepseek.com",
+  "mode": "record"
+}

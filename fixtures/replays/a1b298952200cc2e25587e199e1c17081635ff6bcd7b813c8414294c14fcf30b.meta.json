@@ -1,0 +1,16 @@
+{
+  "recordedAt": "2026-12-01T13:54:52.378Z",
+  "model": "deepseek-chat",
+  "promptVersion": "figure.v3",
+  "schemaVersion": 1,
+  "requirementHash": "a1b298952200cc2e25587e199e1c17081635ff6bcd7b813c8414294c14fcf30b",
+  "requirementPreview": "<question_stem>\n已知 $y=(x-2)^2+3$，它的顶点坐标是？\n</question_stem>\n<question_options>\n1.",
+  "chunks": 171,
+  "totalMs": 1439,
+  "usage": {
+    "promptTokens": 4020,
+    "completionTokens": 171
+  },
+  "upstream": "openai-compatible:api.deepseek.com",
+  "mode": "record"
+}

@@ -79,20 +79,21 @@ refHash = sha256(normalize(reference)) 的**前 16 位小写十六进制**；没
 - `mode` 只能是 `record`。`mock` 产出的流不许进 `fixtures/replays/`（mock 是确定性模板，不是录制）。
 - `usage` 从上游 `usage` 字段取；上游没给就写 `{ "promptTokens": 0, "completionTokens": 0 }` 并在 `meta` 里补 `"usageSource": "estimated"`。
 
-## 5. 命名与预算
+## 5. 命名、种类与预算
 
-- 仓库里的 fixture 上限 **6 条** = 3 个「预置需求」× 两段（`plan.v2` 蓝图 + `generate.v4` 生成）。
-  两段各有独立回放键，缺一段两阶段就跑不起来。加第 4 条需求要先改计划（上限同步改 8）。
+- 仓库里的 fixture 上限 **16 条**（当前共 **13 条**），覆盖五类真实 `openai-compatible:api.deepseek.com` 录制流：
+  1. **3 条预置需求 × 两段（6 条）**：`plan.v3` 蓝图（3） + `generate.v7` 生成（3），原封保留以保障 VC19 规范化 SHA-256 确定性。
+  2. **2 条答案独立核对（`verify.v1`，P45/P48）**：`math-quadratic`（6 题，检出 1 条存疑 `7215f441e159…`）与 `english-vocab`（8 题 `a713d572ed9c…`）。
+  3. **3 条受限修改建议（`patch.v2`，N-16）**：对应预置种子表单 `demoQuizSchema`（整表改分+改题干 `66390408b3cf…`、单题 `q1-vertex` 补解析 `d2b85ab7e9d3…`）与 `demoSurveySchema`（第三题改必答 `3a0374275d13…`），键材料由 `patchReplayRequirement()` 与 `buildPatchMessages` 同源算出。
+  4. **1 组真实 live 修复环对（2 条，`generate.v7` + `repair.v1`，N-14）**：需求「做一份高一语文课外阅读偏好调查问卷，共 5 题：3 道单选、2 道简答。请在问卷每道单选题上保留 5 分 score 与标准答案 answer。」首轮真实触发 3 行 `E_SURVEY_HAS_ANSWER`（`bb70c9785634…`）并由伴随第 1 轮局部修复录像（`64925d9ffa03…`）3/3 救回收敛。
 - 每条 fixture 的 `.ndjson` 不得大于 256 KB；超了说明录了一段超长输出，应当拆需求而不是放宽上限。
-- fixture 与需求文本必须一一对应：`requirementPreview` 改不了 hash，改动需求文本必然要重录。
+- fixture 与输入规范化键必须一一对应：`requirementPreview` 改不了 hash，改动输入文本或 `promptVersion` 必须重录。
 
 ## 6. 校验命令
 
 ```bash
-# 目录自检（I2 收口后可用）
-node scripts/check-fixtures.mjs
+# 目录自检（I2 起，P48 已扩展五类 promptVersion 协议校验）
+node --experimental-strip-types packages/llm/src/check-fixtures.ts
 ```
 
-自检项：`<hash>` 与 `requirementHash` 一致、有 `.ndjson` 必有 `.meta.json`、`chunks` 等于行数、`totalMs` 与 `dt` 之和相差 ≤10%、`mode` 为 `record`、文件大小 ≤256 KB。
-
-> 说明：`scripts/check-fixtures.mjs` 由 I2 的 `llm-pipeline` 一并交付（挂在 `pnpm check` 之后的可选步骤，不进 CI 必需路径）。
+自检项：`<hash>` 与 `requirementHash` 一致、有 `.ndjson` 必有 `.meta.json`、`chunks` 等于行数、`totalMs` 与 `dt` 之和相差 ≤10%、`mode` 为 `record`、文件大小 ≤256 KB、按 `promptVersion` 前缀校验内容形状（`plan.*` / `patch.*` / `verify.*` / `repair.*` / `generate.*`）。

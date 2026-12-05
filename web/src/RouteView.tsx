@@ -60,11 +60,7 @@ export function RouteView(): JSX.Element {
   };
 
   if (route.name === "fill") {
-    return (
-      <PageShell>
-        <StudentPage slug={route.slug} />
-      </PageShell>
-    );
+    return <StudentPage slug={route.slug} />;
   }
 
   if (route.name === "notFound") {

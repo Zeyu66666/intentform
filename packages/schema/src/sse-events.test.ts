@@ -17,6 +17,7 @@ import {
   isTerminalEvent,
   parseSseDataLine,
   parseSseEvent,
+  PHASE_NAMES,
   safeParseSseEvent,
   SSE_EVENT_CATEGORIES,
   SSE_EVENT_TYPES,
@@ -27,6 +28,7 @@ import {
   toNdjsonLine,
   toSseFrame,
 } from "./sse-events.ts";
+import { serializeDisputePayload } from "./verify.ts";
 
 /**
  * 一个结构合法的单选题节点，作为 `field` 事件的载荷底稿。
@@ -75,6 +77,40 @@ describe("事件枚举（AGENTS.md §7：7 类事件不可擅自扩展）", () =
     expect(parseSseDataLine(SSE_HEARTBEAT_FRAME).ok).toBe(false);
     expect(SSE_EVENT_TYPES as readonly string[]).not.toContain("heartbeat");
     expect(SSE_EVENT_TYPES as readonly string[]).not.toContain("ping");
+  });
+
+  it("PHASE_NAMES 在 repair 与 done 之间包含 verify，不扩展 SSE 事件类别", () => {
+    expect(PHASE_NAMES).toEqual([
+      "understand",
+      "plan",
+      "generate",
+      "validate",
+      "repair",
+      "verify",
+      "done",
+    ]);
+    const verifyPhase = parseSseEvent({ type: "phase", seq: 6, phase: "verify", ts: 1234 });
+    expect(verifyPhase).toEqual({ type: "phase", seq: 6, phase: "verify", ts: 1234 });
+  });
+
+  it("field_error 可承载 P45 答案争议事件（E_ANSWER_DISPUTED + 结构化 raw）", () => {
+    const raw = serializeDisputePayload({
+      verdict: "disagree",
+      itemType: "single",
+      suggestedAnswer: "b",
+      reason: "独立推导结果选 B",
+    });
+    const parsed = parseSseDataLine(
+      JSON.stringify({
+        type: "field_error",
+        seq: 7,
+        index: 0,
+        id: "q001",
+        codes: ["E_ANSWER_DISPUTED"],
+        raw,
+      }),
+    );
+    expect(parsed.ok).toBe(true);
   });
 
   it("终态判定只认 done / error", () => {

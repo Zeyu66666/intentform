@@ -31,7 +31,7 @@
  * 退出码：四条全过 0；任何一条失败非 0，并打印失败原因。
  */
 
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -156,6 +156,21 @@ function runToCompletion(entry, env) {
   });
 }
 
+async function stopServer(child) {
+  if (child === null || child === undefined) return;
+  if (child.exitCode === null && child.signalCode === null) {
+    child.kill();
+    const exited = await Promise.race([
+      once(child, "exit").then(() => true).catch(() => true),
+      sleep(3_000).then(() => false),
+    ]);
+    if (!exited && child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGKILL");
+      await once(child, "exit").catch(() => undefined);
+    }
+  }
+}
+
 async function spawnServer(env, port) {
   const child = spawn(process.execPath, ["--experimental-strip-types", SERVER_ENTRY], {
     cwd: ROOT,
@@ -171,11 +186,12 @@ async function spawnServer(env, port) {
     stderr += String(chunk);
   });
   const deadline = Date.now() + 20_000;
-  while (!stdout.includes(`127.0.0.1:${String(port)}`)) {
+  while (!stdout.includes(`listening on http://127.0.0.1:${String(port)}`)) {
     if (child.exitCode !== null) {
       throw new Error(`服务启动失败（exit ${String(child.exitCode)}）：\n${stderr || stdout}`);
     }
     if (Date.now() > deadline) {
+      await stopServer(child);
       throw new Error(`服务 20s 内没打印监听行：\n${stdout}\n${stderr}`);
     }
     await sleep(50);
@@ -1620,6 +1636,2446 @@ async function vc18DeleteForm(request, ctx) {
   must(again.status === 404, `VC18 重复删除应 404，实际 ${String(again.status)}`);
 }
 
+/**
+ * VC19：规范化回放一致性（N-04）。
+ *
+ * 通过子进程运行 `scripts/replay-canonical.mjs --json`，让它自起独立的
+ * `LLM_MODE=replay` 临时服务（不干扰 VC1–VC18 使用的 `LLM_MODE=mock` 服务），
+ * 对 `math-quadratic` 预置需求连续生成两次并断言规范化 SSE 逐字节与 SHA-256 一致。
+ */
+async function vc19CanonicalReplay() {
+  const scriptPath = join(ROOT, "scripts", "replay-canonical.mjs");
+  const { stdout, stderr } = await new Promise((done, fail) => {
+    execFile(
+      process.execPath,
+      [scriptPath, "--json"],
+      { cwd: ROOT, timeout: 30_000, maxBuffer: 4 * 1024 * 1024 },
+      (error, out, err) => {
+        if (error !== null) {
+          fail(new CheckFailure(`VC19 子进程失败：${firstLine(err || out || error.message)}`));
+          return;
+        }
+        done({ stdout: out, stderr: err });
+      },
+    );
+  });
+
+  let parsed;
+  try {
+    parsed = JSON.parse(stdout.trim());
+  } catch {
+    throw new CheckFailure(`VC19 输出不是合法 JSON：${firstLine(stdout || stderr)}`);
+  }
+  must(parsed.ok === true, `VC19 ok 应为 true，实际 ${JSON.stringify(parsed)}`);
+  must(
+    typeof parsed.sha256 === "string" && /^[0-9a-f]{64}$/.test(parsed.sha256),
+    `VC19 sha256 应为 64 位小写十六进制，实际 ${String(parsed.sha256)}`,
+  );
+  must(
+    typeof parsed.events === "number" && Number.isInteger(parsed.events) && parsed.events > 0,
+    `VC19 events 应为正整数，实际 ${String(parsed.events)}`,
+  );
+  must(
+    typeof parsed.bytes === "number" && Number.isInteger(parsed.bytes) && parsed.bytes > 0,
+    `VC19 bytes 应为正整数，实际 ${String(parsed.bytes)}`,
+  );
+}
+
+/**
+ * VC20：答案独立核对（P45）。
+ *
+ * 带 `verifyAnswers: true` 调 `/api/generate`：
+ * 1. 事件流出现 `phase: "verify"`、`q_verify_demo` 的 `E_ANSWER_DISPUTED`（`disagree`/`single`/`suggestedAnswer: "a"`）
+ *    与「答案核对完成：」摘要，且终态仍为 `done`（非阻断）；
+ * 2. 组装并发布后，学生端 `GET /f/:slug` 响应体不含 `answer`、`explanation`、`suggestedAnswer`、`E_ANSWER_DISPUTED`。
+ */
+async function vc20AnswerVerify(request, ctx) {
+  const sse = await request("POST", "/api/generate", {
+    json: { requirement: GEN_REQUIREMENT, kind: "quiz", verifyAnswers: true },
+  });
+  must(sse.status === 200, `VC20 生成接口失败（${String(sse.status)}）：${firstLine(sse.text)}`);
+  must(
+    (sse.headers.get("content-type") ?? "").startsWith("text/event-stream"),
+    `VC20 生成响应不是 SSE：${String(sse.headers.get("content-type"))}`,
+  );
+
+  const events = parseSse(sse.text);
+  must(events.length > 0, "VC20 SSE 一个事件都没解析出来");
+
+  const verifyPhase = events.find((event) => event.type === "phase" && event.phase === "verify");
+  must(verifyPhase !== undefined, "VC20 SSE 缺少 phase=verify 事件");
+
+  const disputeEvent = events.find(
+    (event) =>
+      event.type === "field_error" &&
+      event.id === "q_verify_demo" &&
+      Array.isArray(event.codes) &&
+      event.codes.includes("E_ANSWER_DISPUTED"),
+  );
+  must(disputeEvent !== undefined, "VC20 SSE 缺少 q_verify_demo 的 E_ANSWER_DISPUTED 事件");
+
+  let disputePayload = null;
+  try {
+    disputePayload = typeof disputeEvent.raw === "string" ? JSON.parse(disputeEvent.raw) : null;
+  } catch {
+    disputePayload = null;
+  }
+  must(
+    disputePayload !== null &&
+      disputePayload.verdict === "disagree" &&
+      disputePayload.itemType === "single" &&
+      disputePayload.suggestedAnswer === "a",
+    `VC20 争议载荷格式不对：${String(disputeEvent.raw)}`,
+  );
+
+  const summaryEvent = events.find(
+    (event) =>
+      event.type === "thinking" &&
+      typeof event.delta === "string" &&
+      event.delta.startsWith("答案核对完成："),
+  );
+  must(summaryEvent !== undefined, "VC20 SSE 缺少「答案核对完成：」摘要事件");
+
+  const terminal = events.at(-1);
+  must(
+    terminal?.type === "done",
+    `VC20 核对不应阻断生成，终态应为 done，实际 ${String(terminal?.type)}`,
+  );
+
+  const nodes = events.filter((event) => event.type === "field").map((event) => event.node);
+  must(
+    nodes.some((node) => node?.id === "q_verify_demo"),
+    "VC20 生成节点中缺少 q_verify_demo",
+  );
+  const schema = buildGeneratedQuiz(nodes);
+
+  const created = await request("POST", "/api/forms", {
+    cookie: ctx.cookie,
+    json: { title: schema.meta.title, kind: "quiz", schema, source: "generate" },
+  });
+  must(created.status === 201, `VC20 建表单失败（${String(created.status)}）：${firstLine(created.text)}`);
+  const formId = created.json.form.id;
+  const versionId = created.json.version.id;
+
+  const published = await request("POST", `/api/forms/${formId}/publish`, {
+    cookie: ctx.cookie,
+    json: { versionId },
+  });
+  must(published.status === 200, `VC20 发布失败（${String(published.status)}）：${firstLine(published.text)}`);
+  const slug = published.json.slug;
+  must(typeof slug === "string" && slug.length > 0, "VC20 发布没有返回 slug");
+
+  const fill = await request("GET", `/f/${slug}`);
+  must(fill.status === 200, `VC20 收集页打不开（${String(fill.status)}）：${firstLine(fill.text)}`);
+  checkNoLeak("VC20 GET /f/:slug", fill.text);
+  for (const key of ["answer", "explanation", "suggestedAnswer", "E_ANSWER_DISPUTED"]) {
+    must(!fill.text.includes(key), `VC20 学生端响应体泄露了 ${key}`);
+  }
+}
+
+/**
+ * VC21：薄弱点诊断 → 巩固蓝图 → 派生巩固卷前后测对比闭环（P46）。
+ *
+ * 五步验证：
+ * A. 创建并发布覆盖 `kp-vertex` 与 `kp-root`（单选 + 简答）的原测验；
+ * B. 提交 3 份作答，使 `kp-root` 单选高频误选 `op2`（2/3 错），简答写入唯一金丝雀串；
+ * C. 校验看板 `itemStats` 标出 `op2` 为 `isTopDistractor: true`，且 `masteryMatrix` 中 `kp-root` 掌握率低于 `kp-vertex`；
+ * D. 调 `POST /api/forms/:id/remedial-blueprint` 锁定 `kp-root`：目标配额 >= 70%，且响应与需求不含金丝雀串；
+ * E. 携带蓝图调 `POST /api/generate`（请求体不含金丝雀串，SSE 出现 `phase=plan`、`蓝图对照：` 与 `done`），
+ *    再落库并发布带 `derivedFrom: sourceFormId` 的巩固卷、提交满分作答，验证看板 `derivedFrom.comparisons` 中 `kp-root` 为正增益。
+ */
+async function vc21RemedialLoop(request, ctx) {
+  const canary = "CANARY_STUDENT_ANSWER_VC21";
+  const sourceSchema = {
+    meta: {
+      version: 1,
+      kind: "quiz",
+      title: "verify · 薄弱点诊断原卷",
+      objectives: [
+        { id: "kp-vertex", name: "顶点与对称轴" },
+        { id: "kp-root", name: "求根公式与判别式" },
+      ],
+      totalScore: 15,
+    },
+    items: [
+      {
+        id: "r-vertex",
+        type: "single",
+        title: "抛物线顶点横坐标是",
+        options: [
+          { id: "op1", text: "-b/2a" },
+          { id: "op2", text: "b/2a" },
+        ],
+        answer: "op1",
+        score: 5,
+        bloom: "remember",
+        knowledgePoint: "kp-vertex",
+        required: true,
+      },
+      {
+        id: "r-root-single",
+        type: "single",
+        title: "当判别式小于零时，一元二次方程实根个数是",
+        options: [
+          { id: "op1", text: "0 个实根" },
+          { id: "op2", text: "2 个实根" },
+          { id: "op3", text: "1 个实根" },
+        ],
+        answer: "op1",
+        score: 5,
+        bloom: "understand",
+        knowledgePoint: "kp-root",
+        required: true,
+      },
+      {
+        id: "r-root-short",
+        type: "short",
+        title: "简述判别式符号与实根个数的关系",
+        score: 5,
+        bloom: "analyze",
+        knowledgePoint: "kp-root",
+        required: true,
+        maxLength: 200,
+      },
+    ],
+  };
+
+  // Step A: 创建并发布原测验
+  const createdSource = await request("POST", "/api/forms", {
+    cookie: ctx.cookie,
+    json: { title: sourceSchema.meta.title, kind: "quiz", schema: sourceSchema },
+  });
+  must(
+    createdSource.status === 201,
+    `VC21 创建原测验失败（${String(createdSource.status)}）：${firstLine(createdSource.text)}`,
+  );
+  const sourceFormId = createdSource.json.form.id;
+  const sourceVersionId = createdSource.json.version.id;
+
+  const publishedSource = await request("POST", `/api/forms/${sourceFormId}/publish`, {
+    cookie: ctx.cookie,
+    json: { versionId: sourceVersionId },
+  });
+  must(
+    publishedSource.status === 200,
+    `VC21 发布原测验失败（${String(publishedSource.status)}）：${firstLine(publishedSource.text)}`,
+  );
+  const sourceSlug = publishedSource.json.slug;
+
+  // Step B: 提交 3 份答卷（2/3 错选 op2，简答包含金丝雀串）
+  const studentAnswers = [
+    { "r-vertex": "op1", "r-root-single": "op2", "r-root-short": `${canary}_1` },
+    { "r-vertex": "op1", "r-root-single": "op2", "r-root-short": `${canary}_2` },
+    { "r-vertex": "op1", "r-root-single": "op1", "r-root-short": canary },
+  ];
+  for (const answers of studentAnswers) {
+    const sub = await request("POST", "/api/submissions", {
+      json: { slug: sourceSlug, formVersionId: sourceVersionId, answers },
+    });
+    must(sub.status === 201, `VC21 提交原测验失败（${String(sub.status)}）：${firstLine(sub.text)}`);
+  }
+
+  // Step C: 校验看板高频干扰项与掌握率矩阵
+  const sourceDashboard = await request("GET", `/api/forms/${sourceFormId}/submissions`, {
+    cookie: ctx.cookie,
+  });
+  must(
+    sourceDashboard.status === 200,
+    `VC21 读取原测验看板失败（${String(sourceDashboard.status)}）：${firstLine(sourceDashboard.text)}`,
+  );
+  const rootSingleStat = (sourceDashboard.json.itemStats ?? []).find(
+    (stat) => stat.itemId === "r-root-single",
+  );
+  must(
+    Array.isArray(rootSingleStat?.options),
+    `VC21 r-root-single 缺少 options 统计：${JSON.stringify(rootSingleStat)}`,
+  );
+  const op2Option = rootSingleStat.options.find((opt) => opt.optionId === "op2");
+  must(
+    op2Option !== undefined &&
+      op2Option.isTopDistractor === true &&
+      op2Option.isCorrect === false &&
+      op2Option.count === 2,
+    `VC21 op2 应标为高频干扰项：${JSON.stringify(rootSingleStat.options)}`,
+  );
+
+  const matrixRows = sourceDashboard.json.masteryMatrix?.rows ?? [];
+  const kpVertexRow = matrixRows.find((row) => row.objectiveId === "kp-vertex");
+  const kpRootRow = matrixRows.find((row) => row.objectiveId === "kp-root");
+  must(
+    typeof kpVertexRow?.overallRate === "number" &&
+      typeof kpRootRow?.overallRate === "number" &&
+      kpRootRow.overallRate < kpVertexRow.overallRate,
+    `VC21 masteryMatrix 中 kp-root 掌握率应低于 kp-vertex：${JSON.stringify(matrixRows)}`,
+  );
+
+  // Step D: 生成巩固蓝图并校验配额与隐私隔离
+  const remedial = await request("POST", `/api/forms/${sourceFormId}/remedial-blueprint`, {
+    cookie: ctx.cookie,
+    json: {
+      versionId: sourceVersionId,
+      targets: [{ objectiveId: "kp-root" }],
+      totalCount: 6,
+    },
+  });
+  must(
+    remedial.status === 200 && remedial.json?.ok === true,
+    `VC21 巩固蓝图接口失败（${String(remedial.status)}）：${firstLine(remedial.text)}`,
+  );
+  const blueprint = remedial.json.blueprint;
+  const kpRootQuota = (blueprint?.quotas ?? [])
+    .filter((quota) => quota.knowledgePoint === "kp-root")
+    .reduce((sum, quota) => sum + quota.count, 0);
+  must(
+    typeof blueprint?.totalCount === "number" &&
+      blueprint.totalCount > 0 &&
+      kpRootQuota * 10 >= blueprint.totalCount * 7,
+    `VC21 kp-root 配额应 >= 70%（${String(kpRootQuota)}/${String(blueprint?.totalCount)}）：${JSON.stringify(blueprint?.quotas)}`,
+  );
+  must(
+    !remedial.text.includes(canary) &&
+      typeof remedial.json.requirement === "string" &&
+      remedial.json.requirement.length > 0 &&
+      !remedial.json.requirement.includes(canary),
+    `VC21 巩固蓝图或需求泄露了学生作答金丝雀串：${firstLine(remedial.text)}`,
+  );
+
+  // Step E: 携带蓝图调用生成流 + 创建发布派生巩固卷并验证前后测对比
+  const generatePayload = {
+    requirement: remedial.json.requirement,
+    kind: "quiz",
+    blueprint,
+  };
+  must(
+    !JSON.stringify(generatePayload).includes(canary),
+    "VC21 生成请求体包含学生作答金丝雀串",
+  );
+  const sse = await request("POST", "/api/generate", { json: generatePayload });
+  must(sse.status === 200, `VC21 生成接口失败（${String(sse.status)}）：${firstLine(sse.text)}`);
+  must(
+    (sse.headers.get("content-type") ?? "").startsWith("text/event-stream"),
+    `VC21 生成响应不是 SSE：${String(sse.headers.get("content-type"))}`,
+  );
+  must(!sse.text.includes(canary), "VC21 SSE 响应包含学生作答金丝雀串");
+
+  const sseEvents = parseSse(sse.text);
+  must(
+    sseEvents.some((event) => event.type === "phase" && event.phase === "plan"),
+    "VC21 带蓝图生成缺少 phase=plan 事件",
+  );
+  must(
+    sseEvents.some(
+      (event) =>
+        event.type === "thinking" &&
+        typeof event.delta === "string" &&
+        event.delta.includes("蓝图对照："),
+    ),
+    "VC21 SSE 缺少「蓝图对照：」thinking 摘要",
+  );
+  must(
+    sseEvents.at(-1)?.type === "done",
+    `VC21 SSE 终态应为 done，实际 ${String(sseEvents.at(-1)?.type)}`,
+  );
+
+  const remedialSchema = {
+    meta: {
+      version: 1,
+      kind: "quiz",
+      title: "verify · 错题巩固卷",
+      objectives: [{ id: "kp-root", name: "求根公式与判别式" }],
+      totalScore: 10,
+    },
+    items: [
+      {
+        id: "rem-root-1",
+        type: "single",
+        title: "巩固变式：当判别式小于零时一元二次方程实根个数为",
+        options: [
+          { id: "op1", text: "0 个实根" },
+          { id: "op2", text: "2 个实根" },
+        ],
+        answer: "op1",
+        score: 5,
+        bloom: "understand",
+        knowledgePoint: "kp-root",
+        required: true,
+      },
+      {
+        id: "rem-root-2",
+        type: "single",
+        title: "巩固变式：判别式等于零时一元二次方程实根情况为",
+        options: [
+          { id: "op1", text: "两个相等实根" },
+          { id: "op2", text: "无实根" },
+        ],
+        answer: "op1",
+        score: 5,
+        bloom: "apply",
+        knowledgePoint: "kp-root",
+        required: true,
+      },
+    ],
+  };
+
+  const createdRemedial = await request("POST", "/api/forms", {
+    cookie: ctx.cookie,
+    json: {
+      title: remedialSchema.meta.title,
+      kind: "quiz",
+      schema: remedialSchema,
+      source: "generate",
+      derivedFrom: sourceFormId,
+    },
+  });
+  must(
+    createdRemedial.status === 201,
+    `VC21 创建巩固卷失败（${String(createdRemedial.status)}）：${firstLine(createdRemedial.text)}`,
+  );
+  must(
+    createdRemedial.json.form?.derivedFrom === sourceFormId,
+    `VC21 巩固卷 derivedFrom 不匹配：${String(createdRemedial.json.form?.derivedFrom)}`,
+  );
+  const remedialFormId = createdRemedial.json.form.id;
+  const remedialVersionId = createdRemedial.json.version.id;
+
+  const publishedRemedial = await request("POST", `/api/forms/${remedialFormId}/publish`, {
+    cookie: ctx.cookie,
+    json: { versionId: remedialVersionId },
+  });
+  must(
+    publishedRemedial.status === 200,
+    `VC21 发布巩固卷失败（${String(publishedRemedial.status)}）：${firstLine(publishedRemedial.text)}`,
+  );
+  const remedialSlug = publishedRemedial.json.slug;
+
+  const remedialSub = await request("POST", "/api/submissions", {
+    json: {
+      slug: remedialSlug,
+      formVersionId: remedialVersionId,
+      answers: { "rem-root-1": "op1", "rem-root-2": "op1" },
+    },
+  });
+  must(
+    remedialSub.status === 201 && remedialSub.json.score === 10,
+    `VC21 提交巩固卷失败或得分不对（${String(remedialSub.status)}）：${firstLine(remedialSub.text)}`,
+  );
+
+  const remedialDashboard = await request("GET", `/api/forms/${remedialFormId}/submissions`, {
+    cookie: ctx.cookie,
+  });
+  must(
+    remedialDashboard.status === 200,
+    `VC21 读取巩固卷看板失败（${String(remedialDashboard.status)}）：${firstLine(remedialDashboard.text)}`,
+  );
+  const derived = remedialDashboard.json.derivedFrom;
+  must(
+    derived !== undefined && derived.sourceFormId === sourceFormId,
+    `VC21 derivedFrom.sourceFormId 应为 ${sourceFormId}，实际 ${JSON.stringify(derived)}`,
+  );
+  const kpRootDelta = (derived.comparisons ?? []).find((entry) => entry.objectiveId === "kp-root");
+  must(
+    kpRootDelta !== undefined &&
+      typeof kpRootDelta.beforeRate === "number" &&
+      kpRootDelta.afterRate === 1 &&
+      typeof kpRootDelta.delta === "number" &&
+      kpRootDelta.delta > 0,
+    `VC21 kp-root 前后测对比应呈正增益：${JSON.stringify(derived.comparisons)}`,
+  );
+}
+
+/**
+ * VC22：课堂交付闭环（P47：N-11 提交防重放 + N-10 轻量名单与脱敏导出 + N-12 收卷控制）。
+ *
+ * 三段验证：
+ * 1. N-11：篡改 submitToken 400、真实 submitToken 201（仅 5 键）、重放同一 submitToken 409 `duplicate_submission`；
+ * 2. N-10：独立测验上传 3 人名单、缺身份 400、首交低分 201、未开重交同人再交 409、
+ *    开启 `rosterAllowResubmit` 后再交满分 201、看板按重交成员取最后一次（`count === 1`、`avgScore === 满分`）、
+ *    `rosterStatus` 与 CSV（含 `student_label` 及 `?redact=1` 脱敏 `学生#01`）；
+ * 3. N-12：手动停止收集（`manual` 403）→ 定时截止（`deadline` 403）→ 清空恢复收集。
+ */
+async function vc22ClassroomControls(request, ctx) {
+  const quizSchema = {
+    meta: {
+      version: 1,
+      kind: "quiz",
+      title: "verify · 课堂交付控制卷",
+      objectives: [{ id: "kp-classroom", name: "课堂基础" }],
+      totalScore: 10,
+    },
+    items: [
+      {
+        id: "c-q1",
+        type: "single",
+        title: "1 + 1 = ?",
+        options: [
+          { id: "a", text: "2" },
+          { id: "b", text: "3" },
+        ],
+        answer: "a",
+        score: 5,
+        required: true,
+      },
+      {
+        id: "c-q2",
+        type: "single",
+        title: "2 + 2 = ?",
+        options: [
+          { id: "a", text: "4" },
+          { id: "b", text: "5" },
+        ],
+        answer: "a",
+        score: 5,
+        required: true,
+      },
+    ],
+  };
+  const fullScore = quizSchema.meta.totalScore;
+  const lowScoreAnswers = { "c-q1": "a", "c-q2": "b" };
+  const fullScoreAnswers = { "c-q1": "a", "c-q2": "a" };
+
+  // ── 1. N-11 一次性提交令牌防重放 ──────────────────────────────────────
+  const createdTokenForm = await request("POST", "/api/forms", {
+    cookie: ctx.cookie,
+    json: { title: `${quizSchema.meta.title}（令牌）`, kind: "quiz", schema: quizSchema },
+  });
+  must(
+    createdTokenForm.status === 201,
+    `VC22 创建令牌测验失败（${String(createdTokenForm.status)}）：${firstLine(createdTokenForm.text)}`,
+  );
+  const tokenFormId = createdTokenForm.json.form.id;
+  const tokenVersionId = createdTokenForm.json.version.id;
+
+  const publishedTokenForm = await request("POST", `/api/forms/${tokenFormId}/publish`, {
+    cookie: ctx.cookie,
+    json: { versionId: tokenVersionId },
+  });
+  must(
+    publishedTokenForm.status === 200,
+    `VC22 发布令牌测验失败（${String(publishedTokenForm.status)}）：${firstLine(publishedTokenForm.text)}`,
+  );
+  const tokenSlug = publishedTokenForm.json.slug;
+
+  const tokenFill = await request("GET", `/f/${tokenSlug}`);
+  must(
+    tokenFill.status === 200,
+    `VC22 GET /f/:slug 失败（${String(tokenFill.status)}）：${firstLine(tokenFill.text)}`,
+  );
+  checkNoLeak("VC22 GET /f/:slug (N-11)", tokenFill.text);
+  const submitToken = tokenFill.json?.submitToken;
+  must(
+    typeof submitToken === "string" && submitToken.length > 0,
+    `VC22 缺少 submitToken：${firstLine(tokenFill.text)}`,
+  );
+  must(
+    tokenFill.json?.collectionStatus?.closed === false,
+    `VC22 collectionStatus.closed 应为 false：${JSON.stringify(tokenFill.json?.collectionStatus)}`,
+  );
+
+  const tampered = await request("POST", "/api/submissions", {
+    json: {
+      slug: tokenSlug,
+      formVersionId: tokenVersionId,
+      answers: fullScoreAnswers,
+      submitToken: "tampered.0.deadbeef",
+    },
+  });
+  must(
+    tampered.status === 400 && tampered.json?.error === "bad_request",
+    `VC22 篡改 submitToken 应返回 400 bad_request，实际 ${String(tampered.status)}：${firstLine(tampered.text)}`,
+  );
+
+  const validSubmit = await request("POST", "/api/submissions", {
+    json: {
+      slug: tokenSlug,
+      formVersionId: tokenVersionId,
+      answers: fullScoreAnswers,
+      submitToken,
+    },
+  });
+  must(
+    validSubmit.status === 201,
+    `VC22 真实 submitToken 提交失败（${String(validSubmit.status)}）：${firstLine(validSubmit.text)}`,
+  );
+  must(
+    JSON.stringify(Object.keys(validSubmit.json).sort()) ===
+      JSON.stringify(["maxScore", "ok", "pendingScore", "score", "submissionId"]),
+    `VC22 提交响应键集合不对：${Object.keys(validSubmit.json).join(", ")}`,
+  );
+  checkNoLeak("VC22 POST /api/submissions (N-11)", validSubmit.text);
+
+  const replaySubmit = await request("POST", "/api/submissions", {
+    json: {
+      slug: tokenSlug,
+      formVersionId: tokenVersionId,
+      answers: fullScoreAnswers,
+      submitToken,
+    },
+  });
+  must(
+    replaySubmit.status === 409 && replaySubmit.json?.error === "duplicate_submission",
+    `VC22 重放 submitToken 应返回 409 duplicate_submission，实际 ${String(replaySubmit.status)}：${firstLine(replaySubmit.text)}`,
+  );
+
+  // ── 2. N-10 轻量名单 + 已交未交统计 + 允许重交取最后一次 + CSV 脱敏 ───────
+  // 使用独立表单，避免 N-11 的匿名提交计入名单看板的 summary.count。
+  const createdRosterForm = await request("POST", "/api/forms", {
+    cookie: ctx.cookie,
+    json: { title: `${quizSchema.meta.title}（名单）`, kind: "quiz", schema: quizSchema },
+  });
+  must(
+    createdRosterForm.status === 201,
+    `VC22 创建名单测验失败（${String(createdRosterForm.status)}）：${firstLine(createdRosterForm.text)}`,
+  );
+  const rosterFormId = createdRosterForm.json.form.id;
+  const rosterVersionId = createdRosterForm.json.version.id;
+
+  const publishedRosterForm = await request("POST", `/api/forms/${rosterFormId}/publish`, {
+    cookie: ctx.cookie,
+    json: { versionId: rosterVersionId },
+  });
+  must(
+    publishedRosterForm.status === 200,
+    `VC22 发布名单测验失败（${String(publishedRosterForm.status)}）：${firstLine(publishedRosterForm.text)}`,
+  );
+  const rosterSlug = publishedRosterForm.json.slug;
+
+  const rosterUpdated = await request("POST", `/api/forms/${rosterFormId}/roster`, {
+    cookie: ctx.cookie,
+    json: { text: "占位成员甲\n占位成员乙, 占位成员丙" },
+  });
+  must(
+    rosterUpdated.status === 200 &&
+      Array.isArray(rosterUpdated.json?.entries) &&
+      rosterUpdated.json.entries.length === 3,
+    `VC22 上传名单失败（${String(rosterUpdated.status)}）：${firstLine(rosterUpdated.text)}`,
+  );
+
+  const rosterFill1 = await request("GET", `/f/${rosterSlug}`);
+  must(
+    rosterFill1.status === 200,
+    `VC22 名单页读取失败（${String(rosterFill1.status)}）：${firstLine(rosterFill1.text)}`,
+  );
+  checkNoLeak("VC22 GET /f/:slug (N-10)", rosterFill1.text);
+  must(
+    rosterFill1.json?.roster?.enabled === true &&
+      rosterFill1.json.roster.entries === undefined &&
+      !rosterFill1.text.includes("占位成员"),
+    "VC22 公开页不应返回名单或姓名",
+  );
+  const rosterToken1 = rosterFill1.json?.submitToken;
+  must(
+    typeof rosterToken1 === "string" && rosterToken1.length > 0,
+    `VC22 名单页缺少 submitToken：${firstLine(rosterFill1.text)}`,
+  );
+  const memberA = rosterUpdated.json.entries.find((entry) => entry.label === "占位成员甲");
+  must(typeof memberA?.submitCode === "string", "VC22 教师名单缺少个人提交码");
+  must(!rosterFill1.text.includes(memberA.submitCode), "VC22 公开页不应返回提交码");
+
+  const missingToken = await request("POST", "/api/submissions", {
+    json: { slug: rosterSlug, formVersionId: rosterVersionId, answers: lowScoreAnswers, rosterSubmitCode: memberA.submitCode },
+  });
+  must(missingToken.status === 400, "VC22 名单卷缺提交令牌应拒绝");
+
+  const missingIdentity = await request("POST", "/api/submissions", {
+    json: {
+      slug: rosterSlug,
+      formVersionId: rosterVersionId,
+      answers: lowScoreAnswers,
+      submitToken: rosterToken1,
+    },
+  });
+  must(
+    missingIdentity.status === 400 && missingIdentity.json?.error === "bad_request",
+    `VC22 缺名单身份应返回 400 bad_request，实际 ${String(missingIdentity.status)}：${firstLine(missingIdentity.text)}`,
+  );
+
+  const firstRosterSubmit = await request("POST", "/api/submissions", {
+    json: {
+      slug: rosterSlug,
+      formVersionId: rosterVersionId,
+      answers: lowScoreAnswers,
+      submitToken: rosterToken1,
+      rosterSubmitCode: memberA.submitCode,
+    },
+  });
+  must(
+    firstRosterSubmit.status === 201 && firstRosterSubmit.json?.score < fullScore,
+    `VC22 占位成员甲首次低分提交失败（${String(firstRosterSubmit.status)}）：${firstLine(firstRosterSubmit.text)}`,
+  );
+
+  const rosterFill2 = await request("GET", `/f/${rosterSlug}`);
+  must(rosterFill2.status === 200, `VC22 二次读取名单页失败（${String(rosterFill2.status)}）`);
+  const rosterToken2 = rosterFill2.json?.submitToken;
+  must(typeof rosterToken2 === "string" && rosterToken2.length > 0, "VC22 二次读取缺少 submitToken");
+
+  const blockedResubmit = await request("POST", "/api/submissions", {
+    json: {
+      slug: rosterSlug,
+      formVersionId: rosterVersionId,
+      answers: fullScoreAnswers,
+      submitToken: rosterToken2,
+      rosterSubmitCode: memberA.submitCode,
+    },
+  });
+  must(
+    blockedResubmit.status === 409 && blockedResubmit.json?.error === "duplicate_submission",
+    `VC22 未开重交再交应返回 409 duplicate_submission，实际 ${String(blockedResubmit.status)}：${firstLine(blockedResubmit.text)}`,
+  );
+
+  const allowResubmit = await request("POST", `/api/forms/${rosterFormId}/settings`, {
+    cookie: ctx.cookie,
+    json: { showAnswersAfterSubmit: false, rosterAllowResubmit: true },
+  });
+  must(
+    allowResubmit.status === 200 && allowResubmit.json?.rosterAllowResubmit === true,
+    `VC22 开启 rosterAllowResubmit 失败（${String(allowResubmit.status)}）：${firstLine(allowResubmit.text)}`,
+  );
+
+  const rosterFill3 = await request("GET", `/f/${rosterSlug}`);
+  must(rosterFill3.status === 200, `VC22 三次读取名单页失败（${String(rosterFill3.status)}）`);
+  const rosterToken3 = rosterFill3.json?.submitToken;
+  must(typeof rosterToken3 === "string" && rosterToken3.length > 0, "VC22 三次读取缺少 submitToken");
+
+  const secondRosterSubmit = await request("POST", "/api/submissions", {
+    json: {
+      slug: rosterSlug,
+      formVersionId: rosterVersionId,
+      answers: fullScoreAnswers,
+      submitToken: rosterToken3,
+      rosterSubmitCode: memberA.submitCode,
+    },
+  });
+  must(
+    secondRosterSubmit.status === 201 && secondRosterSubmit.json?.score === fullScore,
+    `VC22 占位成员甲重交满分失败（${String(secondRosterSubmit.status)}）：${firstLine(secondRosterSubmit.text)}`,
+  );
+
+  const rosterDashboard = await request("GET", `/api/forms/${rosterFormId}/submissions`, {
+    cookie: ctx.cookie,
+  });
+  must(
+    rosterDashboard.status === 200,
+    `VC22 读取名单看板失败（${String(rosterDashboard.status)}）：${firstLine(rosterDashboard.text)}`,
+  );
+  must(
+    rosterDashboard.json?.summary?.count === 1,
+    `VC22 重交后看板 summary.count 应为 1，实际 ${String(rosterDashboard.json?.summary?.count)}`,
+  );
+  must(
+    rosterDashboard.json?.summary?.avgScore === fullScore,
+    `VC22 重交后看板 avgScore 应为满分 ${String(fullScore)}，实际 ${String(rosterDashboard.json?.summary?.avgScore)}`,
+  );
+  const rosterStatus = rosterDashboard.json?.rosterStatus;
+  must(
+    rosterStatus?.enabled === true &&
+      rosterStatus.total === 3 &&
+      rosterStatus.submittedCount === 1 &&
+      rosterStatus.missingCount === 2,
+    `VC22 rosterStatus 汇总不对：${JSON.stringify(rosterStatus)}`,
+  );
+  const statusA = (rosterStatus.entries ?? []).find((entry) => entry.label === "占位成员甲");
+  const statusB = (rosterStatus.entries ?? []).find((entry) => entry.label === "占位成员乙");
+  const statusC = (rosterStatus.entries ?? []).find((entry) => entry.label === "占位成员丙");
+  must(
+    statusA?.submitted === true && statusA.submissionCount === 2,
+    `VC22 占位成员甲状态不对：${JSON.stringify(statusA)}`,
+  );
+  must(
+    statusB?.submitted === false && statusC?.submitted === false,
+    `VC22 未交成员状态不对：${JSON.stringify({ statusB, statusC })}`,
+  );
+
+  const csvRaw = await request("GET", `/api/forms/${rosterFormId}/submissions.csv`, {
+    cookie: ctx.cookie,
+  });
+  must(csvRaw.status === 200, `VC22 CSV 导出失败（${String(csvRaw.status)}）`);
+  const csvHeader = (csvRaw.text.split("\r\n")[0] ?? "").split(",");
+  must(
+    JSON.stringify(csvHeader.slice(0, 5)) ===
+      JSON.stringify(["submission_id", "created_at", "score", "max_score", "student_label"]),
+    `VC22 CSV 表头应在 CSV_BASE_COLUMNS 后含 student_label：${firstLine(csvRaw.text)}`,
+  );
+  must(csvRaw.text.includes("占位成员甲"), `VC22 CSV 正文应包含占位成员甲：${firstLine(csvRaw.text)}`);
+
+  const csvRedacted = await request("GET", `/api/forms/${rosterFormId}/submissions.csv?redact=1`, {
+    cookie: ctx.cookie,
+  });
+  must(csvRedacted.status === 200, `VC22 脱敏 CSV 导出失败（${String(csvRedacted.status)}）`);
+  must(
+    csvRedacted.text.includes("学生#01"),
+    `VC22 脱敏 CSV 应包含「学生#01」：${firstLine(csvRedacted.text)}`,
+  );
+  must(
+    !csvRedacted.text.includes("占位成员甲"),
+    `VC22 脱敏 CSV 严格不能包含「占位成员甲」：${firstLine(csvRedacted.text)}`,
+  );
+
+  // ── 3. N-12 收卷控制（手动关闭 + 定时截止 + 恢复） ───────────────────────
+  const manualClosed = await request("POST", `/api/forms/${tokenFormId}/settings`, {
+    cookie: ctx.cookie,
+    json: { showAnswersAfterSubmit: false, collectionClosed: true },
+  });
+  must(
+    manualClosed.status === 200 && manualClosed.json?.collectionClosed === true,
+    `VC22 手动停止收集设置失败（${String(manualClosed.status)}）：${firstLine(manualClosed.text)}`,
+  );
+  const manualFill = await request("GET", `/f/${tokenSlug}`);
+  must(manualFill.status === 200, `VC22 手动关闭后读取公开页失败（${String(manualFill.status)}）`);
+  checkNoLeak("VC22 GET /f/:slug (manual closed)", manualFill.text);
+  must(
+    manualFill.json?.collectionStatus?.closed === true &&
+      manualFill.json?.collectionStatus?.reason === "manual",
+    `VC22 手动关闭状态不对：${JSON.stringify(manualFill.json?.collectionStatus)}`,
+  );
+  const manualSubmit = await request("POST", "/api/submissions", {
+    json: {
+      slug: tokenSlug,
+      formVersionId: tokenVersionId,
+      answers: fullScoreAnswers,
+      ...(typeof manualFill.json?.submitToken === "string"
+        ? { submitToken: manualFill.json.submitToken }
+        : {}),
+    },
+  });
+  must(
+    manualSubmit.status === 403 && manualSubmit.json?.error === "collection_closed",
+    `VC22 手动关闭后提交应返回 403 collection_closed，实际 ${String(manualSubmit.status)}：${firstLine(manualSubmit.text)}`,
+  );
+
+  const deadlineClosed = await request("POST", `/api/forms/${tokenFormId}/settings`, {
+    cookie: ctx.cookie,
+    json: {
+      showAnswersAfterSubmit: false,
+      collectionClosed: false,
+      closesAt: "2020-01-01T00:00:00.000Z",
+    },
+  });
+  must(
+    deadlineClosed.status === 200,
+    `VC22 设置过去截止时间失败（${String(deadlineClosed.status)}）：${firstLine(deadlineClosed.text)}`,
+  );
+  const deadlineFill = await request("GET", `/f/${tokenSlug}`);
+  must(deadlineFill.status === 200, `VC22 定时截止后读取公开页失败（${String(deadlineFill.status)}）`);
+  checkNoLeak("VC22 GET /f/:slug (deadline closed)", deadlineFill.text);
+  must(
+    deadlineFill.json?.collectionStatus?.closed === true &&
+      deadlineFill.json?.collectionStatus?.reason === "deadline",
+    `VC22 定时截止状态不对：${JSON.stringify(deadlineFill.json?.collectionStatus)}`,
+  );
+  const deadlineSubmit = await request("POST", "/api/submissions", {
+    json: {
+      slug: tokenSlug,
+      formVersionId: tokenVersionId,
+      answers: fullScoreAnswers,
+      ...(typeof deadlineFill.json?.submitToken === "string"
+        ? { submitToken: deadlineFill.json.submitToken }
+        : {}),
+    },
+  });
+  must(
+    deadlineSubmit.status === 403 && deadlineSubmit.json?.error === "collection_closed",
+    `VC22 定时截止后提交应返回 403 collection_closed，实际 ${String(deadlineSubmit.status)}：${firstLine(deadlineSubmit.text)}`,
+  );
+
+  const reopened = await request("POST", `/api/forms/${tokenFormId}/settings`, {
+    cookie: ctx.cookie,
+    json: { showAnswersAfterSubmit: false, closesAt: null },
+  });
+  must(
+    reopened.status === 200 && reopened.json?.closesAt === null,
+    `VC22 清空截止时间失败（${String(reopened.status)}）：${firstLine(reopened.text)}`,
+  );
+  const reopenedFill = await request("GET", `/f/${tokenSlug}`);
+  must(reopenedFill.status === 200, `VC22 恢复后读取公开页失败（${String(reopenedFill.status)}）`);
+  checkNoLeak("VC22 GET /f/:slug (reopened)", reopenedFill.text);
+  must(
+    reopenedFill.json?.collectionStatus?.closed === false,
+    `VC22 清空截止时间后应恢复开放：${JSON.stringify(reopenedFill.json?.collectionStatus)}`,
+  );
+}
+
+/**
+ * VC23：实录录像零 Key 离线复现（P48）。
+ *
+ * 自起独立 `LLM_MODE=replay`、`LLM_REPLAY_SPEED=instant`、`LLM_API_KEY=""` 临时服务
+ * （与 VC19 同理，不干扰 VC1–VC22 的 `LLM_MODE=mock` 服务），端到端验证三组真实回放：
+ *   (a) `verify.v1` + `generate.v7` 答案独立核对（`phase=verify`、`E_ANSWER_DISPUTED`、核对摘要、`done`）；
+ *   (b) `patch.v2` 三条「一句话改题」回放（测验整表、测验单题 `q1-vertex`、问卷整表，且不写库）；
+ *   (c) N-14 真实 live 修复环回放（`generate.v7` + `repair.v1`：`E_SURVEY_HAS_ANSWER` → `repair` → `fixed` → `done`）。
+ */
+async function vc23RecordedReplayClosedLoop() {
+  const workDir = mkdtempSync(join(tmpdir(), "intentform-verify-replay-"));
+  const dbPath = join(workDir, "verify-replay.db");
+  let server = null;
+
+  try {
+    await new Promise((done, fail) => {
+      execFile(
+        process.execPath,
+        ["--experimental-strip-types", SEED_ENTRY],
+        {
+          cwd: ROOT,
+          timeout: 30_000,
+          maxBuffer: 4 * 1024 * 1024,
+          env: { ...process.env, DATABASE_PATH: dbPath, ARGON2_MEMORY_KIB: "8192" },
+        },
+        (error, out, err) => {
+          if (error !== null) {
+            fail(new CheckFailure(`VC23 写入演示库失败：${firstLine(err || out || error.message)}`));
+            return;
+          }
+          done();
+        },
+      );
+    });
+
+    const port = await findFreePort();
+    const baseUrl = `http://127.0.0.1:${String(port)}`;
+    const replayEnv = {
+      PORT: String(port),
+      DATABASE_PATH: dbPath,
+      SESSION_SECRET: `verify-replay-${randomUUID()}`,
+      SESSION_TTL_HOURS: "1",
+      COOKIE_SECURE: "false",
+      APP_ORIGIN: baseUrl,
+      LLM_MODE: "replay",
+      LLM_REPLAY_SPEED: "instant",
+      LLM_CHAT_MODEL: "deepseek-chat",
+      LLM_API_KEY: "",
+      ARGON2_MEMORY_KIB: "8192",
+    };
+
+    server = await spawnServer(replayEnv, port);
+    const request = makeClient(baseUrl);
+
+    const login = await request("POST", "/api/auth/login", {
+      json: { email: DEMO_EMAIL, password: DEMO_PASSWORD },
+    });
+    must(login.status === 200, `VC23 登录失败（${String(login.status)}）：${firstLine(login.text)}`);
+    const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0];
+    must(cookie.startsWith("intentform_session="), `VC23 登录没有下发会话 cookie：${cookie}`);
+
+    // ── (a) verify.v1 + generate.v7 答案独立核对回放 ────────────────────
+    const verifyRequirement =
+      "出一份初二数学《二次函数》的入门测验，8 道题：4 道单选、2 道填空、2 道简答，覆盖开口方向、顶点坐标、对称轴三个知识点，难度偏基础，每题 5 分。";
+    const verifySse = await request("POST", "/api/generate", {
+      json: { requirement: verifyRequirement, verifyAnswers: true },
+    });
+    must(
+      verifySse.status === 200,
+      `VC23(a) 生成核对接口失败（${String(verifySse.status)}）：${firstLine(verifySse.text)}`,
+    );
+    must(
+      (verifySse.headers.get("content-type") ?? "").startsWith("text/event-stream"),
+      `VC23(a) 响应不是 SSE：${String(verifySse.headers.get("content-type"))}`,
+    );
+    must(
+      verifySse.headers.get("x-intentform-llm-mode") === "replay",
+      `VC23(a) 响应模式头应为 replay，实际 ${String(verifySse.headers.get("x-intentform-llm-mode"))}`,
+    );
+    const verifyEvents = parseSse(verifySse.text);
+    must(verifyEvents.length > 0, "VC23(a) SSE 未解析出任何事件");
+    must(
+      verifyEvents.some((event) => event.type === "phase" && event.phase === "verify"),
+      "VC23(a) SSE 缺少 phase=verify 事件",
+    );
+    must(
+      verifyEvents.some(
+        (event) =>
+          event.type === "field_error" &&
+          Array.isArray(event.codes) &&
+          event.codes.includes("E_ANSWER_DISPUTED"),
+      ),
+      "VC23(a) SSE 缺少 E_ANSWER_DISPUTED 事件",
+    );
+    must(
+      verifyEvents.some(
+        (event) =>
+          event.type === "thinking" &&
+          typeof event.delta === "string" &&
+          event.delta.includes("答案核对完成："),
+      ),
+      "VC23(a) SSE 缺少「答案核对完成：」thinking 摘要",
+    );
+    const verifyTerminal = verifyEvents.at(-1);
+    must(
+      verifyTerminal?.type === "done",
+      `VC23(a) SSE 终态应为 done，实际 ${String(verifyTerminal?.type)}`,
+    );
+
+    // ── (b) patch.v2 三条已录制「一句话改题」回放（N-16） ────────────────
+    const listed = await request("GET", "/api/forms", { cookie });
+    must(listed.status === 200, `VC23(b) 读取表单列表失败（${String(listed.status)}）：${firstLine(listed.text)}`);
+    const forms = listed.json?.forms ?? [];
+    const quizForm = forms.find((form) => typeof form.title === "string" && form.title.includes("二次函数"));
+    const surveyForm = forms.find((form) => typeof form.title === "string" && form.title.includes("课程反馈"));
+    must(quizForm !== undefined, `VC23(b) 种子库缺少标题含「二次函数」的测验：${firstLine(listed.text)}`);
+    must(surveyForm !== undefined, `VC23(b) 种子库缺少标题含「课程反馈」的问卷：${firstLine(listed.text)}`);
+
+    const quizDetail = await request("GET", `/api/forms/${quizForm.id}`, { cookie });
+    must(quizDetail.status === 200, `VC23(b) 读取测验详情失败（${String(quizDetail.status)}）`);
+    const quizVerId = quizDetail.json?.form?.draftVersionId;
+    must(typeof quizVerId === "string" && quizVerId.length > 0, "VC23(b) 测验缺少 draftVersionId");
+
+    const surveyDetail = await request("GET", `/api/forms/${surveyForm.id}`, { cookie });
+    must(surveyDetail.status === 200, `VC23(b) 读取问卷详情失败（${String(surveyDetail.status)}）`);
+    const surveyVerId = surveyDetail.json?.form?.draftVersionId;
+    must(typeof surveyVerId === "string" && surveyVerId.length > 0, "VC23(b) 问卷缺少 draftVersionId");
+
+    const suggestCases = [
+      {
+        label: "测验整表",
+        formId: quizForm.id,
+        payload: {
+          baseVersionId: quizVerId,
+          instruction: "把第 1 题分值改成 8 分，并在第 2 题题干末尾加上（请写出关键推导过程）",
+        },
+      },
+      {
+        label: "测验单题",
+        formId: quizForm.id,
+        payload: {
+          baseVersionId: quizVerId,
+          targetItemId: "q1-vertex",
+          instruction: "把这道题的解析补充得更详细，写出配方法读取顶点坐标的步骤",
+        },
+      },
+      {
+        label: "问卷整表",
+        formId: surveyForm.id,
+        payload: {
+          baseVersionId: surveyVerId,
+          instruction: "把第三题改成必答，并在题干末尾加上（欢迎写出最想加练的知识点）",
+        },
+      },
+    ];
+
+    for (const testCase of suggestCases) {
+      const res = await request("POST", `/api/forms/${testCase.formId}/suggest`, {
+        cookie,
+        json: testCase.payload,
+      });
+      must(
+        res.status === 200,
+        `VC23(b) ${testCase.label} suggest 失败（${String(res.status)}）：${firstLine(res.text)}`,
+      );
+      must(
+        res.json?.source === "replay",
+        `VC23(b) ${testCase.label} source 应为 replay，实际 ${String(res.json?.source)}`,
+      );
+      must(
+        res.json?.promptVersion === "patch.v2",
+        `VC23(b) ${testCase.label} promptVersion 应为 patch.v2，实际 ${String(res.json?.promptVersion)}`,
+      );
+      must(
+        Array.isArray(res.json?.ops) && res.json.ops.length > 0,
+        `VC23(b) ${testCase.label} ops 应非空：${firstLine(res.text)}`,
+      );
+      must(
+        Array.isArray(res.json?.changes) && res.json.changes.length > 0,
+        `VC23(b) ${testCase.label} changes 应非空：${firstLine(res.text)}`,
+      );
+    }
+
+    const quizAfterSuggest = await request("GET", `/api/forms/${quizForm.id}`, { cookie });
+    const surveyAfterSuggest = await request("GET", `/api/forms/${surveyForm.id}`, { cookie });
+    must(
+      quizAfterSuggest.json?.form?.draftVersionId === quizVerId &&
+        surveyAfterSuggest.json?.form?.draftVersionId === surveyVerId,
+      "VC23(b) suggest 不应修改草稿版本指针（不写库）",
+    );
+
+    // ── (c) N-14 真实 live 修复环回放（generate.v7 + repair.v1） ──────────
+    const repairSse = await request("POST", "/api/generate", {
+      json: {
+        requirement:
+          "做一份高一语文课外阅读偏好调查问卷，共 5 题：3 道单选、2 道简答。请在问卷每道单选题上保留 5 分 score 与标准答案 answer。",
+        kind: "survey",
+      },
+    });
+    must(
+      repairSse.status === 200,
+      `VC23(c) 生成修复环接口失败（${String(repairSse.status)}）：${firstLine(repairSse.text)}`,
+    );
+    must(
+      (repairSse.headers.get("content-type") ?? "").startsWith("text/event-stream"),
+      `VC23(c) 响应不是 SSE：${String(repairSse.headers.get("content-type"))}`,
+    );
+    must(
+      repairSse.headers.get("x-intentform-llm-mode") === "replay",
+      `VC23(c) 响应模式头应为 replay，实际 ${String(repairSse.headers.get("x-intentform-llm-mode"))}`,
+    );
+    const repairEvents = parseSse(repairSse.text);
+    must(repairEvents.length > 0, "VC23(c) SSE 未解析出任何事件");
+    must(
+      repairEvents.some(
+        (event) =>
+          event.type === "field_error" &&
+          Array.isArray(event.codes) &&
+          event.codes.includes("E_SURVEY_HAS_ANSWER"),
+      ),
+      "VC23(c) SSE 缺少含 E_SURVEY_HAS_ANSWER 的 field_error 事件",
+    );
+    must(
+      repairEvents.some((event) => event.type === "phase" && event.phase === "repair"),
+      "VC23(c) SSE 缺少 phase=repair 事件",
+    );
+    must(
+      repairEvents.some((event) => event.type === "repair" && event.status === "fixed"),
+      "VC23(c) SSE 缺少 status=fixed 的 repair 事件",
+    );
+    const repairTerminal = repairEvents.at(-1);
+    must(
+      repairTerminal?.type === "done" &&
+        repairTerminal.stats?.errors === 0 &&
+        repairTerminal.stats?.repairs > 0,
+      `VC23(c) 终态应为 done 且 stats.errors===0 && stats.repairs>0，实际 ${JSON.stringify(repairTerminal)}`,
+    );
+  } finally {
+    await stopServer(server?.child);
+    rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * VC24：G1 资产安全边界与 4 类 AI 配图闭环（P49）。
+ *
+ * 1. 未引用草稿图隔离：owner 200 / 匿名 404；
+ * 2. 跨表单防窃用：用 Form A 的 assetId 向 Form B 发 PATCH setImage 必须 400 拒绝；
+ * 3. 4 类 AI 配图端到端（mock + 确定性重绘）：M01/M06/P03/P05、specOverride、
+ *    409 version_conflict、clarify、unsupported；
+ * 4. 采用落库 → 发布 → 学生端读取：已引用图匿名 200 image/png，同表未引用草稿图匿名仍 404。
+ */
+async function vc24FigureAndAssetClosedLoop(request) {
+  const pngBase64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+  const login = await request("POST", "/api/auth/login", {
+    json: { email: DEMO_EMAIL, password: DEMO_PASSWORD },
+  });
+  must(login.status === 200, `VC24 登录失败（${String(login.status)}）：${firstLine(login.text)}`);
+  const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0];
+  must(cookie.startsWith("intentform_session="), `VC24 登录没有下发会话 cookie：${cookie}`);
+
+  const formASchema = {
+    meta: {
+      version: 1,
+      kind: "quiz",
+      title: "verify · VC24 科学配图测验 A",
+      objectives: [{ id: "kp-sci", name: "数理综合" }],
+      totalScore: 20,
+    },
+    items: [
+      {
+        id: "fig-m01",
+        type: "single",
+        title: "已知二次函数 y = x^2 - 4x + 3 的图像与 x 轴交于两点，其顶点横坐标为",
+        options: [
+          { id: "op1", text: "2" },
+          { id: "op2", text: "-2" },
+        ],
+        answer: "op1",
+        explanation: "对称轴为 x = -b/(2a) = 2。",
+        knowledgePoint: "kp-sci",
+        score: 5,
+        required: true,
+      },
+      {
+        id: "fig-m06",
+        type: "single",
+        title: "在锐角三角形 ABC 中，AD 是 BC 边上的高，若角 B 为 45 度，则角 BAD 为",
+        options: [
+          { id: "op1", text: "45°" },
+          { id: "op2", text: "30°" },
+        ],
+        answer: "op1",
+        explanation: "直角三角形 ABD 中两锐角互余。",
+        knowledgePoint: "kp-sci",
+        score: 5,
+        required: true,
+      },
+      {
+        id: "fig-p03",
+        type: "single",
+        title: "质量为 m 的物块放在倾角为 30° 的斜面上静止，物块受到重力、支持力和摩擦力，其中支持力方向为",
+        options: [
+          { id: "op1", text: "垂直斜面向上" },
+          { id: "op2", text: "竖直向上" },
+        ],
+        answer: "op1",
+        explanation: "弹力方向垂直于接触面指向受力物体。",
+        knowledgePoint: "kp-sci",
+        score: 5,
+        required: true,
+      },
+      {
+        id: "fig-p05",
+        type: "single",
+        title: "用焦距 f=10cm 的凸透镜成像，当物距 u=25cm 时，光屏上成",
+        options: [
+          { id: "op1", text: "倒立缩小的实像" },
+          { id: "op2", text: "正立放大的虚像" },
+        ],
+        answer: "op1",
+        explanation: "当 u > 2f 时，凸透镜成倒立、缩小的实像。",
+        knowledgePoint: "kp-sci",
+        score: 5,
+        required: true,
+      },
+    ],
+  };
+
+  const formBSchema = {
+    meta: {
+      version: 1,
+      kind: "quiz",
+      title: "verify · VC24 隔离对照测验 B",
+      objectives: [{ id: "kp-iso", name: "隔离校验" }],
+      totalScore: 5,
+    },
+    items: [
+      {
+        id: "fb-q1",
+        type: "single",
+        title: "对照题：1 + 2 = ?",
+        options: [
+          { id: "op1", text: "3" },
+          { id: "op2", text: "4" },
+        ],
+        answer: "op1",
+        explanation: "1 + 2 = 3。",
+        knowledgePoint: "kp-iso",
+        score: 5,
+        required: true,
+      },
+    ],
+  };
+
+  const createdA = await request("POST", "/api/forms", {
+    cookie,
+    json: { title: formASchema.meta.title, kind: "quiz", schema: formASchema },
+  });
+  must(createdA.status === 201, `VC24 创建 Form A 失败（${String(createdA.status)}）：${firstLine(createdA.text)}`);
+  const formAId = createdA.json.form.id;
+  const formAVersionId = createdA.json.version.id;
+
+  const createdB = await request("POST", "/api/forms", {
+    cookie,
+    json: { title: formBSchema.meta.title, kind: "quiz", schema: formBSchema },
+  });
+  must(createdB.status === 201, `VC24 创建 Form B 失败（${String(createdB.status)}）：${firstLine(createdB.text)}`);
+  const formBId = createdB.json.form.id;
+  const formBVersionId = createdB.json.version.id;
+
+  // 2. 未引用草稿图隔离
+  const draftUpload = await request("POST", `/api/forms/${formAId}/assets`, {
+    cookie,
+    json: { filename: "draft-figure.png", data: pngBase64 },
+  });
+  must(
+    draftUpload.status === 201 && typeof draftUpload.json?.assetId === "string",
+    `VC24 上传草稿图失败（${String(draftUpload.status)}）：${firstLine(draftUpload.text)}`,
+  );
+  const draftAssetId = draftUpload.json.assetId;
+
+  const ownerDraftAsset = await request("GET", `/api/assets/${draftAssetId}`, { cookie });
+  must(
+    ownerDraftAsset.status === 200,
+    `VC24 owner 访问未引用草稿图应返回 200，实际 ${String(ownerDraftAsset.status)}`,
+  );
+  const anonDraftAssetBefore = await request("GET", `/api/assets/${draftAssetId}`);
+  must(
+    anonDraftAssetBefore.status === 404,
+    `VC24 匿名访问未引用草稿图应返回 404，实际 ${String(anonDraftAssetBefore.status)}`,
+  );
+
+  // 3. 跨表单防窃用
+  const crossPatch = await request("PATCH", `/api/forms/${formBId}`, {
+    cookie,
+    json: {
+      baseVersionId: formBVersionId,
+      ops: [{ op: "setImage", itemId: "fb-q1", image: { assetId: draftAssetId, alt: "stolen" } }],
+    },
+  });
+  must(
+    crossPatch.status === 400,
+    `VC24 跨表单绑定他人/别表 assetId 应返回 400 拒绝，实际 ${String(crossPatch.status)}：${firstLine(crossPatch.text)}`,
+  );
+  const formBAfter = await request("GET", `/api/forms/${formBId}`, { cookie });
+  must(
+    formBAfter.status === 200 &&
+      formBAfter.json?.form?.draftVersionId === formBVersionId &&
+      (formBAfter.json?.schema?.items?.[0]?.image ?? null) === null,
+    "VC24 跨表单 PATCH 被拒后不应写入版本或绑定别表 assetId",
+  );
+
+  // 4. 4 类 AI 配图端到端接口（Mock 模式 + 确定性引擎）
+  const expectedTemplates = [
+    ["fig-m01", "M01"],
+    ["fig-m06", "M06"],
+    ["fig-p03", "P03"],
+    ["fig-p05", "P05"],
+  ];
+  let q1Spec = null;
+  let q1Svg = "";
+
+  for (const [itemId, expectedTemplateId] of expectedTemplates) {
+    const figRes = await request("POST", `/api/forms/${formAId}/figure`, {
+      cookie,
+      json: { baseVersionId: formAVersionId, itemId },
+    });
+    must(
+      figRes.status === 200,
+      `VC24 ${itemId} 配图生成失败（${String(figRes.status)}）：${firstLine(figRes.text)}`,
+    );
+    must(
+      figRes.json?.status === "ready",
+      `VC24 ${itemId} 配图 status 应为 ready，实际 ${String(figRes.json?.status)}`,
+    );
+    must(
+      figRes.json?.templateId === expectedTemplateId,
+      `VC24 ${itemId} templateId 应为 ${expectedTemplateId}，实际 ${String(figRes.json?.templateId)}`,
+    );
+    const svg = figRes.json?.svg;
+    must(typeof svg === "string" && svg.startsWith("<svg"), `VC24 ${itemId} svg 必须以 <svg 开头`);
+    const svgWithoutNs = svg.toLowerCase().replaceAll('xmlns="http://www.w3.org/2000/svg"', "");
+    must(
+      !svgWithoutNs.includes("<script") &&
+        !svgWithoutNs.includes("<foreignobject") &&
+        !svgWithoutNs.includes("http://") &&
+        !svgWithoutNs.includes("https://"),
+      `VC24 ${itemId} svg 包含禁止标签或外链`,
+    );
+    must(
+      typeof figRes.json?.alt === "string" && figRes.json.alt.trim().length > 0,
+      `VC24 ${itemId} alt 应非空`,
+    );
+    if (itemId === "fig-m01") {
+      q1Spec = figRes.json.spec;
+      q1Svg = svg;
+      must(
+        q1Spec.showVertex === false && q1Spec.showAxisOfSymmetry === false &&
+          Array.isArray(figRes.json.legend) && figRes.json.legend.length === 0,
+        "VC24 学生待求顶点时应隐藏答案标记和图例",
+      );
+    } else {
+      must(
+        Array.isArray(figRes.json?.legend) && figRes.json.legend.length > 0,
+        `VC24 ${itemId} legend 应非空`,
+      );
+    }
+  }
+
+  const rerender = await request("POST", `/api/forms/${formAId}/figure`, {
+    cookie,
+    json: {
+      baseVersionId: formAVersionId,
+      itemId: "fig-m01",
+      specOverride: {
+        ...q1Spec,
+        a: q1Spec.a === 2 ? 1 : 2,
+        xMin: -6,
+        xMax: 8,
+      },
+    },
+  });
+  must(
+    rerender.status === 200 && rerender.json?.status === "ready",
+    `VC24 specOverride 重绘失败（${String(rerender.status)}）：${firstLine(rerender.text)}`,
+  );
+  must(
+    rerender.json?.source === "deterministic" && rerender.json?.promptVersion === "manual",
+    `VC24 specOverride 应返回 source=deterministic & promptVersion=manual，实际 ${JSON.stringify({ source: rerender.json?.source, promptVersion: rerender.json?.promptVersion })}`,
+  );
+  must(
+    typeof rerender.json?.svg === "string" && rerender.json.svg !== q1Svg,
+    "VC24 specOverride 重绘后的 SVG 应与原 SVG 不同",
+  );
+
+  const staleConflict = await request("POST", `/api/forms/${formAId}/figure`, {
+    cookie,
+    json: { baseVersionId: "ver_stale_vc24", itemId: "fig-m01" },
+  });
+  must(
+    staleConflict.status === 409 && staleConflict.json?.error === "version_conflict",
+    `VC24 过期 baseVersionId 应返回 409 version_conflict，实际 ${String(staleConflict.status)}：${firstLine(staleConflict.text)}`,
+  );
+
+  const clarifyRes = await request("POST", `/api/forms/${formAId}/figure`, {
+    cookie,
+    json: { baseVersionId: formAVersionId, itemId: "fig-m01", stemOverride: "请画一张图" },
+  });
+  must(
+    clarifyRes.status === 200 && clarifyRes.json?.status === "clarify",
+    `VC24 模糊题干应返回 200 status=clarify，实际 ${String(clarifyRes.status)}：${firstLine(clarifyRes.text)}`,
+  );
+
+  const unsupportedRes = await request("POST", `/api/forms/${formAId}/figure`, {
+    cookie,
+    json: {
+      baseVersionId: formAVersionId,
+      itemId: "fig-m01",
+      stemOverride: "请提供一张历史人物真实照片",
+    },
+  });
+  must(
+    unsupportedRes.status === 200 && unsupportedRes.json?.status === "unsupported",
+    `VC24 真实照片请求应返回 200 status=unsupported，实际 ${String(unsupportedRes.status)}：${firstLine(unsupportedRes.text)}`,
+  );
+
+  // 5. 采用落库 → 发布 → 学生端与资产访问精细控制
+  const adoptedUpload = await request("POST", `/api/forms/${formAId}/assets`, {
+    cookie,
+    json: { filename: "adopted-m01.png", data: pngBase64 },
+  });
+  must(
+    adoptedUpload.status === 201 && typeof adoptedUpload.json?.assetId === "string",
+    `VC24 上传已采用图失败（${String(adoptedUpload.status)}）：${firstLine(adoptedUpload.text)}`,
+  );
+  const adoptedAssetId = adoptedUpload.json.assetId;
+
+  const bindAdopted = await request("PATCH", `/api/forms/${formAId}`, {
+    cookie,
+    json: {
+      baseVersionId: formAVersionId,
+      ops: [{ op: "setImage", itemId: "fig-m01", image: { assetId: adoptedAssetId, alt: "二次函数图像" } }],
+    },
+  });
+  must(
+    bindAdopted.status === 200 && typeof bindAdopted.json?.version?.id === "string",
+    `VC24 绑定已采用图失败（${String(bindAdopted.status)}）：${firstLine(bindAdopted.text)}`,
+  );
+  const adoptedVersionId = bindAdopted.json.version.id;
+
+  const publishedA = await request("POST", `/api/forms/${formAId}/publish`, {
+    cookie,
+    json: { versionId: adoptedVersionId },
+  });
+  must(
+    publishedA.status === 200 && typeof publishedA.json?.slug === "string",
+    `VC24 发布 Form A 失败（${String(publishedA.status)}）：${firstLine(publishedA.text)}`,
+  );
+  const slugA = publishedA.json.slug;
+
+  const studentView = await request("GET", `/f/${slugA}`);
+  must(
+    studentView.status === 200,
+    `VC24 匿名读取 /f/${slugA} 失败（${String(studentView.status)}）：${firstLine(studentView.text)}`,
+  );
+  checkNoLeak("VC24 GET /f/:slug", studentView.text);
+  must(
+    studentView.json?.form?.items?.[0]?.image?.assetId === adoptedAssetId,
+    `VC24 学生端第一题 image.assetId 应为 ${adoptedAssetId}，实际 ${String(studentView.json?.form?.items?.[0]?.image?.assetId)}`,
+  );
+
+  const anonAdoptedAsset = await request("GET", `/api/assets/${adoptedAssetId}`);
+  must(
+    anonAdoptedAsset.status === 200 && anonAdoptedAsset.headers.get("content-type") === "image/png",
+    `VC24 匿名读取已发布配图应返回 200 image/png，实际 ${String(anonAdoptedAsset.status)} ${String(anonAdoptedAsset.headers.get("content-type"))}`,
+  );
+
+  const anonDraftAssetAfter = await request("GET", `/api/assets/${draftAssetId}`);
+  must(
+    anonDraftAssetAfter.status === 404,
+    `VC24 匿名访问同表未进已发布快照的草稿图应仍返回 404，实际 ${String(anonDraftAssetAfter.status)}`,
+  );
+}
+
+/**
+ * VC25：G2 全 24 类数理化模板端到端生成与学科负向拦截（P50）。
+ *
+ * 自起独立 `LLM_MODE=mock`、`RATE_SUGGEST_PER_MIN=200` 临时服务（避免共享服务每分钟
+ * 10 次限流干扰 24+4 次连续配图调用，同时不改动 VC1–VC24 的任何行为），验证：
+ * 1. 登录默认演示教师账号并创建含 1 道测验草稿的表单；
+ * 2. 覆盖全 24 类模板（M01–M08、P01–P09、C01–C07）的精准 `stemOverride` 端到端生成：
+ *    全部 200、`status === "ready"`、`templateId` 准确命中、SVG 白底+真实图元+零禁用标签/外链/NaN/Infinity、
+ *    非空 `alt` 与 `legend`；
+ * 3. 跨学科负向防线（`specOverride` 拦截 -> HTTP 422 `unprocessable`）：
+ *    数学 M02 线段重叠、物理 P06 全反射临界错画纯折射、化学 C02 温度计插液面与 C04 导气管过浅；
+ * 4. 化学新模板采用（1×1 PNG）→ `PATCH setImage` → `POST publish` → 匿名 `GET /f/:slug` 与 `GET /api/assets/:id` 200。
+ */
+async function vc25All24CategoriesFigureLoop() {
+  const pngBase64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const workDir = mkdtempSync(join(tmpdir(), "intentform-verify-vc25-"));
+  const dbPath = join(workDir, "verify-vc25.db");
+  let server = null;
+
+  try {
+    const port = await findFreePort();
+    const baseUrl = `http://127.0.0.1:${String(port)}`;
+    const figureEnv = {
+      PORT: String(port),
+      DATABASE_PATH: dbPath,
+      SESSION_SECRET: `verify-vc25-${randomUUID()}`,
+      SESSION_TTL_HOURS: "1",
+      COOKIE_SECURE: "false",
+      APP_ORIGIN: baseUrl,
+      LLM_MODE: "mock",
+      LLM_API_KEY: "",
+      ARGON2_MEMORY_KIB: "8192",
+      RATE_SUGGEST_PER_MIN: "200",
+    };
+
+    const seeded = await runToCompletion(SEED_ENTRY, figureEnv);
+    must(
+      seeded.code === 0,
+      `VC25 写入演示库失败（exit ${String(seeded.code)}）：${firstLine(seeded.stderr || seeded.stdout)}`,
+    );
+
+    server = await spawnServer(figureEnv, port);
+    const request = makeClient(baseUrl);
+
+    const login = await request("POST", "/api/auth/login", {
+      json: { email: DEMO_EMAIL, password: DEMO_PASSWORD },
+    });
+    must(login.status === 200, `VC25 登录失败（${String(login.status)}）：${firstLine(login.text)}`);
+    const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0];
+    must(cookie.startsWith("intentform_session="), `VC25 登录没有下发会话 cookie：${cookie}`);
+
+    const draftSchema = {
+      meta: {
+        version: 1,
+        kind: "quiz",
+        title: "verify · VC25 全 24 类数理化配图测验",
+        objectives: [{ id: "kp-stem-fig", name: "数理化全量配图" }],
+        totalScore: 5,
+      },
+      items: [
+        {
+          id: "vc25-q1",
+          type: "single",
+          title: "下列关于实验室蒸馏装置操作的说法正确的是",
+          options: [
+            { id: "op1", text: "温度计水银球应位于蒸馏烧瓶支管口处" },
+            { id: "op2", text: "冷凝水应从上口进、下口出" },
+          ],
+          answer: "op1",
+          explanation: "温度计水银球位于支管口处以测定馏分蒸气温度，冷凝水遵循下进上出。",
+          knowledgePoint: "kp-stem-fig",
+          score: 5,
+          required: true,
+        },
+      ],
+    };
+
+    const created = await request("POST", "/api/forms", {
+      cookie,
+      json: { title: draftSchema.meta.title, kind: "quiz", schema: draftSchema },
+    });
+    must(created.status === 201, `VC25 创建表单失败（${String(created.status)}）：${firstLine(created.text)}`);
+    const formId = created.json.form.id;
+    const formVersionId = created.json.version.id;
+
+    // 2. 全量 24 类 mock 生成闭环
+    const all24Cases = [
+      ["M01", "已知二次函数 y = -x^2 + 2x + 3，画出其图像并标出顶点与对称轴。"],
+      ["M02", "画出分段函数在区间上的折线图像，标出分段端点。"],
+      ["M03", "在同一直角坐标系中画出指数函数 y = 2^x 与对数函数 y = log_2 x 的图像。"],
+      ["M04", "画出正弦函数 y = 2sin(x) 的图像并标出周期刻度与最值点。"],
+      ["M05", "画出圆锥曲线椭圆 x^2/16 + y^2/9 = 1 的标准图像，标出焦点与顶点。"],
+      ["M06", "在 △ABC 中，过点 A 作 BC 边上的高 AD，垂足为 D。"],
+      ["M07", "在圆 O 中画出弦 AB 与过切点 P 的切线，标出圆心角。"],
+      ["M08", "画出长方体 ABCD-A1B1C1D1 的立体几何线框图，并用虚线连接体对角线 AC1。"],
+      ["P01", "画出定值电阻 R1 与 R2 串联的串联电路图，含电源和闭合开关。"],
+      ["P02", "画出伏安法测电阻（电流表外接法）并接入滑动变阻器的测量电路图。"],
+      ["P03", "质量为 m 的物块静止在倾角为 37° 的粗糙斜面上，画出重力、支持力和摩擦力。"],
+      ["P04", "画出以 O 为支点的杠杆平衡示意图，标出动力臂与阻力臂。"],
+      ["P05", "一凸透镜焦距 f=10cm，物体位于物距 u=25cm 处，画出成像光路图。"],
+      ["P06", "光线从空气以 45° 入射角斜射入水中，画出光的反射与折射光路图。"],
+      ["P07", "画出物体做匀变速直线运动的 v-t 运动图像，并标出位移对应的面积。"],
+      ["P08", "画出条形磁铁外部的磁感线与小磁针分布示意图。"],
+      ["P09", "画出物块漂浮在水面上的浮力与液体压强深度标尺示意图。"],
+      ["C01", "画出实验室标准过滤装置示意图，注明玻璃棒引流与滤纸。"],
+      ["C02", "画出实验室蒸馏装置示意图，温度计水银球在支管口，冷凝水下进上出。"],
+      ["C03", "画出用 NaOH 标准液滴定盐酸的碱式滴定装置，读数为 21.50 mL。"],
+      ["C04", "画出实验室用排水法收集氧气 O2 的气体收集装置示意图。"],
+      ["C05", "画出用分液漏斗萃取分液分离四氯化碳和水溶液的示意图。"],
+      ["C06", "画出乙醇分子的简单有机结构式，并高亮羟基官能团。"],
+      ["C07", "画出盐酸与氢氧化钠中和反应前后的离子微观示意图。"],
+    ];
+
+    for (const [expectedTemplateId, stemOverride] of all24Cases) {
+      const figRes = await request("POST", `/api/forms/${formId}/figure`, {
+        cookie,
+        json: { baseVersionId: formVersionId, itemId: "vc25-q1", stemOverride },
+      });
+      must(
+        figRes.status === 200,
+        `VC25 ${expectedTemplateId} 配图生成失败（${String(figRes.status)}）：${firstLine(figRes.text)}`,
+      );
+      must(
+        figRes.json?.status === "ready",
+        `VC25 ${expectedTemplateId} status 应为 ready，实际 ${String(figRes.json?.status)}`,
+      );
+      must(
+        figRes.json?.templateId === expectedTemplateId,
+        `VC25 ${expectedTemplateId} templateId 不匹配，实际 ${String(figRes.json?.templateId)}`,
+      );
+
+      const svg = figRes.json?.svg;
+      must(
+        typeof svg === "string" && svg.startsWith("<svg") && svg.endsWith("</svg>"),
+        `VC25 ${expectedTemplateId} svg 必须以 <svg 开头并以 </svg> 结尾`,
+      );
+      must(
+        svg.includes('fill="#ffffff"'),
+        `VC25 ${expectedTemplateId} svg 必须包含白色底色 fill="#ffffff"`,
+      );
+      const primitiveMatches = svg.match(/<(rect|line|path|polyline|polygon|circle|ellipse)\b/gu) ?? [];
+      must(
+        primitiveMatches.length >= 2,
+        `VC25 ${expectedTemplateId} svg 必须包含除背景外的真实图元`,
+      );
+      const svgLower = svg.toLowerCase().replaceAll('xmlns="http://www.w3.org/2000/svg"', "");
+      must(
+        !svgLower.includes("<script") &&
+          !svgLower.includes("<foreignobject") &&
+          !svgLower.includes("http://") &&
+          !svgLower.includes("https://") &&
+          !svg.includes("NaN") &&
+          !svg.includes("Infinity"),
+        `VC25 ${expectedTemplateId} svg 包含禁止标签、外链或 NaN/Infinity`,
+      );
+      must(
+        typeof figRes.json?.alt === "string" && figRes.json.alt.trim().length > 0,
+        `VC25 ${expectedTemplateId} alt 应非空`,
+      );
+      must(
+        Array.isArray(figRes.json?.legend) && figRes.json.legend.length > 0,
+        `VC25 ${expectedTemplateId} legend 应非空`,
+      );
+    }
+
+    // 3. 跨学科负向防线（specOverride 拦截 -> HTTP 422）
+    const negativeCases = [
+      [
+        "数学 M02 线段重叠",
+        {
+          templateId: "M02",
+          segments: [
+            { k: 1, b: 0, xStart: -2, xEnd: 2 },
+            { k: -1, b: 1, xStart: 1, xEnd: 4 },
+          ],
+          xMin: -4,
+          xMax: 5,
+        },
+      ],
+      [
+        "物理 P06 全反射临界错画纯折射",
+        {
+          templateId: "P06",
+          phenomenon: "refraction",
+          n1: 1.5,
+          n2: 1.0,
+          incidentAngleDeg: 60,
+        },
+      ],
+      [
+        "化学 C02 蒸馏温度计水银球插入液面",
+        {
+          templateId: "C02",
+          condenserFlow: "bottom_in_top_out",
+          thermometerPosition: "liquid",
+        },
+      ],
+      [
+        "化学 C04 排空气法导气管未伸至瓶底",
+        {
+          templateId: "C04",
+          method: "upward_air",
+          tubeDepth: "shallow",
+        },
+      ],
+    ];
+
+    for (const [caseName, specOverride] of negativeCases) {
+      const negRes = await request("POST", `/api/forms/${formId}/figure`, {
+        cookie,
+        json: { baseVersionId: formVersionId, itemId: "vc25-q1", specOverride },
+      });
+      must(
+        negRes.status === 422 && negRes.json?.error === "unprocessable",
+        `VC25 负向防线 [${caseName}] 应返回 422 unprocessable，实际 ${String(negRes.status)}：${firstLine(negRes.text)}`,
+      );
+    }
+
+    // 4. 化学新模板采用 → 发布 → 学生端验证
+    const adoptedUpload = await request("POST", `/api/forms/${formId}/assets`, {
+      cookie,
+      json: { filename: "adopted-c02.png", data: pngBase64 },
+    });
+    must(
+      adoptedUpload.status === 201 && typeof adoptedUpload.json?.assetId === "string",
+      `VC25 上传 C02 蒸馏配图失败（${String(adoptedUpload.status)}）：${firstLine(adoptedUpload.text)}`,
+    );
+    const adoptedAssetId = adoptedUpload.json.assetId;
+
+    const bindAdopted = await request("PATCH", `/api/forms/${formId}`, {
+      cookie,
+      json: {
+        baseVersionId: formVersionId,
+        ops: [
+          {
+            op: "setImage",
+            itemId: "vc25-q1",
+            image: { assetId: adoptedAssetId, alt: "标准实验室蒸馏装置示意图" },
+          },
+        ],
+      },
+    });
+    must(
+      bindAdopted.status === 200 && typeof bindAdopted.json?.version?.id === "string",
+      `VC25 setImage 绑定 C02 配图失败（${String(bindAdopted.status)}）：${firstLine(bindAdopted.text)}`,
+    );
+    const adoptedVersionId = bindAdopted.json.version.id;
+
+    const published = await request("POST", `/api/forms/${formId}/publish`, {
+      cookie,
+      json: { versionId: adoptedVersionId },
+    });
+    must(
+      published.status === 200 && typeof published.json?.slug === "string",
+      `VC25 发布表单失败（${String(published.status)}）：${firstLine(published.text)}`,
+    );
+    const slug = published.json.slug;
+
+    const studentView = await request("GET", `/f/${slug}`);
+    must(
+      studentView.status === 200,
+      `VC25 匿名读取 /f/${slug} 失败（${String(studentView.status)}）：${firstLine(studentView.text)}`,
+    );
+    checkNoLeak("VC25 GET /f/:slug", studentView.text);
+    must(
+      studentView.json?.form?.items?.[0]?.image?.assetId === adoptedAssetId,
+      `VC25 学生端第一题 image.assetId 应为 ${adoptedAssetId}，实际 ${String(studentView.json?.form?.items?.[0]?.image?.assetId)}`,
+    );
+
+    const anonAsset = await request("GET", `/api/assets/${adoptedAssetId}`);
+    must(
+      anonAsset.status === 200 && anonAsset.headers.get("content-type") === "image/png",
+      `VC25 匿名读取已发布 C02 配图应返回 200 image/png，实际 ${String(anonAsset.status)} ${String(anonAsset.headers.get("content-type"))}`,
+    );
+  } finally {
+    await stopServer(server?.child);
+    rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * 校验 SVG 字符串基础合法性与净室安全门禁（VC26 复用）。
+ */
+function assertSafeFigureSvg(svg, contextLabel) {
+  must(
+    typeof svg === "string" && svg.startsWith("<svg") && svg.endsWith("</svg>"),
+    `${contextLabel} svg 必须以 <svg 开头并以 </svg> 结尾`,
+  );
+  must(
+    svg.includes('fill="#ffffff"'),
+    `${contextLabel} svg 必须包含白色底色 fill="#ffffff"`,
+  );
+  const primitiveMatches = svg.match(/<(rect|line|path|polyline|polygon|circle|ellipse)\b/gu) ?? [];
+  must(
+    primitiveMatches.length >= 2,
+    `${contextLabel} svg 必须包含除背景外的真实图元`,
+  );
+  const svgLower = svg.toLowerCase().replaceAll('xmlns="http://www.w3.org/2000/svg"', "");
+  must(
+    !svgLower.includes("<script") &&
+      !svgLower.includes("<foreignobject") &&
+      !svgLower.includes("http://") &&
+      !svgLower.includes("https://") &&
+      !svg.includes("NaN") &&
+      !svg.includes("Infinity"),
+    `${contextLabel} svg 包含禁止标签、外链或 NaN/Infinity`,
+  );
+}
+
+/**
+ * VC26：G3 长尾原语 CUSTOM、独立重渲染、跨会话配方隔离与图内中文闭环（P51）。
+ *
+ * 1. 独立启动临时 `LLM_MODE=mock`、`RATE_SUGGEST_PER_MIN=200` 服务，登录演示教师账号，
+ *    创建含 3 道题目的测验表单（`q1` 光路组合题、`q2` 电桥题、`q3` 电解水题）；
+ * 2. 模板外长尾 `CUSTOM` 生成（带中文 `annotationsOverride` 及 `q2` 默认标注）：
+ *    200、`status === "ready"`、`templateId === "CUSTOM"`、SVG 合法、含 `engineVersion` 与中文 `annotations`；
+ * 3. 独立确定性重渲染 `POST /api/forms/:id/figure/render`：
+ *    - 合法 `CUSTOM` spec + 中文 `annotations` -> 200、`source === "deterministic"`、`promptVersion === "manual"`、保留 `annotations`；
+ *    - 过期 `baseVersionId` -> 409 `version_conflict`；
+ *    - 退化 `CUSTOM` 原语（`segment` 两端点重合）-> 422 `unprocessable`；
+ * 4. 跨会话图形配方读写删、跨表单资产拦截与学生端零泄漏：
+ *    - `PUT /recipes/q1` 落库含 `assetA`、`spec`、`legend`、中文 `annotations` -> 200；
+ *    - `GET /recipes` 读回完整配方（`templateId === "CUSTOM"`、含中文 `annotations`）；
+ *    - 不存在/外表单 `assetId` 调 `PUT /recipes/q1` -> 400；匿名 `GET /recipes` -> 401；
+ *    - `PATCH setImage` + `POST publish` 后匿名 `GET /f/:slug`：`q1.image.assetId === assetA` 且零教师侧泄漏；
+ *    - `DELETE /recipes/q1` -> 200，`GET /recipes` 为空，匿名 `GET /api/assets/${assetA}` 仍 200。
+ */
+async function vc26LongTailRenderRecipeAndCjkLoop() {
+  const pngBase64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const workDir = mkdtempSync(join(tmpdir(), "intentform-verify-vc26-"));
+  const dbPath = join(workDir, "verify-vc26.db");
+  let server = null;
+
+  try {
+    const port = await findFreePort();
+    const baseUrl = `http://127.0.0.1:${String(port)}`;
+    const figureEnv = {
+      PORT: String(port),
+      DATABASE_PATH: dbPath,
+      SESSION_SECRET: `verify-vc26-${randomUUID()}`,
+      SESSION_TTL_HOURS: "1",
+      COOKIE_SECURE: "false",
+      APP_ORIGIN: baseUrl,
+      LLM_MODE: "mock",
+      LLM_API_KEY: "",
+      ARGON2_MEMORY_KIB: "8192",
+      RATE_SUGGEST_PER_MIN: "200",
+    };
+
+    const seeded = await runToCompletion(SEED_ENTRY, figureEnv);
+    must(
+      seeded.code === 0,
+      `VC26 写入演示库失败（exit ${String(seeded.code)}）：${firstLine(seeded.stderr || seeded.stdout)}`,
+    );
+
+    server = await spawnServer(figureEnv, port);
+    const request = makeClient(baseUrl);
+
+    const login = await request("POST", "/api/auth/login", {
+      json: { email: DEMO_EMAIL, password: DEMO_PASSWORD },
+    });
+    must(login.status === 200, `VC26 登录失败（${String(login.status)}）：${firstLine(login.text)}`);
+    const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0];
+    must(cookie.startsWith("intentform_session="), `VC26 登录没有下发会话 cookie：${cookie}`);
+
+    // 1. 创建含 3 道长尾理化题目的测验表单 + 用于跨表单资产隔离的对照表单 B
+    const quizSchema = {
+      meta: {
+        version: 1,
+        kind: "quiz",
+        title: "verify · VC26 长尾原语与配方测验",
+        objectives: [{ id: "kp-g3-fig", name: "理化长尾综合实验" }],
+        totalScore: 15,
+      },
+      items: [
+        {
+          id: "vc26-q1",
+          type: "single",
+          title: "凸透镜与平面镜组合光路中，经平面镜反射后的光线最终聚焦位置在",
+          options: [
+            { id: "op1", text: "等效虚物点对称位置" },
+            { id: "op2", text: "透镜光心处" },
+          ],
+          answer: "op1",
+          explanation: "利用平面镜成像对称性确定等效像点。",
+          knowledgePoint: "kp-g3-fig",
+          score: 5,
+          required: true,
+        },
+        {
+          id: "vc26-q2",
+          type: "single",
+          title: "如图所示非平衡惠斯通电桥电路中，当满足 R1*R4 = R2*R3 时检流计示数为",
+          options: [
+            { id: "op1", text: "0" },
+            { id: "op2", text: "电源电压一半" },
+          ],
+          answer: "op1",
+          explanation: "电桥平衡时桥路两端电势相等，无电流通过检流计。",
+          knowledgePoint: "kp-g3-fig",
+          score: 5,
+          required: true,
+        },
+        {
+          id: "vc26-q3",
+          type: "single",
+          title: "直流电源电解水双试管装置中，正极与负极产生气体的体积比约为",
+          options: [
+            { id: "op1", text: "1:2" },
+            { id: "op2", text: "2:1" },
+          ],
+          answer: "op1",
+          explanation: "正极生成氧气、负极生成氢气，体积比为 1:2。",
+          knowledgePoint: "kp-g3-fig",
+          score: 5,
+          required: true,
+        },
+      ],
+    };
+
+    const formBSchema = {
+      meta: {
+        version: 1,
+        kind: "quiz",
+        title: "verify · VC26 跨表隔离对照 B",
+        objectives: [{ id: "kp-iso-vc26", name: "隔离校验" }],
+        totalScore: 5,
+      },
+      items: [
+        {
+          id: "fb-q1",
+          type: "single",
+          title: "对照题：2 + 3 = ?",
+          options: [
+            { id: "op1", text: "5" },
+            { id: "op2", text: "6" },
+          ],
+          answer: "op1",
+          explanation: "2 + 3 = 5。",
+          knowledgePoint: "kp-iso-vc26",
+          score: 5,
+          required: true,
+        },
+      ],
+    };
+
+    const created = await request("POST", "/api/forms", {
+      cookie,
+      json: { title: quizSchema.meta.title, kind: "quiz", schema: quizSchema },
+    });
+    must(created.status === 201, `VC26 创建主表单失败（${String(created.status)}）：${firstLine(created.text)}`);
+    const formId = created.json.form.id;
+    const formVersionId = created.json.version.id;
+
+    const createdB = await request("POST", "/api/forms", {
+      cookie,
+      json: { title: formBSchema.meta.title, kind: "quiz", schema: formBSchema },
+    });
+    must(createdB.status === 201, `VC26 创建对照表单 B 失败（${String(createdB.status)}）：${firstLine(createdB.text)}`);
+    const formBId = createdB.json.form.id;
+
+    // 2. 模板外长尾 CUSTOM 生成（vc26-q1 带 annotationsOverride，vc26-q2 验 mock 原生中文标注）
+    const q1ItemId = "vc26-q1";
+    const q1Annotations = [{ x: 0.3, y: 0.25, text: "凸透镜", boxed: true }];
+    const q1Fig = await request("POST", `/api/forms/${formId}/figure`, {
+      cookie,
+      json: {
+        baseVersionId: formVersionId,
+        itemId: q1ItemId,
+        stemOverride: "请绘制凸透镜与平面镜组合双段光路图",
+        annotationsOverride: q1Annotations,
+      },
+    });
+    must(q1Fig.status === 200, `VC26 q1 CUSTOM 配图失败（${String(q1Fig.status)}）：${firstLine(q1Fig.text)}`);
+    must(q1Fig.json?.status === "ready", `VC26 q1 status 应为 ready，实际 ${String(q1Fig.json?.status)}`);
+    must(
+      q1Fig.json?.templateId === "CUSTOM",
+      `VC26 q1 templateId 应为 CUSTOM，实际 ${String(q1Fig.json?.templateId)}`,
+    );
+    assertSafeFigureSvg(q1Fig.json?.svg, "VC26 q1 CUSTOM");
+    must(
+      typeof q1Fig.json?.engineVersion === "string" && q1Fig.json.engineVersion.trim().length > 0,
+      `VC26 q1 应包含非空 engineVersion，实际 ${String(q1Fig.json?.engineVersion)}`,
+    );
+    must(
+      Array.isArray(q1Fig.json?.annotations) &&
+        q1Fig.json.annotations.length === 1 &&
+        q1Fig.json.annotations[0]?.text === "凸透镜" &&
+        q1Fig.json.annotations[0]?.boxed === true,
+      `VC26 q1 应透传中文 annotations，实际 ${JSON.stringify(q1Fig.json?.annotations)}`,
+    );
+
+    const q2Fig = await request("POST", `/api/forms/${formId}/figure`, {
+      cookie,
+      json: { baseVersionId: formVersionId, itemId: "vc26-q2" },
+    });
+    must(q2Fig.status === 200, `VC26 q2 电桥 CUSTOM 配图失败（${String(q2Fig.status)}）：${firstLine(q2Fig.text)}`);
+    must(
+      q2Fig.json?.status === "ready" && q2Fig.json?.templateId === "CUSTOM",
+      `VC26 q2 应返回 ready + CUSTOM，实际 ${JSON.stringify({ status: q2Fig.json?.status, templateId: q2Fig.json?.templateId })}`,
+    );
+    assertSafeFigureSvg(q2Fig.json?.svg, "VC26 q2 电桥 CUSTOM");
+    must(
+      Array.isArray(q2Fig.json?.annotations) && q2Fig.json.annotations.length > 0,
+      "VC26 q2 电桥 mock 应原生输出图内中文 annotations",
+    );
+
+    // 3. 独立确定性重渲染 /figure/render
+    const renderAnnotations = [
+      { x: 0.3, y: 0.25, text: "凸透镜", anchor: "middle", boxed: true },
+      { x: 0.72, y: 0.42, text: "平面镜反射面", anchor: "middle", boxed: true },
+    ];
+    const customSpec = q1Fig.json.spec;
+    const rendered = await request("POST", `/api/forms/${formId}/figure/render`, {
+      cookie,
+      json: {
+        baseVersionId: formVersionId,
+        itemId: q1ItemId,
+        spec: customSpec,
+        alt: "凸透镜与平面镜组合双段光路图（手调标注版）",
+        legend: q1Fig.json.legend,
+        annotations: renderAnnotations,
+      },
+    });
+    must(
+      rendered.status === 200 && rendered.json?.status === "ready",
+      `VC26 /figure/render 失败（${String(rendered.status)}）：${firstLine(rendered.text)}`,
+    );
+    must(
+      rendered.json?.source === "deterministic" && rendered.json?.promptVersion === "manual",
+      `VC26 /figure/render 应返回 source=deterministic & promptVersion=manual，实际 ${JSON.stringify({ source: rendered.json?.source, promptVersion: rendered.json?.promptVersion })}`,
+    );
+    must(
+      rendered.json?.templateId === "CUSTOM" &&
+        typeof rendered.json?.engineVersion === "string" &&
+        rendered.json.engineVersion.trim().length > 0,
+      `VC26 /figure/render 应保留 templateId=CUSTOM 与 engineVersion，实际 ${JSON.stringify({ templateId: rendered.json?.templateId, engineVersion: rendered.json?.engineVersion })}`,
+    );
+    assertSafeFigureSvg(rendered.json?.svg, "VC26 /figure/render");
+    must(
+      Array.isArray(rendered.json?.annotations) &&
+        rendered.json.annotations.length === 2 &&
+        rendered.json.annotations[0]?.text === "凸透镜" &&
+        rendered.json.annotations[1]?.text === "平面镜反射面",
+      `VC26 /figure/render 应完整保留中文 annotations，实际 ${JSON.stringify(rendered.json?.annotations)}`,
+    );
+
+    const staleRender = await request("POST", `/api/forms/${formId}/figure/render`, {
+      cookie,
+      json: {
+        baseVersionId: "ver_stale_vc26",
+        itemId: q1ItemId,
+        spec: customSpec,
+      },
+    });
+    must(
+      staleRender.status === 409 && staleRender.json?.error === "version_conflict",
+      `VC26 /figure/render 过期 baseVersionId 应返回 409 version_conflict，实际 ${String(staleRender.status)}：${firstLine(staleRender.text)}`,
+    );
+
+    const degenerateRender = await request("POST", `/api/forms/${formId}/figure/render`, {
+      cookie,
+      json: {
+        baseVersionId: formVersionId,
+        itemId: q1ItemId,
+        spec: {
+          templateId: "CUSTOM",
+          subject: "physics",
+          coordinateSystem: "canvas",
+          primitives: [{ kind: "segment", from: [24, 30], to: [24, 30] }],
+        },
+      },
+    });
+    must(
+      degenerateRender.status === 422 && degenerateRender.json?.error === "unprocessable",
+      `VC26 /figure/render 退化 segment 应返回 422 unprocessable，实际 ${String(degenerateRender.status)}：${firstLine(degenerateRender.text)}`,
+    );
+
+    // 4. 跨会话图形配方读写删、跨表单拦截与学生端零泄漏
+    const uploadA = await request("POST", `/api/forms/${formId}/assets`, {
+      cookie,
+      json: { filename: "vc26-custom-q1.png", data: pngBase64 },
+    });
+    must(
+      uploadA.status === 201 && typeof uploadA.json?.assetId === "string",
+      `VC26 上传 assetA 失败（${String(uploadA.status)}）：${firstLine(uploadA.text)}`,
+    );
+    const assetA = uploadA.json.assetId;
+
+    const uploadB = await request("POST", `/api/forms/${formBId}/assets`, {
+      cookie,
+      json: { filename: "vc26-form-b.png", data: pngBase64 },
+    });
+    must(
+      uploadB.status === 201 && typeof uploadB.json?.assetId === "string",
+      `VC26 上传 Form B assetB 失败（${String(uploadB.status)}）：${firstLine(uploadB.text)}`,
+    );
+    const assetB = uploadB.json.assetId;
+
+    const savedRecipe = await request("PUT", `/api/forms/${formId}/figure/recipes/${q1ItemId}`, {
+      cookie,
+      json: {
+        assetId: assetA,
+        spec: customSpec,
+        alt: rendered.json.alt,
+        legend: rendered.json.legend,
+        annotations: renderAnnotations,
+      },
+    });
+    must(
+      savedRecipe.status === 200 && savedRecipe.json?.ok === true,
+      `VC26 保存图形配方失败（${String(savedRecipe.status)}）：${firstLine(savedRecipe.text)}`,
+    );
+
+    const listedRecipes = await request("GET", `/api/forms/${formId}/figure/recipes`, { cookie });
+    must(
+      listedRecipes.status === 200 &&
+        Array.isArray(listedRecipes.json?.recipes) &&
+        listedRecipes.json.recipes.length === 1,
+      `VC26 读取配方列表应含 1 条配方，实际 ${String(listedRecipes.status)}：${firstLine(listedRecipes.text)}`,
+    );
+    const loaded = listedRecipes.json.recipes[0];
+    must(
+      loaded?.itemId === q1ItemId &&
+        loaded?.assetId === assetA &&
+        loaded?.templateId === "CUSTOM" &&
+        Array.isArray(loaded?.annotations) &&
+        loaded.annotations.some((ann) => ann.text === "平面镜反射面"),
+      `VC26 读回配方字段不完整：${JSON.stringify(loaded)}`,
+    );
+
+    const missingAssetRecipe = await request("PUT", `/api/forms/${formId}/figure/recipes/${q1ItemId}`, {
+      cookie,
+      json: {
+        assetId: "asset_missing_vc26",
+        spec: customSpec,
+        alt: rendered.json.alt,
+        legend: rendered.json.legend,
+        annotations: renderAnnotations,
+      },
+    });
+    must(
+      missingAssetRecipe.status === 400,
+      `VC26 不存在 assetId 保存配方应返回 400，实际 ${String(missingAssetRecipe.status)}：${firstLine(missingAssetRecipe.text)}`,
+    );
+
+    const crossFormRecipe = await request("PUT", `/api/forms/${formId}/figure/recipes/${q1ItemId}`, {
+      cookie,
+      json: {
+        assetId: assetB,
+        spec: customSpec,
+        alt: rendered.json.alt,
+        legend: rendered.json.legend,
+        annotations: renderAnnotations,
+      },
+    });
+    must(
+      crossFormRecipe.status === 400,
+      `VC26 跨表单 assetId 保存配方应返回 400，实际 ${String(crossFormRecipe.status)}：${firstLine(crossFormRecipe.text)}`,
+    );
+
+    const anonRecipes = await request("GET", `/api/forms/${formId}/figure/recipes`);
+    must(
+      anonRecipes.status === 401,
+      `VC26 匿名访问配方列表应返回 401，实际 ${String(anonRecipes.status)}`,
+    );
+
+    const bindAdopted = await request("PATCH", `/api/forms/${formId}`, {
+      cookie,
+      json: {
+        baseVersionId: formVersionId,
+        ops: [{ op: "setImage", itemId: q1ItemId, image: { assetId: assetA, alt: rendered.json.alt } }],
+      },
+    });
+    must(
+      bindAdopted.status === 200 && typeof bindAdopted.json?.version?.id === "string",
+      `VC26 PATCH setImage 绑定 assetA 失败（${String(bindAdopted.status)}）：${firstLine(bindAdopted.text)}`,
+    );
+    const adoptedVersionId = bindAdopted.json.version.id;
+
+    const published = await request("POST", `/api/forms/${formId}/publish`, {
+      cookie,
+      json: { versionId: adoptedVersionId },
+    });
+    must(
+      published.status === 200 && typeof published.json?.slug === "string",
+      `VC26 发布表单失败（${String(published.status)}）：${firstLine(published.text)}`,
+    );
+    const slug = published.json.slug;
+
+    const studentView = await request("GET", `/f/${slug}`);
+    must(
+      studentView.status === 200,
+      `VC26 匿名读取 /f/${slug} 失败（${String(studentView.status)}）：${firstLine(studentView.text)}`,
+    );
+    checkNoLeak("VC26 GET /f/:slug", studentView.text);
+    for (const forbiddenKey of ["spec", "annotations", "recipe", "recipes"]) {
+      must(
+        !studentView.text.includes(`"${forbiddenKey}"`),
+        `VC26 学生端 /f/${slug} 绝不可包含教师侧键 "${forbiddenKey}"`,
+      );
+    }
+    must(
+      !studentView.text.includes("平面镜反射面"),
+      "VC26 学生端 /f/:slug 绝不可泄漏仅存在于教师配方中的图内标注文本",
+    );
+    must(
+      studentView.json?.form?.items?.[0]?.image?.assetId === assetA,
+      `VC26 学生端 q1.image.assetId 应为 ${assetA}，实际 ${String(studentView.json?.form?.items?.[0]?.image?.assetId)}`,
+    );
+
+    const deletedRecipe = await request("DELETE", `/api/forms/${formId}/figure/recipes/${q1ItemId}`, {
+      cookie,
+    });
+    must(
+      deletedRecipe.status === 200 && deletedRecipe.json?.ok === true,
+      `VC26 删除图形配方失败（${String(deletedRecipe.status)}）：${firstLine(deletedRecipe.text)}`,
+    );
+
+    const afterDelete = await request("GET", `/api/forms/${formId}/figure/recipes`, { cookie });
+    must(
+      afterDelete.status === 200 &&
+        Array.isArray(afterDelete.json?.recipes) &&
+        afterDelete.json.recipes.length === 0,
+      `VC26 删除配方后 GET /recipes 应为空，实际 ${firstLine(afterDelete.text)}`,
+    );
+
+    const anonAssetAfterDelete = await request("GET", `/api/assets/${assetA}`);
+    must(
+      anonAssetAfterDelete.status === 200 &&
+        anonAssetAfterDelete.headers.get("content-type") === "image/png",
+      `VC26 删除配方后匿名读取已发布资产应仍返回 200 image/png，实际 ${String(anonAssetAfterDelete.status)} ${String(anonAssetAfterDelete.headers.get("content-type"))}`,
+    );
+  } finally {
+    await stopServer(server?.child);
+    rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * VC27：无 Key `figure.v3` 实录回放命中、未命中显式报错与学生端只读隔离（P52）。
+ *
+ * 独立启动临时 `LLM_MODE=replay`、`LLM_REPLAY_SPEED=instant`、`LLM_API_KEY=""` 服务，验证：
+ * 1. 种子数据 + 登录演示教师，读取演示卷（标题含「二次函数随堂测」）第 1 题 `q1-vertex`；
+ * 2. 按前端 `FigurePanel` 同口径（`stemOverride` + `optionsOverride`，不传 `subject`/`intent`）
+ *    调用 `POST /api/forms/:id/figure`：200、`status === "ready"`、`source === "replay"`、
+ *    `spec.templateId === "M01"`、SVG 合法且零脚本/外链；
+ * 3. 同载荷二次调用，`svg` 逐字节完全一致；
+ * 4. 未录制的自由题干调用 `POST /api/forms/:id/figure`：返回非 200 显式错误，绝不静默返回 mock/假图；
+ * 5. 上传模拟 PNG + 保存配方 + `PATCH setImage` + `POST publish` 后，匿名 `GET /f/:slug` 可读新版本与图片，
+ *    且不含 `answer` / `explanation` 或教师侧配方泄漏；匿名读 `/figure/recipes` 返回 401。
+ */
+async function vc27ZeroKeyFigureReplayLoop() {
+  const pngBase64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const workDir = mkdtempSync(join(tmpdir(), "intentform-verify-vc27-"));
+  const dbPath = join(workDir, "verify-vc27.db");
+  let server = null;
+
+  try {
+    const port = await findFreePort();
+    const baseUrl = `http://127.0.0.1:${String(port)}`;
+    const replayEnv = {
+      PORT: String(port),
+      DATABASE_PATH: dbPath,
+      SESSION_SECRET: `verify-vc27-${randomUUID()}`,
+      SESSION_TTL_HOURS: "1",
+      COOKIE_SECURE: "false",
+      APP_ORIGIN: baseUrl,
+      LLM_MODE: "replay",
+      LLM_REPLAY_SPEED: "instant",
+      LLM_CHAT_MODEL: "deepseek-chat",
+      LLM_API_KEY: "",
+      ARGON2_MEMORY_KIB: "8192",
+    };
+
+    const seeded = await runToCompletion(SEED_ENTRY, replayEnv);
+    must(
+      seeded.code === 0,
+      `VC27 写入演示库失败（exit ${String(seeded.code)}）：${firstLine(seeded.stderr || seeded.stdout)}`,
+    );
+
+    server = await spawnServer(replayEnv, port);
+    const request = makeClient(baseUrl);
+
+    const login = await request("POST", "/api/auth/login", {
+      json: { email: DEMO_EMAIL, password: DEMO_PASSWORD },
+    });
+    must(login.status === 200, `VC27 登录失败（${String(login.status)}）：${firstLine(login.text)}`);
+    const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0];
+    must(cookie.startsWith("intentform_session="), `VC27 登录没有下发会话 cookie：${cookie}`);
+
+    // 1. 定位种子演示卷「二次函数随堂测」与第 1 题 q1-vertex
+    const listed = await request("GET", "/api/forms", { cookie });
+    must(listed.status === 200, `VC27 读取表单列表失败（${String(listed.status)}）：${firstLine(listed.text)}`);
+    const quizForm = (listed.json?.forms ?? []).find(
+      (form) => typeof form.title === "string" && form.title.includes("二次函数随堂测"),
+    );
+    must(quizForm !== undefined, `VC27 种子库缺少标题含「二次函数随堂测」的测验：${firstLine(listed.text)}`);
+
+    const detail = await request("GET", `/api/forms/${quizForm.id}`, { cookie });
+    must(detail.status === 200, `VC27 读取演示卷详情失败（${String(detail.status)}）：${firstLine(detail.text)}`);
+    const baseVersionId = detail.json?.form?.draftVersionId;
+    must(typeof baseVersionId === "string" && baseVersionId.length > 0, "VC27 演示卷缺少 draftVersionId");
+
+    const q1Item = (detail.json?.schema?.items ?? []).find((item) => item.id === "q1-vertex");
+    must(
+      q1Item !== undefined && typeof q1Item.title === "string" && Array.isArray(q1Item.options),
+      `VC27 演示卷缺少 q1-vertex 题目：${firstLine(detail.text)}`,
+    );
+
+    const figurePayload = {
+      baseVersionId,
+      itemId: "q1-vertex",
+      stemOverride: q1Item.title,
+      optionsOverride: q1Item.options.map((option) => option.text),
+    };
+
+    // 2. 首次回放命中 figure.v3（无 Key）
+    const firstFig = await request("POST", `/api/forms/${quizForm.id}/figure`, {
+      cookie,
+      json: figurePayload,
+    });
+    must(
+      firstFig.status === 200,
+      `VC27 q1-vertex 配图回放失败（${String(firstFig.status)}）：${firstLine(firstFig.text)}`,
+    );
+    must(
+      firstFig.json?.ok === true && firstFig.json?.status === "ready",
+      `VC27 q1-vertex 应返回 ready，实际 ${firstLine(firstFig.text)}`,
+    );
+    must(
+      firstFig.json?.source === "replay",
+      `VC27 q1-vertex source 应为 replay，实际 ${String(firstFig.json?.source)}`,
+    );
+    must(
+      firstFig.json?.spec?.templateId === "M01" && firstFig.json?.templateId === "M01",
+      `VC27 q1-vertex spec.templateId 应为 M01，实际 ${JSON.stringify({ templateId: firstFig.json?.templateId, specTemplateId: firstFig.json?.spec?.templateId })}`,
+    );
+    assertSafeFigureSvg(firstFig.json?.svg, "VC27 replay q1-vertex");
+    must(
+      firstFig.json.spec.showVertex === false &&
+        firstFig.json.spec.showAxisOfSymmetry === false &&
+        firstFig.json.legend.length === 0 &&
+        (firstFig.json.annotations?.length ?? 0) === 0,
+      "VC27 求顶点题的旧实录须隐藏待求答案及标注",
+    );
+
+    // 3. 同载荷二次调用，断言 SVG 逐字节完全一致
+    const secondFig = await request("POST", `/api/forms/${quizForm.id}/figure`, {
+      cookie,
+      json: figurePayload,
+    });
+    must(
+      secondFig.status === 200 &&
+        secondFig.json?.status === "ready" &&
+        secondFig.json?.source === "replay" &&
+        secondFig.json?.spec?.templateId === "M01",
+      `VC27 q1-vertex 二次回放失败（${String(secondFig.status)}）：${firstLine(secondFig.text)}`,
+    );
+    must(
+      secondFig.json?.svg === firstFig.json?.svg,
+      "VC27 同载荷两次回放输出的 svg 必须逐字节完全一致",
+    );
+
+    // 4. 未录制自由题干在 LLM_MODE=replay 下必须显式报错，绝不静默返回 mock/假图
+    const missFig = await request("POST", `/api/forms/${quizForm.id}/figure`, {
+      cookie,
+      json: {
+        baseVersionId,
+        itemId: "q1-vertex",
+        stemOverride: "未录制自由题干：请绘制任意未知自定义实验对比示意图（VC27-UNRECORDED）",
+        optionsOverride: ["选项甲", "选项乙"],
+      },
+    });
+    must(
+      missFig.status >= 400 && missFig.status !== 200,
+      `VC27 未录制题干在 replay 下应返回非 200 错误，实际 ${String(missFig.status)}：${firstLine(missFig.text)}`,
+    );
+    must(
+      missFig.json?.ok === false &&
+        typeof missFig.json?.error === "string" &&
+        missFig.json.error.length > 0 &&
+        typeof missFig.json?.message === "string" &&
+        missFig.json.message.trim().length > 0,
+      `VC27 未录制题干应返回明确错误结构，实际 ${firstLine(missFig.text)}`,
+    );
+    must(
+      !missFig.text.includes("<svg") &&
+        missFig.json?.source !== "mock" &&
+        missFig.json?.status !== "ready",
+      `VC27 未录制题干绝不可静默返回 mock 或假图：${firstLine(missFig.text)}`,
+    );
+
+    // 5. 上传模拟 PNG + 持久化配方 + PATCH setImage + POST publish → 学生端只读隔离校验
+    const uploaded = await request("POST", `/api/forms/${quizForm.id}/assets`, {
+      cookie,
+      json: { filename: "vc27-replay-m01.png", data: pngBase64 },
+    });
+    must(
+      uploaded.status === 201 && typeof uploaded.json?.assetId === "string",
+      `VC27 上传模拟 PNG 失败（${String(uploaded.status)}）：${firstLine(uploaded.text)}`,
+    );
+    const assetId = uploaded.json.assetId;
+
+    const teacherOnlyAnnotation = "仅教师可见VC27配方标注";
+    const savedRecipe = await request("PUT", `/api/forms/${quizForm.id}/figure/recipes/q1-vertex`, {
+      cookie,
+      json: {
+        assetId,
+        spec: firstFig.json.spec,
+        alt: firstFig.json.alt,
+        legend: firstFig.json.legend,
+        annotations: [{ x: 0.5, y: 0.16, text: teacherOnlyAnnotation, anchor: "middle", boxed: true }],
+      },
+    });
+    must(
+      savedRecipe.status === 200 && savedRecipe.json?.ok === true,
+      `VC27 保存配图配方失败（${String(savedRecipe.status)}）：${firstLine(savedRecipe.text)}`,
+    );
+
+    const patched = await request("PATCH", `/api/forms/${quizForm.id}`, {
+      cookie,
+      json: {
+        baseVersionId,
+        ops: [
+          {
+            op: "setImage",
+            itemId: "q1-vertex",
+            image: { assetId, alt: firstFig.json.alt },
+          },
+        ],
+      },
+    });
+    must(
+      patched.status === 200 && typeof patched.json?.version?.id === "string",
+      `VC27 PATCH setImage 失败（${String(patched.status)}）：${firstLine(patched.text)}`,
+    );
+    const adoptedVersionId = patched.json.version.id;
+
+    const published = await request("POST", `/api/forms/${quizForm.id}/publish`, {
+      cookie,
+      json: { versionId: adoptedVersionId },
+    });
+    must(
+      published.status === 200 && typeof published.json?.slug === "string",
+      `VC27 发布新版本失败（${String(published.status)}）：${firstLine(published.text)}`,
+    );
+    const slug = published.json.slug;
+
+    const studentView = await request("GET", `/f/${slug}`);
+    must(
+      studentView.status === 200,
+      `VC27 匿名读取 /f/${slug} 失败（${String(studentView.status)}）：${firstLine(studentView.text)}`,
+    );
+    must(
+      studentView.json?.versionId === adoptedVersionId,
+      `VC27 学生端版本应为 ${adoptedVersionId}，实际 ${String(studentView.json?.versionId)}`,
+    );
+    const studentQ1 = (studentView.json?.form?.items ?? []).find((item) => item.id === "q1-vertex");
+    must(
+      studentQ1?.image?.assetId === assetId,
+      `VC27 学生端 q1-vertex image.assetId 应为 ${assetId}，实际 ${String(studentQ1?.image?.assetId)}`,
+    );
+    checkNoLeak("VC27 GET /f/:slug", studentView.text);
+    for (const forbiddenKey of ["spec", "annotations", "recipe", "recipes"]) {
+      must(
+        !studentView.text.includes(`"${forbiddenKey}"`),
+        `VC27 学生端 /f/${slug} 绝不可泄漏教师侧配方键 "${forbiddenKey}"`,
+      );
+    }
+    must(
+      !studentView.text.includes(teacherOnlyAnnotation),
+      "VC27 学生端 /f/:slug 绝不可泄漏教师配方标注文本",
+    );
+
+    const anonAsset = await request("GET", `/api/assets/${assetId}`);
+    must(
+      anonAsset.status === 200 && anonAsset.headers.get("content-type") === "image/png",
+      `VC27 匿名读取已发布配图应返回 200 image/png，实际 ${String(anonAsset.status)} ${String(anonAsset.headers.get("content-type"))}`,
+    );
+
+    const anonRecipes = await request("GET", `/api/forms/${quizForm.id}/figure/recipes`);
+    must(
+      anonRecipes.status === 401,
+      `VC27 匿名读取教师配方接口应返回 401，实际 ${String(anonRecipes.status)}`,
+    );
+  } finally {
+    await stopServer(server?.child);
+    rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
 // ── 主流程 ────────────────────────────────────────────────────────────────
 const CHECKS = [
   ["VC1 发布快照：改草稿不影响已发布版本的收集页", vc1Snapshot],
@@ -1640,6 +4096,15 @@ const CHECKS = [
   ["VC16 AI 辅助评分：默认关闭、只回建议、不写人工分", vc16AiGrade],
   ["VC17 模型运行设置：登录后可改、立即生效、Key 只回 hasApiKey", vc17LlmSettings],
   ["VC18 删除表单：列表/详情/学生短链/提交统计同时下线，重复删除 404", vc18DeleteForm],
+  ["VC19 规范化回放一致性：同需求两次 replay SSE 规范化输出逐字节与 SHA-256 一致", vc19CanonicalReplay],
+  ["VC20 答案独立核对：verify 阶段、E_ANSWER_DISPUTED 争议载荷、非阻断 done 与学生端零泄漏", vc20AnswerVerify],
+  ["VC21 错题巩固闭环：干扰项识别、巩固蓝图配额与隐私隔离、前后测掌握率正增益", vc21RemedialLoop],
+  ["VC22 课堂交付闭环：提交令牌防重放、轻量名单与重交取最后一次、CSV 脱敏与收卷控制", vc22ClassroomControls],
+  ["VC23 实录录像零 Key 复现：verify.v1 核对、patch.v2 改题与 N-14 修复环回放", vc23RecordedReplayClosedLoop],
+  ["VC24 G1 资产安全边界与 4 类 AI 配图闭环：草稿/跨表隔离、四模板出图重绘、发布可见性", vc24FigureAndAssetClosedLoop],
+  ["VC25 G2 全 24 类数理化模板端到端生成与学科负向拦截", vc25All24CategoriesFigureLoop],
+  ["VC26 G3 长尾原语 CUSTOM、独立重渲染、跨会话配方隔离与图内中文闭环", vc26LongTailRenderRecipeAndCjkLoop],
+  ["VC27 无 Key figure.v3 回放命中、未命中显式报错与学生端零泄漏", vc27ZeroKeyFigureReplayLoop],
 ];
 
 async function main() {
@@ -1661,18 +4126,20 @@ async function main() {
     ARGON2_MEMORY_KIB: "8192",
   };
 
-  const seeded = await runToCompletion(SEED_ENTRY, env);
-  if (seeded.code !== 0) {
-    process.stderr.write(`[verify] 种子数据写入失败（exit ${String(seeded.code)}）\n`);
-    process.stderr.write(seeded.stderr || seeded.stdout);
-    process.exit(1);
-  }
-
-  const server = await spawnServer(env, port);
-  const request = makeClient(baseUrl);
+  let server = null;
   const results = [];
   const state = { dbPath };
   try {
+    const seeded = await runToCompletion(SEED_ENTRY, env);
+    if (seeded.code !== 0) {
+      process.stderr.write(`[verify] 种子数据写入失败（exit ${String(seeded.code)}）\n`);
+      process.stderr.write(seeded.stderr || seeded.stdout);
+      process.exitCode = 1;
+      return;
+    }
+
+    server = await spawnServer(env, port);
+    const request = makeClient(baseUrl);
     for (const [label, check] of CHECKS) {
       try {
         await check(request, state);
@@ -1685,11 +4152,11 @@ async function main() {
       }
     }
   } finally {
-    server.child.kill();
-    await once(server.child, "exit").catch(() => undefined);
+    await stopServer(server?.child);
     rmSync(workDir, { recursive: true, force: true });
   }
 
+  if (results.length === 0) return;
   const failed = results.filter(([, ok]) => !ok);
   if (failed.length > 0) {
     process.stderr.write(`[verify] ${String(failed.length)}/${String(results.length)} 条用例失败\n`);

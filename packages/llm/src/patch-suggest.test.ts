@@ -8,8 +8,13 @@
  * 4. 上游返回的合法 JSON 走通 live 路径——用注入的假 fetch，不联网。
  */
 
-import { describe, expect, it } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, describe, expect, it } from "vitest";
 import { formSchema } from "@intentform/schema";
+import { checkFixtures } from "./check-fixtures.ts";
 import type { FetchLike } from "./provider.ts";
 import { resolveLlmRuntimeConfig } from "./config.ts";
 import {
@@ -22,8 +27,21 @@ import {
   extractOpsJson,
   mockPatchOps,
   parseOpsPayload,
+  patchReplayRequirement,
   suggestPatch,
 } from "./patch-suggest.ts";
+
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+async function makeTempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "intentform-patch-replay-"));
+  tempDirs.push(dir);
+  return dir;
+}
 
 function sampleSchema(): ReturnType<typeof formSchema.parse> {
   // 用最小但**完整合法**的 quiz：单选题要够两个选项（LIMITS.optionsMin = 2），
@@ -252,5 +270,89 @@ describe("suggestPatch", () => {
         fetchImpl: fakeFetch('{"ops":[{"op":"setScore","itemId":"nope","score":8}]}'),
       }),
     ).rejects.toThrowError(/没法应用/);
+  });
+
+  it("patchReplayRequirement 与 buildPatchMessages 用户消息逐字一致，并区分整表与单题", () => {
+    const schema = sampleSchema();
+    const wholeMessages = buildPatchMessages(schema, "把第一题分值改成 8");
+    expect(patchReplayRequirement(schema, "把第一题分值改成 8")).toBe(wholeMessages[1]?.content);
+
+    const itemMessages = buildPatchMessages(schema, "改一下解析", "q_one");
+    expect(patchReplayRequirement(schema, "改一下解析", "q_one")).toBe(itemMessages[1]?.content);
+    expect(patchReplayRequirement(schema, "改一下解析", "q_one")).not.toBe(
+      patchReplayRequirement(schema, "改一下解析"),
+    );
+  });
+
+  it("record → replay 闭环（整表与 targetItemId 单题模式，无 Key 断网命中并算出一致 ops/changes）", async () => {
+    const fixtureDir = await makeTempDir();
+    const schema = sampleSchema();
+    const recordConfig = resolveLlmRuntimeConfig(
+      "record",
+      { LLM_API_KEY: "sk-test-not-a-real-key" },
+      { fixtureDir },
+    );
+    const replayConfig = resolveLlmRuntimeConfig(
+      "replay",
+      { LLM_REPLAY_SPEED: "instant" },
+      { fixtureDir },
+    );
+    expect(replayConfig.apiKey).toBeNull();
+
+    // 1. 整表模式：record 落盘 → replay 离线命中
+    const wholeRecorded = await suggestPatch({
+      config: recordConfig,
+      schema,
+      instruction: "把第一题分值改成 8 分",
+      fetchImpl: fakeFetch('{"ops":[{"op":"setScore","itemId":"q_one","score":8}]}'),
+    });
+    expect(wholeRecorded.source).toBe("record");
+    expect(wholeRecorded.ops).toEqual([{ op: "setScore", itemId: "q_one", score: 8 }]);
+
+    const wholeReplayed = await suggestPatch({
+      config: replayConfig,
+      schema,
+      instruction: "把第一题分值改成 8 分",
+    });
+    expect(wholeReplayed.source).toBe("replay");
+    expect(wholeReplayed.ops).toEqual(wholeRecorded.ops);
+    expect(wholeReplayed.changes).toEqual(wholeRecorded.changes);
+
+    // 2. 单题模式：targetItemId 进入回放键，与整表录像互不串台
+    const itemRecorded = await suggestPatch({
+      config: recordConfig,
+      schema,
+      targetItemId: "q_one",
+      instruction: "补充通分步骤解析",
+      fetchImpl: fakeFetch(
+        '{"ops":[{"op":"setExplanation","itemId":"q_one","explanation":"先通分为 3/6 + 2/6 = 5/6"}]}',
+      ),
+    });
+    expect(itemRecorded.source).toBe("record");
+
+    const itemReplayed = await suggestPatch({
+      config: replayConfig,
+      schema,
+      targetItemId: "q_one",
+      instruction: "补充通分步骤解析",
+    });
+    expect(itemReplayed.source).toBe("replay");
+    expect(itemReplayed.ops).toEqual(itemRecorded.ops);
+    expect(itemReplayed.changes).toEqual(itemRecorded.changes);
+
+    // 3. 不同指令/作用域仍显式报错（不串读既有录像）
+    await expect(
+      suggestPatch({
+        config: replayConfig,
+        schema,
+        targetItemId: "q_two",
+        instruction: "补充通分步骤解析",
+      }),
+    ).rejects.toThrowError(/回放/);
+
+    // 4. 录出的 patch.v2 fixture 能通过 checkFixtures 校验
+    const report = await checkFixtures(fixtureDir);
+    expect(report.ok, report.problems.join("\n")).toBe(true);
+    expect(report.fixtures).toHaveLength(2);
   });
 });

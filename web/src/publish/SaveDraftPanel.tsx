@@ -42,6 +42,11 @@ export interface SaveDraftPanelProps {
   /** 已保存的草稿由 `App` 持有：生成页重渲染不丢「去编辑」的入口。 */
   readonly saved: CreateFormResponse | null;
   readonly onSaved: (value: CreateFormResponse) => void;
+  /** P45 答案独立核对：待复核题数，大于 0 时仅作非阻塞提示。 */
+  readonly pendingDisputes?: number;
+  /** P46 补救卷派生来源表单 id。 */
+  readonly derivedFrom?: string | null;
+  readonly plannedTotalScore?: number | null;
 }
 
 export function SaveDraftPanel({
@@ -52,9 +57,13 @@ export function SaveDraftPanel({
   api,
   saved,
   onSaved,
+  pendingDisputes = 0,
+  derivedFrom,
+  plannedTotalScore = null,
 }: SaveDraftPanelProps): JSX.Element {
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<PublishFailureView | null>(null);
+  const [acceptedScore, setAcceptedScore] = useState<{ readonly actual: number; readonly planned: number } | null>(null);
 
   // 卸载后不再 setState：请求还在路上时用户可能已经清空重来。
   // 挂载时置回 true —— StrictMode 的双挂载会先跑一次 cleanup，不置回就永远拿不到结果。
@@ -68,14 +77,30 @@ export function SaveDraftPanel({
 
   // 每次渲染都重算：本组件只在 `status === "done"` 之后挂载，
   // 渲染次数与"用户点了几个按钮"同级，为它加 memo 反而要维护一个不稳定的依赖数组。
-  const draft = buildPublishDraft(fields, requirementText, kind, objectives);
+  const draft = buildPublishDraft(
+    fields,
+    requirementText,
+    kind,
+    objectives,
+    derivedFrom ?? undefined,
+  );
   const blocked = draft.ok ? null : describeDraftFailure(draft);
+  const actualScore = draft.ok ? draft.totalScore : null;
+  const scoreDiffers = actualScore !== null && plannedTotalScore !== null && actualScore !== plannedTotalScore;
+  const needsScoreConfirmation =
+    scoreDiffers && (acceptedScore?.actual !== actualScore || acceptedScore.planned !== plannedTotalScore);
 
   async function handleSave(): Promise<void> {
-    if (saving) return;
+    if (saving || needsScoreConfirmation) return;
     setFailure(null);
 
-    const current = buildPublishDraft(fields, requirementText, kind, objectives);
+    const current = buildPublishDraft(
+      fields,
+      requirementText,
+      kind,
+      objectives,
+      derivedFrom ?? undefined,
+    );
     if (!current.ok) {
       setFailure(describeDraftFailure(current));
       return;
@@ -135,13 +160,37 @@ export function SaveDraftPanel({
       ) : null}
       <p className="m-0 text-xs text-muted">先保存，再在编辑器里改到满意后发布。</p>
 
+      {scoreDiffers ? (
+        <label className="flex items-start gap-2 text-xs text-ink">
+          <input
+            type="checkbox"
+            data-testid="accept-score-deviation"
+            checked={!needsScoreConfirmation}
+            onChange={(event) => {
+              setAcceptedScore(event.target.checked ? { actual: actualScore, planned: plannedTotalScore } : null);
+            }}
+          />
+          { `蓝图满分 ${String(plannedTotalScore)} 分，当前卷面 ${String(actualScore)} 分。确认按当前分值保存。` }
+        </label>
+      ) : null}
+
+      {pendingDisputes > 0 ? (
+        <p
+          role="alert"
+          data-testid="dispute-save-hint"
+          className="m-0 rounded-sm border border-accent bg-bg px-2 py-1 text-xs text-ink"
+        >
+          还有 {String(pendingDisputes)} 题答案待复核，仍可先保存草稿。
+        </p>
+      ) : null}
+
       <button
         type="button"
         data-testid="save-draft"
         onClick={() => {
           void handleSave();
         }}
-        disabled={saving || blocked !== null}
+        disabled={saving || blocked !== null || needsScoreConfirmation}
         className="w-full rounded-sm bg-accent px-2 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
       >
         {saving ? "正在保存草稿…" : "保存为草稿"}

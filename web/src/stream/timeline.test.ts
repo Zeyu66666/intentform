@@ -14,12 +14,13 @@ function stateFromFixture(): GenerateState {
 }
 
 describe("PHASE_LABELS", () => {
-  it("六个阶段加 prelude 都有中文标签（新增阶段会编译报错）", () => {
+  it("七个阶段加 prelude 都有中文标签（新增阶段会编译报错）", () => {
     expect(PHASE_LABELS.understand).toBe("理解需求");
     expect(PHASE_LABELS.plan).toBe("规划结构");
     expect(PHASE_LABELS.generate).toBe("逐字段生成");
     expect(PHASE_LABELS.validate).toBe("规则校验");
     expect(PHASE_LABELS.repair).toBe("定向修复");
+    expect(PHASE_LABELS.verify).toBe("答案独立核对");
     expect(PHASE_LABELS.done).toBe("收尾");
     expect(PHASE_LABELS.prelude).toBe("准备");
   });
@@ -159,6 +160,44 @@ describe("buildTimeline · 边界", () => {
     const timeline = buildTimeline(state);
     expect(timeline.stages[0]?.durationMs).toBeNull();
     expect(timeline.totalElapsedMs).toBe(0);
+  });
+
+  it("支持 verify（答案独立核对）阶段与 E_ANSWER_DISPUTED 摘要", () => {
+    const state: GenerateState = {
+      ...initialGenerateState,
+      status: "done",
+      phases: [
+        { seq: 1, phase: "generate", ts: 1_000 },
+        { seq: 3, phase: "verify", ts: 2_500 },
+        { seq: 6, phase: "done", ts: 3_200 },
+      ],
+      thinking: [{ seq: 4, kind: "summary", delta: "答案核对完成：共 2 题，一致 1、存疑 1、不确定 0" }],
+      fieldErrors: [
+        {
+          seq: 5,
+          index: 0,
+          id: "q1",
+          codes: ["E_ANSWER_DISPUTED"],
+          raw: '{"verdict":"disagree","itemType":"single","suggestedAnswer":"a"}',
+          resolvedBySeq: null,
+        },
+      ],
+      terminal: {
+        kind: "done",
+        seq: 7,
+        versionId: "v1",
+        stats: { fields: 2, errors: 1, repairs: 0, ms: 2_400 },
+      },
+    };
+    const timeline = buildTimeline(state);
+    const verify = timeline.stages[1];
+    expect(verify?.phase).toBe("verify");
+    expect(verify?.label).toBe("答案独立核对");
+    expect(verify?.durationMs).toBe(700);
+    expect(verify?.summaries).toEqual(["答案核对完成：共 2 题，一致 1、存疑 1、不确定 0"]);
+    expect(verify?.errors).toHaveLength(1);
+    expect(verify?.errors[0]?.codes).toEqual(["E_ANSWER_DISPUTED"]);
+    expect(verify?.errors[0]?.hints[0]).toContain("不一致");
   });
 });
 

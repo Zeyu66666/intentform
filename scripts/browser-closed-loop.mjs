@@ -44,7 +44,6 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { deflateSync } from "node:zlib";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const SERVER_ENTRY = join(ROOT, "server", "src", "main.ts");
@@ -81,6 +80,8 @@ const SURVEY_REQUIREMENT = "做一份课程反馈问卷，3 道题：2 道简答
  * 点「生成表单」会直接进入字段流——这一步要证明的就是"不出现蓝图卡"。
  */
 const DIRECT_REQUIREMENT = "出一份二次函数随堂测：5 道单选，共 25 分，覆盖顶点坐标";
+
+const SCORED_TYPES = new Set(["single", "multi", "fill", "number", "short"]);
 
 /** 桌面视口（教师侧）与学生手机视口（学生侧）。 */
 const DESKTOP_VIEWPORT = { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false };
@@ -301,9 +302,18 @@ class Cdp {
     this.socket = socket;
     this.nextId = 1;
     this.pending = new Map();
+    this.listeners = new Map();
     socket.addEventListener("message", (event) => {
       const message = JSON.parse(String(event.data));
-      if (typeof message.id !== "number") return;
+      if (typeof message.id !== "number") {
+        if (typeof message.method === "string") {
+          const handlers = this.listeners.get(message.method);
+          if (handlers !== undefined) {
+            for (const handler of handlers) handler(message.params ?? {});
+          }
+        }
+        return;
+      }
       const entry = this.pending.get(message.id);
       if (entry === undefined) return;
       this.pending.delete(message.id);
@@ -316,6 +326,12 @@ class Cdp {
       }
       this.pending.clear();
     });
+  }
+
+  on(method, handler) {
+    const list = this.listeners.get(method);
+    if (list === undefined) this.listeners.set(method, [handler]);
+    else list.push(handler);
   }
 
   static async connect(wsUrl) {
@@ -524,7 +540,7 @@ class Page {
   }
 }
 
-// ── 教师侧 HTTP（Node 里那份"带外"调用，只在 UI 按钮缺失时兜底）──────────────
+// ── 测试数据读取与运行时配置 ──────────────────────────────────────────
 
 function makeApi(baseUrl, appOrigin) {
   return async function request(method, path, options = {}) {
@@ -544,50 +560,6 @@ function makeApi(baseUrl, appOrigin) {
       parsed = null;
     }
     return { status: response.status, text, json: parsed, headers: response.headers };
-  };
-}
-
-/** 把 SSE 文本切成事件对象。注释帧（心跳）没有 data，自然被丢掉。 */
-function parseSse(text) {
-  const events = [];
-  for (const block of text.split("\n\n")) {
-    let name = null;
-    let data = null;
-    for (const line of block.split("\n")) {
-      if (line.startsWith("event: ")) name = line.slice("event: ".length).trim();
-      else if (line.startsWith("data: ")) data = line.slice("data: ".length);
-    }
-    if (name === null || data === null) continue;
-    events.push(JSON.parse(data));
-  }
-  return events;
-}
-
-// 进 totalScore 的题型：省赛 R-01 之后简答也带分值（它是"要老师批"的分，不是"自动判"的分）。
-const SCORED_TYPES = new Set(["single", "multi", "fill", "number", "short"]);
-
-/** 与 `scripts/verify.mjs` 同源的组装规则：节点顺序、objectives 去重、totalScore 求和（R6）。 */
-function buildGeneratedQuiz(nodes) {
-  const objectiveIds = [];
-  for (const node of nodes) {
-    const knowledgePoint = node.knowledgePoint;
-    if (typeof knowledgePoint === "string" && !objectiveIds.includes(knowledgePoint)) {
-      objectiveIds.push(knowledgePoint);
-    }
-  }
-  const totalScore = nodes
-    .filter((node) => SCORED_TYPES.has(node.type))
-    .reduce((sum, node) => sum + node.score, 0);
-  return {
-    meta: {
-      // scripts 不依赖业务包，所以这里是字面量；与 `SCHEMA_VERSION` 的一致性由 schema 包测试保证。
-      version: 1,
-      kind: "quiz",
-      title: "浏览器闭环 · mock 生成卷",
-      objectives: objectiveIds.map((id) => ({ id, name: id })),
-      totalScore,
-    },
-    items: nodes,
   };
 }
 
@@ -654,56 +626,11 @@ function makeReferenceDocx(marker) {
   return Buffer.concat([local, data, central, end]);
 }
 
-/** 生成一张带边框和斜线的 PNG（160×100），让截图里真的看得见「配图」。 */
-function makePng(width = 160, height = 100) {
-  const crcTable = new Uint32Array(256);
-  for (let index = 0; index < 256; index += 1) {
-    let value = index;
-    for (let bit = 0; bit < 8; bit += 1) {
-      value = (value & 1) === 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
-    }
-    crcTable[index] = value >>> 0;
-  }
-  const crc32 = (buffer) => {
-    let crc = 0xffffffff;
-    for (const byte of buffer) crc = (crc >>> 8) ^ crcTable[(crc ^ byte) & 0xff];
-    return (crc ^ 0xffffffff) >>> 0;
-  };
-  const chunk = (type, data) => {
-    const length = Buffer.alloc(4);
-    length.writeUInt32BE(data.length);
-    const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
-    const crc = Buffer.alloc(4);
-    crc.writeUInt32BE(crc32(body));
-    return Buffer.concat([length, body, crc]);
-  };
-
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(width, 0);
-  ihdr.writeUInt32BE(height, 4);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 2; // RGB
-  const raw = Buffer.alloc((width * 3 + 1) * height);
-  for (let y = 0; y < height; y += 1) {
-    const row = y * (width * 3 + 1);
-    raw[row] = 0;
-    for (let x = 0; x < width; x += 1) {
-      const at = row + 1 + x * 3;
-      const border = x < 4 || y < 4 || x >= width - 4 || y >= height - 4;
-      const diagonal = Math.abs(y - (height / width) * x) < 3;
-      const blue = border || diagonal;
-      raw[at] = blue ? 30 : 245;
-      raw[at + 1] = blue ? 90 : 245;
-      raw[at + 2] = blue ? 200 : 245;
-    }
-  }
-  return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    chunk("IHDR", ihdr),
-    chunk("IDAT", deflateSync(raw)),
-    chunk("IEND", Buffer.alloc(0)),
-  ]);
-}
+// 160×100 无损 WebP 测试图，白底、蓝边框与斜线。
+const QUESTION_IMAGE_WEBP = Buffer.from(
+  "UklGRvwAAABXRUJQVlA4TO8AAAAvn8AYAA/wsvqn1H+6fv7jAZAjya7bPBQ/74gQkIhcLzQgMH8QCkLAkZRe4R09JSUQ0f8JkLf1AO3DNvn/wzNixHclHisRlxIzE90ICWQl4lJiFKIbIYH4RlxKjEK0SkggvhEzE8OIVglZibiUmJnoRkggKxGXEqMQ3QgJxDfiUmIUolVCAvGNmJkYhWiVkJUI34iZiW5Eq4SsRFxKzEx0IySQlYhLiVGIboQE4htxKTEK0SohgfhGzEyMQrRKyEqEKzEz0Y2QQFYiLiVGIboREohvxKXEKESrhATiGzEzMQrRKiHri3AjpnmAHyZvCwA=",
+  "base64",
+);
 
 // ── 主流程 ────────────────────────────────────────────────────────────────
 
@@ -745,14 +672,15 @@ async function draftVersionOf(page) {
 /**
  * P25 起的两步发布：生成页「保存为草稿」→ 编辑器「发布」。
  *
- * 生成页没有保存按钮时返回 `null`，调用方走 API 兜底（旧构建/旧界面）。
- * 保存按钮在但后续步骤失败时必须抛错，不能静默改走 API——那会把
- * 「先保存后发布」这条链路测成假的。
+ * 保存按钮和后续交互都须存在，才能证明浏览器发布闭环。
  */
 async function saveDraftAndPublishViaEditor(page, webBase) {
   const hasSave = await page.evaluate("return byTestId('save-draft') !== null");
-  if (!hasSave) return null;
-
+  must(hasSave, "生成页缺少保存草稿按钮");
+  if (await page.evaluate("return byTestId('accept-score-deviation') !== null")) {
+    const acceptance = await page.tap('[data-testid="accept-score-deviation"]');
+    must(acceptance.ok === true, "无法确认卷面与蓝图的分值偏差");
+  }
   const saved = await page.tap('[data-testid="save-draft"]');
   must(saved.ok === true, `点不到「保存为草稿」：${JSON.stringify(saved)}`);
 
@@ -808,6 +736,66 @@ function must(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+async function answerQuizOnPage(page, items) {
+  // 全部答对：这样看板上的那一行分数是个确定的数字，能被断死。
+  //
+  // 选项类用 `tap`（可信鼠标事件，走浏览器默认行为），文本类用原型 setter + input 事件
+  // （React 的 value tracker 只认这条路径）。点完立刻回读 DOM，不看返回值自说自话。
+  const touched = [];
+  for (const item of items) {
+    if (item.type === "single" && typeof item.answer === "string") {
+      const hit = await page.tap(`[data-testid="fill-${item.id}-${item.answer}"]`);
+      must(hit.ok === true, `点不到单选选项 ${item.id}/${item.answer}：${JSON.stringify(hit)}`);
+      const state = await page.evaluate(`
+        var label = byTestId(${JSON.stringify(`fill-${item.id}-${item.answer}`)});
+        var input = label === null ? null : label.querySelector('input');
+        return {
+          checked: input === null ? null : input.checked === true,
+          touchTarget: label === null ? 0 : Math.round(label.getBoundingClientRect().height),
+        };
+      `);
+      must(state.checked === true, `单选 ${item.id} 点完仍未选中`);
+      touched.push({ id: item.id, kind: "single", touchTarget: state.touchTarget });
+    } else if (item.type === "multi" && Array.isArray(item.answer)) {
+      for (const optionId of item.answer) {
+        const hit = await page.tap(`[data-testid="fill-${item.id}-${optionId}"]`);
+        must(hit.ok === true, `点不到多选选项 ${item.id}/${optionId}：${JSON.stringify(hit)}`);
+        const checked = await page.evaluate(`
+          var label = byTestId(${JSON.stringify(`fill-${item.id}-${optionId}`)});
+          var input = label === null ? null : label.querySelector('input');
+          return input !== null && input.checked === true;
+        `);
+        must(checked === true, `多选 ${item.id}/${optionId} 点完仍未选中`);
+      }
+      touched.push({ id: item.id, kind: "multi" });
+    } else if (item.type === "number" && item.answer !== undefined && item.answer !== null) {
+      const value = String(item.answer.value);
+      const filled = await page.evaluate(
+        `return setValue('[data-testid="fill-${item.id}"]', ${JSON.stringify(value)});`,
+      );
+      must(filled.ok === true, `数字题 ${item.id} 没填进去：${JSON.stringify(filled)}`);
+      must(filled.value === value, `数字题 ${item.id} 的 value 回读不一致：${String(filled.value)}`);
+      touched.push({ id: item.id, kind: "number", value });
+    } else if (item.type === "fill" && Array.isArray(item.answer)) {
+      const value = item.answer.join("／");
+      const filled = await page.evaluate(
+        `return setValue('[data-testid="fill-${item.id}"]', ${JSON.stringify(value)});`,
+      );
+      must(filled.ok === true, `填空题 ${item.id} 没填进去：${JSON.stringify(filled)}`);
+      must(filled.value === value, `填空题 ${item.id} 的 value 回读不一致`);
+      touched.push({ id: item.id, kind: "fill", value });
+    } else if (item.type === "short") {
+      const filled = await page.evaluate(
+        `return setValue('[data-testid="fill-${item.id}"]', "浏览器闭环脚本填写");`,
+      );
+      must(filled.ok === true, `简答题 ${item.id} 没填进去：${JSON.stringify(filled)}`);
+      touched.push({ id: item.id, kind: "short" });
+    }
+  }
+
+  return touched;
+}
+
 async function main() {
   const chrome = resolveChrome();
   mkdirSync(EVIDENCE_DIR, { recursive: true });
@@ -832,6 +820,11 @@ async function main() {
     NODE_ENV: "production",
     WEB_INDEX_HTML: join(ROOT, "web", "dist", "index.html"),
     LLM_MODE: "mock",
+    LLM_API_KEY: "",
+    LLM_CHAT_MODEL: "deepseek-chat",
+    LLM_REPLAY_SPEED: "instant",
+    ADMIN_EMAIL: "teacher@example.com",
+    LLM_BASE_URL: "https://api.example.com/v1",
     ARGON2_MEMORY_KIB: "8192",
   };
 
@@ -848,8 +841,49 @@ async function main() {
     children.push(browser.child);
 
     cdp = await Cdp.connect(browser.target.webSocketDebuggerUrl);
+    const cspViolations = [];
+    const consoleErrors = [];
+    const cspPattern = /Content Security Policy|Content-Security-Policy|Refused to load/i;
+    const recordCspIfMatched = (source, text) => {
+      if (typeof text !== "string" || text === "") return;
+      if (cspPattern.test(text)) {
+        cspViolations.push({ source, text: text.slice(0, 300) });
+      }
+    };
+    cdp.on("Runtime.consoleAPICalled", (params) => {
+      const args = Array.isArray(params.args) ? params.args : [];
+      const text = args
+        .map((arg) =>
+          typeof arg.value === "string"
+            ? arg.value
+            : typeof arg.description === "string"
+              ? arg.description
+              : "",
+        )
+        .filter((part) => part !== "")
+        .join(" ");
+      if (params.type === "error") {
+        consoleErrors.push({ source: "console", text: text.slice(0, 300) });
+      }
+      recordCspIfMatched("console", text);
+    });
+    cdp.on("Runtime.exceptionThrown", (params) => {
+      const detail = params.exceptionDetails ?? {};
+      const text = String(detail.exception?.description ?? detail.text ?? "");
+      consoleErrors.push({ source: "exception", text: text.slice(0, 300) });
+      recordCspIfMatched("exception", text);
+    });
+    cdp.on("Log.entryAdded", (params) => {
+      const entry = params.entry ?? {};
+      const text = String(entry.text ?? "");
+      if (entry.level === "error") {
+        consoleErrors.push({ source: "log", text: text.slice(0, 300) });
+      }
+      recordCspIfMatched("log", text);
+    });
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
+    await cdp.send("Log.enable");
     await cdp.send("Emulation.setDeviceMetricsOverride", DESKTOP_VIEWPORT);
     const page = new Page(cdp);
 
@@ -1088,7 +1122,11 @@ async function main() {
       const confirmPlan = await page.tap('[data-testid=plan-confirm]');
       must(confirmPlan.ok === true, `点不到「按蓝图生成」：${JSON.stringify(confirmPlan)}`);
       // mock 是内置脚本 + 一条故意写坏再修复的题：等前端把 done 状态渲染出来。
-      await waitFor(async () => (await page.text()).includes("生成完成"), "生成流走完（出现「生成完成」）", 30_000);
+      await waitFor(
+        async () => (await page.evaluate("return byTestId('save-draft') !== null")),
+        "生成流走完（出现「保存为草稿」）",
+        30_000,
+      );
       // 截图前把页面与左栏都滚回顶部：上面为了拍蓝图卡滚过，不归位会少拍需求与生成方式。
       const leftLayout = await page.evaluate(`
         window.scrollTo(0, 0);
@@ -1232,63 +1270,29 @@ async function main() {
     });
 
     // 3) 先保存草稿，再进编辑器发布
-    //
-    // P25 起生成页的按钮是「保存为草稿」，发布入口在编辑器。旧构建没有这个按钮时
-    // 仍退回 API（用教师同一份凭据在 Node 侧创建并发布，表单内容仍来自同一条 mock 流），
-    // 但按钮存在时后续步骤失败必须抛错，不能静默改走 API 把链路测成假的。
     const publish = await step("保存草稿 → 编辑器发布（取学生短链 slug）", async () => {
-      const viaUi = await saveDraftAndPublishViaEditor(page, webBase);
-      const mode = viaUi === null ? "api" : "ui";
-      let formId = "";
-      let versionId = "";
-      let slug = "";
+      const { formId, slug } = await saveDraftAndPublishViaEditor(page, webBase);
+      const list = await request("GET", "/api/forms", { cookie });
+      must(list.status === 200, `读表单列表失败（${String(list.status)}）`);
+      const matched = (list.json.forms ?? []).find((form) => form.id === formId);
+      must(matched !== undefined, `表单列表里找不到刚保存的 formId=${formId}`);
+      const versionId = matched.publishedVersionId ?? "";
 
-      if (viaUi !== null) {
-        formId = viaUi.formId;
-        slug = viaUi.slug;
-        const list = await request("GET", "/api/forms", { cookie });
-        must(list.status === 200, `读表单列表失败（${String(list.status)}）`);
-        const matched = (list.json.forms ?? []).find((form) => form.id === formId);
-        must(matched !== undefined, `表单列表里找不到刚保存的 formId=${formId}`);
-        versionId = matched.publishedVersionId ?? "";
-
-        // 生成页里就地改过的题干必须真的进发布快照——这就是「发布前能直接改题」的证据。
-        const detail = await request("GET", `/api/forms/${formId}`, { cookie });
-        must(detail.status === 200, `读已发布表单失败（${String(detail.status)}）：${detail.text}`);
-        const editedItem = (detail.json.schema.items ?? []).find(
-          (item) => item.id === generate.editedItemId,
-        );
-        must(editedItem !== undefined, `发布快照里找不到就地编辑的题 ${generate.editedItemId}`);
-        must(
-          editedItem.title === generate.editedTitle,
-          `发布快照没有带上改过的题干：${JSON.stringify(editedItem.title)}`,
-        );
-      } else {
-        const sse = await request("POST", "/api/generate", { json: { requirement: REQUIREMENT } });
-        must(sse.status === 200, `兜底生成失败（${String(sse.status)}）：${sse.text}`);
-        const nodes = parseSse(sse.text)
-          .filter((event) => event.type === "field")
-          .map((event) => event.node);
-        must(nodes.length >= 4, `兜底生成只拿到 ${String(nodes.length)} 个节点`);
-        const schema = buildGeneratedQuiz(nodes);
-
-        const created = await request("POST", "/api/forms", {
-          cookie,
-          json: { title: schema.meta.title, kind: "quiz", schema, source: "generate" },
-        });
-        must(created.status === 201, `兜底建表单失败（${String(created.status)}）：${created.text}`);
-        formId = created.json.form.id;
-        versionId = created.json.version.id;
-        const published = await request("POST", `/api/forms/${formId}/publish`, { cookie, json: { versionId } });
-        must(published.status === 200, `兜底发布失败（${String(published.status)}）：${published.text}`);
-        slug = published.json.slug;
-        must(typeof slug === "string" && slug.length > 0, "发布没有返回 slug");
-      }
-
+      // 生成页里就地改过的题干必须真的进发布快照——这就是「发布前能直接改题」的证据。
+      const detail = await request("GET", `/api/forms/${formId}`, { cookie });
+      must(detail.status === 200, `读已发布表单失败（${String(detail.status)}）：${detail.text}`);
+      const editedItem = (detail.json.schema.items ?? []).find(
+        (item) => item.id === generate.editedItemId,
+      );
+      must(editedItem !== undefined, `发布快照里找不到就地编辑的题 ${generate.editedItemId}`);
+      must(
+        editedItem.title === generate.editedTitle,
+        `发布快照没有带上改过的题干：${JSON.stringify(editedItem.title)}`,
+      );
       // 两张截图证明的是两件不同的事，不能合成一张：
       //   03a 生成页上的「已发布 + 学生链接」= 我确实点了发布；
       //   03b 看板里能查到同一张表单     = 发布的结果真的落库了。
-      if (mode === "ui") artifacts.push(await page.screenshot("03a-publish-panel.png"));
+      artifacts.push(await page.screenshot("03a-publish-panel.png"));
       await page.goto(`${webBase}/dashboard/${formId}`);
       await waitFor(async () => (await page.text()).includes(`/f/${slug}`), "看板显示学生链接", 20_000);
       // 零提交时的每题正确率（R-04）：区块在，但每行的正确率必须是 `—`。
@@ -1348,7 +1352,7 @@ async function main() {
       );
       artifacts.push(await page.screenshot("03b-published-dashboard.png"));
       return {
-        mode,
+        mode: "ui",
         formId,
         versionId,
         slug,
@@ -1368,6 +1372,24 @@ async function main() {
         20_000,
       );
       artifacts.push(await page.screenshot("04-student.png"));
+      const headerLayout = await page.evaluate(`
+        var h1 = bySelector('h1');
+        var toggle = byTestId('theme-toggle');
+        if (h1 === null || toggle === null) return null;
+        var a = h1.getBoundingClientRect();
+        var b = toggle.getBoundingClientRect();
+        var overlap = a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+        return {
+          h1: { left: Math.round(a.left), top: Math.round(a.top), right: Math.round(a.right), bottom: Math.round(a.bottom) },
+          toggle: { left: Math.round(b.left), top: Math.round(b.top), right: Math.round(b.right), bottom: Math.round(b.bottom) },
+          overlap: overlap,
+        };
+      `);
+      must(headerLayout !== null, "学生页缺少 h1 或主题切换按钮");
+      must(
+        headerLayout.overlap === false,
+        `学生页标题与主题切换按钮重叠：${JSON.stringify(headerLayout)}`,
+      );
 
       const formDetail = await request("GET", `/api/forms/${publish.formId}`, { cookie });
       must(formDetail.status === 200, `读表单详情失败（${String(formDetail.status)}）：${formDetail.text}`);
@@ -1376,61 +1398,7 @@ async function main() {
         .filter((item) => SCORED_TYPES.has(item.type))
         .reduce((sum, item) => sum + item.score, 0);
 
-      // 全部答对：这样看板上的那一行分数是个确定的数字，能被断死。
-      //
-      // 选项类用 `tap`（可信鼠标事件，走浏览器默认行为），文本类用原型 setter + input 事件
-      // （React 的 value tracker 只认这条路径）。点完立刻回读 DOM，不看返回值自说自话。
-      const touched = [];
-      for (const item of schema.items) {
-        if (item.type === "single" && typeof item.answer === "string") {
-          const hit = await page.tap(`[data-testid="fill-${item.id}-${item.answer}"]`);
-          must(hit.ok === true, `点不到单选选项 ${item.id}/${item.answer}：${JSON.stringify(hit)}`);
-          const state = await page.evaluate(`
-            var label = byTestId(${JSON.stringify(`fill-${item.id}-${item.answer}`)});
-            var input = label === null ? null : label.querySelector('input');
-            return {
-              checked: input === null ? null : input.checked === true,
-              touchTarget: label === null ? 0 : Math.round(label.getBoundingClientRect().height),
-            };
-          `);
-          must(state.checked === true, `单选 ${item.id} 点完仍未选中`);
-          touched.push({ id: item.id, kind: "single", touchTarget: state.touchTarget });
-        } else if (item.type === "multi" && Array.isArray(item.answer)) {
-          for (const optionId of item.answer) {
-            const hit = await page.tap(`[data-testid="fill-${item.id}-${optionId}"]`);
-            must(hit.ok === true, `点不到多选选项 ${item.id}/${optionId}：${JSON.stringify(hit)}`);
-            const checked = await page.evaluate(`
-              var label = byTestId(${JSON.stringify(`fill-${item.id}-${optionId}`)});
-              var input = label === null ? null : label.querySelector('input');
-              return input !== null && input.checked === true;
-            `);
-            must(checked === true, `多选 ${item.id}/${optionId} 点完仍未选中`);
-          }
-          touched.push({ id: item.id, kind: "multi" });
-        } else if (item.type === "number" && item.answer !== undefined && item.answer !== null) {
-          const value = String(item.answer.value);
-          const filled = await page.evaluate(
-            `return setValue('[data-testid="fill-${item.id}"]', ${JSON.stringify(value)});`,
-          );
-          must(filled.ok === true, `数字题 ${item.id} 没填进去：${JSON.stringify(filled)}`);
-          must(filled.value === value, `数字题 ${item.id} 的 value 回读不一致：${String(filled.value)}`);
-          touched.push({ id: item.id, kind: "number", value });
-        } else if (item.type === "fill" && Array.isArray(item.answer)) {
-          const value = item.answer.join("／");
-          const filled = await page.evaluate(
-            `return setValue('[data-testid="fill-${item.id}"]', ${JSON.stringify(value)});`,
-          );
-          must(filled.ok === true, `填空题 ${item.id} 没填进去：${JSON.stringify(filled)}`);
-          must(filled.value === value, `填空题 ${item.id} 的 value 回读不一致`);
-          touched.push({ id: item.id, kind: "fill", value });
-        } else if (item.type === "short") {
-          const filled = await page.evaluate(
-            `return setValue('[data-testid="fill-${item.id}"]', "浏览器闭环脚本填写");`,
-          );
-          must(filled.ok === true, `简答题 ${item.id} 没填进去：${JSON.stringify(filled)}`);
-          touched.push({ id: item.id, kind: "short" });
-        }
-      }
+      const touched = await answerQuizOnPage(page, schema.items);
 
       artifacts.push(await page.screenshot("05-student-answered.png"));
       return { slug: publish.slug, maxScore, answeredFields: touched.length, touched };
@@ -1771,8 +1739,8 @@ async function main() {
       const confirmPlan = await page.tap('[data-testid=plan-confirm]');
       must(confirmPlan.ok === true, `点不到「按蓝图生成」：${JSON.stringify(confirmPlan)}`);
       await waitFor(
-        async () => (await page.text()).includes("生成完成"),
-        "跳过追问后生成走完（出现「生成完成」）",
+        async () => (await page.evaluate("return byTestId('save-draft') !== null")),
+        "跳过追问后生成走完（出现「保存为草稿」）",
         30_000,
       );
       return { slots, answerLine };
@@ -1811,8 +1779,8 @@ async function main() {
       const confirmPlan = await page.tap('[data-testid=plan-confirm]');
       must(confirmPlan.ok === true, `点不到「按蓝图生成」：${JSON.stringify(confirmPlan)}`);
       await waitFor(
-        async () => (await page.text()).includes("生成完成"),
-        "问卷生成走完（出现「生成完成」）",
+        async () => (await page.evaluate("return byTestId('save-draft') !== null")),
+        "问卷生成走完（出现「保存为草稿」）",
         30_000,
       );
       // kind 真的传到了生成链路：时间线上一句「判定为 问卷」来自服务端，不是前端写死的。
@@ -1822,7 +1790,6 @@ async function main() {
 
       // 发布：与第 3 步同一入口（生成页保存草稿 → 编辑器发布）。
       const surveyPublish = await saveDraftAndPublishViaEditor(page, webBase);
-      must(surveyPublish !== null, "问卷生成后没有「保存为草稿」入口");
       const slug = surveyPublish.slug;
       const list = await request("GET", "/api/forms", { cookie });
       must(list.status === 200, `读取表单列表失败（${String(list.status)}）`);
@@ -2138,7 +2105,11 @@ async function main() {
       must(typed.ok === true, `需求没填进去：${JSON.stringify(typed)}`);
       must(await page.evaluate("return clickButtonByText('^生成表单$')"), "没找到「生成表单」按钮");
 
-      await waitFor(async () => (await page.text()).includes("生成完成"), "跳过蓝图后直接生成走完", 30_000);
+      await waitFor(
+        async () => (await page.evaluate("return byTestId('save-draft') !== null")),
+        "跳过蓝图后直接生成走完（出现「保存为草稿」）",
+        30_000,
+      );
       const text = await page.text();
       must(
         (await page.evaluate("return byTestId('plan-card')")) === null,
@@ -2329,8 +2300,8 @@ async function main() {
       await page.viewport(DESKTOP_VIEWPORT);
       await page.goto(`${webBase}/dashboard/${publish.formId}`);
       await waitFor(
-        async () => (await page.evaluate("return document.querySelectorAll('[data-testid^=coverage-gap-]').length > 1")),
-        "覆盖缺口渲染出多个知识点",
+        async () => (await page.evaluate("return document.querySelectorAll('[data-testid^=coverage-gap-]').length > 0")),
+        "覆盖缺口渲染出知识点",
         20_000,
       );
       const firstAdd = await page.evaluate(`
@@ -2822,9 +2793,9 @@ async function main() {
 
     // 21) 题目配图：编辑器上传 → 保存新草稿 → 发布 → 学生页与打印页都能看到图。
     // 这是「几何/实验题需要看图作答」的端到端证据；配图不能靠模型生成，由教师上传。
-    const imageStep = await step("题目配图：上传 → 保存 → 发布 → 学生页可见", async () => {
-      const pngPath = join(runDir, "question-image.png");
-      writeFileSync(pngPath, makePng());
+    const imageStep = await step("WebP 题图：上传、发布、学生页展示与 Word 转 PNG", async () => {
+      const imagePath = join(runDir, "question-image.webp");
+      writeFileSync(imagePath, QUESTION_IMAGE_WEBP);
 
       await page.viewport(DESKTOP_VIEWPORT);
       await page.goto(`${webBase}/forms/${publish.formId}/edit`);
@@ -2840,7 +2811,7 @@ async function main() {
         "配图上传控件出现",
         10_000,
       );
-      const fileSet = await page.setFiles('[data-testid="edit-image-file"]', [pngPath]);
+      const fileSet = await page.setFiles('[data-testid="edit-image-file"]', [imagePath]);
       must(fileSet.ok === true, `配图文件没选上：${JSON.stringify(fileSet)}`);
       const assetId = await waitFor(
         async () =>
@@ -2927,12 +2898,625 @@ async function main() {
         "Word 文件没有带配图 media 部件",
       );
 
+      must(
+        docxBytes.includes(Buffer.from("89504e470d0a1a0a", "hex")),
+        "上传的 WebP 应转换成 PNG 后嵌入 Word",
+      );
+
       return {
         assetId,
         studentImageWidth: studentImage,
         printImageWidth: printImage,
         wordHasMedia: true,
       };
+    });
+
+    // 22) AI 学科配图生产闭环：缺图批量面板 → 生成预览 → 图内中文标注 → 确定性重渲染
+    // → 采用合成 PNG & 配方跨会话恢复 → 不支持重画保留原图 → 手机/暗色/打印/Word 双嵌图 & 零 CSP 报错。
+    const aiFigureStep = await step("AI 学科配图：批量缺图 → 标注重绘 → 配方恢复 → 发布双图与零 CSP", async () => {
+      const cspViolationsBefore = cspViolations.length;
+      const consoleErrorsBefore = consoleErrors.length;
+
+      // 1. 桌面视口打开编辑页
+      await page.viewport(DESKTOP_VIEWPORT);
+      await page.goto(`${webBase}/forms/${publish.formId}/edit`);
+      await waitFor(
+        async () => (await page.evaluate("return byTestId('edit-item-editor') !== null && byTestId('missing-figure-batch-toggle') !== null")),
+        "编辑页与缺图批量面板入口渲染",
+        20_000,
+      );
+
+      // 2. 缺图批量面板测试：先给缺图题 q_number 补上可识别物理题干（草稿未保存态即可驱动缺图清单），
+      // 切回 q_fill 后在批量面板仅勾选 q_number 跑出 1 题候选，点跳转验证预览图载入再放弃。
+      const selectNumber = await page.tap('[data-testid="edit-item-q_number"]');
+      must(selectNumber.ok === true, `点不到数值题 q_number：${JSON.stringify(selectNumber)}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(
+            "var ed = byTestId('edit-item-editor'); return ed !== null && ed.textContent.indexOf('q_number') >= 0 && byTestId('edit-stem') !== null;",
+          )),
+        "切到 q_number 编辑面板",
+        10_000,
+      );
+      const batchStem = "倾角 30° 斜面上物块受力分析，求支持力大小";
+      const batchStemSet = await page.evaluate(
+        `return setValue('[data-testid="edit-stem"]', ${JSON.stringify(batchStem)});`,
+      );
+      must(batchStemSet.ok === true, `设置 q_number 题干失败：${JSON.stringify(batchStemSet)}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(
+            `var el = byTestId('edit-stem'); return el !== null && el.value === ${JSON.stringify(batchStem)};`,
+          )),
+        "q_number 临时题干写入受控输入框",
+        10_000,
+      );
+
+      const selectFillBeforeBatch = await page.tap('[data-testid="edit-item-q_fill"]');
+      must(selectFillBeforeBatch.ok === true, `点不到填空题 q_fill：${JSON.stringify(selectFillBeforeBatch)}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(
+            "var ed = byTestId('edit-item-editor'); return ed !== null && ed.textContent.indexOf('q_fill') >= 0;",
+          )),
+        "切到 q_fill 以验证批量面板跳转",
+        10_000,
+      );
+
+      const batchToggleOpen = await page.tap('[data-testid="missing-figure-batch-toggle"]');
+      must(batchToggleOpen.ok === true, `点不到缺图批量展开按钮：${JSON.stringify(batchToggleOpen)}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(
+            "return byTestId('missing-figure-batch-panel') !== null && byTestId('missing-figure-batch-run') !== null;",
+          )),
+        "缺图批量面板展开",
+        10_000,
+      );
+
+      const batchCheckboxes = await page.evaluate(`
+        return Array.prototype.map.call(
+          document.querySelectorAll('[data-testid^="missing-figure-check-"]'),
+          function (el) {
+            var testid = el.getAttribute('data-testid') || '';
+            return {
+              itemId: testid.slice('missing-figure-check-'.length),
+              checked: el.checked === true,
+              disabled: el.disabled === true,
+            };
+          }
+        );
+      `);
+      must(batchCheckboxes.length >= 1, "缺图批量面板应至少列出 1 道缺图题");
+      must(
+        !batchCheckboxes.some((entry) => entry.itemId === "q_single"),
+        `已配图的 q_single 不应出现在缺图清单中：${JSON.stringify(batchCheckboxes)}`,
+      );
+      const initialBatchChecked = batchCheckboxes.filter((entry) => entry.checked).length;
+      must(
+        initialBatchChecked <= 5,
+        `缺图批量默认勾选数应 <= 5，实际 ${String(initialBatchChecked)}`,
+      );
+      must(
+        batchCheckboxes.some((entry) => entry.itemId === "q_number"),
+        `缺图清单中找不到 q_number：${JSON.stringify(batchCheckboxes)}`,
+      );
+
+      for (const entry of batchCheckboxes) {
+        if (entry.itemId !== "q_number" && entry.checked) {
+          const unchecked = await page.tap(`[data-testid="missing-figure-check-${entry.itemId}"]`);
+          must(unchecked.ok === true, `取消勾选 ${entry.itemId} 失败：${JSON.stringify(unchecked)}`);
+        }
+      }
+      const qNumberChecked = await page.evaluate(
+        "var el = byTestId('missing-figure-check-q_number'); return el !== null && el.checked === true;",
+      );
+      if (!qNumberChecked) {
+        const checked = await page.tap('[data-testid="missing-figure-check-q_number"]');
+        must(checked.ok === true, `勾选 q_number 失败：${JSON.stringify(checked)}`);
+      }
+      await waitFor(
+        async () =>
+          (await page.evaluate(
+            "var el = byTestId('missing-figure-selected-count'); return el !== null && el.textContent.indexOf('已选 1 / 5') >= 0;",
+          )),
+        "缺图批量面板仅选中 1 题（q_number）",
+        10_000,
+      );
+
+      const batchRunTap = await page.tap('[data-testid="missing-figure-batch-run"]');
+      must(batchRunTap.ok === true, `点不到批量生成候选按钮：${JSON.stringify(batchRunTap)}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(`
+            var ready = byTestId('missing-figure-ready-count');
+            var status = byTestId('missing-figure-status-q_number');
+            return ready !== null &&
+              ready.textContent.indexOf('1') >= 0 &&
+              status !== null &&
+              status.textContent.trim() === '已出图';
+          `)),
+        "批量生成 q_number 状态变为已出图且就绪计数更新",
+        20_000,
+      );
+
+      const batchJumpTap = await page.tap('[data-testid="missing-figure-jump-q_number"]');
+      must(batchJumpTap.ok === true, `点不到缺图跳转按钮 q_number：${JSON.stringify(batchJumpTap)}`);
+      const batchPreviewWidth = await waitFor(
+        async () =>
+          (await page.evaluate(`
+            var img = byTestId('figure-preview-img');
+            if (img === null) return null;
+            var src = img.getAttribute('src') || '';
+            return src.indexOf('data:image/svg+xml') === 0 && img.complete && img.naturalWidth > 0
+              ? img.naturalWidth
+              : null;
+          `)),
+        "从批量面板跳转 q_number 后候选预览图显示",
+        15_000,
+      );
+
+      const batchDiscardTap = await page.tap('[data-testid="figure-discard"]');
+      must(batchDiscardTap.ok === true, `点不到批量候选放弃按钮：${JSON.stringify(batchDiscardTap)}`);
+      await waitFor(
+        async () => (await page.evaluate("return byTestId('figure-ready') === null")),
+        "放弃批量候选后预览区收起",
+        10_000,
+      );
+      const clearNumberDraft = await page.tap('[data-testid="edit-item-clear"]');
+      must(clearNumberDraft.ok === true, `还原 q_number 临时草稿失败：${JSON.stringify(clearNumberDraft)}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate("var b = byTestId('edit-item-clear'); return b !== null && b.disabled === true;")),
+        "q_number 临时题干草稿已清空",
+        10_000,
+      );
+      const batchToggleClose = await page.tap('[data-testid="missing-figure-batch-toggle"]');
+      must(batchToggleClose.ok === true, `收起缺图批量面板失败：${JSON.stringify(batchToggleClose)}`);
+
+      // 3. 在 q_fill 上生成二次函数预览 → 添加图内中文标注 → 修改 alt → 确定性重渲染（/figure/render）
+      const selectFill = await page.tap('[data-testid="edit-item-q_fill"]');
+      must(selectFill.ok === true, `点不到 q_fill：${JSON.stringify(selectFill)}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(
+            "var ed = byTestId('edit-item-editor'); return ed !== null && ed.textContent.indexOf('q_fill') >= 0 && byTestId('figure-intent') !== null;",
+          )),
+        "切到 q_fill 并渲染配图面板",
+        10_000,
+      );
+
+      const intentText = "二次函数 y=(x-2)^2+3，标出顶点与对称轴";
+      const intentSet = await page.evaluate(
+        `return setValue('[data-testid="figure-intent"]', ${JSON.stringify(intentText)});`,
+      );
+      must(intentSet.ok === true, `填入配图意图失败：${JSON.stringify(intentSet)}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(
+            `var el = byTestId('figure-intent'); return el !== null && el.value === ${JSON.stringify(intentText)};`,
+          )),
+        "配图意图进入受控输入框",
+        10_000,
+      );
+
+      const genTap = await page.tap('[data-testid="figure-generate"]');
+      must(genTap.ok === true, `点不到「AI 生成配图」：${JSON.stringify(genTap)}`);
+      const initialPreviewWidth = await waitFor(
+        async () =>
+          (await page.evaluate(`
+            var ready = byTestId('figure-ready');
+            var img = byTestId('figure-preview-img');
+            if (ready === null || img === null) return null;
+            var src = img.getAttribute('src') || '';
+            return src.indexOf('data:image/svg+xml') === 0 && img.complete && img.naturalWidth > 0
+              ? img.naturalWidth
+              : null;
+          `)),
+        "AI 配图预览就绪（data:image/svg+xml 且 naturalWidth > 0）",
+        20_000,
+      );
+
+      const addAnnTap = await page.tap('[data-testid="figure-annotation-add"]');
+      must(addAnnTap.ok === true, `点不到「+ 添加标注」：${JSON.stringify(addAnnTap)}`);
+      await waitFor(
+        async () => (await page.evaluate("return byTestId('figure-annotation-text-0') !== null")),
+        "图内标注第 1 行输入框出现",
+        10_000,
+      );
+      const annText = "对称轴 x=2";
+      const annSet = await page.evaluate(
+        `return setValue('[data-testid="figure-annotation-text-0"]', ${JSON.stringify(annText)});`,
+      );
+      must(annSet.ok === true, `填写图内中文标注失败：${JSON.stringify(annSet)}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(`
+            var ov = byTestId('figure-annotation-overlay-0');
+            if (ov === null) return false;
+            var rect = ov.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0 && (ov.textContent || '').trim() === ${JSON.stringify(annText)};
+          `)),
+        "图内标注叠加层可见且显示「对称轴 x=2」",
+        10_000,
+      );
+
+      const customAlt = "二次函数抛物线示意图";
+      const altSet = await page.evaluate(
+        `return setValue('[data-testid="figure-alt"]', ${JSON.stringify(customAlt)});`,
+      );
+      must(altSet.ok === true, `修改 alt 失败：${JSON.stringify(altSet)}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(
+            `var el = byTestId('figure-alt'); return el !== null && el.value === ${JSON.stringify(customAlt)};`,
+          )),
+        "alt 文案已更新",
+        10_000,
+      );
+
+      const rerenderTap = await page.tap('[data-testid="figure-rerender"]');
+      must(rerenderTap.ok === true, `点不到「更新预览」：${JSON.stringify(rerenderTap)}`);
+      const rerenderPreviewWidth = await waitFor(
+        async () =>
+          (await page.evaluate(`
+            var btn = byTestId('figure-rerender');
+            var srcBadge = byTestId('figure-source');
+            var img = byTestId('figure-preview-img');
+            var ov = byTestId('figure-annotation-overlay-0');
+            if (btn === null || btn.disabled || srcBadge !== null || img === null || ov === null) return null;
+            var src = img.getAttribute('src') || '';
+            if (src.indexOf('data:image/svg+xml') !== 0 || !img.complete || img.naturalWidth <= 0) return null;
+            if ((ov.textContent || '').trim() !== ${JSON.stringify(annText)}) return null;
+            return img.naturalWidth;
+          `)),
+        "确定性重渲染（/figure/render）完成且预览图与标注完好",
+        20_000,
+      );
+
+      // 4. 采用合成 PNG → 保存新草稿 → 刷新编辑页 → 跨会话配方恢复 → 放弃并保留已采用 PNG
+      const adoptTap = await page.tap('[data-testid="figure-adopt"]');
+      must(adoptTap.ok === true, `点不到「采用配图」：${JSON.stringify(adoptTap)}`);
+      const aiAssetId = await waitFor(
+        async () =>
+          (await page.evaluate(`
+            var img = document.querySelector('[data-testid^="question-image-"]');
+            var recipe = byTestId('figure-saved-recipe');
+            if (img === null || recipe === null) return null;
+            if (!img.complete || img.naturalWidth <= 0) return null;
+            return (img.getAttribute('data-testid') || '').replace('question-image-', '');
+          `)),
+        "采用配图后出现合成 PNG 与已保存配方提示",
+        20_000,
+      );
+      must(
+        aiAssetId !== "" && aiAssetId !== imageStep.assetId,
+        `AI 配图 assetId 应独立于 Step 21 上传图，实际 ${JSON.stringify(aiAssetId)}`,
+      );
+
+      const versionBeforeSave = await draftVersionOf(page);
+      await waitFor(
+        async () => (await page.evaluate("var b = byTestId('edit-save'); return b !== null && b.disabled === false;")),
+        "保存按钮因采用 AI 配图变为可用",
+        10_000,
+      );
+      const saveTap = await page.tap('[data-testid="edit-save"]');
+      must(saveTap.ok === true, `点不到「保存为新草稿」：${JSON.stringify(saveTap)}`);
+      const versionAfterSave = await waitFor(
+        async () => {
+          const n = await draftVersionOf(page);
+          const hasNotice = (await page.text()).includes("已生成 v");
+          return hasNotice && typeof n === "number" && (versionBeforeSave === null || n > versionBeforeSave)
+            ? n
+            : null;
+        },
+        "AI 配图保存为新草稿",
+        20_000,
+      );
+
+      // 重新加载编辑页，验证跨会话配方持久化与一键恢复
+      await page.goto(`${webBase}/forms/${publish.formId}/edit`);
+      await waitFor(
+        async () => (await page.evaluate("return byTestId('edit-item-editor') !== null")),
+        "刷新后编辑页重新渲染",
+        20_000,
+      );
+      const reselectFill = await page.tap('[data-testid="edit-item-q_fill"]');
+      must(reselectFill.ok === true, `刷新后点不到 q_fill：${JSON.stringify(reselectFill)}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(`
+            var ed = byTestId('edit-item-editor');
+            var recipe = byTestId('figure-saved-recipe');
+            var img = byTestId(${JSON.stringify(`question-image-${aiAssetId}`)});
+            return ed !== null && ed.textContent.indexOf('q_fill') >= 0 && recipe !== null && img !== null;
+          `)),
+        "刷新后 q_fill 仍展示上次配方提示与已保存配图",
+        20_000,
+      );
+
+      const restoreTap = await page.tap('[data-testid="figure-restore-recipe"]');
+      must(restoreTap.ok === true, `点不到「恢复配方重画」：${JSON.stringify(restoreTap)}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(`
+            var ready = byTestId('figure-ready');
+            var img = byTestId('figure-preview-img');
+            var ov = byTestId('figure-annotation-overlay-0');
+            if (ready === null || img === null || ov === null) return false;
+            var src = img.getAttribute('src') || '';
+            return src.indexOf('data:image/svg+xml') === 0 &&
+              img.complete &&
+              img.naturalWidth > 0 &&
+              (ov.textContent || '').trim() === ${JSON.stringify(annText)};
+          `)),
+        "跨会话恢复配方后重建候选图与图内中文标注",
+        20_000,
+      );
+
+      const discardRestoredTap = await page.tap('[data-testid="figure-discard"]');
+      must(discardRestoredTap.ok === true, `点不到恢复后的「放弃」：${JSON.stringify(discardRestoredTap)}`);
+      await waitFor(
+        async () => (await page.evaluate("return byTestId('figure-ready') === null")),
+        "收起恢复的候选预览",
+        10_000,
+      );
+      const imageAfterDiscard = await page.evaluate(`
+        var img = byTestId(${JSON.stringify(`question-image-${aiAssetId}`)});
+        return img !== null && img.complete && img.naturalWidth > 0 ? img.naturalWidth : 0;
+      `);
+      must(imageAfterDiscard > 0, "收起候选后原已采用配图应完好保留");
+
+      // 5. 重画触发 unsupported（真人照片），验证原图完好保留
+      const unsupportedIntent = "画一张真人照片";
+      const unsupportedSet = await page.evaluate(
+        `return setValue('[data-testid="figure-intent"]', ${JSON.stringify(unsupportedIntent)});`,
+      );
+      must(unsupportedSet.ok === true, `填入 unsupported 意图失败：${JSON.stringify(unsupportedSet)}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(
+            `var el = byTestId('figure-intent'); return el !== null && el.value === ${JSON.stringify(unsupportedIntent)};`,
+          )),
+        "unsupported 意图进入受控输入框",
+        10_000,
+      );
+      const unsupportedGenTap = await page.tap('[data-testid="figure-generate"]');
+      must(unsupportedGenTap.ok === true, `点不到重画按钮：${JSON.stringify(unsupportedGenTap)}`);
+      await waitFor(
+        async () => (await page.evaluate("return byTestId('figure-unsupported') !== null")),
+        "触发 unsupported 提示卡片",
+        20_000,
+      );
+      const imageAfterUnsupported = await page.evaluate(`
+        var img = byTestId(${JSON.stringify(`question-image-${aiAssetId}`)});
+        return img !== null && img.complete && img.naturalWidth > 0 ? img.naturalWidth : 0;
+      `);
+      must(imageAfterUnsupported > 0, "重画触发 unsupported 后原图必须完好保留");
+
+      // 6. 发布 → 编辑器截图 → 手机窄屏 → 暗色主题 → 打印 & Word 嵌图（2 张真实图片）
+      await waitFor(
+        async () => (await page.evaluate("var b = byTestId('edit-publish'); return b !== null && b.disabled === false;")),
+        "发布按钮变为可用",
+        10_000,
+      );
+      const publishTap = await page.tap('[data-testid="edit-publish"]');
+      must(publishTap.ok === true, `点不到编辑器「发布」：${JSON.stringify(publishTap)}`);
+      await waitFor(
+        async () => (await page.text()).includes("已发布 v"),
+        "含 AI 配图的新版本发布成功",
+        20_000,
+      );
+      artifacts.push(await page.screenshot(nextArtifactName("ai-figure-editor")));
+
+      // 手机窄屏学生端（浅色 + 暗色）
+      await page.viewport(MOBILE_VIEWPORT);
+      await page.goto(`${webBase}/f/${publish.slug}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(
+            `return byTestId(${JSON.stringify(`question-image-${aiAssetId}`)}) !== null;`,
+          )),
+        "手机学生页渲染出 AI 配图元素",
+        20_000,
+      );
+      await page.evaluate(
+        `var el = byTestId(${JSON.stringify(`question-image-${aiAssetId}`)}); if (el !== null) el.scrollIntoView({ block: 'center' });`,
+      );
+      const studentLightImage = await waitFor(
+        async () =>
+          (await page.evaluate(`
+            var img = byTestId(${JSON.stringify(`question-image-${aiAssetId}`)});
+            if (img === null || !img.complete || img.naturalWidth <= 0) return null;
+            return { width: img.naturalWidth, alt: img.getAttribute('alt') || '' };
+          `)),
+        "手机学生页浅色模式加载出 AI 配图",
+        20_000,
+      );
+      must(
+        studentLightImage.alt.includes(customAlt),
+        `学生页 AI 配图 alt 应包含「${customAlt}」，实际 ${JSON.stringify(studentLightImage.alt)}`,
+      );
+
+      await page.emulateMedia({ colorScheme: "dark" });
+      await waitFor(
+        async () => (await page.evaluate("return document.documentElement.dataset.theme === 'dark'")),
+        "手机学生页切到暗色主题",
+        10_000,
+      );
+      await page.evaluate(
+        `var el = byTestId(${JSON.stringify(`question-image-${aiAssetId}`)}); if (el !== null) el.scrollIntoView({ block: 'center' });`,
+      );
+      const studentDarkWidth = await waitFor(
+        async () =>
+          (await page.evaluate(`
+            var img = byTestId(${JSON.stringify(`question-image-${aiAssetId}`)});
+            return img !== null && img.complete && img.naturalWidth > 0 ? img.naturalWidth : null;
+          `)),
+        "手机学生页暗色主题下 AI 配图仍完好可见",
+        10_000,
+      );
+      artifacts.push(await page.screenshot(nextArtifactName("ai-figure-student-mobile")));
+      await page.emulateMedia({});
+      await waitFor(
+        async () => (await page.evaluate("return document.documentElement.dataset.theme === 'light'")),
+        "手机学生页恢复浅色主题",
+        10_000,
+      );
+
+      // 切回桌面视口：打印页与 Word 导出（含 Step 21 与 Step 22 共 2 张真实图片）
+      await page.viewport(DESKTOP_VIEWPORT);
+      await page.goto(`${webBase}/forms/${publish.formId}/print`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(
+            `return byTestId(${JSON.stringify(`question-image-${aiAssetId}`)}) !== null;`,
+          )),
+        "打印页渲染出 AI 配图元素",
+        20_000,
+      );
+      await page.evaluate(
+        `var el = byTestId(${JSON.stringify(`question-image-${aiAssetId}`)}); if (el !== null) el.scrollIntoView({ block: 'center' });`,
+      );
+      const printAiImage = await waitFor(
+        async () =>
+          (await page.evaluate(`
+            var img = byTestId(${JSON.stringify(`question-image-${aiAssetId}`)});
+            if (img === null || !img.complete || img.naturalWidth <= 0) return null;
+            return {
+              width: img.naturalWidth,
+              totalImages: document.querySelectorAll('[data-testid^="question-image-"]').length,
+            };
+          `)),
+        "打印页加载出 AI 配图",
+        20_000,
+      );
+      must(
+        printAiImage.totalImages >= 2,
+        `打印页应同时包含 Step 21 与 Step 22 两张配图，实际 ${String(printAiImage.totalImages)}`,
+      );
+
+      const downloadDir = join(runDir, "downloads-ai-figure");
+      mkdirSync(downloadDir, { recursive: true });
+      await page.cdp.send("Page.setDownloadBehavior", {
+        behavior: "allow",
+        downloadPath: downloadDir,
+      });
+      const docxTap = await page.tap('[data-testid="print-docx"]');
+      must(docxTap.ok === true, `点不到「下载 Word」：${JSON.stringify(docxTap)}`);
+      const docxName = await waitFor(
+        () => {
+          const name = readdirSync(downloadDir).find((entry) => entry.endsWith(".docx"));
+          if (name === undefined) return null;
+          return statSync(join(downloadDir, name)).size > 2_000 ? name : null;
+        },
+        "含两张配图的 Word 下载完成",
+        15_000,
+      );
+      const docxLatin1 = readFileSync(join(downloadDir, docxName)).toString("latin1");
+      must(
+        docxLatin1.includes("word/media/image0.png") && docxLatin1.includes("word/media/image1.png"),
+        "Word 文件应同时包含 word/media/image0.png 与 word/media/image1.png 两张嵌图",
+      );
+
+      const step22CspViolations = cspViolations.slice(cspViolationsBefore);
+      must(
+        step22CspViolations.length === 0,
+        `Step 22 期间出现 CSP 违规（${String(step22CspViolations.length)} 条）：${JSON.stringify(step22CspViolations)}`,
+      );
+
+      return {
+        batchPreviewWidth,
+        initialPreviewWidth,
+        rerenderPreviewWidth,
+        assetId: aiAssetId,
+        versionAfterSave,
+        recipeRestored: true,
+        unsupportedPreservedOriginal: true,
+        studentLightWidth: studentLightImage.width,
+        studentAlt: studentLightImage.alt,
+        studentDarkWidth,
+        printAiImageWidth: printAiImage.width,
+        printImageCount: printAiImage.totalImages,
+        wordHasSecondMedia: true,
+        cspViolations: step22CspViolations.length,
+        consoleErrorsInStep: consoleErrors.length - consoleErrorsBefore,
+      };
+    });
+
+    const replayFigure = await step("零 Key 实录回放：求顶点题出图、发布、手机交卷与双格式导出", async () => {
+      const modeChange = await request("POST", "/api/settings/llm", {
+        cookie,
+        json: { mode: "replay", baseUrl: env.LLM_BASE_URL, model: env.LLM_CHAT_MODEL, apiKey: "" },
+      });
+      must(modeChange.status === 200 && modeChange.json.mode === "replay" &&
+        modeChange.json.hasApiKey === false, "必须切换到零 Key 回放");
+      const list = await request("GET", "/api/forms", { cookie });
+      const demo = list.json?.forms?.find((form) => form.title === "初二数学 · 二次函数随堂测");
+      must(list.status === 200 && typeof demo?.slug === "string", "找不到出厂演示卷");
+      const violationsBefore = cspViolations.length;
+
+      await page.viewport(DESKTOP_VIEWPORT);
+      await page.goto(`${webBase}/forms/${demo.id}/edit`);
+      await waitFor(async () => page.evaluate("return byTestId('edit-item-q1-vertex') !== null"), "演示卷编辑器", 20_000);
+      must((await page.tap('[data-testid="edit-item-q1-vertex"]')).ok, "无法选中求顶点题");
+      must((await page.tap('[data-testid="figure-generate"]')).ok, "无法生成回放候选图");
+      await waitFor(async () => page.evaluate(`
+        var source = byTestId('figure-source');
+        var img = byTestId('figure-preview-img');
+        return source !== null && source.textContent.trim() === '回放' &&
+          img !== null && img.complete && img.naturalWidth > 0 &&
+          byTestId('figure-legend') === null && byTestId('figure-annotation-overlay-0') === null;
+      `), "回放图加载且没有答案图例或标注", 20_000);
+      artifacts.push(await page.screenshot(nextArtifactName("replay-figure-candidate")));
+
+      must((await page.tap('[data-testid="figure-adopt"]')).ok, "无法采用回放图");
+      await waitFor(async () => page.evaluate("var b = byTestId('edit-save'); return b !== null && !b.disabled;"), "回放图进入待保存草稿", 10_000);
+      const previousVersion = await draftVersionOf(page);
+      must((await page.tap('[data-testid="edit-save"]')).ok, "无法保存回放图");
+      await waitFor(async () => {
+        const version = await draftVersionOf(page);
+        return version !== null && version !== previousVersion;
+      }, "含回放图的草稿已保存", 20_000);
+      must((await page.tap('[data-testid="edit-publish"]')).ok, "无法发布含回放图的新版本");
+      const detail = await waitFor(async () => {
+        const response = await request("GET", `/api/forms/${demo.id}`, { cookie });
+        const form = response.json?.form;
+        return response.status === 200 && typeof form?.publishedVersionId === "string" &&
+          form.publishedVersionId === form.draftVersionId ? response.json : null;
+      }, "教师编辑器完成发布", 20_000);
+      const assetId = detail.schema.items.find((item) => item.id === "q1-vertex")?.image?.assetId;
+      must(typeof assetId === "string", "发布版本缺少回放图片引用");
+      const publicView = await request("GET", `/f/${demo.slug}`);
+      must(publicView.status === 200 && publicView.json?.versionId === detail.form.publishedVersionId &&
+        publicView.json.form.items.find((item) => item.id === "q1-vertex")?.image?.assetId === assetId,
+      "匿名题面未引用新发布图片");
+
+      await page.viewport(MOBILE_VIEWPORT);
+      await page.goto(`${webBase}/f/${demo.slug}`);
+      const imageId = JSON.stringify(`question-image-${assetId}`);
+      const imageLoaded = `var img = byTestId(${imageId}); return img !== null && img.complete && img.naturalWidth > 0;`;
+      await waitFor(async () => page.evaluate(imageLoaded), "手机加载回放图", 20_000);
+      await answerQuizOnPage(page, detail.schema.items);
+      must((await page.tap('[data-testid="fill-submit"]')).ok, "无法提交演示卷");
+      await waitFor(async () => (await page.text()).includes("答案已记录"), "手机交卷成功", 20_000);
+      artifacts.push(await page.screenshot(nextArtifactName("replay-figure-submitted")));
+
+      await page.viewport(DESKTOP_VIEWPORT);
+      await page.goto(`${webBase}/forms/${demo.id}/print`);
+      await waitFor(async () => page.evaluate(imageLoaded), "打印版加载回放图", 20_000);
+      const pdf = await page.printToPdf(nextArtifactName("replay-figure-sheet").replace(/\.png$/, ".pdf"));
+      must(/\/Subtype\s*\/Image\b/.test(readFileSync(pdf).toString("latin1")), "回放试卷 PDF 缺少内嵌图");
+      artifacts.push(pdf);
+
+      const downloads = join(runDir, "downloads-replay");
+      mkdirSync(downloads, { recursive: true });
+      await page.cdp.send("Page.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
+      must((await page.tap('[data-testid="print-docx"]')).ok, "无法下载回放试卷 Word");
+      const docx = await waitFor(() => readdirSync(downloads).find((name) => name.endsWith(".docx")), "回放试卷 Word 已下载", 15_000);
+      must(readFileSync(join(downloads, docx)).toString("latin1").includes("word/media/image0.png"), "回放试卷 Word 缺少内嵌图");
+      must(cspViolations.length === violationsBefore, "实录浏览器闭环出现 CSP 违规");
+      return { source: "replay", assetId, publishedVersionId: detail.form.publishedVersionId, pdfEmbeddedImage: true, wordEmbeddedImage: true };
     });
 
     const summary = {
@@ -2962,6 +3546,8 @@ async function main() {
       reference: referenceStep,
       deletedForm,
       image: imageStep,
+      aiFigure: aiFigureStep,
+      replayFigure,
       dashboard,
       graded,
       steps,

@@ -1,0 +1,16 @@
+{
+  "recordedAt": "2026-11-27T16:55:17.918Z",
+  "model": "deepseek-chat",
+  "promptVersion": "figure.v3",
+  "schemaVersion": 1,
+  "requirementHash": "c8a813e5abe0250341acb798419e7ef691c2fc674508c039b171906b2337c20c",
+  "requirementPreview": "<question_stem>\n如图，一束平行于主光轴的光先通过凸透镜折射过焦点，再照射到后方倾斜放置的平面镜上发生反射，请画出凸透镜、平面镜及组合光路图。\n<",
+  "chunks": 600,
+  "totalMs": 2242,
+  "usage": {
+    "promptTokens": 4048,
+    "completionTokens": 600
+  },
+  "upstream": "openai-compatible:api.deepseek.com",
+  "mode": "record"
+}

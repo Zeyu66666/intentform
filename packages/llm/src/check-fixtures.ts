@@ -21,19 +21,24 @@ import { readFile, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 
 import { DEFAULT_FIXTURE_DIR } from "./config.ts";
+import { parseFigureModelPayload } from "./figure.ts";
 import { FIXTURE_MAX_BYTES, fixturePaths } from "./fixtures.ts";
 import { inferFormKind } from "./generate.ts";
 import { LineSplitter } from "./line-splitter.ts";
+import { extractOpsJson, parseOpsPayload } from "./patch-suggest.ts";
 import { REPLAY_HASH_PATTERN, normalizeRequirement, replayKey } from "./replay-key.ts";
 import { parseBlueprint } from "@intentform/schema";
 
 import { validateLine } from "./validate-line.ts";
 
 /**
- * 总数上限：每条预置需求**两段录像**（`plan.v2` 蓝图 + `generate.v5` 生成），
- * 3 条需求 = 6 个 fixture。蓝图与生成是两个回放键，缺一段两阶段就跑不起来。
+ * 总数上限：3 条预置×2（`plan.*` + `generate.*`）+ 2 `verify.*` + 3 `patch.*` +
+ * live 修复演示×2（`generate.*` + `repair.*`）+ `figure.*` 配图录像 ≤ 24，留适量余量。
  */
-export const MAX_FIXTURES = 6;
+export const MAX_FIXTURES = 24;
+
+/** 允许与 `repair.*` 配套存在的 `generate.*` 录像中最多包含的需修复坏行数。 */
+const MAX_REPAIRABLE_BAD_LINES = 3;
 
 export interface FixtureCheckItem {
   readonly name: string;
@@ -107,7 +112,35 @@ function readString(record: Record<string, unknown>, key: string): string | null
   return typeof value === "string" && value.trim() !== "" ? value : null;
 }
 
-async function checkOne(dir: string, hash: string, problems: string[]): Promise<FixtureCheckReport> {
+function validateVerifyLine(line: string): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line) as unknown;
+  } catch {
+    return false;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return false;
+  }
+  const record = parsed as Record<string, unknown>;
+  const id = record["id"];
+  if (typeof id !== "string" || id.trim() === "") return false;
+  const verdict = record["verdict"];
+  if (verdict !== "solved" && verdict !== "unsure") return false;
+  if (verdict === "solved" && record["answer"] === undefined) return false;
+  return true;
+}
+
+interface CheckOneOptions {
+  readonly hasRepairFixture: boolean;
+}
+
+async function checkOne(
+  dir: string,
+  hash: string,
+  problems: string[],
+  options: CheckOneOptions,
+): Promise<FixtureCheckReport> {
   const items: FixtureCheckItem[] = [];
   const paths = fixturePaths(dir, hash);
 
@@ -230,30 +263,120 @@ async function checkOne(dir: string, hash: string, problems: string[]): Promise<
   if (promptVersion.startsWith("plan.")) {
     // 蓝图录像（R-06）：内容是一行 JSON 蓝图，不是 FormItem 流。
     // 用契约自己的解析器验——这一段坏了，replay 模式下两阶段就起不来。
-    const parsed = parseBlueprint(JSON.parse(nonEmpty.join(String.fromCharCode(10)) || "null"));
+    let rawPlan: unknown = null;
+    try {
+      rawPlan = JSON.parse(nonEmpty.join(String.fromCharCode(10)) || "null") as unknown;
+    } catch {
+      rawPlan = null;
+    }
+    const parsed = parseBlueprint(rawPlan);
     items.push({
       name: "蓝图录像能被 blueprintSchema 吃下",
       ok: parsed.ok,
       detail: parsed.ok ? `总题量 ${String(parsed.blueprint.totalCount)}` : parsed.message,
     });
     if (!parsed.ok) problems.push(`${hash}: 蓝图录像不合法（${parsed.message}）`);
+  } else if (promptVersion.startsWith("patch.")) {
+    const fullText = chunks.map((chunk) => chunk.d).join("");
+    let opsOk = false;
+    let opsDetail = "";
+    try {
+      const ops = parseOpsPayload(extractOpsJson(fullText));
+      opsOk = true;
+      opsDetail = `${String(ops.length)} 条受限 op 合法`;
+    } catch (error) {
+      opsDetail = error instanceof Error ? error.message : String(error);
+    }
+    items.push({
+      name: "受限修改录像能被 patchOpsSchema 吃下",
+      ok: opsOk,
+      detail: opsDetail,
+    });
+    if (!opsOk) problems.push(`${hash}: patch 录像不合法（${opsDetail}）`);
+  } else if (promptVersion.startsWith("figure.")) {
+    const fullText = chunks.map((chunk) => chunk.d).join("");
+    const parsed = parseFigureModelPayload(fullText);
+    const figureDetail = parsed.ok
+      ? parsed.payload.status === "ready"
+        ? `status=ready templateId=${parsed.payload.spec.templateId}`
+        : `status=${parsed.payload.status}`
+      : parsed.issues.map((issue) => `${issue.code}: ${issue.message}`).join("；");
+    items.push({
+      name: "配图录像能被 parseFigureModelPayload 吃下",
+      ok: parsed.ok,
+      detail: figureDetail,
+    });
+    if (!parsed.ok) problems.push(`${hash}: figure 录像不合法（${figureDetail}）`);
+  } else if (promptVersion.startsWith("verify.")) {
+    const badVerifyLines = nonEmpty.filter((line) => !validateVerifyLine(line));
+    const verifyOk = nonEmpty.length > 0 && badVerifyLines.length === 0;
+    items.push({
+      name: "核对录像逐行满足 verify 协议",
+      ok: verifyOk,
+      detail: verifyOk
+        ? `${String(nonEmpty.length)} 行核对结果全部合法`
+        : nonEmpty.length === 0
+          ? "没有任何核对行"
+          : `${String(badVerifyLines.length)} 行非法；首条：${(badVerifyLines[0] ?? "").slice(0, 120)}`,
+    });
+    if (!verifyOk) {
+      problems.push(`${hash}: verify 录像不合法（${String(badVerifyLines.length)} 行非法，共 ${String(nonEmpty.length)} 行）`);
+    }
+  } else if (promptVersion.startsWith("repair.")) {
+    const kind = inferFormKind(meta === null ? "" : (readString(meta, "requirementPreview") ?? ""));
+    const badLines = nonEmpty.filter((line) => !validateLine(line, { kind }).ok);
+    const linesOk = nonEmpty.length > 0 && badLines.length === 0;
+    items.push({
+      name: "修复录像行能被 formItemSchema 吃下",
+      ok: linesOk,
+      detail: linesOk
+        ? `${String(nonEmpty.length)} 行修复结果全部合法`
+        : nonEmpty.length === 0
+          ? "没有任何修复行"
+          : `${String(badLines.length)} 行非法；首条：${(badLines[0] ?? "").slice(0, 120)}`,
+    });
+    if (!linesOk) problems.push(`${hash}: repair 录像有 ${String(badLines.length)} 行拼回去后不是合法 FormItem`);
   } else {
     const kind = inferFormKind(meta === null ? "" : (readString(meta, "requirementPreview") ?? ""));
-    const badLines = lines.filter((line) => line.trim() !== "" && !validateLine(line, { kind }).ok);
-    const linesOk = nonEmpty.length > 0 && badLines.length === 0;
+    const badLines = nonEmpty.filter((line) => !validateLine(line, { kind }).ok);
+    const goodCount = nonEmpty.length - badLines.length;
+    const repairPairedOk =
+      promptVersion.startsWith("generate.") &&
+      options.hasRepairFixture &&
+      goodCount >= 1 &&
+      badLines.length >= 1 &&
+      badLines.length <= MAX_REPAIRABLE_BAD_LINES;
+    const linesOk = (nonEmpty.length > 0 && badLines.length === 0) || repairPairedOk;
     items.push({
       name: "回放行能被 formItemSchema 吃下",
       ok: linesOk,
       detail:
-        linesOk
+        badLines.length === 0 && nonEmpty.length > 0
           ? `${String(nonEmpty.length)} 行全部合法`
-          : `${String(badLines.length)} 行非法；首条：${(badLines[0] ?? "").slice(0, 120)}`,
+          : repairPairedOk
+            ? `${String(goodCount)} 行合法 + ${String(badLines.length)} 行坏行（目录含配套 repair.* 修复录像）`
+            : `${String(badLines.length)} 行非法；首条：${(badLines[0] ?? "").slice(0, 120)}`,
     });
     if (!linesOk) problems.push(`${hash}: 有 ${String(badLines.length)} 行拼回去后不是合法 FormItem`);
   }
 
   void replayKey;
   return { hash, ok: items.every((item) => item.ok), items };
+}
+
+async function detectRepairFixture(dir: string, metaHashes: readonly string[]): Promise<boolean> {
+  for (const hash of metaHashes) {
+    try {
+      const raw = await readFile(fixturePaths(dir, hash).metaPath, "utf8");
+      const parsed = JSON.parse(raw) as unknown;
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) continue;
+      const version = readString(parsed as Record<string, unknown>, "promptVersion");
+      if (version !== null && version.startsWith("repair.")) return true;
+    } catch {
+      // 损坏的 meta 会在 checkOne 中报错，这里只探测目录内是否存在配套 repair.*
+    }
+  }
+  return false;
 }
 
 export async function checkFixtures(fixtureDir: string = DEFAULT_FIXTURE_DIR): Promise<CheckReport> {
@@ -271,10 +394,11 @@ export async function checkFixtures(fixtureDir: string = DEFAULT_FIXTURE_DIR): P
     if (!ndjsonHashes.includes(hash)) problems.push(`${hash}: 有 .meta.json 但缺少 .ndjson`);
   }
 
+  const hasRepairFixture = await detectRepairFixture(fixtureDir, metaHashes);
   const hashes = [...new Set(ndjsonHashes)].sort();
   const fixtures: FixtureCheckReport[] = [];
   for (const hash of hashes) {
-    fixtures.push(await checkOne(fixtureDir, hash, problems));
+    fixtures.push(await checkOne(fixtureDir, hash, problems, { hasRepairFixture }));
   }
 
   if (fixtures.length > MAX_FIXTURES) {

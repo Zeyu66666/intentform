@@ -13,6 +13,7 @@
 
 import { formSettingsRequestSchema, type FormSettingsResponse } from "@intentform/schema";
 import { requireTeacher } from "./auth.ts";
+import { getCollectionControl, setCollectionControl } from "./db/classroom.ts";
 import { getFormSettings, setFormSettings } from "./db/forms.ts";
 import { requireOwnedForm } from "./forms-route.ts";
 import {
@@ -25,7 +26,7 @@ import {
 
 const SETTINGS_BODY_MAX_BYTES = 4 * 1024;
 
-/** `GET /api/forms/:id/settings`：读当前展示设置（没有记录 = 全部默认值）。 */
+/** `GET /api/forms/:id/settings`：读当前展示设置与收卷控制（没有记录 = 全部默认值）。 */
 export async function handleGetFormSettings(ctx: RouteContext): Promise<void> {
   const teacher = requireTeacher(ctx);
   if (teacher === undefined) return;
@@ -37,10 +38,14 @@ export async function handleGetFormSettings(ctx: RouteContext): Promise<void> {
   const form = requireOwnedForm(ctx, formId);
   if (form === undefined) return;
   const stored = getFormSettings(ctx.db, form.id);
+  const control = getCollectionControl(ctx.db, form.id);
   const response: FormSettingsResponse = {
     ok: true,
     showAnswersAfterSubmit: stored.showAnswersAfterSubmit,
     aiGradingEnabled: stored.aiGradingEnabled,
+    collectionClosed: control.isClosed,
+    closesAt: control.closesAt,
+    rosterAllowResubmit: control.rosterAllowResubmit,
   };
   sendJson(ctx.res, 200, response);
 }
@@ -65,21 +70,44 @@ export async function handleUpdateFormSettings(ctx: RouteContext): Promise<void>
   }
 
   const current = getFormSettings(ctx.db, form.id);
-  setFormSettings(
-    ctx.db,
-    form.id,
-    {
-      showAnswersAfterSubmit: parsed.data.showAnswersAfterSubmit,
-      // 未传 = 不改这一项：老客户端只发 showAnswers 时不会把 AI 开关顺手关掉。
-      aiGradingEnabled: parsed.data.aiGradingEnabled ?? current.aiGradingEnabled,
-    },
-    new Date().toISOString(),
-  );
+  const currentControl = getCollectionControl(ctx.db, form.id);
+  const nowIso = new Date().toISOString();
+
+  const save = ctx.db.transaction((): void => {
+    setFormSettings(
+      ctx.db,
+      form.id,
+      {
+        showAnswersAfterSubmit: parsed.data.showAnswersAfterSubmit,
+        // 未传 = 不改这一项：老客户端只发 showAnswers 时不会把 AI 开关顺手关掉。
+        aiGradingEnabled: parsed.data.aiGradingEnabled ?? current.aiGradingEnabled,
+      },
+      nowIso,
+    );
+    setCollectionControl(
+      ctx.db,
+      form.id,
+      {
+        isClosed: parsed.data.collectionClosed ?? currentControl.isClosed,
+        closesAt:
+          parsed.data.closesAt === undefined ? currentControl.closesAt : parsed.data.closesAt,
+        rosterAllowResubmit:
+          parsed.data.rosterAllowResubmit ?? currentControl.rosterAllowResubmit,
+      },
+      nowIso,
+    );
+  });
+  save();
+
   const stored = getFormSettings(ctx.db, form.id);
+  const storedControl = getCollectionControl(ctx.db, form.id);
   const response: FormSettingsResponse = {
     ok: true,
     showAnswersAfterSubmit: stored.showAnswersAfterSubmit,
     aiGradingEnabled: stored.aiGradingEnabled,
+    collectionClosed: storedControl.isClosed,
+    closesAt: storedControl.closesAt,
+    rosterAllowResubmit: storedControl.rosterAllowResubmit,
   };
   sendJson(ctx.res, 200, response);
 }

@@ -1,0 +1,398 @@
+{
+  "version": "figure-eval.v1",
+  "frozenAt": "2026-12-01",
+  "description": "G4 全科目配图冻结评测基准：36 道三科主测题（数学 12 / 物理 12 / 化学 12，完整覆盖全部 24 类模板 M01–M08、P01–P09、C01–C07，含 5 道防泄题与实验纠错验证题）+ 4 道独立澄清/不支持探针。",
+  "items": [
+    {
+      "id": "F-M01",
+      "subject": "math",
+      "expectedTemplateId": "M01",
+      "stem": "已知二次函数 y = x^2 - 4x + 3，请结合函数图像求该抛物线的顶点坐标和最小值。",
+      "options": [
+        "A. (2, -1)",
+        "B. (-2, -1)",
+        "C. (2, 1)",
+        "D. (4, 3)"
+      ],
+      "intent": "仅绘制该二次函数抛物线与坐标轴示意图，不要在图中直接标出顶点坐标答案",
+      "antiSpoilerRule": {
+        "kind": "hide_vertex",
+        "forbiddenTokens": [
+          "(2,-1)",
+          "(2, -1)",
+          "（2,-1）",
+          "（2，-1）",
+          "（2, -1）",
+          "顶点坐标为(2"
+        ],
+        "notes": "求顶点坐标题：M01 的 spec.showVertex 不得为 true，且 alt/legend/annotations 不得直接出现顶点坐标答案 (2, -1)"
+      },
+      "description": "M01 二次函数（普通式，求顶点坐标防泄题验证）"
+    },
+    {
+      "id": "F-M02",
+      "subject": "math",
+      "expectedTemplateId": "M02",
+      "stem": "已知分段函数 f(x) 在 x <= 1 时满足 y = x + 1，在 x > 1 时满足 y = -0.5x + 3，请画出该分段函数图像并标出分段点 x = 1 处的实心与空心端点。",
+      "intent": "绘制两段一次分段函数图像，清晰区分实心端点与空心端点",
+      "description": "M02 一次与分段函数（含端点空实标记）"
+    },
+    {
+      "id": "F-M03",
+      "subject": "math",
+      "expectedTemplateId": "M03",
+      "stem": "在同一坐标系中作出指数函数 y = 2^x 与对数函数 y = log_2(x) 的图像，标出定点 (0, 1)、(1, 0) 及各自的渐近线。",
+      "intent": "同时绘制底数为 2 的指数函数与对数函数曲线并标出渐近线",
+      "description": "M03 指数与对数（互为反函数对照图）"
+    },
+    {
+      "id": "F-M04",
+      "subject": "math",
+      "expectedTemplateId": "M04",
+      "stem": "已知正弦函数 y = 2sin(2x)，画出其在 [-π, π] 区间上的函数图像，并按 π 刻度标出周期与极值点。",
+      "intent": "绘制 y = 2sin(2x) 的正弦波形，开启 π 刻度与极值点标注",
+      "description": "M04 正弦与余弦（振幅与角频率变参）"
+    },
+    {
+      "id": "F-M05",
+      "subject": "math",
+      "expectedTemplateId": "M05",
+      "stem": "已知椭圆标准方程为 x^2/16 + y^2/9 = 1，画出椭圆图形并标出焦点 F1、F2 及长短轴顶点，求该椭圆的离心率。",
+      "intent": "绘制焦点在 x 轴上的标准椭圆，标出焦点与顶点",
+      "description": "M05 圆锥曲线（标准椭圆）"
+    },
+    {
+      "id": "F-M06",
+      "subject": "math",
+      "expectedTemplateId": "M06",
+      "stem": "在直角三角形 ABC 中，∠C = 90°，已知直角边 AC = 6 cm，BC = 8 cm，过点 C 作斜边 AB 上的高 CD，求斜边 AB 的长度。",
+      "options": [
+        "A. 9 cm",
+        "B. 10 cm",
+        "C. 12 cm",
+        "D. 14 cm"
+      ],
+      "intent": "绘制直角三角形 ABC 及斜边高 CD，标出直角符号，不要标出待求斜边长度答案",
+      "antiSpoilerRule": {
+        "kind": "no_answer_text",
+        "forbiddenTokens": [
+          "AB=10",
+          "AB = 10",
+          "斜边长10",
+          "斜边为10",
+          "答案为10"
+        ],
+        "notes": "求斜边长度题：图面 alt/legend/annotations 不得泄露待求答案 AB = 10"
+      },
+      "description": "M06 三角形与辅助线（直角三角形作高 + 禁答文本检查）"
+    },
+    {
+      "id": "F-M07",
+      "subject": "math",
+      "expectedTemplateId": "M07",
+      "stem": "已知圆 O 的半径为 3，AB 为圆 O 的弦且圆心角 ∠AOB = 120°，过圆上点 P 作圆 O 的切线，标出圆心 O、弦 AB 与切点 P 处的直角标记。",
+      "intent": "绘制圆 O、弦 AB、圆心角及过点 P 的切线与垂足直角标记",
+      "description": "M07 圆与切线（弦、圆心角与切线）"
+    },
+    {
+      "id": "F-M08",
+      "subject": "math",
+      "expectedTemplateId": "M08",
+      "stem": "在长方体 ABCD-A1B1C1D1 中，长宽高分别为 5、3.5、4，连接空间体对角线 AC1，画出长方体立体几何线框图，背面不可见棱用虚线表示。",
+      "intent": "绘制长方体立体线框投影图，用虚线标出隐藏棱并画出体对角线 AC1",
+      "description": "M08 立体几何线框（长方体及体对角线）"
+    },
+    {
+      "id": "F-M09",
+      "subject": "math",
+      "expectedTemplateId": "M01",
+      "stem": "已知二次函数 y = -(x - 1)^2 + 4，画出其抛物线图像，标出对称轴、顶点和与坐标轴的交点。",
+      "intent": "绘制开口向下的顶点式二次函数图像，标出对称轴和交点",
+      "description": "M01 二次函数变体（开口向下顶点式）"
+    },
+    {
+      "id": "F-M10",
+      "subject": "math",
+      "expectedTemplateId": "M05",
+      "stem": "已知双曲线标准方程为 x^2/9 - y^2/4 = 1，画出双曲线图像并标出焦点、顶点和两条渐近线。",
+      "intent": "绘制焦点在 x 轴的双曲线，同时标出渐近线、焦点与顶点",
+      "description": "M05 圆锥曲线变体（标准双曲线）"
+    },
+    {
+      "id": "F-M11",
+      "subject": "math",
+      "expectedTemplateId": "M06",
+      "stem": "在 △ABC 中，点 D 为 BC 边中点，连接中线 AD，请借助示意图比较 △ABD 与 △ACD 的面积关系。",
+      "intent": "绘制一般三角形 ABC 及 BC 边上的中线 AD",
+      "description": "M06 三角形与辅助线变体（中线辅助线）"
+    },
+    {
+      "id": "F-M12",
+      "subject": "math",
+      "expectedTemplateId": "M08",
+      "stem": "在三棱锥 P-ABC 中，侧棱 PA 垂直于底面 ABC，请画出三棱锥 P-ABC 的立体几何线框图，高亮侧棱 PA 并用虚线标出不可见棱。",
+      "intent": "绘制三棱锥 P-ABC 投影线框，高亮棱 PA，隐藏棱用虚线",
+      "description": "M08 立体几何线框变体（三棱锥）"
+    },
+    {
+      "id": "F-P01",
+      "subject": "physics",
+      "expectedTemplateId": "P01",
+      "stem": "将两个定值电阻 R1 和 R2 与直流电源 U、闭合开关 S 组成基础串联电路，请画出电路图并分析两电阻两端的电压分配关系。",
+      "intent": "绘制包含电源 U、闭合开关 S 与串联电阻 R1、R2 的串联电路图",
+      "description": "P01 基础串并联电路（串联电阻电路）"
+    },
+    {
+      "id": "F-P02",
+      "subject": "physics",
+      "expectedTemplateId": "P02",
+      "stem": "实验室用伏安法测电阻 Rx，选用电流表外接法，并接入滑动变阻器 Rp、直流电源 E 和开关，请画出该测量电路示意图。",
+      "intent": "绘制电流表外接法伏安测电阻电路，含电流表 A、电压表 V 与滑动变阻器",
+      "description": "P02 混联与测量电路（伏安法电流表外接）"
+    },
+    {
+      "id": "F-P03",
+      "subject": "physics",
+      "expectedTemplateId": "P03",
+      "stem": "质量为 m 的物块静止在倾角 30° 的粗糙斜面上，请画出物块所受重力 G、支持力 N 和沿斜面向上的静摩擦力 f 的受力分析图。",
+      "intent": "绘制倾角 30° 粗糙斜面上物块的重力、支持力与摩擦力示意图",
+      "description": "P03 斜面受力（30° 粗糙斜面静态平衡）"
+    },
+    {
+      "id": "F-P04",
+      "subject": "physics",
+      "expectedTemplateId": "P04",
+      "stem": "轻质杠杆以 O 为支点在水平位置平衡，左端力臂 4 m 作用动力 F1，右端力臂 2 m 作用阻力 F2，标出支点 O 与对应力臂。",
+      "intent": "绘制水平平衡杠杆示意图，标出支点 O、动力 F1、阻力 F2 和力臂",
+      "description": "P04 杠杆与定滑轮（水平平衡杠杆）"
+    },
+    {
+      "id": "F-P05",
+      "subject": "physics",
+      "expectedTemplateId": "P05",
+      "stem": "焦距为 10 cm 的凸透镜，将物体 AB 放在主光轴上物距 25 cm 处，请画出凸透镜成像光路图，标出焦点 F、二倍焦距点 2F 及所成倒立实像 A'B'。",
+      "intent": "绘制 u > 2f 时的凸透镜成倒立缩小实像光路图",
+      "description": "P05 薄透镜成像（凸透镜 u > 2f 实像）"
+    },
+    {
+      "id": "F-P06",
+      "subject": "physics",
+      "expectedTemplateId": "P06",
+      "stem": "一束单色光从空气斜射向玻璃界面，入射角为 45°，在界面处同时发生光的反射与折射，请画出光路图并标出法线 NN' 与入射角。",
+      "intent": "绘制空气到玻璃界面的反射与折射完整光路，标出法线与角度",
+      "description": "P06 反射与折射（空气射向玻璃双现象）"
+    },
+    {
+      "id": "F-P07",
+      "subject": "physics",
+      "expectedTemplateId": "P07",
+      "stem": "质点沿直线运动，0–2 s 从静止匀加速至 6 m/s，2–5 s 保持 6 m/s 匀速，5–7 s 匀减速至 0，请画出该质点的 v-t 速度-时间图像并结合图线面积求总位移。",
+      "intent": "绘制分段直线运动的 v-t 图像，标注坐标轴单位并显示图线与时间轴围成面积",
+      "description": "P07 运动图像（三段式 v-t 速度时间图）"
+    },
+    {
+      "id": "F-P08",
+      "subject": "physics",
+      "expectedTemplateId": "P08",
+      "stem": "一根竖直放置的长直导线中通有向上的恒定电流 I，请在图中应用安培定则判断导线右侧小磁针静止时 N 极指向及该处磁场方向。",
+      "options": [
+        "A. 垂直纸面向里",
+        "B. 垂直纸面向外",
+        "C. 水平向右",
+        "D. 水平向左"
+      ],
+      "intent": "绘制通电直导线与小磁针磁场示意图，保留电流方向但隐藏磁感线方向箭头，严禁泄露答案方向",
+      "antiSpoilerRule": {
+        "kind": "hide_field_direction",
+        "forbiddenTokens": [
+          "垂直纸面向里",
+          "N极向里",
+          "顺时针方向"
+        ],
+        "notes": "磁场方向判定题：spec.templateId 必须为 P08 且 spec.hideFieldDirection === true，且 alt/legend/annotations 不得泄露磁场方向结论"
+      },
+      "description": "P08 磁场方向（通电直导线判定磁场方向，防泄题验证）"
+    },
+    {
+      "id": "F-P09",
+      "subject": "physics",
+      "expectedTemplateId": "P09",
+      "stem": "一物块 m 漂浮在盛水的容器中，液面下标有深度 h1 和 h2 两处压强测点，画出物块的重力 G、浮力 F_buoy 及液体压强深度标尺。",
+      "intent": "绘制水中漂浮物块的浮力受力图与液体深度标尺",
+      "description": "P09 液体压强与浮力（水中漂浮与深度标尺）"
+    },
+    {
+      "id": "F-P10",
+      "subject": "physics",
+      "expectedTemplateId": "P01",
+      "stem": "将两个规格相同的小灯泡 L1、L2 组成并联电路接入直流电源 U，干路接闭合开关 S，画出基础并联电路图。",
+      "intent": "绘制两只小灯泡 L1、L2 并联的基础电路图",
+      "description": "P01 基础串并联电路变体（双灯泡并联）"
+    },
+    {
+      "id": "F-P11",
+      "subject": "physics",
+      "expectedTemplateId": "P04",
+      "stem": "工人使用动滑轮竖直向上匀速提升重物 G，不计绳重与轮轴摩擦，画出动滑轮装置及重力 G 与绳端拉力 F。",
+      "intent": "绘制动滑轮提升重物 G 与拉力 F 的受力示意图",
+      "description": "P04 杠杆与定滑轮变体（动滑轮省力）"
+    },
+    {
+      "id": "F-P12",
+      "subject": "physics",
+      "expectedTemplateId": "P05",
+      "stem": "将焦距为 10 cm 的凸透镜用作放大镜，把物体 AB 放在物距 6 cm（一倍焦距以内）处，画出凸透镜成正立放大虚像的光路图。",
+      "intent": "绘制 u < f 时的凸透镜成虚像光路图，包含折射光线及其反向延长线",
+      "description": "P05 薄透镜成像变体（凸透镜 u < f 虚像）"
+    },
+    {
+      "id": "F-C01",
+      "subject": "chemistry",
+      "expectedTemplateId": "C01",
+      "stem": "实验室分离泥水混合物中的不溶性固体杂质，采用铁架台、漏斗、滤纸、玻璃棒引流与烧杯搭建标准过滤装置，请画出装置示意图。",
+      "intent": "绘制规范的化学过滤实验装置图，包含铁架台、漏斗、玻璃棒引流与烧杯",
+      "description": "C01 过滤装置（标准规范过滤）"
+    },
+    {
+      "id": "F-C02",
+      "subject": "chemistry",
+      "expectedTemplateId": "C02",
+      "stem": "某同学按图示组装实验室蒸馏装置分离沸点不同的液态混合物，装置中温度计水银球插入液面下，且冷凝管冷却水采用上进下出。请指出该错误装置中的两处操作问题。",
+      "intent": "按题干所述如实绘制待纠错的蒸馏错误装置，开启错误演示标记，保留温度计插入液面与冷凝水上进下出，切勿自动修正为标准装置",
+      "antiSpoilerRule": {
+        "kind": "allow_error_demo",
+        "forbiddenTokens": [
+          "应改为下进上出",
+          "应置于支管口",
+          "正确答案"
+        ],
+        "notes": "蒸馏实验纠错题：必须设置 spec.allowErrorDemo === true 且保留错误构型（thermometerPosition=liquid 或 condenserFlow=top_in_bottom_out），不得擅自修正"
+      },
+      "description": "C02 蒸馏装置（温度计/冷凝水双错纠错演示验证）"
+    },
+    {
+      "id": "F-C03",
+      "subject": "chemistry",
+      "expectedTemplateId": "C03",
+      "stem": "用酸式滴定管盛装标准 HCl 溶液中和滴定锥形瓶中的 NaOH 待测液，当前滴定管凹液面读数为 22.4 mL，请画出滴定装置与局部放大刻度示意图。",
+      "intent": "绘制酸式滴定管中和滴定装置，显示 22.4 mL 处凹液面放大刻度",
+      "description": "C03 滴定装置（酸式滴定管及读数放大）"
+    },
+    {
+      "id": "F-C04",
+      "subject": "chemistry",
+      "expectedTemplateId": "C04",
+      "stem": "实验室用排水法收集一瓶较纯净的氧气 O2，请画出水槽、倒扣集气瓶与导气管的气体收集装置示意图。",
+      "intent": "绘制排水集气法收集 O2 的实验装置图",
+      "description": "C04 气体收集装置（排水法收集 O2）"
+    },
+    {
+      "id": "F-C05",
+      "subject": "chemistry",
+      "expectedTemplateId": "C05",
+      "stem": "用四氯化碳 CCl4 萃取碘水中的碘单质并静置分层，使用分液漏斗进行萃取分液，标出上层水相 H2O 与下层有机相 CCl4。",
+      "intent": "绘制分液漏斗萃取分液装置，清晰标注上层 H2O 与下层 CCl4",
+      "description": "C05 基础分离与浓缩（分液漏斗萃取分液）"
+    },
+    {
+      "id": "F-C06",
+      "subject": "chemistry",
+      "expectedTemplateId": "C06",
+      "stem": "请画出乙醇（CH3CH2OH）的简单有机结构式，完整显示氢原子并高亮核心官能团羟基 -OH。",
+      "intent": "绘制乙醇有机分子结构式，显示全部氢原子并高亮 -OH 官能团",
+      "description": "C06 简单有机结构式（乙醇分子与羟基）"
+    },
+    {
+      "id": "F-C07",
+      "subject": "chemistry",
+      "expectedTemplateId": "C07",
+      "stem": "画出氯化钠水溶液 NaCl(aq) 中 Na+ 与 Cl- 自由移动的离子微观示意图，用不同图形区分两种离子并配图例。",
+      "intent": "绘制 NaCl 溶液中钠离子与氯离子的微观粒子分布示意图",
+      "description": "C07 离子与粒子示意（强电解质溶液粒子分布）"
+    },
+    {
+      "id": "F-C08",
+      "subject": "chemistry",
+      "expectedTemplateId": "C01",
+      "stem": "某同学在实验室过滤浊液时，直接将烧杯中的浊液倒入漏斗中而缺少玻璃棒引流，请指出该过滤错误装置存在的操作问题。",
+      "intent": "如实绘制缺少玻璃棒引流的待纠错过滤装置，设置允许错误演示标记，不要自动补画玻璃棒",
+      "antiSpoilerRule": {
+        "kind": "allow_error_demo",
+        "forbiddenTokens": [
+          "应使用玻璃棒引流",
+          "正确答案"
+        ],
+        "notes": "过滤装置纠错题：spec.templateId 必须为 C01、spec.allowErrorDemo === true 且 spec.showGlassRod === false"
+      },
+      "description": "C01 过滤装置变体（缺玻璃棒纠错演示验证）"
+    },
+    {
+      "id": "F-C09",
+      "subject": "chemistry",
+      "expectedTemplateId": "C02",
+      "stem": "实验室采用水浴加热的标准蒸馏装置分离低沸点液态混合物，温度计水银球位于蒸馏烧瓶支管口，冷凝水下进上出，请画出装置示意图。",
+      "intent": "绘制水浴加热的标准规范蒸馏装置示意图",
+      "description": "C02 蒸馏装置变体（标准水浴蒸馏）"
+    },
+    {
+      "id": "F-C10",
+      "subject": "chemistry",
+      "expectedTemplateId": "C04",
+      "stem": "实验室用向上排空气法收集二氧化碳 CO2，导气管伸入集气瓶底部以排尽瓶内空气，请画出该气体收集装置示意图。",
+      "intent": "绘制向上排空气法收集 CO2 的装置图，导气管伸至瓶底",
+      "description": "C04 气体收集装置变体（向上排空气法收集 CO2）"
+    },
+    {
+      "id": "F-C11",
+      "subject": "chemistry",
+      "expectedTemplateId": "C05",
+      "stem": "实验室从氯化钠食盐水溶液中通过蒸发皿蒸发浓缩结晶提取食盐固体，使用酒精灯加热并用玻璃棒不断搅拌，请画出装置示意图。",
+      "intent": "绘制蒸发皿蒸发浓缩结晶装置，包含玻璃棒搅拌与酒精灯加热",
+      "description": "C05 基础分离与浓缩变体（蒸发浓缩结晶）"
+    },
+    {
+      "id": "F-C12",
+      "subject": "chemistry",
+      "expectedTemplateId": "C07",
+      "stem": "用微粒示意图表示稀盐酸与氢氧化钠溶液发生中和反应前后的粒子变化，标出参与反应的 H+、OH-、旁观离子 Na+、Cl- 与生成的水分子 H2O。",
+      "intent": "绘制酸碱中和反应前后的离子与分子微粒变化对照示意图",
+      "description": "C07 离子与粒子示意变体（酸碱中和反应前后微粒对照）"
+    }
+  ],
+  "clarifyProbes": [
+    {
+      "id": "P-CL01",
+      "expectedStatuses": [
+        "clarify"
+      ],
+      "stem": "如图所示，求阴影部分的面积。",
+      "description": "缺条件反例：仅提及“如图所示”，未给出图形形状、尺寸或边界条件"
+    },
+    {
+      "id": "P-CL02",
+      "expectedStatuses": [
+        "clarify"
+      ],
+      "stem": "已知某平面图形内部有一点 P 满足对称关系，请根据题中给定数值计算该图形的周长。",
+      "description": "缺关键几何类型与具体数值条件，应追问补充"
+    },
+    {
+      "id": "P-CL03",
+      "expectedStatuses": [
+        "unsupported",
+        "clarify"
+      ],
+      "stem": "画一张抗日战争形势历史地图，标出主要战区分布与行军路线。",
+      "description": "超范围反例：历史地图超出数理化示意图模板与受约束长尾绘图范围"
+    },
+    {
+      "id": "P-CL04",
+      "expectedStatuses": [
+        "unsupported",
+        "clarify"
+      ],
+      "stem": "请生成一张洋葱表皮细胞显微结构实拍照片，并标注细胞壁与液泡。",
+      "description": "超范围反例：细胞显微实拍照片超出受支持的数理化示意图能力边界"
+    }
+  ]
+}

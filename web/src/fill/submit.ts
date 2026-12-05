@@ -13,16 +13,25 @@
  */
 
 import {
+  COLLECTION_CLOSED_MESSAGE,
+  DUPLICATE_SUBMISSION_MESSAGE,
   VERSION_CONFLICT_MESSAGE,
+  ROSTER_SUBMIT_CODE_MAX_CHARS,
   type AnswerValue,
   type FillViewResponse,
   type FormKind,
+  type PublicRosterView,
   type SubmitRequest,
   type SubmitResponse,
   type SubmitReviewItem,
 } from "@intentform/schema";
 
-import { describeFailure, isVersionConflict } from "../api/failures";
+import {
+  describeFailure,
+  isCollectionClosed,
+  isDuplicateSubmission,
+  isVersionConflict,
+} from "../api/failures";
 import type { ApiResult } from "../api/http";
 import { isAnswerable, isAnswered, type AnswerState } from "./answers";
 import { collectMissingRequired, type MissingField } from "./validate";
@@ -81,11 +90,33 @@ export function toWireAnswers(
   return wire;
 }
 
-export function buildSubmitRequest(view: FillViewResponse, answers: AnswerState): SubmitRequest {
+export type RosterSelectionResult =
+  | { readonly ok: true; readonly code?: string }
+  | { readonly ok: false; readonly message: string };
+
+export function resolveRosterSelection(
+  roster: PublicRosterView | undefined,
+  value: string,
+): RosterSelectionResult {
+  if (roster === undefined) return { ok: true };
+  const code = value.trim();
+  if (code === "" || code.length > ROSTER_SUBMIT_CODE_MAX_CHARS) {
+    return { ok: false, message: "请输入老师发放的个人提交码" };
+  }
+  return { ok: true, code };
+}
+
+export function buildSubmitRequest(
+  view: FillViewResponse,
+  answers: AnswerState,
+  rosterSubmitCode?: string,
+): SubmitRequest {
   return {
     slug: view.slug,
     formVersionId: view.versionId,
     answers: toWireAnswers(view.form.items, answers),
+    ...(view.submitToken === undefined ? {} : { submitToken: view.submitToken }),
+    ...(rosterSubmitCode === undefined ? {} : { rosterSubmitCode }),
   };
 }
 
@@ -106,6 +137,8 @@ export type SubmitState =
   | { readonly kind: "submitting" }
   | { readonly kind: "success"; readonly success: SubmitSuccess }
   | { readonly kind: "conflict"; readonly message: string }
+  | { readonly kind: "duplicate"; readonly message: string }
+  | { readonly kind: "closed"; readonly message: string }
   | { readonly kind: "failed"; readonly message: string };
 
 /**
@@ -167,6 +200,21 @@ export function mapSubmitOutcome(
     return { kind: "conflict", message: VERSION_CONFLICT_MESSAGE };
   }
 
+  if (isDuplicateSubmission(outcome.failure)) {
+    return {
+      kind: "duplicate",
+      message:
+        outcome.failure.message !== "" ? outcome.failure.message : DUPLICATE_SUBMISSION_MESSAGE,
+    };
+  }
+
+  if (isCollectionClosed(outcome.failure)) {
+    return {
+      kind: "closed",
+      message: outcome.failure.message !== "" ? outcome.failure.message : COLLECTION_CLOSED_MESSAGE,
+    };
+  }
+
   return {
     kind: "failed",
     message: describeFailure(outcome.failure, {
@@ -190,6 +238,8 @@ export function canSubmit(state: SubmitState): boolean {
     case "submitting":
     case "success":
     case "conflict":
+    case "duplicate":
+    case "closed":
       return false;
     default:
       return assertNeverState(state);

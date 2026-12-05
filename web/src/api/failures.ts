@@ -25,9 +25,20 @@ export function isNotFound(failure: ApiFailure): boolean {
   return failure.status === 404 || failure.code === "not_found";
 }
 
-/** §3.5 的旧版拒绝：服务端状态码就是这个，错误码是契约里的 `version_conflict`。 */
+/** §3.5 的旧版拒绝：带明确错误码时只认 `version_conflict`，避免把 409 `duplicate_submission` 误判成版本冲突。 */
 export function isVersionConflict(failure: ApiFailure): boolean {
-  return failure.status === 409 || failure.code === "version_conflict";
+  if (failure.code !== null) return failure.code === "version_conflict";
+  return failure.status === 409;
+}
+
+/** N-11 / N-10 重复提交拒绝：令牌已被消费或名单成员已提交且未开启重交。 */
+export function isDuplicateSubmission(failure: ApiFailure): boolean {
+  return failure.code === "duplicate_submission";
+}
+
+/** N-12 收卷拒绝：教师手动停止收集或已超过自动截止时间。 */
+export function isCollectionClosed(failure: ApiFailure): boolean {
+  return failure.code === "collection_closed";
 }
 
 /** 5xx / 429 / 断网值得再点一次；4xx 里除了 429 都是重试也不会变的结果。 */

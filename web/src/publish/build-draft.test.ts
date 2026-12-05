@@ -20,7 +20,9 @@ import {
   DRAFT_TITLE_MAX,
   DEFAULT_FORM_TITLE,
   PREFLIGHT_PREFIX,
+  SECTION_TITLE_MAX,
   buildPublishDraft,
+  deriveFormTitle,
   deriveTitle,
   formatGateErrors,
 } from "./build-draft";
@@ -105,6 +107,7 @@ const SCALE: FormItem = {
 };
 
 const QUIZ_FIELDS: readonly FormItem[] = [SECTION, SINGLE, MULTI, FILL, NUMBER, SHORT, SCALE];
+const QUIZ_FIELDS_NO_SECTION: readonly FormItem[] = [SINGLE, MULTI, FILL, NUMBER, SHORT, SCALE];
 
 const REQUIREMENT = "出一份初二数学《二次函数》的入门测验，8 道题，每题 4 分";
 
@@ -189,7 +192,8 @@ describe("buildPublishDraft — quiz", () => {
     expect(result.request.source).toBe("generate");
     expect(result.request.schema.meta.version).toBe(SCHEMA_VERSION);
     expect(result.request.schema.meta.kind).toBe("quiz");
-    expect(result.request.title).toBe(REQUIREMENT);
+    expect(result.request.title).toBe(SECTION.title);
+    expect(result.request.schema.meta.title).toBe(SECTION.title);
   });
 
   it("meta.totalScore = 各题 score 之和，且本地预检通过", () => {
@@ -334,24 +338,62 @@ describe("buildPublishDraft — survey", () => {
 });
 
 describe("buildPublishDraft — 标题", () => {
-  it("超长需求：短标题 ≤40、meta.title ≤200，两者都从需求派生", () => {
+  it("优先取首个非空 section.title（≤20 码点）同时写入 request.title 与 meta.title", () => {
+    const first: FormItem = { type: "section", id: "sec-1", title: "  第一部分：牛顿定律  " };
+    const second: FormItem = { type: "section", id: "sec-2", title: "第二部分：动量守恒" };
+    const result = buildPublishDraft([first, SINGLE, second], REQUIREMENT, "quiz");
+    if (!result.ok) throw new Error(result.message);
+    expect(result.title).toBe("第一部分：牛顿定律");
+    expect(result.request.title).toBe("第一部分：牛顿定律");
+    expect(result.request.schema.meta.title).toBe("第一部分：牛顿定律");
+  });
+
+  it("section.title 超过 20 码点时按码点截断，emoji 不被劈开", () => {
+    const longText: FormItem = { type: "section", id: "sec-long", title: "甲".repeat(25) };
+    const longResult = buildPublishDraft([longText, SINGLE], REQUIREMENT, "quiz");
+    if (!longResult.ok) throw new Error(longResult.message);
+    expect(Array.from(longResult.request.title)).toHaveLength(SECTION_TITLE_MAX);
+    expect(longResult.request.title).toBe("甲".repeat(SECTION_TITLE_MAX));
+    expect(longResult.request.schema.meta.title).toBe("甲".repeat(SECTION_TITLE_MAX));
+
+    const emojiSection: FormItem = { type: "section", id: "sec-emoji", title: "🧪".repeat(25) };
+    const emojiTitle = deriveFormTitle([emojiSection, SINGLE], REQUIREMENT);
+    expect(Array.from(emojiTitle)).toHaveLength(SECTION_TITLE_MAX);
+    expect(emojiTitle).toBe("🧪".repeat(SECTION_TITLE_MAX));
+  });
+
+  it("首个 section.title 全空白时跳过，命中后面第一个非空 section", () => {
+    const blankSection: FormItem = { type: "section", id: "sec-blank", title: "  \n  " };
+    const validSection: FormItem = { type: "section", id: "sec-valid", title: "函数性质巩固" };
+    expect(deriveFormTitle([blankSection, SINGLE, validSection], REQUIREMENT)).toBe("函数性质巩固");
+  });
+
+  it("仅含空 section 或无 section 时回退到需求文本", () => {
+    const blankSection: FormItem = { type: "section", id: "sec-blank", title: "   \t  " };
+    const result = buildPublishDraft([blankSection, SINGLE], "  高一物理随堂测 \n补充说明", "quiz");
+    if (!result.ok) throw new Error(result.message);
+    expect(result.request.title).toBe("高一物理随堂测");
+    expect(result.request.schema.meta.title).toBe("高一物理随堂测 补充说明");
+  });
+
+  it("无 section 时超长需求：短标题 ≤40、meta.title ≤200，两者都从需求派生", () => {
     const long = "数".repeat(300);
-    const result = buildPublishDraft(QUIZ_FIELDS, long, "quiz");
+    const result = buildPublishDraft(QUIZ_FIELDS_NO_SECTION, long, "quiz");
     if (!result.ok) throw new Error(result.message);
     expect(result.title).toHaveLength(DRAFT_TITLE_MAX);
     expect(result.request.title).toBe(result.title);
     expect(result.request.schema.meta.title).toHaveLength(200);
   });
 
-  it("多行需求：短标题取首行，meta.title 压成一行", () => {
-    const result = buildPublishDraft(QUIZ_FIELDS, "第一行标题\n第二行补充说明", "quiz");
+  it("无 section 时多行需求：短标题取首行，meta.title 压成一行", () => {
+    const result = buildPublishDraft(QUIZ_FIELDS_NO_SECTION, "第一行标题\n第二行补充说明", "quiz");
     if (!result.ok) throw new Error(result.message);
     expect(result.request.title).toBe("第一行标题");
     expect(result.request.schema.meta.title).toBe("第一行标题 第二行补充说明");
   });
 
-  it("空需求：两处标题都兜底", () => {
-    const result = buildPublishDraft(QUIZ_FIELDS, "   ", "quiz");
+  it("无 section 且空需求：两处标题都兜底", () => {
+    const result = buildPublishDraft(QUIZ_FIELDS_NO_SECTION, "   ", "quiz");
     if (!result.ok) throw new Error(result.message);
     expect(result.request.title).toBe(DEFAULT_FORM_TITLE);
     expect(result.request.schema.meta.title).toBe(DEFAULT_FORM_TITLE);
@@ -370,6 +412,21 @@ describe("契约门禁", () => {
     const result = buildPublishDraft(QUIZ_FIELDS, REQUIREMENT, "survey");
     if (!result.ok) throw new Error(result.message);
     expect(createFormRequestSchema.safeParse(result.request).success).toBe(true);
+  });
+
+  it("第 5 参数 derivedFrom 非空时写入 request.derivedFrom 并通过契约校验", () => {
+    const withoutDerived = buildPublishDraft(QUIZ_FIELDS, REQUIREMENT, "quiz", []);
+    if (!withoutDerived.ok) throw new Error(withoutDerived.message);
+    expect(Object.hasOwn(withoutDerived.request, "derivedFrom")).toBe(false);
+
+    const blankDerived = buildPublishDraft(QUIZ_FIELDS, REQUIREMENT, "quiz", [], "   ");
+    if (!blankDerived.ok) throw new Error(blankDerived.message);
+    expect(Object.hasOwn(blankDerived.request, "derivedFrom")).toBe(false);
+
+    const withDerived = buildPublishDraft(QUIZ_FIELDS, REQUIREMENT, "quiz", [], "form-source-1");
+    if (!withDerived.ok) throw new Error(withDerived.message);
+    expect(withDerived.request.derivedFrom).toBe("form-source-1");
+    expect(createFormRequestSchema.safeParse(withDerived.request).success).toBe(true);
   });
 });
 

@@ -23,6 +23,9 @@ data/
 *.sqlite3
 fixtures/replays/*.tmp
 
+# Microsoft Word 正在编辑时生成的锁文件
+~$*.docx
+
 # ---- 编辑器与系统 ----
 .idea/
 .vscode/*
@@ -46,3 +49,6 @@ pnpm-debug.log*
 
 # 评测产物：每次运行的报告与原始事件流（体积大，可重跑生成）
 eval/runs/
+
+# ---- 本地代理图谱缓存 ----
+.agents/

@@ -17,6 +17,7 @@ import {
   FORM_STATUSES,
   FORM_VERSION_SOURCES,
   LIMITS,
+  type BloomLevel,
   type FormKind,
   type FormStatus,
   type FormVersionSource,
@@ -31,8 +32,31 @@ import {
 import { formSchema, type FormItem, type FormSchema } from "./types.ts";
 import type { FormBlueprint } from "./blueprint.ts";
 import type { CoverageMatrix } from "./coverage.ts";
+import type {
+  DerivedFromComparison,
+  MasteryMatrix,
+  QuizOptionStat,
+  remedialBlueprintRequestSchema,
+} from "./remediation.ts";
 import { patchOpsSchema, type PatchChange, type PatchError, type PatchOp } from "./patch.ts";
 import { jsonPatchOpsSchema, type JsonPatchOp } from "./json-patch.ts";
+import {
+  ROSTER_SUBMIT_CODE_MAX_CHARS,
+  SUBMIT_TOKEN_MAX_CHARS,
+  isoDateTimeNullableSchema,
+  type CollectionStatus,
+  type PublicRosterView,
+  type RosterStatusSummary,
+} from "./classroom.ts";
+import {
+  figureAnnotationSchema,
+  figureLegendItemSchema,
+  figureSpecSchema,
+  type FigureAnnotation,
+  type FigureAnyTemplateId,
+  type FigureLegendItem,
+  type FigureSpec,
+} from "./figure.ts";
 
 /* --------------------------- 模型运行设置（2026-11-03） --------------------------- */
 
@@ -114,6 +138,15 @@ export const API_PATHS = {
     `/api/forms/${encodeURIComponent(formId)}${versionId === undefined ? "" : `?versionId=${encodeURIComponent(versionId)}`}`,
   /** 给某份表单上传题目配图。 */
   formAssets: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/assets`,
+  /** AI 学科配图生成（P49）：按题干与意图生成模板参数与确定性 SVG。 */
+  formFigure: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/figure`,
+  /** 独立确定性配图重渲染（P51）：按合法 spec/标注直接出 SVG，不调用模型。 */
+  formFigureRender: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/figure/render`,
+  /** 跨会话配图配方列表（P51）：查询表单下已持久化的全部配图 spec 与标注。 */
+  formFigureRecipes: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/figure/recipes`,
+  /** 单题配图配方写入（P51）：按 itemId 持久化图形 spec 与图内标注。 */
+  formFigureRecipe: (formId: string, itemId: string) =>
+    `/api/forms/${encodeURIComponent(formId)}/figure/recipes/${encodeURIComponent(itemId)}`,
   /** 读取配图字节（`<img src>` 直接用）。已发布表单公开，草稿仅 owner。 */
   asset: (assetId: string) => `/api/assets/${encodeURIComponent(assetId)}`,
   /**
@@ -134,11 +167,17 @@ export const API_PATHS = {
   redoDraft: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/redo`,
   suggestPatch: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/suggest`,
   supplementItem: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/supplement`,
+  /** 基于班级薄弱点聚合统计规划巩固卷蓝图（P46）；不读取学生作答原文。 */
+  remedialBlueprint: (formId: string) =>
+    `/api/forms/${encodeURIComponent(formId)}/remedial-blueprint`,
   aiGrade: (formId: string, submissionId: string) =>
     `/api/forms/${encodeURIComponent(formId)}/submissions/${encodeURIComponent(submissionId)}/ai-grade`,
   llmSettings: "/api/settings/llm",
+  /** 表单级轻量名单管理（P47 N-10）。 */
+  formRoster: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/roster`,
   submissions: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/submissions`,
-  submissionsCsv: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/submissions.csv`,
+  submissionsCsv: (formId: string, options?: { readonly redact?: boolean }) =>
+    `/api/forms/${encodeURIComponent(formId)}/submissions.csv${options?.redact === true ? "?redact=1" : ""}`,
   /** 教师给某条提交里的某道简答打分（省赛 R-02）。 */
   gradeSubmission: (formId: string, submissionId: string) =>
     `/api/forms/${encodeURIComponent(formId)}/submissions/${encodeURIComponent(submissionId)}/grades`,
@@ -158,6 +197,8 @@ export const API_ERROR_CODES = [
   "forbidden",
   "not_found",
   "version_conflict",
+  "duplicate_submission",
+  "collection_closed",
   "unprocessable",
   "payload_too_large",
   "rate_limited",
@@ -190,6 +231,8 @@ export const API_ERROR_STATUS: Readonly<Record<ApiErrorCode, number>> = {
   forbidden: 403,
   not_found: 404,
   version_conflict: 409,
+  duplicate_submission: 409,
+  collection_closed: 403,
   /** 形状合法、内容不合规（如需求超长）。与 `/api/generate` 的 422 同一语义。 */
   unprocessable: 422,
   payload_too_large: 413,
@@ -244,6 +287,8 @@ export const createFormRequestSchema = z.object({
   schema: formSchema,
   /** 缺省视为 `generate`：手动上传的 Schema 也走生成入口，不另开一条路。 */
   source: formVersionSourceSchema.default("generate"),
+  /** 可选：本表单由哪份原表单的薄弱点巩固派生（P46）。 */
+  derivedFrom: z.string().trim().min(1).max(64).optional(),
 });
 
 export type CreateFormRequest = z.infer<typeof createFormRequestSchema>;
@@ -257,6 +302,7 @@ export interface FormSummary {
   readonly slug?: string;
   readonly draftVersionId: string;
   readonly publishedVersionId?: string;
+  readonly derivedFrom?: string;
   readonly updatedAt: string;
 }
 
@@ -334,6 +380,12 @@ export const formSettingsRequestSchema = z.object({
    * 才允许把该题原文发给模型。省略表示不改这一项，兼容老客户端。
    */
   aiGradingEnabled: z.boolean().optional(),
+  /** 手动停止收集开关（P47 N-12）；省略表示保持当前值。 */
+  collectionClosed: z.boolean().optional(),
+  /** 自动截止时间（ISO-8601 或 `null` 清空，P47 N-12）；省略表示保持当前值。 */
+  closesAt: isoDateTimeNullableSchema.optional(),
+  /** 轻量名单是否允许同一人重复提交（P47 N-10）；省略表示保持当前值。 */
+  rosterAllowResubmit: z.boolean().optional(),
 });
 
 export type FormSettingsRequest = z.infer<typeof formSettingsRequestSchema>;
@@ -342,6 +394,10 @@ export interface FormSettingsResponse {
   readonly ok: true;
   readonly showAnswersAfterSubmit: boolean;
   readonly aiGradingEnabled: boolean;
+  /** 阶段 1 可选以兼容既有服务端路由；阶段 2 服务端落库后恒返回。 */
+  readonly collectionClosed?: boolean;
+  readonly closesAt?: string | null;
+  readonly rosterAllowResubmit?: boolean;
 }
 
 /* ------------------------------ 受限修改（R-03） ---------------------------- */
@@ -454,8 +510,8 @@ export interface SuggestPatchResponse {
   readonly scope: SuggestScope;
   /** 套用之后的可发布状态；与 PATCH 返回的 issues 同源同义。 */
   readonly issues: readonly PatchIssue[];
-  /** 产生这条建议的来源；界面据此标注「本次由 mock 脚本产生」。 */
-  readonly source: "live" | "record" | "mock";
+  /** 产生这条建议的来源；界面据此标注「本次由 mock 脚本产生」或回放来源。 */
+  readonly source: "live" | "record" | "replay" | "mock";
   readonly promptVersion: string;
 }
 
@@ -567,6 +623,12 @@ export interface FillViewResponse {
   readonly versionN: number;
   readonly slug: string;
   readonly form: PublicForm;
+  /** 一次性防重复提交令牌（P47 N-11）；可选以向后兼容。 */
+  readonly submitToken?: string;
+  /** 当前收集开关与截止时间状态（P47 N-12）；可选以向后兼容。 */
+  readonly collectionStatus?: CollectionStatus;
+  /** 已启用轻量名单时返回给学生端的名单视图（P47 N-10）；可选以向后兼容。 */
+  readonly roster?: PublicRosterView;
 }
 
 /**
@@ -588,6 +650,10 @@ export const submitRequestSchema = z.object({
   formVersionId: z.string().min(1).max(64),
   /** 键是字段 id；未知键由服务端拒绝（学生改 DOM 加字段不该静默计 0 分）。 */
   answers: z.record(answerValueSchema),
+  /** 名单卷必须提供；匿名卷保留旧客户端兼容。 */
+  submitToken: z.string().trim().min(1).max(SUBMIT_TOKEN_MAX_CHARS).optional(),
+  /** 教师单独发放的名单提交码。 */
+  rosterSubmitCode: z.string().trim().min(1).max(ROSTER_SUBMIT_CODE_MAX_CHARS).optional(),
 });
 
 export type SubmitRequest = z.infer<typeof submitRequestSchema>;
@@ -658,6 +724,12 @@ export interface SubmissionRow {
    * 也不必为此新增一条按 id 读单条提交的路由。
    */
   readonly answers: Readonly<Record<string, string | readonly string[]>>;
+  /** 轻量名单关联条目 id（P47 N-10）；未启用名单或匿名提交时省略。 */
+  readonly rosterEntryId?: string;
+  /** 轻量名单展示标签（P47 N-10）；未启用名单或匿名提交时省略。 */
+  readonly rosterLabel?: string;
+  /** 允许同一人重交时，标记是否为该名单成员的最新有效提交（P47 N-10）。 */
+  readonly isLatest?: boolean;
 }
 
 /** 待批改的一道简答：看板靠它渲染批改表单，不必再拉一次表单详情。 */
@@ -734,6 +806,12 @@ export interface ItemStat {
    * 0 会被读成「全班全错」，而 `null` 是「还没有人提交」——与 `avgScore` 同一条口径。
    */
   readonly rate: number | null;
+  /** 选择题各选项作答分布与高频误选项标记（P46）；非选择题省略。 */
+  readonly options?: readonly QuizOptionStat[];
+  /** 关联知识点 id（P46）；未标注时省略。 */
+  readonly knowledgePoint?: string;
+  /** 关联布鲁姆认知层级（P46）；未标注时省略。 */
+  readonly bloom?: BloomLevel;
 }
 
 export interface SubmissionsResponse {
@@ -748,6 +826,12 @@ export interface SubmissionsResponse {
   readonly collectionStats: readonly CollectionStat[];
   /** 由当前版本实际 Schema 计算的知识点 × 布鲁姆覆盖矩阵。 */
   readonly coverageMatrix: CoverageMatrix;
+  /** 班级掌握率矩阵（知识点 × 布鲁姆层级，P46）；阶段 1 可选以兼容既有夹具。 */
+  readonly masteryMatrix?: MasteryMatrix;
+  /** 若本表单由某原表单派生，附带前后测掌握率对比（P46）。 */
+  readonly derivedFrom?: DerivedFromComparison;
+  /** 轻量名单提交状态汇总（P47 N-10）；未启用名单或旧夹具省略。 */
+  readonly rosterStatus?: RosterStatusSummary;
 }
 
 /* ------------------------------- 人工批改 -------------------------------- */
@@ -981,3 +1065,125 @@ export interface PlanResponse {
   /** 实际送入规划提示的搜索结果条数（`off`/`failed` 时为 0）。 */
   readonly searchCount: number;
 }
+
+/* --------------------------- 错题巩固蓝图（P46） --------------------------- */
+
+export type RemedialBlueprintRequest = z.infer<typeof remedialBlueprintRequestSchema>;
+
+export interface RemedialBlueprintResponse {
+  readonly ok: true;
+  readonly versionId: string;
+  readonly blueprint: FormBlueprint;
+  readonly requirement: string;
+  readonly weakSummary: string;
+}
+
+/* --------------------------- AI 学科配图（P49） --------------------------- */
+
+export const FIGURE_SOURCES = ["live", "record", "replay", "mock", "deterministic"] as const;
+export type FigureSource = (typeof FIGURE_SOURCES)[number];
+
+/**
+ * `POST /api/forms/:id/figure` 的请求：针对某道题生成或重绘确定性学科配图。
+ *
+ * 长度上限复用 `LIMITS`（题干沿用 `titleMax`，选项与配图 `alt` 沿用 `optionTextMax`），
+ * 避免与表单 Schema 中的上限漂移。
+ */
+export const figureGenerateRequestSchema = z.object({
+  baseVersionId: z.string().min(1).max(64),
+  itemId: z.string().min(1).max(64),
+  intent: z.string().trim().max(300).optional(),
+  stemOverride: z.string().trim().max(LIMITS.titleMax).optional(),
+  optionsOverride: z
+    .array(z.string().trim().max(LIMITS.optionTextMax))
+    .max(LIMITS.optionsMax)
+    .optional(),
+  specOverride: figureSpecSchema.optional(),
+  altOverride: z.string().trim().max(LIMITS.optionTextMax).optional(),
+  legendOverride: z.array(figureLegendItemSchema).max(8).optional(),
+  annotationsOverride: z.array(figureAnnotationSchema).max(12).optional(),
+});
+
+export type FigureGenerateRequest = z.infer<typeof figureGenerateRequestSchema>;
+
+/** `POST /api/forms/:id/figure/render` 的请求（P51）：按确定性 spec 与标注直接重渲染 SVG。 */
+export const figureRenderRequestSchema = z.object({
+  baseVersionId: z.string().min(1).max(64),
+  itemId: z.string().min(1).max(64),
+  spec: figureSpecSchema,
+  alt: z.string().trim().max(LIMITS.optionTextMax).optional(),
+  legend: z.array(figureLegendItemSchema).max(8).optional(),
+  annotations: z.array(figureAnnotationSchema).max(12).optional(),
+});
+
+export type FigureRenderRequest = z.infer<typeof figureRenderRequestSchema>;
+
+/** `PUT /api/forms/:id/figure/recipes/:itemId` 的请求（P51）：跨会话持久化图形配方。 */
+export const figureRecipeUpsertRequestSchema = z.object({
+  assetId: z.string().min(1).max(64),
+  templateVersion: z.string().trim().min(1).max(32).optional(),
+  spec: figureSpecSchema,
+  alt: z.string().trim().max(LIMITS.optionTextMax),
+  legend: z.array(figureLegendItemSchema).max(8),
+  annotations: z.array(figureAnnotationSchema).max(12).optional(),
+});
+
+export type FigureRecipeUpsertRequest = z.infer<typeof figureRecipeUpsertRequestSchema>;
+
+/** 跨会话持久化的单题图形配方记录（P51）。 */
+export interface FigureRecipeRecord {
+  readonly itemId: string;
+  readonly assetId: string;
+  readonly templateId: FigureAnyTemplateId;
+  readonly templateVersion: string;
+  readonly spec: FigureSpec;
+  readonly alt: string;
+  readonly legend: readonly FigureLegendItem[];
+  readonly annotations: readonly FigureAnnotation[];
+  readonly updatedAt: string;
+}
+
+export interface ListFigureRecipesResponse {
+  readonly ok: true;
+  readonly recipes: readonly FigureRecipeRecord[];
+}
+
+export interface SaveFigureRecipeResponse {
+  readonly ok: true;
+  readonly recipe: FigureRecipeRecord;
+}
+
+export type FigureGenerateResponse =
+  | {
+      readonly ok: true;
+      readonly status: "ready";
+      readonly templateId: FigureAnyTemplateId;
+      readonly spec: FigureSpec;
+      readonly svg: string;
+      readonly width: number;
+      readonly height: number;
+      readonly alt: string;
+      readonly legend: readonly FigureLegendItem[];
+      readonly annotations?: readonly FigureAnnotation[];
+      readonly engineVersion?: string;
+      readonly warnings: readonly string[];
+      readonly cached: boolean;
+      readonly source: FigureSource;
+      readonly promptVersion: string;
+    }
+  | {
+      readonly ok: true;
+      readonly status: "clarify";
+      readonly question: string;
+      readonly hints: readonly string[];
+      readonly source: FigureSource;
+      readonly promptVersion: string;
+    }
+  | {
+      readonly ok: true;
+      readonly status: "unsupported";
+      readonly reason: string;
+      readonly suggestion: string;
+      readonly source: FigureSource;
+      readonly promptVersion: string;
+    };

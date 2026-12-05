@@ -1,0 +1,16 @@
+{
+  "recordedAt": "2026-11-27T02:51:05.127Z",
+  "model": "deepseek-chat",
+  "promptVersion": "patch.v2",
+  "schemaVersion": 1,
+  "requirementHash": "3a0374275d1399761d5f63dbd89e079f00972439ff1b2efaa8e46a0beedc4eae",
+  "requirementPreview": "卷名：课程反馈 · 第 3 周\n满分：undefined\n#0 id=sec-basic type=section title=本周课程反馈\n#1 id=s1-",
+  "chunks": 57,
+  "totalMs": 476,
+  "usage": {
+    "promptTokens": 726,
+    "completionTokens": 57
+  },
+  "upstream": "openai-compatible:api.deepseek.com",
+  "mode": "record"
+}

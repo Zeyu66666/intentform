@@ -19,13 +19,22 @@ import { handleClarify } from "./clarify-route.ts";
 import { handlePlan } from "./plan-route.ts";
 import { handleExtractReference } from "./reference-route.ts";
 import { handleGetAsset, handleUploadAsset } from "./asset-route.ts";
+import {
+  handleDeleteFigureRecipe,
+  handleGenerateFigure,
+  handleListFigureRecipes,
+  handleRenderFigure,
+  handleSaveFigureRecipe,
+} from "./figure-route.ts";
 import { checkCsrf, corsHeadersFor } from "./csrf.ts";
 import type { Db } from "./db/index.ts";
 import { isMutatingMethod, type ServerEnv } from "./env.ts";
 import { handleFillView } from "./fill-route.ts";
+import { handleGetFormRoster, handleUpdateFormRoster } from "./roster-route.ts";
 import { handleGetFormSettings, handleUpdateFormSettings } from "./settings-route.ts";
 import { handleGradeSubmission } from "./grade-route.ts";
 import { handleAiGrade } from "./ai-grade-route.ts";
+import { handleRemedialBlueprint } from "./remedial-route.ts";
 import { handleGetLlmSettings, handleUpdateLlmSettings } from "./llm-settings-route.ts";
 import {
   handleCreateForm,
@@ -89,12 +98,43 @@ export const ROUTES: readonly RouteDef[] = [
     handler: handleUploadAsset,
     rateLimit: { name: "asset-upload", limitPerWindow: (env) => env.rateSuggestPerMin },
   },
+  // P49：AI 学科配图生成与确定性重绘（不写库，受配额与渲染队列双重保护）。
+  {
+    method: "POST",
+    pattern: "/api/forms/:id/figure",
+    handler: handleGenerateFigure,
+    rateLimit: { name: "figure", limitPerWindow: (env) => env.rateSuggestPerMin },
+  },
+  // P51：独立确定性重渲染（不调模型，受渲染队列与 LRU 缓存保护）与跨会话配方持久化。
+  {
+    method: "POST",
+    pattern: "/api/forms/:id/figure/render",
+    handler: handleRenderFigure,
+  },
+  {
+    method: "GET",
+    pattern: "/api/forms/:id/figure/recipes",
+    handler: handleListFigureRecipes,
+  },
+  {
+    method: "PUT",
+    pattern: "/api/forms/:id/figure/recipes/:itemId",
+    handler: handleSaveFigureRecipe,
+  },
+  {
+    method: "DELETE",
+    pattern: "/api/forms/:id/figure/recipes/:itemId",
+    handler: handleDeleteFigureRecipe,
+  },
   { method: "GET", pattern: "/api/assets/:id", handler: handleGetAsset },
   // 逻辑删除：写 tombstone，不删版本/提交（历史判分依据必须留着）。
   { method: "DELETE", pattern: "/api/forms/:id", handler: handleDeleteForm },
   // 省赛附加 A-18：表单级展示设置（提交后是否展示答案解析）。不进版本快照。
   { method: "GET", pattern: "/api/forms/:id/settings", handler: handleGetFormSettings },
   { method: "POST", pattern: "/api/forms/:id/settings", handler: handleUpdateFormSettings },
+  // P47 N-10：表单级轻量名单管理。不进版本快照。
+  { method: "GET", pattern: "/api/forms/:id/roster", handler: handleGetFormRoster },
+  { method: "POST", pattern: "/api/forms/:id/roster", handler: handleUpdateFormRoster },
   { method: "POST", pattern: "/api/forms/:id/publish", handler: handlePublishForm },
   // 省赛 R-03：受限修改与撤销/重做。`PATCH` 接受两种载荷：十一个受限 op，
   // 或 RFC 6902 JSON Patch（落库前翻译回受限 op）；撤销/重做都只拨草稿指针，
@@ -116,6 +156,12 @@ export const ROUTES: readonly RouteDef[] = [
     pattern: "/api/forms/:id/supplement",
     handler: handleSupplementItem,
     rateLimit: { name: "supplement", limitPerWindow: (env) => env.rateSuggestPerMin },
+  },
+  // P46：基于班级薄弱点聚合统计规划巩固卷蓝图；不读取学生作答原文、不写库。
+  {
+    method: "POST",
+    pattern: "/api/forms/:id/remedial-blueprint",
+    handler: handleRemedialBlueprint,
   },
   { method: "GET", pattern: "/api/forms/:id/submissions", handler: handleSubmissions },
   { method: "GET", pattern: "/api/forms/:id/submissions.csv", handler: handleSubmissionsCsv },

@@ -1,0 +1,16 @@
+{
+  "recordedAt": "2026-11-27T08:18:14.802Z",
+  "model": "deepseek-chat",
+  "promptVersion": "figure.v1",
+  "schemaVersion": 1,
+  "requirementHash": "0982f3c3b4b1e2beabfd25bf42965cf762c655e8e20d5ee6575852b95e3ddcc8",
+  "requirementPreview": "<question_stem>\n在探究凸透镜成像规律的实验中，凸透镜焦距 f = 10 cm，将点燃的蜡烛放在距离凸透镜 u = 25 cm 处，请画出成像光路",
+  "chunks": 211,
+  "totalMs": 1347,
+  "usage": {
+    "promptTokens": 1265,
+    "completionTokens": 211
+  },
+  "upstream": "openai-compatible:api.deepseek.com",
+  "mode": "record"
+}

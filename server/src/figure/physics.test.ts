@@ -1,0 +1,554 @@
+/**
+ * P50 物理新增 7 类确定性 SVG 渲染器单测（P01 / P02 / P04 / P06 / P07 / P08 / P09）。
+ *
+ * 覆盖：
+ * - 7 类模板每类至少 2 种以上不同变体（共 22+ 测例）
+ * - `validateGeneratedSvg` 全部通过、白底 `#ffffff`、尺寸 560×340
+ * - 零 `NaN` / `Infinity` 检查
+ * - 同参数二次渲染逐字节一致（100% 确定性）
+ * - `P08` `hideFieldDirection: true` 防泄题红线断言（严禁磁感线方向箭头与小磁针涂黑指向，且输出 warnings）
+ * - `P06` 斯涅尔折射与全反射临界边界断言
+ */
+
+import { describe, expect, it } from "vitest";
+
+import type {
+  P01FigureSpec,
+  P02FigureSpec,
+  P04FigureSpec,
+  P06FigureSpec,
+  P07FigureSpec,
+  P08FigureSpec,
+  P09FigureSpec,
+} from "@intentform/schema";
+
+import { renderP01 } from "./render-p01.ts";
+import { renderP02 } from "./render-p02.ts";
+import { renderP04 } from "./render-p04.ts";
+import { renderP06 } from "./render-p06.ts";
+import { renderP07 } from "./render-p07.ts";
+import { renderP08 } from "./render-p08.ts";
+import { renderP09 } from "./render-p09.ts";
+import { validateGeneratedSvg } from "./sanitize.ts";
+import { FIGURE_HEIGHT, FIGURE_WIDTH, type FigureRenderOutput } from "./svg-primitives.ts";
+
+function assertValidPhysicsSvg(output: FigureRenderOutput): void {
+  expect(output.width).toBe(FIGURE_WIDTH);
+  expect(output.height).toBe(FIGURE_HEIGHT);
+  expect(output.svg.startsWith("<svg ")).toBe(true);
+  expect(output.svg.endsWith("</svg>")).toBe(true);
+  expect(output.svg).toContain(`viewBox="0 0 ${String(FIGURE_WIDTH)} ${String(FIGURE_HEIGHT)}"`);
+  expect(output.svg).toContain('<rect width="100%" height="100%" fill="#ffffff"/>');
+  expect(output.svg).not.toMatch(/\b(?:NaN|Infinity)\b/u);
+  expect(validateGeneratedSvg(output.svg)).toEqual({ ok: true });
+}
+
+describe("物理新增 7 类确定性 SVG 渲染器（P01 / P02 / P04 / P06 / P07 / P08 / P09）", () => {
+  describe("P01 基础串并联电路", () => {
+    it("P01-1 串联电路（电阻 + 灯泡 + 闭合开关 + 电流方向箭头）", () => {
+      const spec: P01FigureSpec = {
+        templateId: "P01",
+        topology: "series",
+        components: [
+          { kind: "resistor", label: "R1" },
+          { kind: "bulb", label: "L1" },
+          { kind: "switch", label: "S1", closed: true },
+        ],
+        sourceLabel: "U = 6V",
+        showSwitch: true,
+        switchClosed: true,
+        showCurrentArrow: true,
+      };
+      const out = renderP01(spec);
+      assertValidPhysicsSvg(out);
+      expect(out.svg).toContain(">R1<");
+      expect(out.svg).toContain(">L1<");
+      expect(out.svg).toContain(">S1<");
+      expect(out.svg).toContain(">U = 6V<");
+      expect(out.svg).toContain(">I<");
+      expect(out.svg).toContain("<polygon");
+    });
+
+    it("P01-2 并联电路（3 支路电阻/灯泡/断开开关 + 汇流节点）", () => {
+      const spec: P01FigureSpec = {
+        templateId: "P01",
+        topology: "parallel",
+        components: [
+          { kind: "resistor", label: "R1" },
+          { kind: "bulb", label: "L2" },
+          { kind: "switch", label: "S2", closed: false },
+        ],
+        showSwitch: true,
+        switchClosed: false,
+      };
+      const out = renderP01(spec);
+      assertValidPhysicsSvg(out);
+      expect(out.svg).toContain(">R1<");
+      expect(out.svg).toContain(">L2<");
+      expect(out.svg).toContain(">S2<");
+      expect(out.svg).toContain(">S<");
+      // 汇流节点圆点
+      expect(out.svg).toContain('r="3.5"');
+    });
+  });
+
+  describe("P02 混联与测量电路", () => {
+    it("P02-1 伏安法内接（volt_amp_internal）含 A/V 表与滑变器", () => {
+      const spec: P02FigureSpec = {
+        templateId: "P02",
+        variant: "volt_amp_internal",
+        resistorLabels: ["Rx"],
+        showAmmeter: true,
+        showVoltmeter: true,
+        showRheostat: true,
+        sourceLabel: "E",
+      };
+      const out = renderP02(spec);
+      assertValidPhysicsSvg(out);
+      expect(out.svg).toContain(">Rx<");
+      expect(out.svg).toContain(">A<");
+      expect(out.svg).toContain(">V<");
+      expect(out.svg).toContain(">P<");
+    });
+
+    it("P02-2 伏安法外接（volt_amp_external）自定义表头标签", () => {
+      const spec: P02FigureSpec = {
+        templateId: "P02",
+        variant: "volt_amp_external",
+        resistorLabels: ["R0"],
+        meterLabels: { ammeter: "mA", voltmeter: "V1" },
+        switchClosed: false,
+      };
+      const out = renderP02(spec);
+      assertValidPhysicsSvg(out);
+      expect(out.svg).toContain(">R0<");
+      expect(out.svg).toContain(">mA<");
+      expect(out.svg).toContain(">V1<");
+    });
+
+    it("P02-3 滑动变阻器分压电路（sliding_rheostat）带滑片 P", () => {
+      const spec: P02FigureSpec = {
+        templateId: "P02",
+        variant: "sliding_rheostat",
+        resistorLabels: ["Rx", "Rp"],
+        showAmmeter: true,
+        showVoltmeter: true,
+      };
+      const out = renderP02(spec);
+      assertValidPhysicsSvg(out);
+      expect(out.svg).toContain(">Rx<");
+      expect(out.svg).toContain(">Rp<");
+      expect(out.svg).toContain(">P<");
+      expect(out.svg).toContain(">A<");
+      expect(out.svg).toContain(">V<");
+    });
+
+    it("P02-4 串并联混联（series_parallel，3 电阻）", () => {
+      const spec: P02FigureSpec = {
+        templateId: "P02",
+        variant: "series_parallel",
+        resistorLabels: ["R1", "R2", "R3"],
+        showAmmeter: true,
+        showVoltmeter: true,
+        showRheostat: false,
+      };
+      const out = renderP02(spec);
+      assertValidPhysicsSvg(out);
+      expect(out.svg).toContain(">R1<");
+      expect(out.svg).toContain(">R2<");
+      expect(out.svg).toContain(">R3<");
+      expect(out.svg).toContain(">A<");
+      expect(out.svg).toContain(">V<");
+    });
+  });
+
+  describe("P04 杠杆与定/动滑轮", () => {
+    it("P04-1 倾斜杠杆（含支点 O、力臂虚线与直角记号）", () => {
+      const spec: P04FigureSpec = {
+        templateId: "P04",
+        mechanism: "lever",
+        leftArm: 4,
+        rightArm: 2,
+        leftForceLabel: "F1",
+        rightForceLabel: "F2",
+        fulcrumLabel: "O",
+        tiltDeg: 18,
+        showArms: true,
+      };
+      const out = renderP04(spec);
+      assertValidPhysicsSvg(out);
+      expect(out.svg).toContain(">O<");
+      expect(out.svg).toContain(">F1<");
+      expect(out.svg).toContain(">F2<");
+      expect(out.svg).toContain("L1 (4)");
+      expect(out.svg).toContain("L2 (2)");
+      expect(out.svg).toContain('stroke-dasharray="5 4"');
+    });
+
+    it("P04-2 定滑轮（含 30° 斜向拉力与重物标签）", () => {
+      const spec: P04FigureSpec = {
+        templateId: "P04",
+        mechanism: "fixed_pulley",
+        loadLabel: "G",
+        rightForceLabel: "F",
+        pullAngleDeg: 30,
+      };
+      const out = renderP04(spec);
+      assertValidPhysicsSvg(out);
+      expect(out.svg).toContain(">G<");
+      expect(out.svg).toContain(">F<");
+      expect(out.svg).toContain("30°");
+    });
+
+    it("P04-3 动滑轮（天花板定端 + 挂钩重物 + 上拉绳）", () => {
+      const spec: P04FigureSpec = {
+        templateId: "P04",
+        mechanism: "movable_pulley",
+        loadLabel: "mg",
+        rightForceLabel: "T",
+        pullAngleDeg: 15,
+      };
+      const out = renderP04(spec);
+      assertValidPhysicsSvg(out);
+      expect(out.svg).toContain(">mg<");
+      expect(out.svg).toContain(">T<");
+      expect(out.svg).toContain("15°");
+    });
+  });
+
+  describe("P06 光的反射与折射", () => {
+    it("P06-1 空气入玻璃反射+折射（both，验证斯涅尔折射角）", () => {
+      const spec: P06FigureSpec = {
+        templateId: "P06",
+        phenomenon: "both",
+        incidentAngleDeg: 45,
+        n1: 1,
+        n2: 1.5,
+        medium1Label: "空气",
+        medium2Label: "玻璃",
+        showNormal: true,
+        showAngles: true,
+      };
+      const out = renderP06(spec);
+      assertValidPhysicsSvg(out);
+      expect(out.warnings).toHaveLength(0);
+      expect(out.svg).toContain("空气 (n1=1)");
+      expect(out.svg).toContain("玻璃 (n2=1.5)");
+      expect(out.svg).toContain("θ1=45°");
+      expect(out.svg).toContain("θ1&#39;=45°");
+      // arcsin(sin(45°)/1.5) ≈ 28.13°
+      expect(out.svg).toContain("θ2=28.13°");
+    });
+
+    it("P06-2 光密入光疏发生全反射边界（输出临界角警告并用虚线提示无折射出射）", () => {
+      const spec: P06FigureSpec = {
+        templateId: "P06",
+        phenomenon: "both",
+        incidentAngleDeg: 60,
+        n1: 1.5,
+        n2: 1,
+        medium1Label: "玻璃",
+        medium2Label: "空气",
+      };
+      const out = renderP06(spec);
+      assertValidPhysicsSvg(out);
+      expect(out.warnings.length).toBeGreaterThan(0);
+      expect(out.warnings.some((w) => w.includes("全反射"))).toBe(true);
+      expect(out.svg).toContain("全反射（无折射出射");
+      expect(out.svg).not.toContain("θ2=");
+    });
+
+    it("P06-3 纯反射模式（reflection）", () => {
+      const spec: P06FigureSpec = {
+        templateId: "P06",
+        phenomenon: "reflection",
+        incidentAngleDeg: 35,
+        n1: 1,
+        n2: 1.33,
+      };
+      const out = renderP06(spec);
+      assertValidPhysicsSvg(out);
+      expect(out.svg).toContain("θ1=35°");
+      expect(out.svg).toContain("θ1&#39;=35°");
+      expect(out.svg).not.toContain("θ2=");
+    });
+  });
+
+  describe("P07 运动图像（x-t / v-t）", () => {
+    it("P07-1 v-t 图像含位移面积填充、正负穿越与分段标注", () => {
+      const spec: P07FigureSpec = {
+        templateId: "P07",
+        graphType: "v-t",
+        timeUnit: "s",
+        valueUnit: "m/s",
+        points: [
+          [0, 0],
+          [2, 6],
+          [5, 6],
+          [8, -3],
+        ],
+        seriesLabel: "甲车",
+        showArea: true,
+        annotateSegments: true,
+      };
+      const out = renderP07(spec);
+      assertValidPhysicsSvg(out);
+      expect(out.svg).toContain("t/s");
+      expect(out.svg).toContain("v/(m/s)");
+      expect(out.svg).toContain("url(#p07-area-hatch)");
+      expect(out.svg).toContain(">匀加速<");
+      expect(out.svg).toContain(">匀速<");
+      expect(out.svg).toContain(">甲车<");
+    });
+
+    it("P07-2 x-t 分段折线图像", () => {
+      const spec: P07FigureSpec = {
+        templateId: "P07",
+        graphType: "x-t",
+        timeUnit: "min",
+        valueUnit: "km",
+        points: [
+          [0, 0],
+          [10, 4],
+          [20, 4],
+          [30, 1],
+        ],
+        annotateSegments: true,
+      };
+      const out = renderP07(spec);
+      assertValidPhysicsSvg(out);
+      expect(out.svg).toContain("t/min");
+      expect(out.svg).toContain("x/(km)");
+      expect(out.svg).toContain(">正向匀速<");
+      expect(out.svg).toContain(">静止<");
+      expect(out.svg).toContain(">反向匀速<");
+    });
+  });
+
+  describe("P08 磁场方向（含防泄题红线校验）", () => {
+    it("P08-1 条形磁铁正常模式（含磁感线方向箭头与涂黑小磁针）", () => {
+      const spec: P08FigureSpec = {
+        templateId: "P08",
+        source: "bar_magnet",
+        orientation: "horizontal",
+        polarity: "NS",
+        showCompass: true,
+        showFieldLines: true,
+        hideFieldDirection: false,
+      };
+      const out = renderP08(spec);
+      assertValidPhysicsSvg(out);
+      expect(out.warnings).toHaveLength(0);
+      expect(out.svg).toContain(">N<");
+      expect(out.svg).toContain(">S<");
+      expect(out.svg).toContain("<polygon");
+    });
+
+    it("P08-2 防泄题红线：条形磁铁 hideFieldDirection=true 严禁出现方向箭头与小磁针涂黑", () => {
+      const spec: P08FigureSpec = {
+        templateId: "P08",
+        source: "bar_magnet",
+        orientation: "vertical",
+        polarity: "SN",
+        showCompass: true,
+        showFieldLines: true,
+        hideFieldDirection: true,
+      };
+      const out = renderP08(spec);
+      assertValidPhysicsSvg(out);
+      // 严禁出现任何磁感线方向箭头或涂黑小磁针多边形
+      expect(out.svg).not.toContain("<polygon");
+      expect(out.warnings.some((w) => w.includes("防泄题") || w.includes("hideFieldDirection"))).toBe(true);
+    });
+
+    it("P08-3 通电直导线（入纸 ⊗ 与上行电流），校验 hideFieldDirection=true 无方向箭头", () => {
+      const intoVisible = renderP08({
+        templateId: "P08",
+        source: "straight_wire",
+        currentDir: "into",
+        showCompass: true,
+        hideFieldDirection: false,
+      });
+      assertValidPhysicsSvg(intoVisible);
+      expect(intoVisible.svg).toContain("I ⊗");
+      expect(intoVisible.svg).toContain("<polygon");
+
+      const upHidden = renderP08({
+        templateId: "P08",
+        source: "straight_wire",
+        currentDir: "up",
+        showCompass: true,
+        hideFieldDirection: true,
+      });
+      assertValidPhysicsSvg(upHidden);
+      expect(upHidden.svg).not.toContain("<polygon");
+      expect(upHidden.warnings.some((w) => w.includes("hideFieldDirection"))).toBe(true);
+    });
+
+    it("P08-4 螺线管（正常模式显示 N/S 与方向箭头；防泄题模式隐藏方向与极性）", () => {
+      const visible = renderP08({
+        templateId: "P08",
+        source: "solenoid",
+        polarity: "NS",
+        showCompass: true,
+        hideFieldDirection: false,
+      });
+      assertValidPhysicsSvg(visible);
+      expect(visible.svg).toContain(">N<");
+      expect(visible.svg).toContain(">S<");
+      expect(visible.svg).toContain("<polygon");
+
+      const hidden = renderP08({
+        templateId: "P08",
+        source: "solenoid",
+        polarity: "NS",
+        showCompass: true,
+        hideFieldDirection: true,
+      });
+      assertValidPhysicsSvg(hidden);
+      expect(hidden.svg).not.toContain("<polygon");
+      expect(hidden.svg).not.toContain(">N<");
+      expect(hidden.svg).not.toContain(">S<");
+      expect(hidden.warnings.some((w) => w.includes("hideFieldDirection"))).toBe(true);
+    });
+  });
+
+  describe("P09 液体压强与浮力", () => {
+    it("P09-1 漂浮物块 + 重力/浮力箭头 + 深度刻度 h1/h2", () => {
+      const spec: P09FigureSpec = {
+        templateId: "P09",
+        liquidLabel: "水",
+        liquidLevel: 0.72,
+        objectState: "floating",
+        objectLabel: "A",
+        forces: ["G", "F_buoy"],
+        depthMarkers: [
+          { label: "h1", depthRatio: 0.35 },
+          { label: "h2", depthRatio: 0.8 },
+        ],
+      };
+      const out = renderP09(spec);
+      assertValidPhysicsSvg(out);
+      expect(out.svg).toContain(">水<");
+      expect(out.svg).toContain(">A<");
+      expect(out.svg).toContain(">G<");
+      expect(out.svg).toContain(">F浮<");
+      expect(out.svg).toContain(">h1<");
+      expect(out.svg).toContain(">h2<");
+    });
+
+    it("P09-2 沉底物块（sinking，含 G / F_buoy / N 三力）", () => {
+      const spec: P09FigureSpec = {
+        templateId: "P09",
+        liquidLabel: "盐水",
+        liquidLevel: 0.65,
+        objectState: "sinking",
+        objectLabel: "B",
+        forces: ["G", "F_buoy", "N"],
+      };
+      const out = renderP09(spec);
+      assertValidPhysicsSvg(out);
+      expect(out.svg).toContain(">盐水<");
+      expect(out.svg).toContain(">B<");
+      expect(out.svg).toContain(">G<");
+      expect(out.svg).toContain(">F浮<");
+      expect(out.svg).toContain(">N<");
+    });
+
+    it("P09-3 悬浮与底部细线系住（suspended & submerged_tethered，含拉力 T）", () => {
+      const suspended = renderP09({
+        templateId: "P09",
+        liquidLevel: 0.7,
+        objectState: "suspended",
+        objectLabel: "C",
+        forces: ["G", "F_buoy"],
+      });
+      assertValidPhysicsSvg(suspended);
+      expect(suspended.svg).toContain(">C<");
+
+      const tethered = renderP09({
+        templateId: "P09",
+        liquidLabel: "酒精",
+        liquidLevel: 0.8,
+        objectState: "submerged_tethered",
+        objectLabel: "D",
+        forces: ["G", "F_buoy", "T"],
+      });
+      assertValidPhysicsSvg(tethered);
+      expect(tethered.svg).toContain(">酒精<");
+      expect(tethered.svg).toContain(">D<");
+      expect(tethered.svg).toContain(">T<");
+    });
+  });
+
+  describe("跨模板 100% 字节级确定性校验", () => {
+    it("全部 7 类物理模板同参数二次渲染逐字节一致", () => {
+      const renders: readonly (() => FigureRenderOutput)[] = [
+        () =>
+          renderP01({
+            templateId: "P01",
+            topology: "series",
+            components: [
+              { kind: "resistor", label: "R1" },
+              { kind: "bulb", label: "L1" },
+            ],
+            showCurrentArrow: true,
+          }),
+        () =>
+          renderP02({
+            templateId: "P02",
+            variant: "volt_amp_internal",
+            resistorLabels: ["Rx"],
+          }),
+        () =>
+          renderP04({
+            templateId: "P04",
+            mechanism: "lever",
+            leftArm: 3,
+            rightArm: 2,
+            tiltDeg: 10,
+          }),
+        () =>
+          renderP06({
+            templateId: "P06",
+            phenomenon: "both",
+            incidentAngleDeg: 40,
+            n1: 1,
+            n2: 1.4,
+          }),
+        () =>
+          renderP07({
+            templateId: "P07",
+            graphType: "v-t",
+            points: [
+              [0, 0],
+              [4, 8],
+              [8, 0],
+            ],
+            showArea: true,
+          }),
+        () =>
+          renderP08({
+            templateId: "P08",
+            source: "bar_magnet",
+            polarity: "NS",
+            showCompass: true,
+          }),
+        () =>
+          renderP09({
+            templateId: "P09",
+            liquidLevel: 0.7,
+            objectState: "floating",
+            forces: ["G", "F_buoy"],
+          }),
+      ];
+
+      for (const invoke of renders) {
+        const first = invoke();
+        const second = invoke();
+        expect(second.svg).toBe(first.svg);
+        expect(second.warnings).toEqual(first.warnings);
+      }
+    });
+  });
+});

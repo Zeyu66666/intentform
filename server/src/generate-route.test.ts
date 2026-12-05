@@ -3,12 +3,12 @@ import type { Server } from "node:http";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { parseSseEvent, LIMITS } from "@intentform/schema";
+import { parseDisputePayload, parseSseEvent, parseVerifySummary, LIMITS } from "@intentform/schema";
 import type { SseEvent } from "@intentform/schema";
 
 import { GENERATE_PATH, MAX_REQUEST_BYTES, createGenerateHandler, parseGenerateBody } from "./generate-route.ts";
 import { CLARIFY_ANSWER_MAX_CHARS } from "@intentform/schema";
-import { resolveLlmRuntimeConfig } from "@intentform/llm";
+import { MOCK_DISPUTED_LINE_ID, resolveLlmRuntimeConfig } from "@intentform/llm";
 
 const servers: Server[] = [];
 
@@ -280,5 +280,97 @@ describe("POST /api/generate · 蓝图", () => {
     });
     const text = await response.text();
     expect(text).not.toContain('"phase":"plan"');
+  });
+});
+
+describe("POST /api/generate · P45 答案独立核对", () => {
+  it("parseGenerateBody 接受布尔 verifyAnswers，缺省不附加字段，非布尔返回 400 invalid_verify_answers", () => {
+    const withTrue = parseGenerateBody(
+      JSON.stringify({ requirement: "出一份初二数学测验", verifyAnswers: true }),
+    );
+    expect(withTrue.ok).toBe(true);
+    if (withTrue.ok) expect(withTrue.request.verifyAnswers).toBe(true);
+
+    const withFalse = parseGenerateBody(
+      JSON.stringify({ requirement: "出一份初二数学测验", verifyAnswers: false }),
+    );
+    expect(withFalse.ok).toBe(true);
+    if (withFalse.ok) expect(withFalse.request.verifyAnswers).toBe(false);
+
+    const omitted = parseGenerateBody(JSON.stringify({ requirement: "出一份初二数学测验" }));
+    expect(omitted.ok).toBe(true);
+    if (omitted.ok) expect(omitted.request).not.toHaveProperty("verifyAnswers");
+
+    for (const bad of ["true", 1, null, {}, []]) {
+      const result = parseGenerateBody(
+        JSON.stringify({ requirement: "出一份初二数学测验", verifyAnswers: bad }),
+      );
+      expect(result.ok, JSON.stringify(bad)).toBe(false);
+      if (!result.ok) {
+        expect(result.status).toBe(400);
+        expect(result.error).toBe("invalid_verify_answers");
+      }
+    }
+  });
+
+  it("带 verifyAnswers=true：透传到生成器，SSE 流产出 verify 阶段、争议载荷与核对摘要并正常 done", async () => {
+    const baseUrl = await startServer();
+    const response = await fetch(`${baseUrl}${GENERATE_PATH}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ requirement: "出一份初二数学测验", verifyAnswers: true }),
+    });
+
+    expect(response.status).toBe(200);
+    const events = parseFrames(await response.text());
+    expect(events.some((event) => event.type === "phase" && event.phase === "verify")).toBe(true);
+
+    const dispute = events.find(
+      (event): event is Extract<SseEvent, { type: "field_error" }> =>
+        event.type === "field_error" && event.codes.includes("E_ANSWER_DISPUTED"),
+    );
+    expect(dispute?.id).toBe(MOCK_DISPUTED_LINE_ID);
+    expect(parseDisputePayload(dispute?.raw ?? "")).toEqual({
+      itemType: "single",
+      verdict: "disagree",
+      suggestedAnswer: "a",
+      reason: "3×4=12，应选选项 a",
+    });
+
+    const summary = events.find(
+      (event): event is Extract<SseEvent, { type: "thinking" }> =>
+        event.type === "thinking" && event.kind === "summary" && parseVerifySummary(event.delta) !== null,
+    );
+    expect(parseVerifySummary(summary?.delta ?? "")).toEqual({
+      total: 5,
+      agree: 4,
+      disagree: 1,
+      unsure: 0,
+    });
+    expect(events.at(-1)?.type).toBe("done");
+  });
+
+  it("非法 verifyAnswers 返回 400 JSON 且不启动 SSE", async () => {
+    const baseUrl = await startServer();
+    const response = await fetch(`${baseUrl}${GENERATE_PATH}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ requirement: "出一份初二数学测验", verifyAnswers: "yes" }),
+    });
+    expect(response.status).toBe(400);
+    const payload = (await response.json()) as Record<string, unknown>;
+    expect(payload).toMatchObject({ ok: false, error: "invalid_verify_answers" });
+  });
+
+  it("不带 verifyAnswers 时不触发 verify 阶段也不产出 q_verify_demo", async () => {
+    const baseUrl = await startServer();
+    const response = await fetch(`${baseUrl}${GENERATE_PATH}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ requirement: "出一份初二数学测验" }),
+    });
+    const text = await response.text();
+    expect(text).not.toContain('"phase":"verify"');
+    expect(text).not.toContain(MOCK_DISPUTED_LINE_ID);
   });
 });

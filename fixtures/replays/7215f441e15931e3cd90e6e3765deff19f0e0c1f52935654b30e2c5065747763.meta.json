@@ -1,0 +1,16 @@
+{
+  "recordedAt": "2026-11-27T02:51:00.944Z",
+  "model": "deepseek-chat",
+  "promptVersion": "verify.v1",
+  "schemaVersion": 1,
+  "requirementHash": "7215f441e15931e3cd90e6e3765deff19f0e0c1f52935654b30e2c5065747763",
+  "requirementPreview": "[{\"id\":\"q01\",\"type\":\"single\",\"title\":\"二次函数 $y=2x^2$ 的图象开口方向是（ ）\",\"options\":[{\"id",
+  "chunks": 218,
+  "totalMs": 1397,
+  "usage": {
+    "promptTokens": 779,
+    "completionTokens": 218
+  },
+  "upstream": "openai-compatible:api.deepseek.com",
+  "mode": "record"
+}

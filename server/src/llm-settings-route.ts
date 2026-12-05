@@ -13,6 +13,7 @@ import {
 } from "@intentform/schema";
 
 import { requireTeacher } from "./auth.ts";
+import { isProductionEnvironment } from "./security.ts";
 import {
   describeZodError,
   readJsonBody,
@@ -25,7 +26,7 @@ const BODY_MAX_BYTES = 8 * 1024;
 
 function canEdit(ctx: RouteContext, email: string): boolean {
   const admin = ctx.env.adminEmail;
-  return admin === "" || admin === email.toLowerCase();
+  return admin === "" ? !isProductionEnvironment(ctx.env.rawEnv) : admin === email.toLowerCase();
 }
 
 function viewOf(ctx: RouteContext, email: string): LlmSettingsResponse | undefined {

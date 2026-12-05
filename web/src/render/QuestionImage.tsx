@@ -14,9 +14,11 @@ import { API_PATHS, type ItemImage } from "@intentform/schema";
 export function QuestionImage({
   image,
   className = "",
+  eager = false,
 }: {
   readonly image: ItemImage | null | undefined;
   readonly className?: string;
+  readonly eager?: boolean;
 }): JSX.Element | null {
   if (image === null || image === undefined) return null;
   return (
@@ -24,7 +26,7 @@ export function QuestionImage({
       data-testid={`question-image-${image.assetId}`}
       src={API_PATHS.asset(image.assetId)}
       alt={image.alt ?? "题目配图"}
-      loading="lazy"
+      loading={eager ? "eager" : "lazy"}
       decoding="async"
       className={`my-2 max-h-72 w-auto max-w-full rounded-sm border border-line object-contain print:border-0 ${className}`}
     />

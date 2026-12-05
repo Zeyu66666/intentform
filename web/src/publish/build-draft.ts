@@ -27,6 +27,8 @@ import {
 
 /** `title` 取需求首行，最多这么多个字符（码点计，emoji 不会被劈成半个）。 */
 export const DRAFT_TITLE_MAX = 40;
+/** 优先从首个生成分节提取表单标题时的长度上限（码点计）。 */
+export const SECTION_TITLE_MAX = 20;
 /** 需求为空时的兜底标题。 */
 export const DEFAULT_FORM_TITLE = "未命名表单" as const;
 /** 与服务端 `describeFormErrors` 同一句话的开头，让"谁抓到的"不影响用户看到的文案。 */
@@ -93,16 +95,43 @@ export function deriveTitle(requirementText: string): string {
   return cut === "" ? DEFAULT_FORM_TITLE : cut;
 }
 
+/** 把多行文本压成单行并去掉首尾空白。 */
+function singleLineTrimmed(text: string): string {
+  return text
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
+    .join(" ");
+}
+
+/**
+ * 优先取首个非空 `section` 的标题（单行 trim 后截断至 ≤20 码点）；
+ * 没有可用分节时返回 `null`，交由需求文案兜底。
+ */
+function firstSectionTitle(fields: readonly FormItem[]): string | null {
+  for (const item of fields) {
+    if (item.type !== "section") continue;
+    const line = singleLineTrimmed(item.title);
+    if (line === "") continue;
+    const cut = sliceCodePoints(line, SECTION_TITLE_MAX).trim();
+    if (cut !== "") return cut;
+  }
+  return null;
+}
+
+/**
+ * 表单短标题：优先取首个非空生成分节标题（≤20 码点），否则回退到需求首行（≤40 码点）。
+ */
+export function deriveFormTitle(fields: readonly FormItem[], requirementText: string): string {
+  return firstSectionTitle(fields) ?? deriveTitle(requirementText);
+}
+
 /**
  * `meta.title`：≤200 字，把多行需求压成一行（列表页是单行展示）。
  * 与 `deriveTitle` 两个长度是故意的：列表页短、表单头长。
  */
 function deriveMetaTitle(requirementText: string): string {
-  const lines = requirementText
-    .split(/\r?\n/u)
-    .map((line) => line.trim())
-    .filter((line) => line !== "");
-  const single = sliceCodePoints(lines.join(" "), LIMITS.formTitleMax).trim();
+  const single = sliceCodePoints(singleLineTrimmed(requirementText), LIMITS.formTitleMax).trim();
   return single === "" ? DEFAULT_FORM_TITLE : single;
 }
 
@@ -286,6 +315,7 @@ export function buildPublishDraft(
   requirementText: string,
   kind: FormKind,
   plannedObjectives: readonly Objective[] = [],
+  derivedFrom?: string,
 ): PublishDraftResult {
   if (fields.length === 0) {
     return {
@@ -297,21 +327,26 @@ export function buildPublishDraft(
 
   const items = fields.map((item) => toWireItem(item, kind));
   const scoreSum = fields.reduce((sum, item) => sum + scoreOf(item), 0);
+  const sectionTitle = firstSectionTitle(fields);
 
   const meta: CreateFormRequest["schema"]["meta"] = {
     version: SCHEMA_VERSION,
     kind,
-    title: deriveMetaTitle(requirementText),
+    title: sectionTitle ?? deriveMetaTitle(requirementText),
     objectives: collectObjectives(fields, plannedObjectives),
     // 问卷绝不能带 totalScore（R6：`E_SCORE_SUM@meta.totalScore`）。
     ...(kind === "quiz" ? { totalScore: scoreSum } : {}),
   };
 
+  const trimmedDerivedFrom = derivedFrom?.trim();
   const request: CreateFormRequest = {
-    title: deriveTitle(requirementText),
+    title: deriveFormTitle(fields, requirementText),
     kind,
     schema: { meta, items },
     source: "generate",
+    ...(trimmedDerivedFrom !== undefined && trimmedDerivedFrom !== ""
+      ? { derivedFrom: trimmedDerivedFrom }
+      : {}),
   };
 
   // 与服务端同一套规则、同一个实现：这里过不了，服务端一定也过不了。

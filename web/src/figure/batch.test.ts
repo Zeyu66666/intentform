@@ -1,0 +1,239 @@
+import { describe, expect, it } from "vitest";
+
+import type { FigureGenerateRequest, FigureGenerateResponse, FormItem } from "@intentform/schema";
+
+import type { ApiResult } from "../api/http";
+import { MAX_FIGURE_BATCH, findMissingFigureItems, runFigureBatch } from "./batch";
+
+function makeReady(templateId: "M01" | "P03" = "M01"): Extract<FigureGenerateResponse, { readonly status: "ready" }> {
+  return {
+    ok: true,
+    status: "ready",
+    templateId,
+    spec: {
+      templateId: "M01",
+      a: 1,
+      b: 0,
+      c: 0,
+      xMin: -4,
+      xMax: 4,
+      showAxisOfSymmetry: true,
+      showVertex: true,
+      showRoots: true,
+      showYIntercept: false,
+    },
+    svg: '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="320"></svg>',
+    width: 480,
+    height: 320,
+    alt: "函数图像",
+    legend: [{ symbol: "V", text: "顶点 (0, 0)" }],
+    warnings: [],
+    cached: false,
+    source: "mock",
+    promptVersion: "figure.v3",
+  };
+}
+
+function makeItems(count: number): FormItem[] {
+  const items: FormItem[] = [
+    { id: "sec-1", type: "section", title: "第一部分", description: "分节不计入缺图" },
+  ];
+  for (let i = 1; i <= count; i += 1) {
+    if (i === 2) {
+      items.push({
+        id: `q-${String(i)}`,
+        type: "single",
+        title: `第 ${String(i)} 题已有图`,
+        required: true,
+        score: 5,
+        options: [
+          { id: "a", text: "A" },
+          { id: "b", text: "B" },
+        ],
+        answer: "a",
+        image: { assetId: "asset-existing", alt: "已有图" },
+      });
+    } else {
+      items.push({
+        id: `q-${String(i)}`,
+        type: "short",
+        title: `第 ${String(i)} 题求抛物线顶点`,
+        required: true,
+        score: 5,
+        maxLength: 200,
+      });
+    }
+  }
+  return items;
+}
+
+describe("batch（缺图清单与有界批量候选）", () => {
+  it("仅统计 type !== section 且 image === undefined 的缺图题目，并保留真实题号", () => {
+    const items = makeItems(5);
+    const missing = findMissingFigureItems(items);
+
+    expect(missing.map((m) => ({ itemId: m.itemId, ordinal: m.ordinal }))).toEqual([
+      { itemId: "q-1", ordinal: 1 },
+      { itemId: "q-3", ordinal: 3 },
+      { itemId: "q-4", ordinal: 4 },
+      { itemId: "q-5", ordinal: 5 },
+    ]);
+  });
+
+  it("强制上限 MAX_FIGURE_BATCH = 5：传入超过 5 道题时仅处理前 5 道", async () => {
+    expect(MAX_FIGURE_BATCH).toBe(5);
+    const missing = findMissingFigureItems(makeItems(8));
+    expect(missing.length).toBe(7);
+
+    const calledIds: string[] = [];
+    const summary = await runFigureBatch({
+      items: missing,
+      formId: "form-1",
+      baseVersionId: "ver-1",
+      concurrency: 2,
+      generateFigure: async (_formId, req: FigureGenerateRequest): Promise<ApiResult<FigureGenerateResponse>> => {
+        calledIds.push(req.itemId);
+        return { ok: true, data: makeReady() };
+      },
+    });
+
+    expect(summary.cancelled).toBe(false);
+    expect(calledIds).toHaveLength(5);
+    expect(Object.keys(summary.results)).toHaveLength(5);
+  });
+
+  it("单题失败 / clarify / unsupported 不阻塞队列后续题目", async () => {
+    const missing = findMissingFigureItems(makeItems(5));
+    const progressEvents: string[] = [];
+
+    const summary = await runFigureBatch({
+      items: missing,
+      formId: "form-1",
+      baseVersionId: "ver-1",
+      concurrency: 1,
+      onProgress: (update) => {
+        progressEvents.push(`${update.itemId}:${update.state}`);
+      },
+      generateFigure: async (_formId, req): Promise<ApiResult<FigureGenerateResponse>> => {
+        if (req.itemId === "q-1") {
+          return { ok: false, failure: { status: 500, code: "internal", message: "服务繁忙" } };
+        }
+        if (req.itemId === "q-3") {
+          return {
+            ok: true,
+            data: {
+              ok: true,
+              status: "clarify",
+              question: "请补充斜面倾角",
+              hints: ["30°"],
+              source: "mock",
+              promptVersion: "figure.v3",
+            },
+          };
+        }
+        if (req.itemId === "q-4") {
+          return {
+            ok: true,
+            data: {
+              ok: true,
+              status: "unsupported",
+              reason: "写实照片不支持",
+              suggestion: "请手工上传",
+              source: "mock",
+              promptVersion: "figure.v3",
+            },
+          };
+        }
+        return { ok: true, data: makeReady() };
+      },
+    });
+
+    expect(summary.cancelled).toBe(false);
+    expect(summary.results["q-1"]?.status).toBe("error");
+    expect(summary.results["q-3"]?.status).toBe("clarify");
+    expect(summary.results["q-4"]?.status).toBe("unsupported");
+    expect(summary.results["q-5"]?.status).toBe("ready");
+    expect(progressEvents).toEqual([
+      "q-1:running",
+      "q-1:done",
+      "q-3:running",
+      "q-3:done",
+      "q-4:running",
+      "q-4:done",
+      "q-5:running",
+      "q-5:done",
+    ]);
+  });
+
+  it("中途取消停止后续请求并保留已完成候选结果", async () => {
+    const missing = findMissingFigureItems(makeItems(6));
+    const controller = new AbortController();
+    const calledIds: string[] = [];
+
+    const summary = await runFigureBatch({
+      items: missing,
+      formId: "form-1",
+      baseVersionId: "ver-1",
+      concurrency: 1,
+      signal: controller.signal,
+      onProgress: (update) => {
+        if (update.itemId === "q-1" && update.state === "done") {
+          controller.abort();
+        }
+      },
+      generateFigure: async (_formId, req): Promise<ApiResult<FigureGenerateResponse>> => {
+        calledIds.push(req.itemId);
+        return { ok: true, data: makeReady() };
+      },
+    });
+
+    expect(summary.cancelled).toBe(true);
+    expect(calledIds).toEqual(["q-1"]);
+    expect(summary.results["q-1"]?.status).toBe("ready");
+    expect(summary.results["q-3"]).toBeUndefined();
+  });
+
+  it("并发在途请求飞行中取消：晚到 resolve 不写回 results 也不触发 done 回调", async () => {
+    const missing = findMissingFigureItems(makeItems(5));
+    const controller = new AbortController();
+    const calledIds: string[] = [];
+    const doneIds: string[] = [];
+    const pendingResolvers: Array<(value: ApiResult<FigureGenerateResponse>) => void> = [];
+
+    const batchPromise = runFigureBatch({
+      items: missing,
+      formId: "form-1",
+      baseVersionId: "ver-1",
+      concurrency: 2,
+      signal: controller.signal,
+      onProgress: (update) => {
+        if (update.state === "done") {
+          doneIds.push(update.itemId);
+        }
+      },
+      generateFigure: (_formId, req) => {
+        calledIds.push(req.itemId);
+        return new Promise<ApiResult<FigureGenerateResponse>>((resolve) => {
+          pendingResolvers.push(resolve);
+        });
+      },
+    });
+
+    // 等两个并发 worker 都进入在途请求
+    await Promise.resolve();
+    expect(calledIds).toEqual(["q-1", "q-3"]);
+    expect(pendingResolvers).toHaveLength(2);
+
+    // 两个在途请求尚未完成时取消
+    controller.abort();
+    for (const resolve of pendingResolvers) {
+      resolve({ ok: true, data: makeReady() });
+    }
+
+    const summary = await batchPromise;
+    expect(summary.cancelled).toBe(true);
+    expect(summary.results).toEqual({});
+    expect(doneIds).toEqual([]);
+    expect(calledIds).toEqual(["q-1", "q-3"]);
+  });
+});

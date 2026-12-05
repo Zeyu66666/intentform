@@ -42,7 +42,7 @@ export interface HttpRequestOptions {
    * 用 `POST` 转发会让路径语义和权限校验都对不上。`DELETE` 只用于表单删除，
    * 与读取同一个路径，靠方法区分。
    */
-  readonly method?: "GET" | "POST" | "PATCH" | "DELETE";
+  readonly method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   /** 有值才序列化并带 `Content-Type`；`undefined` 表示无请求体。 */
   readonly body?: unknown;
   /**

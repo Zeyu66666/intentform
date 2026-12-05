@@ -24,12 +24,14 @@ import {
   LIMITS,
   type BloomLevel,
   type ChoiceOption,
+  type FigureRecipeRecord,
   type FormItem,
   type ItemImage,
   type Objective,
 } from "@intentform/schema";
 
 import type { TeacherApi } from "../api/teacher";
+import type { ReadyFigureCandidate } from "../figure/figure-state";
 import { BLOOM_LABELS } from "../bloom";
 import { TYPE_LABELS } from "../render/FieldRegistry";
 import { ItemImageEditor } from "./ItemImageEditor";
@@ -87,8 +89,12 @@ export interface ItemEditorProps {
   readonly hasDraft: boolean;
   readonly index: number;
   readonly formId: string;
+  readonly baseVersionId?: string;
   readonly api: TeacherApi;
   readonly onImage: (image: ItemImage | null) => void;
+  readonly savedRecipe?: FigureRecipeRecord | null;
+  readonly onRecipeSaved?: (recipe: FigureRecipeRecord) => void;
+  readonly batchCandidate?: ReadyFigureCandidate | null;
   readonly objectives: readonly Objective[];
   /** 上移/下移的**绝对**目标下标；`null` 表示到头了。 */
   readonly upTarget: number | null;
@@ -116,8 +122,12 @@ export function ItemEditor({
   hasDraft,
   index,
   formId,
+  baseVersionId,
   api,
   onImage,
+  savedRecipe,
+  onRecipeSaved,
+  batchCandidate,
   objectives,
   upTarget,
   downTarget,
@@ -228,7 +238,19 @@ export function ItemEditor({
       </Group>
 
       <Group title="配图" hint="几何图形、实验装置等需要看图作答的题目">
-        <ItemImageEditor formId={formId} api={api} image={draft.image} onImage={onImage} />
+        <ItemImageEditor
+          formId={formId}
+          api={api}
+          image={draft.image}
+          onImage={onImage}
+          {...(baseVersionId === undefined ? {} : { baseVersionId })}
+          itemId={item.id}
+          stem={draft.stem}
+          options={draft.options}
+          {...(savedRecipe === undefined ? {} : { savedRecipe })}
+          {...(onRecipeSaved === undefined ? {} : { onRecipeSaved })}
+          {...(batchCandidate === undefined ? {} : { batchCandidate })}
+        />
       </Group>
 
       {isChoice ? (

@@ -39,7 +39,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version-file: .nvmrc
           cache: pnpm
 
       - name: 安装依赖（严格按 lockfile）
@@ -53,6 +53,15 @@ jobs:
 
       - name: Test（无 Key 回放）
         run: pnpm test
+
+      - name: HTTP 闭环（无 Key）
+        run: pnpm verify
+
+      - name: 生产浏览器闭环（含零 Key 回放）
+        if: runner.os == 'Windows'
+        env:
+          EVIDENCE_DIR: ${{ runner.temp }}/intentform-browser-evidence
+        run: node scripts/browser-closed-loop.mjs
 
       - name: 密钥与个人信息扫描（工作区）
         run: node scripts/secret-scan.mjs

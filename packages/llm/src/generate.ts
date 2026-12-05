@@ -15,7 +15,9 @@ import {
   LIMITS,
   SCHEMA_VERSION,
   compareWithBlueprint,
+  formatVerifySummary,
   inferFormKind,
+  serializeDisputePayload,
   summarizeBlueprint,
   type FormBlueprint,
 } from "@intentform/schema";
@@ -26,7 +28,12 @@ import { LlmError, toErrorEventBody } from "./errors.ts";
 import { silentLogger } from "./logger.ts";
 import type { LlmLogger } from "./logger.ts";
 import { LineSplitter } from "./line-splitter.ts";
-import { createMockRepairHook, createProviderRepairHook, noopRepairHook } from "./repair.ts";
+import {
+  createMockRepairHook,
+  createProviderRepairHook,
+  createReplayRepairHook,
+  noopRepairHook,
+} from "./repair.ts";
 import type { FailedLine, RepairHook } from "./repair.ts";
 import { replayKey } from "./replay-key.ts";
 import {
@@ -40,6 +47,13 @@ import type { TokenUsage } from "./provider.ts";
 import { runPublishGate } from "./publish-gate.ts";
 import { isStrictSubset, normalizeCodes, validateLine } from "./validate-line.ts";
 import type { GeneratedNode } from "./validate-line.ts";
+import {
+  createDefaultVerifier,
+  stripAnswersForVerify,
+  toDisputePayload,
+  type AnswerVerifier,
+  type VerifyFormResult,
+} from "./verify.ts";
 
 /** 生成结果的占位版本 id：I2 没有数据库，但契约要求非空字符串。 */
 export function placeholderVersionId(requirement: string, model: string): string {
@@ -73,6 +87,8 @@ export interface GenerateOptions {
    * 它**不影响回放键**：键只认 `requirement` 原文（补答已拼进那一串里）。
    */
   readonly clarifyNote?: string;
+  /** P45 答案独立核对开关：仅 `quiz` 生效，通过整表门禁后执行二次盲做核对。 */
+  readonly verifyAnswers?: boolean;
 }
 
 export interface GeneratorDeps {
@@ -81,6 +97,8 @@ export interface GeneratorDeps {
   readonly source?: DeltaSource;
   /** 修复实现。不传时 live/record 走真实上游，其余模式不修复。 */
   readonly repair?: RepairHook;
+  /** P45 答案独立核对实现。不传时按 `config.mode` 选择默认核对器。 */
+  readonly verify?: AnswerVerifier;
   readonly logger?: LlmLogger;
   readonly clock?: Clock;
 }
@@ -144,12 +162,14 @@ export async function* generateForm(
     readonly signal?: AbortSignal;
     readonly blueprint?: FormBlueprint;
     readonly kind?: FormKind;
+    readonly verifyAnswers?: boolean;
   } = {
     requirement,
     startedAt,
     ...(options.signal === undefined ? {} : { signal: options.signal }),
     ...(options.blueprint === undefined ? {} : { blueprint: options.blueprint }),
     ...(options.kind === undefined ? {} : { kind: options.kind }),
+    ...(options.verifyAnswers === true ? { verifyAnswers: true } : {}),
   };
 
   yield { type: "phase", phase: "understand", ts: clock() };
@@ -381,6 +401,75 @@ export async function* generateForm(
       };
     }
 
+    if (options.verifyAnswers === true && kind === "quiz") {
+      yield { type: "phase", phase: "verify", ts: clock() };
+      const items = fields.map((field) => field.node);
+      const verifier =
+        deps.verify ??
+        createDefaultVerifier(deps.config, {
+          clock: wallClock,
+          logger,
+        });
+
+      let verification: VerifyFormResult;
+      try {
+        verification = await verifier(
+          items,
+          options.signal === undefined ? undefined : { signal: options.signal },
+        );
+      } catch (error) {
+        // replay 未命中/配置错误与用户取消必须显式外抛，绝不静默伪造核对通过或回落 mock。
+        if (
+          (error instanceof LlmError &&
+            (error.code === "llm_config" || error.code === "llm_cancelled")) ||
+          options.signal?.aborted === true
+        ) {
+          throw error;
+        }
+        logger(
+          "warn",
+          "answer verification failed",
+          error instanceof Error ? error.message : String(error),
+        );
+        const blindItems = stripAnswersForVerify(items);
+        verification = {
+          results: blindItems.map((item) => ({
+            id: item.id,
+            itemType: item.type,
+            verdict: "unsure" as const,
+          })),
+          summary: {
+            total: blindItems.length,
+            agree: 0,
+            disagree: 0,
+            unsure: blindItems.length,
+          },
+        };
+      }
+
+      const fieldById = new Map<string, AcceptedField>(
+        fields.map((field) => [field.node.id, field]),
+      );
+      for (const result of verification.results) {
+        if (result.verdict !== "disagree") continue;
+        const field = fieldById.get(result.id);
+        if (field === undefined) continue;
+        const payload = toDisputePayload(result);
+        yield {
+          type: "field_error",
+          index: field.index,
+          id: field.node.id,
+          codes: ["E_ANSWER_DISPUTED"],
+          raw: serializeDisputePayload(payload),
+        };
+      }
+      yield {
+        type: "thinking",
+        kind: "summary",
+        delta: formatVerifySummary(verification.summary),
+      };
+    }
+
     const totalMs = clock() - startedAt;
     const resolvedUsage = usage ?? estimateUsage(requirement, fields);
     yield {
@@ -433,7 +522,7 @@ function estimateUsage(requirement: string, fields: readonly AcceptedField[]): T
 
 function defaultRepairFor(config: LlmRuntimeConfig): RepairHook {
   if (config.mode === "live" || config.mode === "record") return createProviderRepairHook(config);
-  // mock 的坏行是内置脚本自己写的，修法也自己知道；replay 没有第二次上游可打，只能如实报失败。
+  if (config.mode === "replay") return createReplayRepairHook(config);
   if (config.mode === "mock") return createMockRepairHook();
   return noopRepairHook;
 }

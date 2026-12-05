@@ -13,8 +13,8 @@
 |---|---|---|
 | 一台 Windows 电脑 | —— | —— |
 | 仓库代码 | 文件夹 `D:\project1\intentform` 存在 | 从 GitHub 克隆下来 |
-| Node.js（≥20.11） | 开终端敲 `node -v`，看到 `v20.x`/`v22.x`/`v24.x` 都行 | 去 nodejs.org 下 LTS 版，一路下一步 |
-| pnpm | 敲 `pnpm -v`，看到版本号 | 敲 `npm i -g pnpm` |
+| Node.js 24 LTS | `node -v` 显示 `v24.x` | 从 nodejs.org 安装 Node 24 |
+| pnpm 11.24.0 | `pnpm -v` 显示 `11.24.0` | `npm i -g pnpm@11.24.0` |
 | Chrome 浏览器 | 装了就有 | 装一个（自动化脚本要用它） |
 | DeepSeek API Key（可选） | 一串 `sk-` 开头的字符 | **没有也能录**，只是播的是录好的模型输出，见 §3 |
 

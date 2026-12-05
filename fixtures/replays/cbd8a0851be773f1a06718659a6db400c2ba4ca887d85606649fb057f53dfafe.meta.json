@@ -1,0 +1,16 @@
+{
+  "recordedAt": "2026-11-27T08:55:46.507Z",
+  "model": "deepseek-chat",
+  "promptVersion": "figure.v2",
+  "schemaVersion": 1,
+  "requirementHash": "cbd8a0851be773f1a06718659a6db400c2ba4ca887d85606649fb057f53dfafe",
+  "requirementPreview": "<question_stem>\n实验室制取蒸馏水时需组装蒸馏装置，温度计水银球应位于蒸馏烧瓶支管口处，冷凝管采用下口进水、上口出水，并使用酒精灯加热，请画出该实",
+  "chunks": 177,
+  "totalMs": 1151,
+  "usage": {
+    "promptTokens": 3096,
+    "completionTokens": 177
+  },
+  "upstream": "openai-compatible:api.deepseek.com",
+  "mode": "record"
+}

@@ -109,6 +109,8 @@ export interface GenerateRequest {
   readonly blueprint?: FormBlueprint;
   /** 教师在生成页选择的表单类型；省略时由需求文本推断。 */
   readonly kind?: FormKind;
+  /** P45 答案独立核对开关；缺省时不附带该字段以保持历史请求形态不变。 */
+  readonly verifyAnswers?: boolean;
 }
 
 export type RequirementParseResult =
@@ -199,6 +201,15 @@ export function parseGenerateBody(text: string): RequirementParseResult {
     }
     blueprint = parsedBlueprint.blueprint;
   }
+  const rawVerifyAnswers = (parsed as Record<string, unknown>)["verifyAnswers"];
+  if (rawVerifyAnswers !== undefined && typeof rawVerifyAnswers !== "boolean") {
+    return {
+      ok: false,
+      status: 400,
+      error: "invalid_verify_answers",
+      message: "verifyAnswers 必须是布尔值",
+    };
+  }
 
   return {
     ok: true,
@@ -208,6 +219,7 @@ export function parseGenerateBody(text: string): RequirementParseResult {
       clarifyNote: describeClarifications(clarifications),
       ...(blueprint === undefined ? {} : { blueprint }),
       ...(kindResult.data === undefined ? {} : { kind: kindResult.data }),
+      ...(rawVerifyAnswers === undefined ? {} : { verifyAnswers: rawVerifyAnswers }),
     },
   };
 }
@@ -327,6 +339,9 @@ export function createGenerateHandler(options: GenerateRouteOptions = {}): Gener
               ? {}
               : { blueprint: parsed.request.blueprint }),
             ...(parsed.request.kind === undefined ? {} : { kind: parsed.request.kind }),
+            ...(parsed.request.verifyAnswers === undefined
+              ? {}
+              : { verifyAnswers: parsed.request.verifyAnswers }),
             signal: controller.signal,
           },
         ),

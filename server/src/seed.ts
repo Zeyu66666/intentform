@@ -49,7 +49,7 @@ const SURVEY_FEEDBACK: readonly { readonly gain: string; readonly load: string; 
   { gain: "还不确定，需要再练", load: "2", suggest: "希望能再讲一遍配方法" },
 ];
 
-function demoQuizSchema(): unknown {
+export function demoQuizSchema(): unknown {
   return {
     meta: {
       version: 1,
@@ -150,7 +150,7 @@ function demoQuizSchema(): unknown {
   };
 }
 
-function demoSurveySchema(): unknown {
+export function demoSurveySchema(): unknown {
   return {
     meta: {
       version: 1,

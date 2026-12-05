@@ -59,6 +59,7 @@ export function requiresUpstreamCredentials(mode: LlmMode): boolean {
  */
 export * from "./config.ts";
 export * from "./errors.ts";
+export * from "./figure.ts";
 export * from "./fixtures.ts";
 export * from "./generate.ts";
 export * from "./grade-short.ts";
@@ -75,3 +76,4 @@ export * from "./sources.ts";
 export * from "./supplement.ts";
 export * from "./sse-writer.ts";
 export * from "./validate-line.ts";
+export * from "./verify.ts";

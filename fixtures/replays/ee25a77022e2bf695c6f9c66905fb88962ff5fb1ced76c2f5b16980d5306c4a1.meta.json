@@ -1,0 +1,16 @@
+{
+  "recordedAt": "2026-11-27T08:18:12.391Z",
+  "model": "deepseek-chat",
+  "promptVersion": "figure.v1",
+  "schemaVersion": 1,
+  "requirementHash": "ee25a77022e2bf695c6f9c66905fb88962ff5fb1ced76c2f5b16980d5306c4a1",
+  "requirementPreview": "<question_stem>\n在 △ABC 中，∠A = 70°，∠B = 50°，AD 是 BC 边上的高，求 ∠BAD 的度数。\n</question_s",
+  "chunks": 135,
+  "totalMs": 1206,
+  "usage": {
+    "promptTokens": 1286,
+    "completionTokens": 135
+  },
+  "upstream": "openai-compatible:api.deepseek.com",
+  "mode": "record"
+}

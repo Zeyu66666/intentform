@@ -136,7 +136,7 @@ export async function handleSuggestPatch(ctx: RouteContext): Promise<void> {
 
   // 套用后的表单只用于算 issues，不落库。
   const applied = applyPatch(schema, result.ops);
-  const source = result.source === "mock" ? "mock" : result.source === "record" ? "record" : "live";
+  const source: SuggestPatchResponse["source"] = result.source;
   const scope: SuggestScope = target === undefined ? { kind: "form" } : { kind: "item", itemId: target };
   const response: SuggestPatchResponse = {
     ok: true,

@@ -97,11 +97,11 @@ describe("buildDocx", () => {
   });
 
   it("有配图时写入 word/media 与 drawing；PNG 尺寸从文件头读出", () => {
-    const png = new Uint8Array(
-      Buffer.from(
+    const png = Uint8Array.from(
+      atob(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-        "base64",
       ),
+      (character) => character.charCodeAt(0),
     );
     expect(imageSize(png, "image/png")).toEqual({ width: 1, height: 1 });
     const withImage = formSchema.parse({

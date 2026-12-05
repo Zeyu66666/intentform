@@ -1,0 +1,16 @@
+{
+  "recordedAt": "2026-12-01T13:54:58.908Z",
+  "model": "deepseek-chat",
+  "promptVersion": "figure.v3",
+  "schemaVersion": 1,
+  "requirementHash": "3bf0c6f06e31b7e40e1415c9caaac40dcbc34a07cd40daee8c5ee005beaedb25",
+  "requirementPreview": "<question_stem>\n实验室采用蒸馏装置淡化海水并收集冷凝水，绘制标准蒸馏实验装置图。\n</question_stem>",
+  "chunks": 200,
+  "totalMs": 1639,
+  "usage": {
+    "promptTokens": 4284,
+    "completionTokens": 200
+  },
+  "upstream": "openai-compatible:api.deepseek.com",
+  "mode": "record"
+}

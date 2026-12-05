@@ -203,6 +203,13 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
   slug: "收集页短链",
   formVersionId: "版本 id",
   answers: "答卷",
+  submitToken: "提交令牌",
+  rosterSubmitCode: "个人提交码",
+  collectionClosed: "收卷开关",
+  closesAt: "截止时间",
+  rosterAllowResubmit: "允许重复提交",
+  entries: "名单条目",
+  text: "名单文本",
 };
 
 function pathOf(issue: ZodIssueLike): readonly (string | number | symbol)[] {

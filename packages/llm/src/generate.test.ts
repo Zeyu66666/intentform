@@ -1,14 +1,55 @@
-import { describe, expect, it } from "vitest";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-import { formItemSchema } from "@intentform/schema";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { formItemSchema, parseDisputePayload, parseVerifySummary, SCHEMA_VERSION } from "@intentform/schema";
 import type { SseEventBody } from "@intentform/schema";
 
-import { REPLAY_MISS_HINT } from "./fixtures.ts";
+import { checkFixtures } from "./check-fixtures.ts";
+import { LlmError } from "./errors.ts";
+import { createFixtureMeta, REPLAY_MISS_HINT, writeFixture } from "./fixtures.ts";
 import { generateForm, inferFormKind, placeholderVersionId } from "./generate.ts";
 import type { LlmRuntimeConfig } from "./config.ts";
 import { resolveLlmRuntimeConfig } from "./config.ts";
+import type { FetchLike } from "./provider.ts";
+import { createProviderRepairHook, REPAIR_PROMPT_VERSION, repairReplayRequirement } from "./repair.ts";
+import { replayKey } from "./replay-key.ts";
 import type { DeltaSource, SourceDelta, SourceLabel } from "./sources.ts";
-import { MOCK_BROKEN_LINE_ID, mockLines } from "./sources.ts";
+import {
+  createRecordSource,
+  MOCK_BROKEN_LINE_ID,
+  MOCK_DISPUTED_LINE_ID,
+  mockLines,
+} from "./sources.ts";
+import { VERIFY_PROMPT_VERSION } from "./verify.ts";
+
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+async function makeTempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "intentform-generate-repair-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function fakeSseResponse(content: string): Response {
+  const chunks = [content.slice(0, 24), content.slice(24)];
+  const body =
+    chunks
+      .map((piece) => `data: ${JSON.stringify({ choices: [{ delta: { content: piece } }] })}\n\n`)
+      .join("") +
+    `data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 120, completion_tokens: 80 } })}\n\n` +
+    "data: [DONE]\n\n";
+  return new Response(body, {
+    status: 200,
+    headers: { "content-type": "text/event-stream" },
+  });
+}
 
 const MOCK_CONFIG: LlmRuntimeConfig = resolveLlmRuntimeConfig("mock", {}, {});
 
@@ -453,5 +494,472 @@ describe("generateForm · 蓝图阶段（R-06）", () => {
     expect(
       bodies.some((body) => body.type === "thinking" && body.delta.includes("蓝图")),
     ).toBe(false);
+  });
+});
+
+describe("generateForm · P45 答案独立核对", () => {
+  it("mockLines 在 verifyAnswers 缺省或 false 时逐字节不变，仅 quiz + true 时追加 q_verify_demo", () => {
+    const baseQuiz = mockLines("初二数学测验", "quiz");
+    const falseQuiz = mockLines("初二数学测验", "quiz", { verifyAnswers: false });
+    const verifyQuiz = mockLines("初二数学测验", "quiz", { verifyAnswers: true });
+    expect(falseQuiz).toEqual(baseQuiz);
+    expect(baseQuiz.some((line) => line.includes(MOCK_DISPUTED_LINE_ID))).toBe(false);
+    expect(verifyQuiz.length).toBe(baseQuiz.length + 1);
+    expect(verifyQuiz.slice(0, baseQuiz.length)).toEqual(baseQuiz);
+    expect(verifyQuiz.at(-1)).toContain(MOCK_DISPUTED_LINE_ID);
+
+    const baseSurvey = mockLines("课堂问卷", "survey");
+    const verifySurvey = mockLines("课堂问卷", "survey", { verifyAnswers: true });
+    expect(verifySurvey).toEqual(baseSurvey);
+  });
+
+  it("mock 模式开启 verifyAnswers：发 phase=verify、E_ANSWER_DISPUTED 争议载荷、核对摘要，且不阻塞 done", async () => {
+    const bodies: SseEventBody[] = [];
+    for await (const body of generateForm(
+      { config: MOCK_CONFIG },
+      { requirement: "出一份初二数学测验", verifyAnswers: true },
+    )) {
+      bodies.push(body);
+    }
+
+    const phases = bodies
+      .filter((body): body is Extract<SseEventBody, { type: "phase" }> => body.type === "phase")
+      .map((body) => body.phase);
+    expect(phases).toEqual(["understand", "generate", "validate", "repair", "verify", "done"]);
+
+    const fields = bodies.filter(
+      (body): body is Extract<SseEventBody, { type: "field" }> => body.type === "field",
+    );
+    const demoField = fields.find((field) => field.node.id === MOCK_DISPUTED_LINE_ID);
+    expect(demoField).toBeDefined();
+
+    const disputedErrors = bodies.filter(
+      (body): body is Extract<SseEventBody, { type: "field_error" }> =>
+        body.type === "field_error" && body.codes.includes("E_ANSWER_DISPUTED"),
+    );
+    expect(disputedErrors).toHaveLength(1);
+    expect(disputedErrors[0]?.id).toBe(MOCK_DISPUTED_LINE_ID);
+    expect(disputedErrors[0]?.index).toBe(demoField?.index);
+    expect(parseDisputePayload(disputedErrors[0]?.raw ?? "")).toEqual({
+      itemType: "single",
+      verdict: "disagree",
+      suggestedAnswer: "a",
+      reason: "3×4=12，应选选项 a",
+    });
+
+    const summaryThinking = bodies.find(
+      (body): body is Extract<SseEventBody, { type: "thinking" }> =>
+        body.type === "thinking" && body.kind === "summary" && parseVerifySummary(body.delta) !== null,
+    );
+    expect(summaryThinking).toBeDefined();
+    expect(parseVerifySummary(summaryThinking?.delta ?? "")).toEqual({
+      total: 5,
+      agree: 4,
+      disagree: 1,
+      unsure: 0,
+    });
+    expect(bodies.at(-1)).toMatchObject({ type: "done", stats: { errors: 0, repairs: 1 } });
+  });
+
+  it("number 题争议使用 number 类型的 suggestedAnswer（符合 numberDisputePayloadSchema）", async () => {
+    const bodies: SseEventBody[] = [];
+    for await (const body of generateForm(
+      {
+        config: MOCK_CONFIG,
+        verify: async () => ({
+          results: [
+            {
+              id: "q_number",
+              itemType: "number",
+              verdict: "disagree",
+              suggestedAnswer: 8,
+              reason: "验算结果为 8",
+            },
+          ],
+          summary: { total: 4, agree: 3, disagree: 1, unsure: 0 },
+        }),
+      },
+      { requirement: "出一份初二数学测验", verifyAnswers: true },
+    )) {
+      bodies.push(body);
+    }
+
+    const disputed = bodies.find(
+      (body): body is Extract<SseEventBody, { type: "field_error" }> =>
+        body.type === "field_error" && body.codes.includes("E_ANSWER_DISPUTED"),
+    );
+    expect(disputed?.id).toBe("q_number");
+    const payload = parseDisputePayload(disputed?.raw ?? "");
+    expect(payload).toEqual({
+      itemType: "number",
+      verdict: "disagree",
+      suggestedAnswer: 8,
+      reason: "验算结果为 8",
+    });
+    expect(bodies.at(-1)).toMatchObject({ type: "done" });
+  });
+
+  it("survey 即使传 verifyAnswers=true 也不进入 verify 阶段", async () => {
+    let called = false;
+    const bodies: SseEventBody[] = [];
+    for await (const body of generateForm(
+      {
+        config: MOCK_CONFIG,
+        verify: async () => {
+          called = true;
+          return { results: [], summary: { total: 0, agree: 0, disagree: 0, unsure: 0 } };
+        },
+      },
+      { requirement: "收集课堂反馈", kind: "survey", verifyAnswers: true },
+    )) {
+      bodies.push(body);
+    }
+    expect(called).toBe(false);
+    expect(bodies.some((body) => body.type === "phase" && body.phase === "verify")).toBe(false);
+    expect(bodies.at(-1)).toMatchObject({ type: "done" });
+  });
+
+  it("replay 模式下 verify fixture 未命中时必须显式报错 llm_config，绝不静默成功", async () => {
+    const replayConfig = resolveLlmRuntimeConfig(
+      "replay",
+      { LLM_REPLAY_SPEED: "instant" },
+      { fixtureDir: "./fixtures/replays-does-not-exist" },
+    );
+    const singleLine = `${JSON.stringify({
+      type: "single",
+      id: "q_replay_v",
+      title: "回放核对题",
+      required: true,
+      score: 5,
+      bloom: "remember",
+      knowledgePoint: "kp_basic",
+      options: [
+        { id: "a", text: "1" },
+        { id: "b", text: "2" },
+      ],
+      answer: "a",
+    })}\n`;
+    const bodies: SseEventBody[] = [];
+    for await (const body of generateForm(
+      { config: replayConfig, source: scriptedSource([singleLine], "replay") },
+      { requirement: "回放核对测试", verifyAnswers: true },
+    )) {
+      bodies.push(body);
+    }
+
+    expect(bodies.some((body) => body.type === "phase" && body.phase === "verify")).toBe(true);
+    expect(bodies.some((body) => body.type === "done")).toBe(false);
+    const last = bodies.at(-1);
+    expect(last?.type).toBe("error");
+    if (last?.type === "error") {
+      expect(last.code).toBe("llm_config");
+      expect(last.message).toContain("回放未命中");
+    }
+  });
+
+  it("非配置类异常（如上游抖动）降级为全部 unsure 摘要，且不阻塞 done", async () => {
+    const bodies: SseEventBody[] = [];
+    for await (const body of generateForm(
+      {
+        config: MOCK_CONFIG,
+        verify: async () => {
+          throw new LlmError("llm_upstream", "上游临时超时");
+        },
+      },
+      { requirement: "出一份初二数学测验", verifyAnswers: true },
+    )) {
+      bodies.push(body);
+    }
+
+    const summaryThinking = bodies.find(
+      (body): body is Extract<SseEventBody, { type: "thinking" }> =>
+        body.type === "thinking" && body.kind === "summary" && parseVerifySummary(body.delta) !== null,
+    );
+    expect(parseVerifySummary(summaryThinking?.delta ?? "")).toEqual({
+      total: 5,
+      agree: 0,
+      disagree: 0,
+      unsure: 5,
+    });
+    expect(bodies.at(-1)).toMatchObject({ type: "done" });
+  });
+});
+
+describe("generateForm · repair.v1 录制与回放闭环（P48）", () => {
+  it("repairReplayRequirement 对坏行顺序与空白差异具备确定性", () => {
+    const lineA = {
+      index: 1,
+      id: "q_a",
+      raw: '{"id":"q_a"}',
+      codes: ["E_SCHEMA_SHAPE"] as const,
+      detail: "bad a",
+    };
+    const lineB = {
+      index: 3,
+      id: "q_b",
+      raw: '{"id":"q_b"}',
+      codes: ["E_BLOOM_INVALID"] as const,
+      detail: "bad b",
+    };
+    const first = repairReplayRequirement({
+      requirement: "  出一份   初二数学测验 \r\n",
+      round: 1,
+      lines: [lineB, lineA],
+    });
+    const second = repairReplayRequirement({
+      requirement: "出一份 初二数学测验",
+      round: 1,
+      lines: [lineA, lineB],
+    });
+    expect(first).toBe(second);
+    expect(first.startsWith("round=1\n出一份 初二数学测验\n")).toBe(true);
+  });
+
+  it("record 写入 generate.v7 + repair.v1，replay 断网无 Key 完整复现 field_error → repair(fixed) → field → done", async () => {
+    const fixtureDir = await makeTempDir();
+    const requirement = "出一份初二数学随堂小测（带修复演示）";
+
+    const goodLine = JSON.stringify({
+      type: "single",
+      id: "q_good",
+      title: "2 + 3 等于几？",
+      required: true,
+      score: 5,
+      bloom: "remember",
+      knowledgePoint: "kp_basic",
+      options: [
+        { id: "a", text: "5" },
+        { id: "b", text: "6" },
+      ],
+      answer: "a",
+    });
+    const brokenLine = JSON.stringify({
+      type: "single",
+      id: "q_fix_me",
+      title: "3 × 4 等于几？",
+      required: true,
+      score: 5,
+      bloom: "memorize",
+      knowledgePoint: "kp_basic",
+      options: [
+        { id: "a", text: "12" },
+        { id: "b", text: "9" },
+      ],
+      answer: "z",
+    });
+    const fixedLine = JSON.stringify({
+      type: "single",
+      id: "q_fix_me",
+      title: "3 × 4 等于几？",
+      required: true,
+      score: 5,
+      bloom: "apply",
+      knowledgePoint: "kp_basic",
+      options: [
+        { id: "a", text: "12" },
+        { id: "b", text: "9" },
+      ],
+      answer: "a",
+    });
+
+    let calls = 0;
+    const fetchImpl: FetchLike = async () => {
+      calls += 1;
+      if (calls === 1) {
+        return fakeSseResponse(`${goodLine}\n${brokenLine}\n`);
+      }
+      return fakeSseResponse(`${fixedLine}\n`);
+    };
+
+    const recordConfig = resolveLlmRuntimeConfig(
+      "record",
+      { LLM_API_KEY: "sk-test-not-a-real-key" },
+      { fixtureDir },
+    );
+
+    const recordedBodies = await collect(
+      {
+        config: recordConfig,
+        source: createRecordSource(recordConfig, { fetchImpl }),
+        repair: createProviderRepairHook(recordConfig, { fetchImpl }),
+      },
+      requirement,
+    );
+    expect(calls).toBe(2);
+    expect(recordedBodies.at(-1)).toMatchObject({
+      type: "done",
+      stats: { fields: 2, errors: 0, repairs: 1 },
+    });
+
+    // 确认 fixtureDir 同时录下了 generate.* 与 repair.v1 两条 fixture
+    const metaFiles = (await readdir(fixtureDir)).filter((name) => name.endsWith(".meta.json"));
+    expect(metaFiles).toHaveLength(2);
+    const versions = await Promise.all(
+      metaFiles.map(async (name) => {
+        const parsed = JSON.parse(await readFile(join(fixtureDir, name), "utf8")) as {
+          promptVersion: string;
+        };
+        return parsed.promptVersion;
+      }),
+    );
+    expect(versions.sort()).toEqual([recordConfig.promptVersion, REPAIR_PROMPT_VERSION].sort());
+
+    // 确认配套 generate.* + repair.v1 能通过 checkFixtures
+    const checkReport = await checkFixtures(fixtureDir);
+    expect(checkReport.ok, checkReport.problems.join("\n")).toBe(true);
+
+    // 切换到 replay 模式（无 Key、不注入 source/repair、不联网）完整复现修复事件链
+    const replayConfig = resolveLlmRuntimeConfig(
+      "replay",
+      { LLM_REPLAY_SPEED: "instant" },
+      { fixtureDir },
+    );
+    expect(replayConfig.apiKey).toBeNull();
+
+    const replayedBodies = await collect({ config: replayConfig }, requirement);
+    const fieldErrorIdx = replayedBodies.findIndex(
+      (body) => body.type === "field_error" && body.id === "q_fix_me",
+    );
+    const repairPhaseIdx = replayedBodies.findIndex(
+      (body) => body.type === "phase" && body.phase === "repair",
+    );
+    const repairedFieldIdx = replayedBodies.findIndex(
+      (body) => body.type === "field" && body.node.id === "q_fix_me",
+    );
+    const repairEventIdx = replayedBodies.findIndex(
+      (body) =>
+        body.type === "repair" &&
+        body.id === "q_fix_me" &&
+        body.round === 1 &&
+        body.status === "fixed" &&
+        body.codesAfter.length === 0,
+    );
+    expect(fieldErrorIdx).toBeGreaterThan(-1);
+    expect(repairPhaseIdx).toBeGreaterThan(fieldErrorIdx);
+    expect(repairedFieldIdx).toBeGreaterThan(repairPhaseIdx);
+    expect(repairEventIdx).toBeGreaterThan(repairPhaseIdx);
+    expect(replayedBodies.at(-1)).toMatchObject({
+      type: "done",
+      stats: { fields: 2, errors: 0, repairs: 1 },
+    });
+  });
+
+  it("replay 模式下无伴随 repair.v1 时安全返回空数组，不抛 llm_config", async () => {
+    const fixtureDir = await makeTempDir();
+    const replayConfig = resolveLlmRuntimeConfig(
+      "replay",
+      { LLM_REPLAY_SPEED: "instant" },
+      { fixtureDir },
+    );
+    const goodLine = `${JSON.stringify({
+      type: "single",
+      id: "q_ok",
+      title: "正常题",
+      required: true,
+      score: 5,
+      bloom: "remember",
+      knowledgePoint: "kp1",
+      options: [
+        { id: "a", text: "甲" },
+        { id: "b", text: "乙" },
+      ],
+      answer: "a",
+    })}\n`;
+    const brokenLine = `${JSON.stringify({
+      type: "single",
+      id: "q_bad_no_repair",
+      title: "坏行",
+      required: true,
+      score: 5,
+      bloom: "memorize",
+      knowledgePoint: "kp1",
+      options: [
+        { id: "a", text: "甲" },
+        { id: "b", text: "乙" },
+      ],
+      answer: "a",
+    })}\n`;
+
+    const bodies = await collect(
+      { config: replayConfig, source: scriptedSource([goodLine, brokenLine], "replay") },
+      "无修复录像的回放测试",
+    );
+    expect(bodies.some((body) => body.type === "phase" && body.phase === "repair")).toBe(true);
+    expect(bodies.some((body) => body.type === "repair")).toBe(false);
+    expect(bodies.at(-1)).toMatchObject({
+      type: "done",
+      stats: { fields: 1, errors: 1, repairs: 0 },
+    });
+  });
+
+  it("checkFixtures：覆盖 verify.v1 通过，并拒绝无配套 repair.* 的坏 generate.* 录像", async () => {
+    const dirGood = await makeTempDir();
+    const verifyChunks = [
+      {
+        d: `${JSON.stringify({ id: "q1", verdict: "solved", answer: "a", reason: "计算得 a" })}\n${JSON.stringify({ id: "q2", verdict: "unsure", reason: "题干不足" })}\n`,
+        dt: 10,
+      },
+    ];
+    const verifyReq = '[{"id":"q1","type":"single","title":"t","options":[{"id":"a","text":"1"}]}]';
+    const verifyHash = replayKey({
+      requirement: verifyReq,
+      model: "deepseek-chat",
+      promptVersion: VERIFY_PROMPT_VERSION,
+      schemaVersion: SCHEMA_VERSION,
+    });
+    const verifyMeta = createFixtureMeta(verifyChunks, {
+      requirement: verifyReq,
+      model: "deepseek-chat",
+      promptVersion: VERIFY_PROMPT_VERSION,
+      schemaVersion: SCHEMA_VERSION,
+      upstream: "openai-compatible:api.deepseek.com",
+      recordedAt: new Date("2026-01-01T00:00:00.000Z"),
+      usage: { promptTokens: 50, completionTokens: 20 },
+    });
+    await writeFixture(dirGood, verifyHash, verifyChunks, verifyMeta);
+    const verifyReport = await checkFixtures(dirGood);
+    expect(verifyReport.ok, verifyReport.problems.join("\n")).toBe(true);
+
+    // 孤立坏行 generate.*（目录无 repair.*）必须被拒绝
+    const dirBad = await makeTempDir();
+    const badGenReq = "出一份初二数学测验";
+    const badGenChunks = [
+      {
+        d: `${JSON.stringify({
+          type: "single",
+          id: "q_ok",
+          title: "好题",
+          required: true,
+          score: 5,
+          bloom: "remember",
+          knowledgePoint: "kp1",
+          options: [
+            { id: "a", text: "1" },
+            { id: "b", text: "2" },
+          ],
+          answer: "a",
+        })}\n{"type":"single","id":"q_broken","bloom":"memorize"}\n`,
+        dt: 10,
+      },
+    ];
+    const badGenHash = replayKey({
+      requirement: badGenReq,
+      model: "deepseek-chat",
+      promptVersion: "generate.v7",
+      schemaVersion: SCHEMA_VERSION,
+    });
+    const badGenMeta = createFixtureMeta(badGenChunks, {
+      requirement: badGenReq,
+      model: "deepseek-chat",
+      promptVersion: "generate.v7",
+      schemaVersion: SCHEMA_VERSION,
+      upstream: "openai-compatible:api.deepseek.com",
+      recordedAt: new Date("2026-01-01T00:00:00.000Z"),
+      usage: { promptTokens: 50, completionTokens: 20 },
+    });
+    await writeFixture(dirBad, badGenHash, badGenChunks, badGenMeta);
+    const badReport = await checkFixtures(dirBad);
+    expect(badReport.ok).toBe(false);
+    expect(badReport.problems.some((problem) => problem.includes("合法 FormItem"))).toBe(true);
   });
 });
