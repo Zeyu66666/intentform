@@ -6,7 +6,16 @@
  * 都放在这里，`patch-plan` 与 `ItemEditor` 不各写一遍。
  */
 
-import type { AnswerPayload, FormItem } from "@intentform/schema";
+import {
+  assertNever,
+  type AnswerPayload,
+  type ChoiceOption,
+  type FormItem,
+  type RewriteExplanationResponse,
+} from "@intentform/schema";
+
+import { describeFailure } from "../api/failures";
+import type { ApiResult } from "../api/http";
 
 /** 面板持有的答案草稿：数字也先留原文，解析失败就是 `NaN`，不静默当 0。 */
 export type AnswerDraft =
@@ -101,4 +110,220 @@ export function answerLabel(item: FormItem, payload: AnswerPayload): string {
         ? String(payload.answer.value)
         : `${String(payload.answer.value)} ± ${String(payload.answer.tolerance)}`;
   }
+}
+
+/** 规范化题目答案签名，用于检测答案是否变更（无有效答案时返回 `null`）。 */
+export function answerSignatureOfItem(item: FormItem): string | null {
+  switch (item.type) {
+    case "single":
+      return item.answer === undefined || item.answer === ""
+        ? null
+        : JSON.stringify({ type: "single", answer: item.answer });
+    case "multi":
+      return item.answer === undefined || item.answer.length === 0
+        ? null
+        : JSON.stringify({ type: "multi", answer: [...item.answer].sort() });
+    case "fill": {
+      if (item.answer === undefined) return null;
+      const blanks = item.answer.map((entry) => entry.trim()).filter((entry) => entry !== "");
+      return blanks.length === 0 ? null : JSON.stringify({ type: "fill", answer: blanks });
+    }
+    case "number":
+      return item.answer === undefined
+        ? null
+        : JSON.stringify({
+            type: "number",
+            value: item.answer.value,
+            tolerance: item.answer.tolerance,
+          });
+    case "short":
+    case "scale":
+    case "section":
+      return null;
+    default:
+      return assertNever(item);
+  }
+}
+
+/** 规范化编辑草稿答案签名（与 `answerSignatureOfItem` 同口径）。 */
+export function answerSignatureOfDraft(draft: AnswerDraft | null): string | null {
+  if (draft === null) return null;
+  switch (draft.type) {
+    case "single":
+      return draft.id === "" ? null : JSON.stringify({ type: "single", answer: draft.id });
+    case "multi":
+      return draft.ids.length === 0
+        ? null
+        : JSON.stringify({ type: "multi", answer: [...draft.ids].sort() });
+    case "fill": {
+      const blanks = draft.blanks.map((entry) => entry.trim()).filter((entry) => entry !== "");
+      return blanks.length === 0 ? null : JSON.stringify({ type: "fill", answer: blanks });
+    }
+    case "number": {
+      const value = draft.value.trim() === "" ? Number.NaN : Number(draft.value);
+      if (!Number.isFinite(value)) return null;
+      const rawTol = draft.tolerance.trim() === "" ? 0 : Number(draft.tolerance);
+      const tolerance = Number.isFinite(rawTol) && rawTol >= 0 ? rawTol : 0;
+      return JSON.stringify({ type: "number", value, tolerance });
+    }
+    default:
+      return assertNever(draft);
+  }
+}
+
+/** 不可变地回填教师侧解析文本（仅适用于支持 `explanation` 的题型）。 */
+export function withExplanationApplied(item: FormItem, explanation: string): FormItem {
+  const trimmed = explanation.trim();
+  switch (item.type) {
+    case "single":
+    case "multi":
+    case "fill":
+    case "number":
+    case "short":
+      return trimmed === "" ? item : { ...item, explanation: trimmed };
+    case "scale":
+    case "section":
+      return item;
+    default:
+      return assertNever(item);
+  }
+}
+
+/**
+ * 解析重写请求发起时的完整题目快照（供 `App.tsx`、`GeneratedItemEditor.tsx`、`ItemEditor.tsx` 共用）。
+ *
+ * 响应返回时（无论成功、失败或回退 `verifyReason` 分支）必须与当前最新快照逐字段比对；
+ * 只要题干、选项、答案、解析任一项在途被教师改动，立即丢弃晚到响应，保留最新编辑内容与过期提示。
+ */
+export interface RewriteItemSnapshot {
+  readonly itemId: string;
+  readonly stem: string;
+  readonly optionsSignature: string;
+  readonly answerSignature: string | null;
+  readonly explanation: string;
+}
+
+export function optionsSignatureOf(
+  options: readonly ChoiceOption[] | null | undefined,
+): string {
+  if (options === null || options === undefined || options.length === 0) return "";
+  return JSON.stringify(options.map((opt) => [opt.id, opt.text]));
+}
+
+export function rewriteSnapshotOfItem(item: FormItem): RewriteItemSnapshot {
+  return {
+    itemId: item.id,
+    stem: item.title,
+    optionsSignature: "options" in item ? optionsSignatureOf(item.options) : "",
+    answerSignature: answerSignatureOfItem(item),
+    explanation:
+      item.type === "section"
+        ? item.description ?? ""
+        : "explanation" in item
+          ? item.explanation ?? ""
+          : "",
+  };
+}
+
+export function rewriteSnapshotOfDraft(
+  itemId: string,
+  draft: {
+    readonly stem: string;
+    readonly options: readonly ChoiceOption[] | null;
+    readonly answer: AnswerDraft | null;
+    readonly explanation: string;
+  },
+): RewriteItemSnapshot {
+  return {
+    itemId,
+    stem: draft.stem,
+    optionsSignature: optionsSignatureOf(draft.options),
+    answerSignature: answerSignatureOfDraft(draft.answer),
+    explanation: draft.explanation,
+  };
+}
+
+export function isRewriteSnapshotEqual(
+  a: RewriteItemSnapshot,
+  b: RewriteItemSnapshot,
+): boolean {
+  return (
+    a.itemId === b.itemId &&
+    a.stem === b.stem &&
+    a.optionsSignature === b.optionsSignature &&
+    a.answerSignature === b.answerSignature &&
+    a.explanation === b.explanation
+  );
+}
+
+export type DisputeRewriteDecision =
+  | { readonly kind: "discard" }
+  | { readonly kind: "apply"; readonly explanation: string }
+  | { readonly kind: "fallback"; readonly explanation: string; readonly message: string }
+  | { readonly kind: "error"; readonly message: string };
+
+/**
+ * 采纳模型建议答案后的解析重写落地裁决：
+ * 成功分支与 `verifyReason` 回退分支统一受快照一致性保护，杜绝旧答案理由写入新答案题目。
+ */
+export function resolveDisputeRewriteDecision(options: {
+  readonly requestSnapshot: RewriteItemSnapshot;
+  readonly currentItem: FormItem | undefined;
+  readonly outcome: ApiResult<RewriteExplanationResponse>;
+  readonly verifyReason: string;
+}): DisputeRewriteDecision {
+  const { requestSnapshot, currentItem, outcome, verifyReason } = options;
+  if (
+    currentItem === undefined ||
+    !isRewriteSnapshotEqual(requestSnapshot, rewriteSnapshotOfItem(currentItem))
+  ) {
+    return { kind: "discard" };
+  }
+
+  if (outcome.ok && outcome.data.explanation.trim() !== "") {
+    return { kind: "apply", explanation: outcome.data.explanation };
+  }
+
+  const trimmedReason = verifyReason.trim();
+  if (trimmedReason !== "") {
+    return {
+      kind: "fallback",
+      explanation: trimmedReason,
+      message: "解析接口暂不可用，已用核对理由替换解析",
+    };
+  }
+
+  return {
+    kind: "error",
+    message: outcome.ok
+      ? "未能生成新解析"
+      : describeFailure(outcome.failure, { notFound: "解析重写接口暂不可用" }),
+  };
+}
+
+export type ManualRewriteDecision =
+  | { readonly kind: "discard" }
+  | { readonly kind: "apply"; readonly explanation: string }
+  | { readonly kind: "error"; readonly message: string };
+
+/** 手动点击「按新答案重写解析」后的落地裁决（供生成页与编辑页共用）。 */
+export function resolveManualRewriteDecision(options: {
+  readonly requestSnapshot: RewriteItemSnapshot;
+  readonly currentSnapshot: RewriteItemSnapshot;
+  readonly outcome: ApiResult<RewriteExplanationResponse>;
+}): ManualRewriteDecision {
+  const { requestSnapshot, currentSnapshot, outcome } = options;
+  if (!isRewriteSnapshotEqual(requestSnapshot, currentSnapshot)) {
+    return { kind: "discard" };
+  }
+  if (!outcome.ok) {
+    return {
+      kind: "error",
+      message: describeFailure(outcome.failure, { notFound: "解析重写接口暂不可用" }),
+    };
+  }
+  if (outcome.data.explanation.trim() === "") {
+    return { kind: "error", message: "未能生成新解析" };
+  }
+  return { kind: "apply", explanation: outcome.data.explanation };
 }

@@ -65,4 +65,36 @@ describe("BlueprintCard 的知识点标签", () => {
     expect(markup).not.toContain(">kp_solid<");
     expect(markup).not.toContain('value="scale"');
   });
+
+  it("渲染自动配图计划区块：区分建议配图与无需配图考点，且不暴露内部知识点 id", () => {
+    const blueprint = {
+      title: "高三综合小测",
+      kind: "quiz",
+      sections: [{ title: "全部", count: 2 }],
+      totalCount: 2,
+      typeMix: { single: 2 },
+      totalScore: 10,
+      knowledgePoints: [
+        { id: "kp_solid_geo", name: "立体几何" },
+        { id: "kp_complex_num", name: "复数运算" },
+      ],
+    } as const satisfies FormBlueprint;
+
+    const markup = renderToStaticMarkup(
+      createElement(BlueprintCard, {
+        blueprint,
+        onConfirm: () => undefined,
+        onSkip: () => undefined,
+        onChange: () => undefined,
+      }),
+    );
+
+    expect(markup).toContain('data-testid="plan-figure-plan"');
+    expect(markup).toContain("自动配图计划");
+    expect(markup).toContain("建议配图");
+    expect(markup).toContain("无需配图");
+    expect(markup).toContain("已启用 1 / 2");
+    expect(markup).not.toContain("kp_solid_geo");
+    expect(markup).not.toContain("kp_complex_num");
+  });
 });

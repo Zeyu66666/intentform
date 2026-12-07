@@ -23,9 +23,11 @@ import {
   handleDeleteFigureRecipe,
   handleGenerateFigure,
   handleListFigureRecipes,
+  handlePreviewFigure,
   handleRenderFigure,
   handleSaveFigureRecipe,
 } from "./figure-route.ts";
+import { handleRewriteExplanation } from "./explain-route.ts";
 import { checkCsrf, corsHeadersFor } from "./csrf.ts";
 import type { Db } from "./db/index.ts";
 import { isMutatingMethod, type ServerEnv } from "./env.ts";
@@ -84,6 +86,20 @@ export const ROUTES: readonly RouteDef[] = [
     pattern: "/api/reference/extract",
     handler: handleExtractReference,
     rateLimit: { name: "reference", limitPerWindow: (env) => env.rateGeneratePerMin },
+  },
+  // #3：答案修正后按最新标准答案重写单题解析（须登录教师、不写库、受限流保护）。
+  {
+    method: "POST",
+    pattern: "/api/items/rewrite-explanation",
+    handler: handleRewriteExplanation,
+    rateLimit: { name: "rewrite-explanation", limitPerWindow: (env) => env.rateSuggestPerMin },
+  },
+  // #5：生成后自动免落库学科配图预览（须登录教师、零答案泄漏、受队列与限流保护）。
+  {
+    method: "POST",
+    pattern: "/api/figure/preview",
+    handler: handlePreviewFigure,
+    rateLimit: { name: "figure-preview", limitPerWindow: (env) => env.rateSuggestPerMin },
   },
 
   { method: "GET", pattern: "/api/settings/llm", handler: handleGetLlmSettings },

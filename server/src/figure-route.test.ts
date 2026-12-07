@@ -35,7 +35,7 @@ import {
 } from "@intentform/llm";
 
 import { createDefaultFigureExecutor, validateGeneratedSvg } from "./figure/index.ts";
-import { createFigureHandler } from "./figure-route.ts";
+import { createFigureHandler, createFigurePreviewHandler } from "./figure-route.ts";
 import { createLlmRuntime } from "./llm-runtime.ts";
 import {
   call,
@@ -238,7 +238,11 @@ describe("POST /api/forms/:id/figure", () => {
       expect(res.json.width).toBe(560);
       expect(res.json.height).toBe(340);
       expect(res.json.alt.length).toBeGreaterThan(0);
-      expect(res.json.legend.length).toBeGreaterThan(0);
+      if (entry.expectedTemplate === "M01") {
+        expect(res.json.spec).toMatchObject({ showVertex: false, showAxisOfSymmetry: false });
+      }
+      expect(res.json.legend).toEqual([]);
+      expect(res.json.annotations ?? []).toEqual([]);
       expect(validateGeneratedSvg(res.json.svg)).toEqual({ ok: true });
     }
 
@@ -320,7 +324,14 @@ describe("POST /api/forms/:id/figure", () => {
     if (redrawn.json.status === "ready") {
       expect(redrawn.json.source).toBe("deterministic");
       expect(redrawn.json.promptVersion).toBe("manual");
-      expect(redrawn.json.alt).toBe("开口向下的抛物线");
+      expect(redrawn.json.alt).toBe("二次函数在坐标系中的图像");
+      expect(redrawn.json.spec).toMatchObject({
+        showVertex: false,
+        showAxisOfSymmetry: false,
+        showRoots: false,
+        showYIntercept: false,
+      });
+      expect(redrawn.json.legend).toEqual([]);
       expect(redrawn.json.svg).not.toBe(originalSvg);
       expect(validateGeneratedSvg(redrawn.json.svg)).toEqual({ ok: true });
     }
@@ -890,5 +901,131 @@ describe("GET/PUT/DELETE /api/forms/:id/figure/recipes", () => {
       headers: { cookie },
     });
     expect(assetStillThere.status).toBe(200);
+  });
+});
+
+describe("POST /api/figure/preview 免落库预览与黑白极简门禁", () => {
+  it("未登录返回 401，非法请求体返回 400，正常请求返回安全 SVG 且默认清空图例与自动标注", async () => {
+    const env = createTestEnv();
+    const llmEnv = { ...env.rawEnv, LLM_MODE: "mock" };
+    const runtime = createLlmRuntime(resolveLlmRuntimeConfig(resolveLlmMode(llmEnv), llmEnv), llmEnv);
+
+    const app = await startTestServer();
+    seedTeacher(app.db);
+    const cookie = await login(app);
+    server = app;
+
+    const spy = vi.fn(async (options: GenerateFigurePlanOptions) => {
+      const base = await generateFigurePlan(options);
+      if (base.status !== "ready") return base;
+      // 模拟旧模型/回放仍返回冗余 legend 与 annotations 时，路由层必须默认清零
+      return {
+        ...base,
+        legend: [{ symbol: "P-ABC", text: "三棱锥" }],
+        annotations: [{ x: 0.5, y: 0.12, text: "底面 ABC", anchor: "middle" as const, boxed: true }],
+      };
+    });
+    const previewHandler = createFigurePreviewHandler({ generatePlan: spy });
+
+    const previewServer = createServer((req: IncomingMessage, res: ServerResponse) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      void previewHandler({
+        req,
+        res,
+        url,
+        params: {},
+        db: app.db,
+        env: app.env,
+        llm: { config: runtime.config, logger: silentLogger },
+      });
+    });
+
+    await new Promise<void>((resolve) => {
+      previewServer.listen(0, "127.0.0.1", resolve);
+    });
+    try {
+      const addr = previewServer.address();
+      if (addr === null || typeof addr === "string") throw new Error("failed to bind");
+      const baseUrl = `http://127.0.0.1:${String(addr.port)}`;
+
+      // 401 未登录
+      const unauth = await fetch(`${baseUrl}/api/figure/preview`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: TEST_APP_ORIGIN,
+          "x-intentform-csrf": "1",
+        },
+        body: JSON.stringify({ itemId: "q1", stem: "在三角形 ABC 中作高 AD" }),
+      });
+      expect(unauth.status).toBe(401);
+
+      // 400 空题干
+      const badReq = await fetch(`${baseUrl}/api/figure/preview`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie,
+          origin: TEST_APP_ORIGIN,
+          "x-intentform-csrf": "1",
+        },
+        body: JSON.stringify({ itemId: "q1", stem: "   " }),
+      });
+      expect(badReq.status).toBe(400);
+
+      // 200 正常出图 + 零答案泄漏 + 自动剥离默认图例与图内标注
+      const okRes = await fetch(`${baseUrl}/api/figure/preview`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie,
+          origin: TEST_APP_ORIGIN,
+          "x-intentform-csrf": "1",
+        },
+        body: JSON.stringify({
+          itemId: "q-m08",
+          stem: "在三棱锥 P-ABC 中，PA 垂直底面 ABC",
+          options: ["选项A", "选项B"],
+          answer: "LEAK_ANSWER_FORBIDDEN",
+          explanation: "LEAK_EXPLANATION_FORBIDDEN",
+        }),
+      });
+      expect(okRes.status).toBe(200);
+      const okJson = (await okRes.json()) as FigureGenerateResponse;
+      expect(okJson.status).toBe("ready");
+      if (okJson.status === "ready") {
+        expect(okJson.templateId).toBe("M08");
+        expect(okJson.legend).toEqual([]);
+        expect(okJson.annotations).toBeUndefined();
+        expect(validateGeneratedSvg(okJson.svg)).toEqual({ ok: true });
+        expect(okJson.svg).not.toContain('stroke="#1d4ed8"');
+        expect(okJson.svg).not.toContain('fill="#f8fafc"');
+      }
+      const passedInput = spy.mock.calls[0]?.[0]?.input;
+      expect(JSON.stringify(passedInput)).not.toContain("LEAK_ANSWER_FORBIDDEN");
+      expect(JSON.stringify(passedInput)).not.toContain("LEAK_EXPLANATION_FORBIDDEN");
+
+      // 200 unsupported 透传
+      const unsupportedRes = await fetch(`${baseUrl}/api/figure/preview`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie,
+          origin: TEST_APP_ORIGIN,
+          "x-intentform-csrf": "1",
+        },
+        body: JSON.stringify({ itemId: "q-photo", stem: "请提供一张历史人物真实照片" }),
+      });
+      expect(unsupportedRes.status).toBe(200);
+      const unsupportedJson = (await unsupportedRes.json()) as FigureGenerateResponse;
+      expect(unsupportedJson.status).toBe("unsupported");
+    } finally {
+      previewServer.closeAllConnections();
+      await new Promise<void>((resolve) => {
+        previewServer.close(() => {
+          resolve();
+        });
+      });
+    }
   });
 });

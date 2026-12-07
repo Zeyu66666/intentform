@@ -28,4 +28,41 @@ describe("AppHeader", () => {
     expect(markup).not.toContain("/api/generate");
     expect(markup).toContain('data-testid="theme-toggle"');
   });
+
+  it("透传 runtimeMode prop 时立即渲染对应模式角标（支持 replay → live 实时同步）", () => {
+    const replayMarkup = renderToStaticMarkup(
+      createElement(AppHeader, {
+        teacher: { id: "t-1", email: "teacher@example.com" },
+        pathname: "/settings",
+        busy: false,
+        onLogout: () => undefined,
+        runtimeMode: "replay",
+      }),
+    );
+    expect(replayMarkup).toContain('data-testid="data-source"');
+    expect(replayMarkup).toContain(">回放<");
+
+    const liveMarkup = renderToStaticMarkup(
+      createElement(AppHeader, {
+        teacher: { id: "t-1", email: "teacher@example.com" },
+        pathname: "/settings",
+        busy: false,
+        onLogout: () => undefined,
+        runtimeMode: "live",
+      }),
+    );
+    expect(liveMarkup).toContain('data-testid="data-source"');
+    expect(liveMarkup).toContain(">实时<");
+
+    const nullMarkup = renderToStaticMarkup(
+      createElement(AppHeader, {
+        teacher: { id: "t-1", email: "teacher@example.com" },
+        pathname: "/",
+        busy: false,
+        onLogout: () => undefined,
+        runtimeMode: null,
+      }),
+    );
+    expect(nullMarkup).not.toContain('data-testid="data-source"');
+  });
 });

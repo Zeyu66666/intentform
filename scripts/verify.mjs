@@ -2950,13 +2950,19 @@ async function vc24FigureAndAssetClosedLoop(request) {
       typeof figRes.json?.alt === "string" && figRes.json.alt.trim().length > 0,
       `VC24 ${itemId} alt 应非空`,
     );
-    must(
-      Array.isArray(figRes.json?.legend) && figRes.json.legend.length > 0,
-      `VC24 ${itemId} legend 应非空`,
-    );
     if (itemId === "fig-m01") {
       q1Spec = figRes.json.spec;
       q1Svg = svg;
+      must(
+        q1Spec.showVertex === false && q1Spec.showAxisOfSymmetry === false &&
+          Array.isArray(figRes.json.legend) && figRes.json.legend.length === 0,
+        "VC24 学生待求顶点时应隐藏答案标记和图例",
+      );
+    } else {
+      must(
+        Array.isArray(figRes.json?.legend) && figRes.json.legend.length === 0,
+        `VC24 ${itemId} 高中试卷默认风格不应输出冗余底部图例`,
+      );
     }
   }
 
@@ -3236,8 +3242,8 @@ async function vc25All24CategoriesFigureLoop() {
         `VC25 ${expectedTemplateId} alt 应非空`,
       );
       must(
-        Array.isArray(figRes.json?.legend) && figRes.json.legend.length > 0,
-        `VC25 ${expectedTemplateId} legend 应非空`,
+        Array.isArray(figRes.json?.legend) && figRes.json.legend.length === 0,
+        `VC25 ${expectedTemplateId} 高中试卷默认风格不应输出冗余底部图例`,
       );
     }
 
@@ -3580,8 +3586,10 @@ async function vc26LongTailRenderRecipeAndCjkLoop() {
     );
     assertSafeFigureSvg(q2Fig.json?.svg, "VC26 q2 电桥 CUSTOM");
     must(
-      Array.isArray(q2Fig.json?.annotations) && q2Fig.json.annotations.length > 0,
-      "VC26 q2 电桥 mock 应原生输出图内中文 annotations",
+      (q2Fig.json?.annotations?.length ?? 0) === 0 &&
+        Array.isArray(q2Fig.json?.legend) &&
+        q2Fig.json.legend.length === 0,
+      "VC26 q2 未传 override 时默认不应自动附带冗余中文 annotations 或 legend",
     );
 
     // 3. 独立确定性重渲染 /figure/render

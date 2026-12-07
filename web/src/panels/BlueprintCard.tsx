@@ -12,6 +12,7 @@ import {
   FIELD_TYPE_LABELS,
   FIELD_TYPES,
   QUOTA_TYPES,
+  assessBlueprintFigureEligibility,
   parseBlueprint,
   summarizeBlueprint,
   type DifficultyLevel,
@@ -29,6 +30,7 @@ import {
   removeQuota,
   removeSection,
   withDifficultyCount,
+  withFigurePlanEnabled,
   withKnowledgeName,
   withQuotaCount,
   withQuotaKnowledgePoint,
@@ -62,6 +64,10 @@ export function BlueprintCard({
   const quotas = blueprint.quotas ?? [];
   const quotaTypes = QUOTA_TYPES;
   const canAddQuota = blueprint.knowledgePoints.length > 0 && addQuota(blueprint) !== blueprint;
+  const figureEligibility =
+    blueprint.kind === "survey" || blueprint.knowledgePoints.length === 0
+      ? null
+      : assessBlueprintFigureEligibility(blueprint);
 
   return (
     <section
@@ -339,6 +345,54 @@ export function BlueprintCard({
             <p className="m-0 text-xs text-muted">未指定；所有题只受题型分布约束。</p>
           ) : null}
           <p className="m-0 text-xs text-muted">只钉住这里的组合；其余题仍按题型分布自由安排。</p>
+        </div>
+      )}
+
+      {figureEligibility === null ? null : (
+        <div className="flex flex-col gap-1" data-testid="plan-figure-plan">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-xs font-medium text-muted">自动配图计划</span>
+            <span className="text-xs tabular-nums text-muted" data-testid="plan-figure-summary">
+              {`已启用 ${String(figureEligibility.enabledCount)} / ${String(figureEligibility.items.length)}`}
+            </span>
+          </div>
+          <ul className="m-0 flex list-none flex-col gap-1 p-0">
+            {figureEligibility.items.map((entry, index) => (
+              <li
+                key={`fig-${String(index)}`}
+                data-testid={entry.recommended ? "plan-figure-recommended" : "plan-figure-skipped"}
+                className="flex items-start gap-2 rounded-sm border border-line bg-surface px-2 py-1 text-xs"
+              >
+                <input
+                  type="checkbox"
+                  data-testid={`plan-figure-toggle-${String(index)}`}
+                  aria-label={`自动配图：${entry.name}`}
+                  checked={entry.enabled}
+                  className="mt-0.5 size-4 shrink-0 accent-accent"
+                  onChange={(event) => {
+                    onChange(withFigurePlanEnabled(blueprint, entry.knowledgePoint, event.target.checked));
+                  }}
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className={entry.recommended ? "font-medium text-ink" : "text-muted"}>
+                      {entry.name}
+                    </span>
+                    <span
+                      className={`rounded-sm border px-1 py-0 text-[11px] ${
+                        entry.recommended
+                          ? "border-accent text-accent"
+                          : "border-line text-muted"
+                      }`}
+                    >
+                      {entry.recommended ? "建议配图" : "无需配图"}
+                    </span>
+                  </div>
+                  <p className="m-0 mt-0.5 text-[11px] text-muted">{entry.reason}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 

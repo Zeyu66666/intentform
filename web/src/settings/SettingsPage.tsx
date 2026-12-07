@@ -8,7 +8,7 @@
  * 免得有人以为网页改完就永久生效。
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   LLM_MODES,
@@ -20,6 +20,11 @@ import {
 import { describeFailure } from "../api/failures";
 import { createHttpClient } from "../api/http";
 import { createTeacherApi } from "../api/teacher";
+import {
+  createRuntimeModeCoordinator,
+  type LoadLlmSettingsResult,
+  type UpdateLlmSettingsFn,
+} from "./runtime-sync";
 
 const PAGE = "mx-auto w-full max-w-3xl px-2 py-3" as const;
 const INPUT =
@@ -30,8 +35,44 @@ type LoadState =
   | { readonly status: "error"; readonly message: string }
   | { readonly status: "ready"; readonly settings: LlmSettingsResponse };
 
-export function SettingsPage(): JSX.Element {
+export interface SettingsPageProps {
+  readonly onRuntimeModeChange?: (mode: LlmModeName) => void;
+  /** 由常驻路由外壳注入的跨路由读取函数：与保存共享单调版本守卫，防止晚到 GET 覆盖已提交 POST。 */
+  readonly onLoadLlmSettings?: () => Promise<LoadLlmSettingsResult>;
+  /** 由常驻路由外壳注入的跨路由保存函数：即使本页在请求途中卸载仍会同步顶栏与生成页运行模式。 */
+  readonly onSaveLlmSettings?: UpdateLlmSettingsFn;
+}
+
+export function SettingsPage({
+  onRuntimeModeChange,
+  onLoadLlmSettings,
+  onSaveLlmSettings,
+}: SettingsPageProps = {}): JSX.Element {
   const api = useMemo(() => createTeacherApi(createHttpClient()), []);
+  const onRuntimeModeChangeRef = useRef(onRuntimeModeChange);
+  onRuntimeModeChangeRef.current = onRuntimeModeChange;
+  const standaloneCoordinator = useMemo(
+    () =>
+      createRuntimeModeCoordinator({
+        getLlmSettings: api.getLlmSettings,
+        updateLlmSettings: api.updateLlmSettings,
+        onModeCommitted: (nextMode) => {
+          onRuntimeModeChangeRef.current?.(nextMode as LlmModeName);
+        },
+      }),
+    [api],
+  );
+  const loadLlmSettings = onLoadLlmSettings ?? standaloneCoordinator.loadSettings;
+  const saveLlmSettings: UpdateLlmSettingsFn =
+    onSaveLlmSettings ?? standaloneCoordinator.saveSettings;
+  const aliveRef = useRef(true);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+
   const [load, setLoad] = useState<LoadState>({ status: "loading" });
   const [mode, setMode] = useState<LlmModeName>("mock");
   const [baseUrl, setBaseUrl] = useState("");
@@ -46,22 +87,32 @@ export function SettingsPage(): JSX.Element {
 
   useEffect(() => {
     let cancelled = false;
-    void api.getLlmSettings().then((outcome) => {
+    const applySettings = (settings: LlmSettingsResponse): void => {
+      setLoad({ status: "ready", settings });
+      setMode(settings.mode);
+      setBaseUrl(settings.baseUrl);
+      setModel(settings.model);
+      setSearchBaseUrl(settings.searchBaseUrl);
+    };
+    void loadLlmSettings().then((loaded) => {
       if (cancelled) return;
+      if (loaded.stale) {
+        if (loaded.committedSettings !== null) {
+          applySettings(loaded.committedSettings);
+        }
+        return;
+      }
+      const outcome = loaded.outcome;
       if (!outcome.ok) {
         setLoad({ status: "error", message: describeFailure(outcome.failure, { notFound: "设置接口不存在" }) });
         return;
       }
-      setLoad({ status: "ready", settings: outcome.data });
-      setMode(outcome.data.mode);
-      setBaseUrl(outcome.data.baseUrl);
-      setModel(outcome.data.model);
-      setSearchBaseUrl(outcome.data.searchBaseUrl);
+      applySettings(outcome.data);
     });
     return () => {
       cancelled = true;
     };
-  }, [api]);
+  }, [loadLlmSettings]);
 
   if (load.status === "loading") {
     return <main className={PAGE}><p className="text-sm text-muted">正在读取模型设置…</p></main>;
@@ -80,30 +131,31 @@ export function SettingsPage(): JSX.Element {
     if (busy || !canEdit) return;
     setBusy(true);
     setNotice(null);
-    void api
-      .updateLlmSettings({
-        mode,
-        baseUrl: baseUrl.trim(),
-        model: model.trim(),
-        ...(apiKey.trim() === "" ? {} : { apiKey: apiKey.trim() }),
-        searchBaseUrl: searchBaseUrl.trim(),
-        ...(searchApiKey.trim() === "" ? {} : { searchApiKey: searchApiKey.trim() }),
-      })
-      .then((outcome) => {
-        setBusy(false);
-        if (!outcome.ok) {
-          setNotice({ tone: "error", text: describeFailure(outcome.failure, { notFound: "设置接口不存在" }) });
-          return;
-        }
-        setLoad({ status: "ready", settings: outcome.data });
-        setMode(outcome.data.mode);
-        setBaseUrl(outcome.data.baseUrl);
-        setModel(outcome.data.model);
-        setSearchBaseUrl(outcome.data.searchBaseUrl);
-        setApiKey("");
-        setSearchApiKey("");
-        setNotice({ tone: "success", text: "已应用；下一条模型请求立即使用新配置。" });
-      });
+    void saveLlmSettings({
+      mode,
+      baseUrl: baseUrl.trim(),
+      model: model.trim(),
+      ...(apiKey.trim() === "" ? {} : { apiKey: apiKey.trim() }),
+      searchBaseUrl: searchBaseUrl.trim(),
+      ...(searchApiKey.trim() === "" ? {} : { searchApiKey: searchApiKey.trim() }),
+    }).then((outcome) => {
+      // 跨路由运行模式同步已由 `saveLlmSettings`（`RouteView` 或 `standaloneSaver`）无条件提交；
+      // 本页卸载后只跳过局部 UI 状态更新。
+      if (!aliveRef.current) return;
+      setBusy(false);
+      if (!outcome.ok) {
+        setNotice({ tone: "error", text: describeFailure(outcome.failure, { notFound: "设置接口不存在" }) });
+        return;
+      }
+      setLoad({ status: "ready", settings: outcome.data });
+      setMode(outcome.data.mode);
+      setBaseUrl(outcome.data.baseUrl);
+      setModel(outcome.data.model);
+      setSearchBaseUrl(outcome.data.searchBaseUrl);
+      setApiKey("");
+      setSearchApiKey("");
+      setNotice({ tone: "success", text: "已应用；下一条模型请求立即使用新配置。" });
+    });
   };
 
   return (

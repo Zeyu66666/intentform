@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest";
 
 import type { FormBlueprint, FormItem } from "@intentform/schema";
 
+import { answerSignatureOfItem } from "../edit/answer-input";
 import type { FieldEntry, FieldErrorEntry } from "../stream/generate-machine";
+import { GeneratedItemEditor, syncIncomingExplanation } from "./GeneratedItemEditor";
 import { PreviewPanel, type PreviewPanelProps } from "./PreviewPanel";
 import { extractDisputes } from "./verify-dispute";
 
@@ -172,5 +174,164 @@ describe("PreviewPanel", () => {
       blueprint: null,
     });
     expect(nullBlueprintMarkup).not.toContain('data-testid="blueprint-compare"');
+  });
+
+  it("#3/#5 教师视角展示解析同步状态与自动预览配图操作，学生视角只展示干净配图且零信息泄漏", () => {
+    const readyFigure = {
+      status: "ready" as const,
+      candidate: {
+        ok: true as const,
+        status: "ready" as const,
+        templateId: "M01" as const,
+        spec: {
+          templateId: "M01" as const,
+          a: 1,
+          b: 0,
+          c: 0,
+          xMin: -4,
+          xMax: 4,
+          showAxisOfSymmetry: false,
+          showVertex: false,
+          showRoots: false,
+          showYIntercept: false,
+        },
+        svg: '<svg xmlns="http://www.w3.org/2000/svg" width="560" height="340"></svg>',
+        width: 560,
+        height: 340,
+        alt: "抛物线图像",
+        legend: [],
+        warnings: ["内部警告不应泄漏"],
+        cached: false,
+        source: "mock" as const,
+        promptVersion: "figure.v3",
+      },
+    };
+
+    const editMarkup = render({
+      mode: "edit",
+      status: "done",
+      fields: SAMPLE_FIELDS,
+      explanationSync: { q_verify_demo: { status: "loading" } },
+      previewFigures: { q_verify_demo: readyFigure },
+      onRegenerateFigure: () => undefined,
+      onRemoveFigure: () => undefined,
+    });
+    expect(editMarkup).toContain("正在按新答案更新解析…");
+    expect(editMarkup).toContain('data-testid="preview-figure-image-q_verify_demo"');
+    expect(editMarkup).toContain("重新生成");
+    expect(editMarkup).toContain("移除配图");
+
+    const fillMarkup = render({
+      mode: "fill",
+      status: "done",
+      fields: SAMPLE_FIELDS,
+      errors: SAMPLE_ERRORS,
+      explanationSync: { q_verify_demo: { status: "loading" } },
+      previewFigures: { q_verify_demo: readyFigure },
+      onRegenerateFigure: () => undefined,
+      onRemoveFigure: () => undefined,
+    });
+    expect(fillMarkup).toContain('data-testid="preview-figure-image-q_verify_demo"');
+    expect(fillMarkup).toContain("data:image/svg+xml");
+    expect(fillMarkup).not.toContain("正在按新答案更新解析");
+    expect(fillMarkup).not.toContain("重新生成");
+    expect(fillMarkup).not.toContain("移除配图");
+    expect(fillMarkup).not.toContain("内部警告不应泄漏");
+    expect(fillMarkup).not.toContain("待复核");
+    expect(fillMarkup).not.toContain("✓ 正确");
+  });
+
+  it("Round 3：采纳 B 后改选 C 且晚到回退被丢弃，收起卸载并重新展开 GeneratedItemEditor 仍保留解析过期提示与重写按钮", () => {
+    const originalItem: FormItem = {
+      id: "q_collapse_reopen",
+      type: "single",
+      title: "下列哪项正确？",
+      required: true,
+      options: [
+        { id: "a", text: "A项" },
+        { id: "b", text: "B项" },
+        { id: "c", text: "C项" },
+      ],
+      answer: "a",
+      explanation: "原解析（针对 A）",
+      score: 5,
+    };
+    // 采纳 B → 改选 C → 晚到回退被丢弃，因此父级持有的解析基线仍是原始答案 a，而题目答案已是 c。
+    const editedToC: FormItem = { ...originalItem, answer: "c" };
+    const persistedBaseline = answerSignatureOfItem(originalItem);
+
+    // 模拟收起编辑卸载后，再次点击「编辑这题」重新挂载 GeneratedItemEditor
+    const remountedMarkup = renderToStaticMarkup(
+      createElement(GeneratedItemEditor, {
+        item: editedToC,
+        objectives: [],
+        onChange: () => undefined,
+        onRewriteExplanation: async () => ({
+          ok: true as const,
+          data: {
+            ok: true as const,
+            explanation: "C的解析",
+            source: "mock" as const,
+            promptVersion: "explain.v1",
+          },
+        }),
+        explanationBaseline: persistedBaseline,
+        onExplanationBaselineChange: () => undefined,
+      }),
+    );
+
+    expect(remountedMarkup).toContain('data-testid="preview-rewrite-bar-q_collapse_reopen"');
+    expect(remountedMarkup).toContain("答案已修改，解析可能与新答案不一致");
+    expect(remountedMarkup).toContain('data-testid="preview-rewrite-explanation-q_collapse_reopen"');
+    expect(remountedMarkup).toContain("按新答案重写解析");
+  });
+
+  it("Round 7：在途重写跨题卡收起重开保持按钮禁用，且新解析同步进草稿不覆盖教师在途手写解析（Major #3）", () => {
+    const editedToB: FormItem = {
+      id: "q_reopen_inflight",
+      type: "single",
+      title: "下列哪项正确？",
+      required: true,
+      options: [
+        { id: "a", text: "A项" },
+        { id: "b", text: "B项" },
+      ],
+      answer: "b",
+      explanation: "旧解析（针对 A）",
+      score: 5,
+    };
+
+    // 1) 重写请求在途期间收起并重新展开题卡：透传父级 explanationSync={status:"loading"} 后按钮必须禁用且显示「重写中…」
+    const loadingMarkup = renderToStaticMarkup(
+      createElement(GeneratedItemEditor, {
+        item: editedToB,
+        objectives: [],
+        onChange: () => undefined,
+        onRewriteExplanation: async () => ({
+          ok: true as const,
+          data: {
+            ok: true as const,
+            explanation: "新解析（针对 B）",
+            source: "mock" as const,
+            promptVersion: "explain.v1",
+          },
+        }),
+        explanationSync: { status: "loading" },
+        explanationBaseline: answerSignatureOfItem({ ...editedToB, answer: "a" }),
+        onExplanationBaselineChange: () => undefined,
+      }),
+    );
+    expect(loadingMarkup).toContain('data-testid="preview-rewrite-explanation-q_reopen_inflight"');
+    expect(loadingMarkup).toContain("disabled");
+    expect(loadingMarkup).toContain("重写中…");
+
+    // 2) 父级异步重写完成后下发新解析：若教师未手改解析正文，草稿同步为新解析（后续仅改分值 5→6 不会把旧解析带回父级）
+    expect(syncIncomingExplanation("旧解析（针对 A）", "旧解析（针对 A）", "新解析（针对 B）")).toBe(
+      "新解析（针对 B）",
+    );
+    // 3) 若教师在途手写了自定义解析，父级下发的新解析绝不覆盖教师输入
+    expect(syncIncomingExplanation("教师手写解析", "旧解析（针对 A）", "新解析（针对 B）")).toBe(
+      "教师手写解析",
+    );
   });
 });

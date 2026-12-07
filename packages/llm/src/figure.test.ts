@@ -221,6 +221,7 @@ describe("figure.v3 系统提示词覆盖全量 24 类模板、CUSTOM 长尾原�
       expect(prompt).toContain(part);
     }
     expect(prompt).toContain("annotations");
+    expect(prompt).toContain("黑白极简");
     expect(prompt).toContain("hideFieldDirection");
     expect(prompt).toContain("玻璃棒引流");
     expect(prompt).toContain("bottom_in_top_out");
@@ -229,7 +230,7 @@ describe("figure.v3 系统提示词覆盖全量 24 类模板、CUSTOM 长尾原�
 });
 
 describe("mock 全量 24 类模板确定性提取与歧义消解", () => {
-  it("覆盖全部 24 个模板且每个样本均通过 validateFigureSpec 并带非空 alt 与中文 legend", async () => {
+  it("覆盖全部 24 个模板且每个样本均通过 validateFigureSpec 并带非空 alt 与极简空 legend", async () => {
     expect(ALL_24_MOCK_CASES.map((item) => item.templateId)).toEqual([...FIGURE_TEMPLATE_IDS]);
 
     for (const item of ALL_24_MOCK_CASES) {
@@ -247,8 +248,8 @@ describe("mock 全量 24 类模板确定性提取与歧义消解", () => {
       expect(result.spec.templateId).toBe(item.templateId);
       expect(validateFigureSpec(result.spec)).toEqual({ ok: true });
       expect(result.alt.trim().length).toBeGreaterThan(0);
-      expect(result.legend.length).toBeGreaterThan(0);
-      expect(result.legend.some((entry) => /[\u4e00-\u9fff]/u.test(entry.text))).toBe(true);
+      expect(result.legend).toEqual([]);
+      expect(result.annotations).toBeUndefined();
     }
   });
 
@@ -290,7 +291,7 @@ describe("mock 全量 24 类模板确定性提取与歧义消解", () => {
     expect(validateFigureSpec(result.spec).ok).toBe(true);
   });
 
-  it("mock 长尾组合场景覆盖数理化全部 CUSTOM 模板且带合法中文 annotations", async () => {
+  it("mock 长尾组合场景覆盖数理化全部 CUSTOM 模板且保持极简无冗余图例与标注", async () => {
     for (const item of CUSTOM_LONG_TAIL_CASES) {
       const result = await generateFigurePlan({
         config: mockConfig,
@@ -306,16 +307,8 @@ describe("mock 全量 24 类模板确定性提取与歧义消解", () => {
       expect(result.spec.subject).toBe(item.subject);
       expect(validateFigureSpec(result.spec)).toEqual({ ok: true });
       expect(result.alt.trim().length).toBeGreaterThan(0);
-      expect(result.legend.length).toBeGreaterThan(0);
-      expect(result.annotations).toBeDefined();
-      expect(result.annotations?.length ?? 0).toBeGreaterThan(0);
-      for (const annotation of result.annotations ?? []) {
-        expect(annotation.x).toBeGreaterThanOrEqual(0.02);
-        expect(annotation.x).toBeLessThanOrEqual(0.98);
-        expect(annotation.y).toBeGreaterThanOrEqual(0.02);
-        expect(annotation.y).toBeLessThanOrEqual(0.98);
-        expect(/[\u4e00-\u9fff]/u.test(annotation.text)).toBe(true);
-      }
+      expect(result.legend).toEqual([]);
+      expect(result.annotations).toBeUndefined();
     }
   });
 });
@@ -904,5 +897,18 @@ describe("record → replay 临时目录双段往返与 checkFixtures", () => {
     expect(result.status).toBe("ready");
     if (result.status !== "ready") throw new Error("expected ready");
     expect(result.spec.templateId).toBe("M03");
+  });
+
+  it("默认正弦函数题干（未要求 π 刻度与极值）不自动开启 piTicks 与 showExtrema", async () => {
+    const result = await generateFigurePlan({
+      config: mockConfig,
+      input: { stem: "画出正弦函数 y = sin(x) 的图像。" },
+    });
+    expect(result.status).toBe("ready");
+    if (result.status !== "ready" || result.spec.templateId !== "M04") {
+      throw new Error("expected M04");
+    }
+    expect(result.spec.piTicks).toBe(false);
+    expect(result.spec.showExtrema).toBe(false);
   });
 });

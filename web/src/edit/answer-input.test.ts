@@ -7,14 +7,22 @@
 
 import { describe, expect, it } from "vitest";
 
-import type { AnswerPayload, FormItem } from "@intentform/schema";
+import type { AnswerPayload, FormItem, RewriteExplanationResponse } from "@intentform/schema";
 
+import type { ApiResult } from "../api/http";
 import {
   answerDraftOf,
   answerDraftOfPayload,
   answerLabel,
+  answerSignatureOfDraft,
+  answerSignatureOfItem,
+  resolveDisputeRewriteDecision,
+  resolveManualRewriteDecision,
+  rewriteSnapshotOfDraft,
+  rewriteSnapshotOfItem,
   supportsAnswer,
   toAnswerPayload,
+  withExplanationApplied,
 } from "./answer-input";
 
 const SINGLE: FormItem = {
@@ -170,5 +178,149 @@ describe("answerLabel", () => {
 
   it("指向已删选项时退回 id：宁可难看，也不假装选项还在", () => {
     expect(answerLabel(SINGLE, { type: "single", answer: "z" })).toBe("z");
+  });
+});
+
+describe("answerSignature 与 withExplanationApplied（#3）", () => {
+  it("同题答案签名在 Schema 与草稿间保持一致，多选忽略顺序差异", () => {
+    expect(answerSignatureOfItem(SINGLE)).toBe(answerSignatureOfDraft({ type: "single", id: "b" }));
+    expect(answerSignatureOfItem(MULTI)).toBe(
+      answerSignatureOfDraft({ type: "multi", ids: ["c", "b"] }),
+    );
+    expect(answerSignatureOfItem(FILL)).toBe(
+      answerSignatureOfDraft({ type: "fill", blanks: [" 11 ", "13"] }),
+    );
+    expect(answerSignatureOfItem(NUMBER)).toBe(
+      answerSignatureOfDraft({ type: "number", value: "2.75", tolerance: "0.25" }),
+    );
+    expect(answerSignatureOfItem(SINGLE)).not.toBe(
+      answerSignatureOfDraft({ type: "single", id: "a" }),
+    );
+  });
+
+  it("withExplanationApplied 仅更新支持解析的题型且保持不可变", () => {
+    const updated = withExplanationApplied(SINGLE, "新解析内容");
+    expect(updated.type === "single" ? updated.explanation : undefined).toBe("新解析内容");
+    expect(SINGLE.explanation).toBeUndefined();
+
+    const section: FormItem = { id: "sec-1", type: "section", title: "分节" };
+    expect(withExplanationApplied(section, "忽略")).toBe(section);
+  });
+});
+
+describe("延迟 Promise 解析重写竞态守卫（#3 回归）", () => {
+  const BASE_CHOICE: FormItem = {
+    id: "q-race",
+    type: "single",
+    title: "下列哪项正确？",
+    required: true,
+    options: [
+      { id: "a", text: "A项" },
+      { id: "b", text: "B项" },
+      { id: "c", text: "C项" },
+    ],
+    answer: "b",
+    explanation: "原解析",
+    score: 5,
+  };
+
+  it("采纳 B 后在途改选 C：无论重写失败走 fallback 还是晚到成功，都必须丢弃且绝不把 B 的理由写给 C", async () => {
+    let latestItem: FormItem = BASE_CHOICE;
+    const requestSnapshot = rewriteSnapshotOfItem(latestItem);
+
+    let resolveFailure: ((value: ApiResult<RewriteExplanationResponse>) => void) | undefined;
+    const pendingFailure = new Promise<ApiResult<RewriteExplanationResponse>>((resolve) => {
+      resolveFailure = resolve;
+    });
+
+    // 请求飞行中：教师点编辑把答案改成 c
+    latestItem = { ...BASE_CHOICE, answer: "c" };
+
+    // 模拟 replay 未命中失败，原本会进入 verifyReason 回退分支
+    resolveFailure?.({
+      ok: false,
+      failure: { status: 422, code: "unprocessable", message: "replay miss" },
+    });
+    const failedOutcome = await pendingFailure;
+    const fallbackDecision = resolveDisputeRewriteDecision({
+      requestSnapshot,
+      currentItem: latestItem,
+      outcome: failedOutcome,
+      verifyReason: "复核认为 B 正确",
+    });
+    expect(fallbackDecision).toEqual({ kind: "discard" });
+
+    // 即使晚到的是成功响应，也必须丢弃
+    const lateSuccessDecision = resolveDisputeRewriteDecision({
+      requestSnapshot,
+      currentItem: latestItem,
+      outcome: {
+        ok: true,
+        data: { ok: true, explanation: "选 B 的新解析", source: "live", promptVersion: "explain.v1" },
+      },
+      verifyReason: "复核认为 B 正确",
+    });
+    expect(lateSuccessDecision).toEqual({ kind: "discard" });
+  });
+
+  it("手动重写在途：教师手输解析或改选 C 时，晚到响应被丢弃，绝不覆盖手写内容", async () => {
+    const requestSnapshot = rewriteSnapshotOfDraft(BASE_CHOICE.id, {
+      stem: BASE_CHOICE.title,
+      options: BASE_CHOICE.options,
+      answer: { type: "single", id: "b" },
+      explanation: "原解析",
+    });
+
+    let resolveRewrite: ((value: ApiResult<RewriteExplanationResponse>) => void) | undefined;
+    const pendingRewrite = new Promise<ApiResult<RewriteExplanationResponse>>((resolve) => {
+      resolveRewrite = resolve;
+    });
+
+    // 场景 A：请求飞行中教师在解析框手打文字
+    const typedSnapshot = rewriteSnapshotOfDraft(BASE_CHOICE.id, {
+      stem: BASE_CHOICE.title,
+      options: BASE_CHOICE.options,
+      answer: { type: "single", id: "b" },
+      explanation: "教师手写的新解析",
+    });
+
+    // 场景 B：请求飞行中教师把答案改选 C
+    const reselectedSnapshot = rewriteSnapshotOfDraft(BASE_CHOICE.id, {
+      stem: BASE_CHOICE.title,
+      options: BASE_CHOICE.options,
+      answer: { type: "single", id: "c" },
+      explanation: "原解析",
+    });
+
+    resolveRewrite?.({
+      ok: true,
+      data: { ok: true, explanation: "模型给 B 的解析", source: "live", promptVersion: "explain.v1" },
+    });
+    const outcome = await pendingRewrite;
+
+    expect(
+      resolveManualRewriteDecision({
+        requestSnapshot,
+        currentSnapshot: typedSnapshot,
+        outcome,
+      }),
+    ).toEqual({ kind: "discard" });
+
+    expect(
+      resolveManualRewriteDecision({
+        requestSnapshot,
+        currentSnapshot: reselectedSnapshot,
+        outcome,
+      }),
+    ).toEqual({ kind: "discard" });
+
+    // 未发生中途编辑时正常回填
+    expect(
+      resolveManualRewriteDecision({
+        requestSnapshot,
+        currentSnapshot: requestSnapshot,
+        outcome,
+      }),
+    ).toEqual({ kind: "apply", explanation: "模型给 B 的解析" });
   });
 });

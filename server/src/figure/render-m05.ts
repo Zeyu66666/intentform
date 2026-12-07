@@ -16,7 +16,6 @@ import {
   FIGURE_WIDTH,
   fmt,
   fmtNum,
-  niceStep,
   svgArrow,
   svgCircle,
   svgDocument,
@@ -113,19 +112,6 @@ function buildClippedPolylines(
   return chains;
 }
 
-function generateTicks(min: number, max: number, step: number): readonly number[] {
-  const ticks: number[] = [];
-  const start = Math.ceil(min / step) * step;
-  for (let i = 0; i < 24; i += 1) {
-    const val = start + i * step;
-    if (val > max + step * 1e-6) break;
-    if (val >= min - step * 1e-6) {
-      ticks.push(Math.abs(val) < step * 1e-6 ? 0 : val);
-    }
-  }
-  return ticks;
-}
-
 interface Viewport {
   readonly xMin: number;
   readonly xMax: number;
@@ -219,24 +205,7 @@ export function renderM05(spec: Readonly<M05FigureSpec>): FigureRenderOutput {
   ];
   const body: string[] = [];
 
-  // 1. 等比例网格与外框
-  const tickStep = niceStep(Math.max(xSpan, ySpan), 8);
-  const xTicks = generateTicks(xMin, xMax, tickStep);
-  const yTicks = generateTicks(yMin, yMax, tickStep);
-
-  for (const x of xTicks) {
-    const sx = toSvgX(x);
-    body.push(svgLine(sx, PLOT_TOP, sx, PLOT_BOTTOM, { stroke: FIGURE_COLORS.grid, strokeWidth: 0.9 }));
-  }
-  for (const y of yTicks) {
-    const sy = toSvgY(y);
-    body.push(svgLine(PLOT_LEFT, sy, PLOT_RIGHT, sy, { stroke: FIGURE_COLORS.grid, strokeWidth: 0.9 }));
-  }
-  body.push(
-    `<rect x="${fmt(PLOT_LEFT)}" y="${fmt(PLOT_TOP)}" width="${fmt(PLOT_WIDTH)}" height="${fmt(PLOT_HEIGHT)}" fill="none" stroke="${FIGURE_COLORS.grid}" stroke-width="1"/>`,
-  );
-
-  // 2. 坐标轴与刻度
+  // 1. 纯黑带箭头等比例坐标轴与原点 O（无网格、无外框、无冗余数字刻度）
   const hasOriginX = xMin <= 0 && xMax >= 0;
   const hasOriginY = yMin <= 0 && yMax >= 0;
   const xAxisY = hasOriginY ? toSvgY(0) : PLOT_BOTTOM;
@@ -246,7 +215,7 @@ export function renderM05(spec: Readonly<M05FigureSpec>): FigureRenderOutput {
     ...svgArrow(
       { x: PLOT_LEFT - 6, y: xAxisY },
       { x: PLOT_RIGHT + 16, y: xAxisY },
-      { stroke: FIGURE_COLORS.ink, strokeWidth: 1.6, headLength: 8, headHalfWidth: 3.5 },
+      { stroke: FIGURE_COLORS.ink, strokeWidth: 1.5, headLength: 8, headHalfWidth: 3.5 },
     ),
   );
   body.push(
@@ -262,7 +231,7 @@ export function renderM05(spec: Readonly<M05FigureSpec>): FigureRenderOutput {
     ...svgArrow(
       { x: yAxisX, y: PLOT_BOTTOM + 6 },
       { x: yAxisX, y: PLOT_TOP - 14 },
-      { stroke: FIGURE_COLORS.ink, strokeWidth: 1.6, headLength: 8, headHalfWidth: 3.5 },
+      { stroke: FIGURE_COLORS.ink, strokeWidth: 1.5, headLength: 8, headHalfWidth: 3.5 },
     ),
   );
   body.push(
@@ -275,25 +244,10 @@ export function renderM05(spec: Readonly<M05FigureSpec>): FigureRenderOutput {
   );
 
   const originShown = hasOriginX && hasOriginY;
-  for (const x of xTicks) {
-    if (originShown && Math.abs(x) < 1e-6) continue;
-    const sx = toSvgX(x);
-    body.push(svgLine(sx, xAxisY - 3, sx, xAxisY + 3, { stroke: FIGURE_COLORS.ink, strokeWidth: 1.2 }));
-    const labelY = xAxisY + 15 > FIGURE_HEIGHT - 8 ? xAxisY - 13 : xAxisY + 15;
-    body.push(svgText(sx, labelY, fmtNum(x), { fontSize: 10.5, fill: FIGURE_COLORS.muted, halo: true }));
-  }
-  for (const y of yTicks) {
-    if (originShown && Math.abs(y) < 1e-6) continue;
-    const sy = toSvgY(y);
-    body.push(svgLine(yAxisX - 3, sy, yAxisX + 3, sy, { stroke: FIGURE_COLORS.ink, strokeWidth: 1.2 }));
-    const labelX = yAxisX - 10 < 22 ? yAxisX + 12 : yAxisX - 10;
-    const anchor = yAxisX - 10 < 22 ? "start" : "end";
-    body.push(svgText(labelX, sy, fmtNum(y), { fontSize: 10.5, fill: FIGURE_COLORS.muted, anchor, halo: true }));
-  }
   if (originShown) {
     body.push(
       svgText(yAxisX - 10, xAxisY + 14, "O", {
-        fontSize: 12,
+        fontSize: 12.5,
         fontStyle: "italic",
         fill: FIGURE_COLORS.ink,
         anchor: "end",
@@ -302,10 +256,10 @@ export function renderM05(spec: Readonly<M05FigureSpec>): FigureRenderOutput {
     );
   }
 
-  // 3. 按圆锥曲线类型绘制主体、渐近线/准线，并收集焦点与顶点
+  // 2. 按圆锥曲线类型绘制主体、渐近线/准线，并收集焦点与顶点（仅显式启用时标注）
   const markers: LabeledMarker[] = [];
-  const showFoci = spec.showFoci !== false;
-  const showVertices = spec.showVertices !== false;
+  const showFoci = spec.showFoci === true;
+  const showVertices = spec.showVertices === true;
 
   if (spec.conicType === "ellipse") {
     const rx = spec.orientation === "horizontal" ? a : b;
@@ -321,8 +275,8 @@ export function renderM05(spec: Readonly<M05FigureSpec>): FigureRenderOutput {
     }
     body.push(
       svgPolyline(pts, {
-        stroke: FIGURE_COLORS.accent,
-        strokeWidth: 2.4,
+        stroke: FIGURE_COLORS.ink,
+        strokeWidth: 1.9,
         clipPath: "m05-clip",
       }),
     );
@@ -347,24 +301,24 @@ export function renderM05(spec: Readonly<M05FigureSpec>): FigureRenderOutput {
         const c = Math.sqrt(cSq);
         if (rx >= ry) {
           markers.push(
-            { pos: { x: cx - c, y: cy }, label: "F1", color: FIGURE_COLORS.accent, offsetX: -2, offsetY: -14 },
-            { pos: { x: cx + c, y: cy }, label: "F2", color: FIGURE_COLORS.accent, offsetX: 2, offsetY: -14 },
+            { pos: { x: cx - c, y: cy }, label: "F1", color: FIGURE_COLORS.ink, offsetX: -2, offsetY: -14 },
+            { pos: { x: cx + c, y: cy }, label: "F2", color: FIGURE_COLORS.ink, offsetX: 2, offsetY: -14 },
           );
         } else {
           markers.push(
-            { pos: { x: cx, y: cy - c }, label: "F1", color: FIGURE_COLORS.accent, offsetX: 16, offsetY: 2 },
-            { pos: { x: cx, y: cy + c }, label: "F2", color: FIGURE_COLORS.accent, offsetX: 16, offsetY: -2 },
+            { pos: { x: cx, y: cy - c }, label: "F1", color: FIGURE_COLORS.ink, offsetX: 16, offsetY: 2 },
+            { pos: { x: cx, y: cy + c }, label: "F2", color: FIGURE_COLORS.ink, offsetX: 16, offsetY: -2 },
           );
         }
       } else {
-        markers.push({ pos: { x: cx, y: cy }, label: "F", color: FIGURE_COLORS.accent, offsetX: 12, offsetY: -12 });
+        markers.push({ pos: { x: cx, y: cy }, label: "F", color: FIGURE_COLORS.ink, offsetX: 12, offsetY: -12 });
       }
     }
   } else if (spec.conicType === "hyperbola") {
     const c = Math.hypot(a, b);
 
-    // 渐近线（虚线）
-    if (spec.showAsymptotes !== false) {
+    // 渐近线（虚线，仅显式 showAsymptotes === true 时绘制）
+    if (spec.showAsymptotes === true) {
       const slope = spec.orientation === "horizontal" ? b / a : a / b;
       const farX = Math.max(Math.abs(xMin - cx), Math.abs(xMax - cx)) + xSpan;
       for (const sign of [-1, 1] as const) {
@@ -374,8 +328,8 @@ export function renderM05(spec: Readonly<M05FigureSpec>): FigureRenderOutput {
         if (clipped !== null) {
           body.push(
             svgLine(toSvgX(clipped[0].x), toSvgY(clipped[0].y), toSvgX(clipped[1].x), toSvgY(clipped[1].y), {
-              stroke: FIGURE_COLORS.muted,
-              strokeWidth: 1.3,
+              stroke: FIGURE_COLORS.ink,
+              strokeWidth: 1.2,
               dashArray: "5 4",
               clipPath: "m05-clip",
             }),
@@ -404,8 +358,8 @@ export function renderM05(spec: Readonly<M05FigureSpec>): FigureRenderOutput {
           svgPolyline(
             chain.map((pt) => ({ x: toSvgX(pt.x), y: toSvgY(pt.y) })),
             {
-              stroke: FIGURE_COLORS.accent,
-              strokeWidth: 2.4,
+              stroke: FIGURE_COLORS.ink,
+              strokeWidth: 1.9,
               clipPath: "m05-clip",
             },
           ),
@@ -430,27 +384,27 @@ export function renderM05(spec: Readonly<M05FigureSpec>): FigureRenderOutput {
     if (showFoci) {
       if (spec.orientation === "horizontal") {
         markers.push(
-          { pos: { x: cx - c, y: cy }, label: "F1", color: FIGURE_COLORS.accent, offsetX: -10, offsetY: -14 },
-          { pos: { x: cx + c, y: cy }, label: "F2", color: FIGURE_COLORS.accent, offsetX: 10, offsetY: -14 },
+          { pos: { x: cx - c, y: cy }, label: "F1", color: FIGURE_COLORS.ink, offsetX: -10, offsetY: -14 },
+          { pos: { x: cx + c, y: cy }, label: "F2", color: FIGURE_COLORS.ink, offsetX: 10, offsetY: -14 },
         );
       } else {
         markers.push(
-          { pos: { x: cx, y: cy - c }, label: "F1", color: FIGURE_COLORS.accent, offsetX: 16, offsetY: 4 },
-          { pos: { x: cx, y: cy + c }, label: "F2", color: FIGURE_COLORS.accent, offsetX: 16, offsetY: -4 },
+          { pos: { x: cx, y: cy - c }, label: "F1", color: FIGURE_COLORS.ink, offsetX: 16, offsetY: 4 },
+          { pos: { x: cx, y: cy + c }, label: "F2", color: FIGURE_COLORS.ink, offsetX: 16, offsetY: -4 },
         );
       }
     }
   } else {
     // 抛物线：horizontal -> (y - cy)^2 = 2p(x - cx)，vertical -> (x - cx)^2 = 2p(y - cy)
-    if (spec.showDirectrix !== false) {
+    if (spec.showDirectrix === true) {
       if (spec.orientation === "horizontal") {
         const dirX = cx - p / 2;
         if (dirX >= xMin && dirX <= xMax) {
           const sx = toSvgX(dirX);
           body.push(
             svgLine(sx, PLOT_TOP, sx, PLOT_BOTTOM, {
-              stroke: FIGURE_COLORS.muted,
-              strokeWidth: 1.4,
+              stroke: FIGURE_COLORS.ink,
+              strokeWidth: 1.2,
               dashArray: "5 4",
               clipPath: "m05-clip",
             }),
@@ -458,7 +412,7 @@ export function renderM05(spec: Readonly<M05FigureSpec>): FigureRenderOutput {
           body.push(
             svgText(clamp(sx - 6, PLOT_LEFT + 34, PLOT_RIGHT - 10), PLOT_TOP + 14, `x = ${fmtNum(dirX)}`, {
               fontSize: 11,
-              fill: FIGURE_COLORS.muted,
+              fill: FIGURE_COLORS.ink,
               anchor: "end",
               halo: true,
             }),
@@ -470,8 +424,8 @@ export function renderM05(spec: Readonly<M05FigureSpec>): FigureRenderOutput {
           const sy = toSvgY(dirY);
           body.push(
             svgLine(PLOT_LEFT, sy, PLOT_RIGHT, sy, {
-              stroke: FIGURE_COLORS.muted,
-              strokeWidth: 1.4,
+              stroke: FIGURE_COLORS.ink,
+              strokeWidth: 1.2,
               dashArray: "5 4",
               clipPath: "m05-clip",
             }),
@@ -479,7 +433,7 @@ export function renderM05(spec: Readonly<M05FigureSpec>): FigureRenderOutput {
           body.push(
             svgText(PLOT_RIGHT - 8, clamp(sy - 10, PLOT_TOP + 12, PLOT_BOTTOM - 10), `y = ${fmtNum(dirY)}`, {
               fontSize: 11,
-              fill: FIGURE_COLORS.muted,
+              fill: FIGURE_COLORS.ink,
               anchor: "end",
               halo: true,
             }),
@@ -512,8 +466,8 @@ export function renderM05(spec: Readonly<M05FigureSpec>): FigureRenderOutput {
         svgPolyline(
           chain.map((pt) => ({ x: toSvgX(pt.x), y: toSvgY(pt.y) })),
           {
-            stroke: FIGURE_COLORS.accent,
-            strokeWidth: 2.4,
+            stroke: FIGURE_COLORS.ink,
+            strokeWidth: 1.9,
             clipPath: "m05-clip",
           },
         ),
@@ -537,7 +491,7 @@ export function renderM05(spec: Readonly<M05FigureSpec>): FigureRenderOutput {
       markers.push({
         pos: focusPos,
         label: "F",
-        color: FIGURE_COLORS.accent,
+        color: FIGURE_COLORS.ink,
         offsetX: spec.orientation === "horizontal" ? 2 : 15,
         offsetY: spec.orientation === "horizontal" ? -14 : 0,
       });
@@ -552,21 +506,16 @@ export function renderM05(spec: Readonly<M05FigureSpec>): FigureRenderOutput {
     }
     const sx = toSvgX(m.pos.x);
     const sy = toSvgY(m.pos.y);
-    body.push(
-      svgCircle(sx, sy, 3.8, {
-        fill: m.color,
-        stroke: FIGURE_COLORS.white,
-        strokeWidth: 1.4,
-      }),
-    );
+    body.push(svgCircle(sx, sy, 2.5, { fill: m.color }));
     body.push(
       svgText(
         clamp(sx + m.offsetX, PLOT_LEFT + 16, PLOT_RIGHT - 16),
         clamp(sy + m.offsetY, PLOT_TOP + 12, PLOT_BOTTOM - 10),
         m.label,
         {
-          fontSize: 12,
-          fontWeight: "700",
+          fontSize: 12.5,
+          fontStyle: "italic",
+          fontWeight: "600",
           fill: m.color,
           halo: true,
         },

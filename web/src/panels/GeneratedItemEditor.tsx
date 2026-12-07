@@ -8,7 +8,7 @@
  * 教学标注（考什么/知识点）默认折叠：它们是分析口径，不是每题必填项。
  */
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   BLOOM_LEVELS,
@@ -17,14 +17,38 @@ import {
   type ChoiceOption,
   type FormItem,
   type Objective,
+  type RewriteExplanationResponse,
 } from "@intentform/schema";
 
+import type { ApiResult } from "../api/http";
 import { BLOOM_LABELS } from "../bloom";
+import {
+  answerSignatureOfItem,
+  isRewriteSnapshotEqual,
+  resolveManualRewriteDecision,
+  rewriteSnapshotOfItem,
+  supportsAnswer,
+} from "../edit/answer-input";
+
+export type ExternalExplanationSyncStatus =
+  | { readonly status: "loading" }
+  | { readonly status: "fallback"; readonly message: string }
+  | { readonly status: "error"; readonly message: string };
 
 export interface GeneratedItemEditorProps {
   readonly item: FormItem;
   readonly objectives: readonly Objective[];
   readonly onChange: (item: FormItem) => void;
+  /** 答案手动变更后一键重写解析（#3）。 */
+  readonly onRewriteExplanation?: (item: FormItem) => Promise<ApiResult<RewriteExplanationResponse>>;
+  /** 父级持有的该题解析重写在途/失败状态：收起再展开题卡时保持按钮禁用与状态一致，防重复触发。 */
+  readonly explanationSync?: ExternalExplanationSyncStatus;
+  /**
+   * 父级持久化的「当前解析对应的答案签名基线」（#3）：
+   * 收起编辑再重新展开时保留过期状态，不因组件重挂载丢失重写按钮。
+   */
+  readonly explanationBaseline?: string | null;
+  readonly onExplanationBaselineChange?: (baselineSig: string | null) => void;
 }
 
 interface Draft {
@@ -49,17 +73,34 @@ function scoreTextOf(item: FormItem): string {
   return "score" in item && item.score !== undefined ? String(item.score) : "";
 }
 
+function explanationTextOf(item: FormItem): string {
+  return item.type === "section"
+    ? item.description ?? ""
+    : "explanation" in item
+      ? item.explanation ?? ""
+      : "";
+}
+
+/**
+ * 将父级异步重写完成后下发的新解析同步进编辑器草稿：
+ * 仅当本地解析仍等于同步前的 props 解析（教师没有在途手改解析文本）时更新，
+ * 完整保留教师对分值、题干等其他栏位的在途编辑，绝不让旧解析在改分值时回写覆盖新解析。
+ */
+export function syncIncomingExplanation(
+  draftExplanation: string,
+  previousPropExplanation: string,
+  incomingPropExplanation: string,
+): string {
+  if (incomingPropExplanation === previousPropExplanation) return draftExplanation;
+  return draftExplanation === previousPropExplanation ? incomingPropExplanation : draftExplanation;
+}
+
 function draftOf(item: FormItem): Draft {
   const options = "options" in item ? item.options : [];
   return {
     title: item.title,
     score: scoreTextOf(item),
-    explanation:
-      item.type === "section"
-        ? item.description ?? ""
-        : "explanation" in item
-          ? item.explanation ?? ""
-          : "",
+    explanation: explanationTextOf(item),
     required: "required" in item ? item.required : true,
     options,
     single: item.type === "single" ? item.answer ?? "" : "",
@@ -93,7 +134,12 @@ function optionalCommon(draft: Draft): OptionalCommon {
 }
 
 function buildItem(original: FormItem, draft: Draft): FormItem {
-  const common = { id: original.id, title: draft.title, required: draft.required };
+  const common = {
+    id: original.id,
+    title: draft.title,
+    required: draft.required,
+    ...(original.image === undefined ? {} : { image: original.image }),
+  };
   const optional = optionalCommon(draft);
   switch (original.type) {
     case "single":
@@ -185,8 +231,73 @@ function nextOptionId(options: readonly ChoiceOption[]): string {
 const INPUT =
   "min-h-[44px] w-full rounded-sm border border-line bg-surface px-2 text-sm text-ink focus:outline-none focus:ring-1 focus:ring-accent";
 
-export function GeneratedItemEditor({ item, objectives, onChange }: GeneratedItemEditorProps): JSX.Element {
+type RewriteState =
+  | { readonly status: "idle" }
+  | { readonly status: "loading" }
+  | { readonly status: "done" }
+  | { readonly status: "error"; readonly message: string };
+
+export function GeneratedItemEditor({
+  item,
+  objectives,
+  onChange,
+  onRewriteExplanation,
+  explanationSync,
+  explanationBaseline,
+  onExplanationBaselineChange,
+}: GeneratedItemEditorProps): JSX.Element {
   const [draft, setDraft] = useState<Draft>(() => draftOf(item));
+  const [localBaselineAnswerSig, setLocalBaselineAnswerSig] = useState<string | null>(() =>
+    answerSignatureOfItem(item),
+  );
+  const baselineAnswerSig =
+    explanationBaseline !== undefined ? explanationBaseline : localBaselineAnswerSig;
+  const [rewriteState, setRewriteState] = useState<RewriteState>({ status: "idle" });
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const itemRef = useRef(item);
+  itemRef.current = item;
+  const prevPropExplanationRef = useRef(explanationTextOf(item));
+  const rewriteSeqRef = useRef(0);
+  const aliveRef = useRef(true);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      rewriteSeqRef.current += 1;
+    };
+  }, []);
+
+  const incomingExplanation = explanationTextOf(item);
+  const externalSyncLoading = explanationSync?.status === "loading";
+  const externalSyncError =
+    explanationSync?.status === "error" ? explanationSync.message : null;
+
+  // 跨题卡收起/重开或父级异步重写完成后，把新解析同步进本地 draft（若教师未手改解析正文），
+  // 同时保留分值/题干等在途编辑，防止后续仅改分值时用旧 draft.explanation 覆盖父级新解析。
+  useEffect(() => {
+    const prevPropExp = prevPropExplanationRef.current;
+    prevPropExplanationRef.current = incomingExplanation;
+    if (incomingExplanation === prevPropExp) return;
+    const synced = syncIncomingExplanation(
+      draftRef.current.explanation,
+      prevPropExp,
+      incomingExplanation,
+    );
+    if (synced !== draftRef.current.explanation) {
+      const nextDraft: Draft = { ...draftRef.current, explanation: synced };
+      draftRef.current = nextDraft;
+      setDraft(nextDraft);
+      setRewriteState({ status: "done" });
+    }
+  }, [incomingExplanation]);
+
+  const commitBaseline = (sig: string | null): void => {
+    setLocalBaselineAnswerSig(sig);
+    onExplanationBaselineChange?.(sig);
+  };
+
   // 跳过蓝图直接生成时，题目自带的知识点不一定出现在蓝图列表里；
   // 不补进选项的话，下拉会显示空白，教师会以为标注丢了。
   const knowledgeOptions =
@@ -195,8 +306,78 @@ export function GeneratedItemEditor({ item, objectives, onChange }: GeneratedIte
       : objectives;
 
   const update = (next: Draft): void => {
+    const prevItem = buildItem(itemRef.current, draftRef.current);
+    const nextItem = buildItem(itemRef.current, next);
+    const explanationEdited = next.explanation !== draftRef.current.explanation;
+    const contentChanged = !isRewriteSnapshotEqual(
+      rewriteSnapshotOfItem(prevItem),
+      rewriteSnapshotOfItem(nextItem),
+    );
+    draftRef.current = next;
     setDraft(next);
-    onChange(buildItem(item, next));
+    if (contentChanged) {
+      if (rewriteState.status === "loading") {
+        rewriteSeqRef.current += 1;
+        setRewriteState({ status: "idle" });
+      } else if (rewriteState.status === "done" || rewriteState.status === "error") {
+        setRewriteState({ status: "idle" });
+      }
+    }
+    if (explanationEdited) {
+      commitBaseline(answerSignatureOfItem(nextItem));
+    }
+    onChange(nextItem);
+  };
+
+  const currentItem = buildItem(item, draft);
+  const currentAnswerSig = answerSignatureOfItem(currentItem);
+  const canRewrite = supportsAnswer(item) && onRewriteExplanation !== undefined;
+  const answerChanged = canRewrite && currentAnswerSig !== baselineAnswerSig;
+  const isRewriting = rewriteState.status === "loading" || externalSyncLoading;
+  const rewriteErrorMessage =
+    rewriteState.status === "error" ? rewriteState.message : externalSyncError;
+  const showRewriteBar =
+    canRewrite && (answerChanged || isRewriting || rewriteErrorMessage !== null || rewriteState.status === "done");
+
+  const handleRewriteExplanation = (): void => {
+    if (
+      onRewriteExplanation === undefined ||
+      isRewriting ||
+      currentAnswerSig === null ||
+      draft.title.trim() === ""
+    ) {
+      return;
+    }
+    const seq = rewriteSeqRef.current + 1;
+    rewriteSeqRef.current = seq;
+    const targetAnswerSig = currentAnswerSig;
+    const requestItem = buildItem(itemRef.current, draftRef.current);
+    const requestSnapshot = rewriteSnapshotOfItem(requestItem);
+    setRewriteState({ status: "loading" });
+
+    void onRewriteExplanation(requestItem).then((outcome) => {
+      if (!aliveRef.current || rewriteSeqRef.current !== seq) return;
+      const latestItem = buildItem(itemRef.current, draftRef.current);
+      const decision = resolveManualRewriteDecision({
+        requestSnapshot,
+        currentSnapshot: rewriteSnapshotOfItem(latestItem),
+        outcome,
+      });
+      if (decision.kind === "discard") {
+        setRewriteState({ status: "idle" });
+        return;
+      }
+      if (decision.kind === "error") {
+        setRewriteState({ status: "error", message: decision.message });
+        return;
+      }
+      const nextDraft: Draft = { ...draftRef.current, explanation: decision.explanation };
+      draftRef.current = nextDraft;
+      setDraft(nextDraft);
+      commitBaseline(targetAnswerSig);
+      setRewriteState({ status: "done" });
+      onChange(buildItem(itemRef.current, nextDraft));
+    });
   };
 
   const setOptions = (options: readonly ChoiceOption[]): void => {
@@ -403,16 +584,57 @@ export function GeneratedItemEditor({ item, objectives, onChange }: GeneratedIte
           />
         </label>
       ) : (
-        <label className="flex flex-col gap-1 text-xs text-muted">
-          解析
-          <textarea
-            className={`${INPUT} min-h-[56px] py-1`}
-            value={draft.explanation}
-            onChange={(event) => {
-              update({ ...draft, explanation: event.target.value });
-            }}
-          />
-        </label>
+        <div className="flex flex-col gap-1">
+          {showRewriteBar ? (
+            <div
+              data-testid={`preview-rewrite-bar-${item.id}`}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-accent/50 bg-bg px-2 py-1 text-xs"
+            >
+              <span
+                role={rewriteErrorMessage !== null ? "alert" : "status"}
+                className={
+                  rewriteErrorMessage !== null
+                    ? "text-danger"
+                    : rewriteState.status === "done" && !isRewriting && !answerChanged
+                      ? "text-success"
+                      : "text-ink"
+                }
+              >
+                {rewriteErrorMessage !== null
+                  ? rewriteErrorMessage
+                  : isRewriting
+                    ? "正在按新答案重写解析…"
+                    : rewriteState.status === "done" && !answerChanged
+                      ? "已按新答案更新解析"
+                      : "答案已修改，解析可能与新答案不一致"}
+              </span>
+              <button
+                type="button"
+                data-testid={`preview-rewrite-explanation-${item.id}`}
+                disabled={isRewriting || currentAnswerSig === null || draft.title.trim() === ""}
+                onClick={handleRewriteExplanation}
+                className="rounded-sm bg-accent px-2 py-1 text-xs font-medium text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isRewriting
+                  ? "重写中…"
+                  : rewriteErrorMessage !== null
+                    ? "重试重写解析"
+                    : "按新答案重写解析"}
+              </button>
+            </div>
+          ) : null}
+          <label className="flex flex-col gap-1 text-xs text-muted">
+            解析
+            <textarea
+              data-testid={`preview-explanation-${item.id}`}
+              className={`${INPUT} min-h-[56px] py-1`}
+              value={draft.explanation}
+              onChange={(event) => {
+                update({ ...draft, explanation: event.target.value });
+              }}
+            />
+          </label>
+        </div>
       )}
 
       {item.type === "section" || item.type === "scale" ? null : (

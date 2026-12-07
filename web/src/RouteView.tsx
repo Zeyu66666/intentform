@@ -7,12 +7,13 @@
  * - 学生收集页 `/f/:slug` 与登录页不走这层，学生匿名可填。
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { TeacherIdentity } from "@intentform/schema";
 
 import { App } from "./App";
 import { createHttpClient } from "./api/http";
+import { readRuntimeMode } from "./api/runtime";
 import { createTeacherApi } from "./api/teacher";
 import { LoginPage } from "./auth/LoginPage";
 import { DashboardPage } from "./dashboard/DashboardPage";
@@ -20,6 +21,7 @@ import { EditorPage } from "./edit/EditorPage";
 import { StudentPage } from "./fill/StudentPage";
 import { Link } from "./Link";
 import { PrintPage } from "./print/PrintPage";
+import { createRuntimeModeCoordinator } from "./settings/runtime-sync";
 import { SettingsPage } from "./settings/SettingsPage";
 import { LOGIN_PATH, parseRoute, routeToPath } from "./router";
 import { AppHeader } from "./shell/AppHeader";
@@ -37,6 +39,35 @@ export function RouteView(): JSX.Element {
   const api = useMemo(() => createTeacherApi(createHttpClient()), []);
   const [auth, setAuth] = useState<AuthState>({ status: "loading" });
   const [loggingOut, setLoggingOut] = useState(false);
+  const [runtimeMode, setRuntimeMode] = useState<string | null>(null);
+  const hostAliveRef = useRef(true);
+
+  useEffect(() => {
+    hostAliveRef.current = true;
+    return () => {
+      hostAliveRef.current = false;
+    };
+  }, []);
+
+  const handleRuntimeModeChange = useCallback((mode: string): void => {
+    setRuntimeMode(mode);
+  }, []);
+
+  const runtimeCoordinator = useMemo(
+    () =>
+      createRuntimeModeCoordinator({
+        readHealthzMode: readRuntimeMode,
+        getLlmSettings: api.getLlmSettings,
+        updateLlmSettings: api.updateLlmSettings,
+        onModeCommitted: handleRuntimeModeChange,
+        isHostAlive: () => hostAliveRef.current,
+      }),
+    [api, handleRuntimeModeChange],
+  );
+
+  useEffect(() => {
+    void runtimeCoordinator.loadHealthz();
+  }, [runtimeCoordinator]);
 
   useEffect(() => {
     let cancelled = false;
@@ -105,7 +136,13 @@ export function RouteView(): JSX.Element {
   const fillsViewport = route.name === "edit";
   return (
     <div className={`flex flex-col ${fillsViewport ? "h-dvh" : "min-h-screen"}`}>
-      <AppHeader teacher={teacher} pathname={pathname} busy={loggingOut} onLogout={logout} />
+      <AppHeader
+        teacher={teacher}
+        pathname={pathname}
+        busy={loggingOut}
+        onLogout={logout}
+        runtimeMode={runtimeMode}
+      />
       {route.name === "login" ? (
         <main className="mx-auto w-full max-w-6xl px-2 py-3">
           <p className="m-0 text-sm text-muted">
@@ -117,11 +154,17 @@ export function RouteView(): JSX.Element {
         </main>
       ) : (
         <div className={fillsViewport ? "flex min-h-0 flex-1 flex-col" : "min-h-0 flex-1"}>
-          {route.name === "generate" ? <App /> : null}
+          {route.name === "generate" ? <App runtimeMode={runtimeMode} /> : null}
           {route.name === "dashboard" ? <DashboardPage formId={route.formId} /> : null}
           {route.name === "edit" ? <EditorPage formId={route.formId} /> : null}
           {route.name === "print" ? <PrintPage formId={route.formId} /> : null}
-          {route.name === "settings" ? <SettingsPage /> : null}
+          {route.name === "settings" ? (
+            <SettingsPage
+              onRuntimeModeChange={handleRuntimeModeChange}
+              onLoadLlmSettings={runtimeCoordinator.loadSettings}
+              onSaveLlmSettings={runtimeCoordinator.saveSettings}
+            />
+          ) : null}
         </div>
       )}
     </div>

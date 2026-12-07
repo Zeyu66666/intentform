@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import type { TeacherApi } from "../api/teacher";
 import {
   MAX_FIGURE_BATCH,
+  defaultSelectedMissingFigureIds,
   runFigureBatch,
   type BatchItemResult,
   type MissingFigureItem,
@@ -65,12 +66,14 @@ export function MissingFigureBatchPanel({
 }: MissingFigureBatchPanelProps): JSX.Element {
   const [open, setOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<readonly string[]>(() =>
-    missingItems.slice(0, MAX_FIGURE_BATCH).map((item) => item.itemId),
+    defaultSelectedMissingFigureIds(missingItems),
   );
   const [running, setRunning] = useState(false);
   const [runningIds, setRunningIds] = useState<ReadonlySet<string>>(() => new Set());
   const abortRef = useRef<AbortController | null>(null);
   const aliveRef = useRef(true);
+  const prevFormIdRef = useRef(formId);
+  const hadMissingItemsRef = useRef(missingItems.length > 0);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -89,14 +92,18 @@ export function MissingFigureBatchPanel({
 
   useEffect(() => {
     const validIds = new Set(missingItems.map((item) => item.itemId));
-    setSelectedIds((prev) => {
-      const filtered = prev.filter((id) => validIds.has(id));
-      if (filtered.length > 0 || missingItems.length === 0) {
-        return filtered;
-      }
-      return missingItems.slice(0, MAX_FIGURE_BATCH).map((item) => item.itemId);
-    });
-  }, [missingItems]);
+    const formChanged = prevFormIdRef.current !== formId;
+    const newlyPopulated = !hadMissingItemsRef.current && missingItems.length > 0;
+    prevFormIdRef.current = formId;
+    hadMissingItemsRef.current = missingItems.length > 0;
+
+    if (formChanged || newlyPopulated) {
+      setSelectedIds(defaultSelectedMissingFigureIds(missingItems));
+      return;
+    }
+
+    setSelectedIds((prev) => prev.filter((id) => validIds.has(id)));
+  }, [formId, missingItems]);
 
   const selectedSet = new Set(selectedIds);
 
@@ -249,12 +256,21 @@ export function MissingFigureBatchPanel({
                       type="button"
                       data-testid={`missing-figure-jump-${item.itemId}`}
                       className="min-w-0 flex-1 truncate text-left text-xs text-ink hover:text-accent"
+                      title={item.eligibilityReason}
                       onClick={() => {
                         onSelectItem(item.itemId);
                       }}
                     >
                       {`第 ${String(item.ordinal)} 题 · ${item.stem}`}
                     </button>
+                    {item.recommended ? (
+                      <span
+                        data-testid={`missing-figure-recommended-${item.itemId}`}
+                        className="shrink-0 rounded-sm border border-accent px-1 py-0.5 text-[11px] text-accent"
+                      >
+                        建议配图
+                      </span>
+                    ) : null}
                     <button
                       type="button"
                       data-testid={`missing-figure-status-${item.itemId}`}

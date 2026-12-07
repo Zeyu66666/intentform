@@ -17,11 +17,13 @@
  * 预览与保存仍走同一条 `applyPatch`。
  */
 
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import {
   BLOOM_LEVELS,
   LIMITS,
+  assertNever,
   type BloomLevel,
   type ChoiceOption,
   type FigureRecipeRecord,
@@ -36,7 +38,17 @@ import { BLOOM_LABELS } from "../bloom";
 import { TYPE_LABELS } from "../render/FieldRegistry";
 import { ItemImageEditor } from "./ItemImageEditor";
 import { MathText } from "../render/Latex";
-import type { AnswerDraft } from "./answer-input";
+import {
+  answerSignatureOfDraft,
+  answerSignatureOfItem,
+  isRewriteSnapshotEqual,
+  optionsSignatureOf,
+  resolveManualRewriteDecision,
+  rewriteSnapshotOfDraft,
+  supportsAnswer,
+  type AnswerDraft,
+  type RewriteItemSnapshot,
+} from "./answer-input";
 import { scoreOfItem, type ItemDraft } from "./patch-plan";
 
 const FIELD =
@@ -85,6 +97,8 @@ function Group({
 
 export interface ItemEditorProps {
   readonly item: FormItem;
+  /** 当前版本已落库的题目快照，用于跨切题检测未保存的答案变更（#3）。 */
+  readonly savedItem?: FormItem | null;
   readonly draft: ItemDraft;
   readonly hasDraft: boolean;
   readonly index: number;
@@ -116,8 +130,70 @@ export interface ItemEditorProps {
   readonly onDelete: () => void;
 }
 
+type RewriteState =
+  | { readonly status: "idle" }
+  | { readonly status: "loading" }
+  | { readonly status: "done" }
+  | { readonly status: "error"; readonly message: string };
+
+/** 将编辑面板草稿合成可供 `rewriteExplanation` 使用的 `FormItem`（无效答案返回 `null`）。 */
+function buildItemFromDraft(item: FormItem, draft: ItemDraft): FormItem | null {
+  const title = draft.stem.trim();
+  if (title === "") return null;
+  const optional = {
+    ...(Number.isFinite(draft.score) ? { score: draft.score } : {}),
+    ...(draft.explanation.trim() === "" ? {} : { explanation: draft.explanation }),
+    ...(draft.bloom === null ? {} : { bloom: draft.bloom }),
+    ...(draft.knowledgePoint === null ? {} : { knowledgePoint: draft.knowledgePoint }),
+    ...(draft.image === null ? {} : { image: draft.image }),
+  };
+  const common = {
+    id: item.id,
+    title,
+    required: draft.required ?? true,
+    ...optional,
+  };
+  switch (item.type) {
+    case "single": {
+      const singleAnswer = draft.answer;
+      if (singleAnswer?.type !== "single" || singleAnswer.id === "") return null;
+      const options = draft.options ?? item.options;
+      if (!options.some((opt) => opt.id === singleAnswer.id)) return null;
+      return { type: "single", ...common, options: [...options], answer: singleAnswer.id };
+    }
+    case "multi": {
+      if (draft.answer?.type !== "multi") return null;
+      const options = draft.options ?? item.options;
+      const validIds = draft.answer.ids.filter((id) => options.some((opt) => opt.id === id));
+      if (validIds.length === 0) return null;
+      return { type: "multi", ...common, options: [...options], answer: validIds };
+    }
+    case "fill": {
+      if (draft.answer?.type !== "fill") return null;
+      const blanks = draft.answer.blanks.map((b) => b.trim()).filter((b) => b !== "");
+      if (blanks.length === 0) return null;
+      return { type: "fill", ...common, answer: blanks };
+    }
+    case "number": {
+      if (draft.answer?.type !== "number") return null;
+      const value = draft.answer.value.trim() === "" ? Number.NaN : Number(draft.answer.value);
+      if (!Number.isFinite(value)) return null;
+      const rawTol = draft.answer.tolerance.trim() === "" ? 0 : Number(draft.answer.tolerance);
+      const tolerance = Number.isFinite(rawTol) && rawTol >= 0 ? rawTol : 0;
+      return { type: "number", ...common, answer: { value, tolerance } };
+    }
+    case "short":
+    case "scale":
+    case "section":
+      return null;
+    default:
+      return assertNever(item);
+  }
+}
+
 export function ItemEditor({
   item,
+  savedItem,
   draft,
   hasDraft,
   index,
@@ -151,6 +227,115 @@ export function ItemEditor({
   const answer = draft.answer;
   const score = scoreOfItem(item);
   const options = draft.options ?? [];
+
+  const baselineSource = savedItem ?? item;
+  const [baselineAnswerSig, setBaselineAnswerSig] = useState<string | null>(() =>
+    answerSignatureOfItem(baselineSource),
+  );
+  const [rewriteState, setRewriteState] = useState<RewriteState>({ status: "idle" });
+  const rewriteSeqRef = useRef(0);
+  const aliveRef = useRef(true);
+  const prevVersionRef = useRef(baseVersionId);
+  const pendingSnapshotRef = useRef<RewriteItemSnapshot | null>(null);
+  const latestSnapshot = rewriteSnapshotOfDraft(item.id, draft);
+  const latestSnapshotRef = useRef<RewriteItemSnapshot>(latestSnapshot);
+  latestSnapshotRef.current = latestSnapshot;
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      rewriteSeqRef.current += 1;
+      pendingSnapshotRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (prevVersionRef.current !== baseVersionId) {
+      prevVersionRef.current = baseVersionId;
+      rewriteSeqRef.current += 1;
+      pendingSnapshotRef.current = null;
+      setBaselineAnswerSig(answerSignatureOfItem(savedItem ?? item));
+      setRewriteState({ status: "idle" });
+    }
+  }, [baseVersionId, savedItem, item]);
+
+  const invalidateInFlightRewrite = (nextSnapshot: RewriteItemSnapshot): void => {
+    latestSnapshotRef.current = nextSnapshot;
+    const pending = pendingSnapshotRef.current;
+    if (pending !== null && !isRewriteSnapshotEqual(pending, nextSnapshot)) {
+      rewriteSeqRef.current += 1;
+      pendingSnapshotRef.current = null;
+      setRewriteState({ status: "idle" });
+    } else if (rewriteState.status === "done" || rewriteState.status === "error") {
+      setRewriteState({ status: "idle" });
+    }
+  };
+
+  const handleStemChange = (stem: string): void => {
+    invalidateInFlightRewrite({ ...latestSnapshotRef.current, stem });
+    onStem(stem);
+  };
+
+  const handleOptionsChange = (nextOptions: readonly ChoiceOption[]): void => {
+    invalidateInFlightRewrite({
+      ...latestSnapshotRef.current,
+      optionsSignature: optionsSignatureOf(nextOptions),
+    });
+    onOptions(nextOptions);
+  };
+
+  const handleAnswerChange = (nextAnswer: AnswerDraft): void => {
+    invalidateInFlightRewrite({
+      ...latestSnapshotRef.current,
+      answerSignature: answerSignatureOfDraft(nextAnswer),
+    });
+    onAnswer(nextAnswer);
+  };
+
+  const handleExplanationChange = (explanation: string): void => {
+    invalidateInFlightRewrite({ ...latestSnapshotRef.current, explanation });
+    onExplanation(explanation);
+  };
+
+  const currentAnswerSig = answerSignatureOfDraft(answer);
+  const canRewriteExplanation = supportsAnswer(item);
+  const answerChanged = canRewriteExplanation && currentAnswerSig !== baselineAnswerSig;
+  const showRewriteBar = canRewriteExplanation && (answerChanged || rewriteState.status !== "idle");
+  const itemForRewrite = canRewriteExplanation ? buildItemFromDraft(item, draft) : null;
+
+  const handleRewriteExplanation = (): void => {
+    if (rewriteState.status === "loading" || itemForRewrite === null || currentAnswerSig === null) {
+      return;
+    }
+    const seq = rewriteSeqRef.current + 1;
+    rewriteSeqRef.current = seq;
+    const targetAnswerSig = currentAnswerSig;
+    const requestSnapshot = latestSnapshotRef.current;
+    pendingSnapshotRef.current = requestSnapshot;
+    setRewriteState({ status: "loading" });
+
+    void api.rewriteExplanation({ item: itemForRewrite }).then((outcome) => {
+      if (!aliveRef.current || rewriteSeqRef.current !== seq) return;
+      pendingSnapshotRef.current = null;
+      const decision = resolveManualRewriteDecision({
+        requestSnapshot,
+        currentSnapshot: latestSnapshotRef.current,
+        outcome,
+      });
+      if (decision.kind === "discard") {
+        setRewriteState({ status: "idle" });
+        return;
+      }
+      if (decision.kind === "error") {
+        setRewriteState({ status: "error", message: decision.message });
+        return;
+      }
+      onExplanation(decision.explanation);
+      setBaselineAnswerSig(targetAnswerSig);
+      setRewriteState({ status: "done" });
+    });
+  };
 
   return (
     <div className="flex flex-col gap-2" data-testid="edit-item-editor">
@@ -189,7 +374,7 @@ export function ItemEditor({
           placeholder={item.title}
           className={FIELD}
           onChange={(event) => {
-            onStem(event.target.value);
+            handleStemChange(event.target.value);
           }}
         />
         <div className="rounded-sm border border-dashed border-line bg-surface p-2">
@@ -258,8 +443,8 @@ export function ItemEditor({
           item={item}
           options={options}
           answer={draft.answer}
-          onOptions={onOptions}
-          onAnswer={onAnswer}
+          onOptions={handleOptionsChange}
+          onAnswer={handleAnswerChange}
         />
       ) : null}
 
@@ -271,7 +456,7 @@ export function ItemEditor({
             value={answer.blanks.join("\n")}
             className={FIELD}
             onChange={(event) => {
-              onAnswer({ type: "fill", blanks: event.target.value.split("\n") });
+              handleAnswerChange({ type: "fill", blanks: event.target.value.split("\n") });
             }}
           />
         </Group>
@@ -289,7 +474,7 @@ export function ItemEditor({
                 value={answer.value}
                 className={`${FIELD} tabular-nums`}
                 onChange={(event) => {
-                  onAnswer({ ...answer, value: event.target.value });
+                  handleAnswerChange({ ...answer, value: event.target.value });
                 }}
               />
             </label>
@@ -303,7 +488,7 @@ export function ItemEditor({
                 value={answer.tolerance}
                 className={`${FIELD} tabular-nums`}
                 onChange={(event) => {
-                  onAnswer({ ...answer, tolerance: event.target.value });
+                  handleAnswerChange({ ...answer, tolerance: event.target.value });
                 }}
               />
             </label>
@@ -321,6 +506,43 @@ export function ItemEditor({
               : "学生开启答案解析后才可见"
         }
       >
+        {showRewriteBar ? (
+          <div
+            data-testid="edit-rewrite-explanation-bar"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-accent/50 bg-surface px-2 py-1.5 text-xs"
+          >
+            <span
+              data-testid="edit-rewrite-explanation-status"
+              role={rewriteState.status === "error" ? "alert" : "status"}
+              className={
+                rewriteState.status === "error"
+                  ? "text-danger"
+                  : rewriteState.status === "done" && !answerChanged
+                    ? "text-success"
+                    : "text-ink"
+              }
+            >
+              {rewriteState.status === "error"
+                ? rewriteState.message
+                : rewriteState.status === "done" && !answerChanged
+                  ? "已按新答案更新解析"
+                  : "答案已修改，解析可能与新答案不一致"}
+            </span>
+            <button
+              type="button"
+              data-testid="edit-rewrite-explanation"
+              disabled={rewriteState.status === "loading" || itemForRewrite === null}
+              onClick={handleRewriteExplanation}
+              className="inline-flex min-h-[36px] items-center rounded-sm bg-accent px-2.5 text-xs font-medium text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {rewriteState.status === "loading"
+                ? "重写中…"
+                : rewriteState.status === "error"
+                  ? "重试重写解析"
+                  : "按新答案重写解析"}
+            </button>
+          </div>
+        ) : null}
         <textarea
           id={`edit-explanation-${item.id}`}
           data-testid="edit-explanation"
@@ -329,7 +551,7 @@ export function ItemEditor({
           value={draft.explanation}
           className={FIELD}
           onChange={(event) => {
-            onExplanation(event.target.value);
+            handleExplanationChange(event.target.value);
           }}
         />
         <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs text-muted">

@@ -8,8 +8,17 @@
 
 import { useMemo, useState } from "react";
 
-import { ERROR_HINTS, type FormBlueprint, type FormItem, type Objective } from "@intentform/schema";
+import {
+  ERROR_HINTS,
+  type FormBlueprint,
+  type FormItem,
+  type Objective,
+  type RewriteExplanationResponse,
+} from "@intentform/schema";
 
+import type { ApiResult } from "../api/http";
+import type { PreviewFigureEntry } from "../figure/auto-preview";
+import { svgToDataUrl } from "../figure/rasterize";
 import { summarizeBlueprintDiff } from "./blueprint-compare";
 import { GeneratedItemEditor } from "./GeneratedItemEditor";
 import {
@@ -24,6 +33,11 @@ import type { FieldErrorEntry, FieldEntry, RunStatus } from "../stream/generate-
 
 export type PreviewMode = "edit" | "fill";
 
+export type ExplanationSyncStatus =
+  | { readonly status: "loading" }
+  | { readonly status: "fallback"; readonly message: string }
+  | { readonly status: "error"; readonly message: string };
+
 export interface PreviewPanelProps {
   readonly fields: readonly FieldEntry[];
   readonly errors: ReadonlyMap<number, FieldErrorEntry>;
@@ -37,6 +51,17 @@ export interface PreviewPanelProps {
   readonly disputes?: ReadonlyMap<string, DisputeNotice>;
   readonly onAcceptDispute?: (notice: DisputeNotice) => void;
   readonly onKeepDispute?: (id: string) => void;
+  /** #3 采纳模型答案后的异步解析更新状态（仅教师视角展示）。 */
+  readonly explanationSync?: Readonly<Record<string, ExplanationSyncStatus>>;
+  /** #3 父级持久化的每题解析对应答案基线（收起再展开不丢过期提示）。 */
+  readonly explanationBaselines?: Readonly<Record<string, string | null>>;
+  readonly onExplanationBaselineChange?: (itemId: string, baselineSig: string | null) => void;
+  /** #3 教师手动改答案后的一键重写解析回调。 */
+  readonly onRewriteExplanation?: (item: FormItem) => Promise<ApiResult<RewriteExplanationResponse>>;
+  /** #5 生成完成后的自动预览配图状态（按题目 id 索引）。 */
+  readonly previewFigures?: Readonly<Record<string, PreviewFigureEntry>>;
+  readonly onRegenerateFigure?: (item: FormItem) => void;
+  readonly onRemoveFigure?: (itemId: string) => void;
   /** N-13 蓝图对照：仅教师视角且生成完成时渲染顶部对照栏。 */
   readonly blueprint?: FormBlueprint | null;
 }
@@ -59,6 +84,13 @@ export function PreviewPanel({
   disputes,
   onAcceptDispute,
   onKeepDispute,
+  explanationSync,
+  explanationBaselines,
+  onExplanationBaselineChange,
+  onRewriteExplanation,
+  previewFigures,
+  onRegenerateFigure,
+  onRemoveFigure,
   blueprint,
 }: PreviewPanelProps): JSX.Element {
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -153,8 +185,16 @@ export function PreviewPanel({
               const nonDisputeCodes =
                 error === undefined ? [] : error.codes.filter((code) => code !== "E_ANSWER_DISPUTED");
               const hasGenericError = nonDisputeCodes.length > 0;
-              // 学生视角（fill）绝不渲染核对争议、建议答案或复核提示。
+              // 学生视角（fill）绝不渲染核对争议、建议答案、解析同步状态或复核提示。
               const dispute = mode === "edit" ? effectiveDisputes.get(entry.node.id) : undefined;
+              const syncNotice = mode === "edit" ? explanationSync?.[entry.node.id] : undefined;
+              const hasBaseline =
+                explanationBaselines !== undefined &&
+                Object.hasOwn(explanationBaselines, entry.node.id);
+              const explanationBaseline = hasBaseline
+                ? explanationBaselines[entry.node.id]
+                : undefined;
+              const previewFigure = previewFigures?.[entry.node.id];
               const borderClass = hasGenericError
                 ? "rounded-md border border-danger p-1"
                 : dispute !== undefined
@@ -217,6 +257,21 @@ export function PreviewPanel({
                       </div>
                     </div>
                   )}
+                  {syncNotice === undefined ? null : (
+                    <p
+                      data-testid={`explanation-sync-${entry.node.id}`}
+                      role={syncNotice.status === "error" ? "alert" : "status"}
+                      className={`mb-1 m-0 rounded-sm border px-2 py-1 text-xs ${
+                        syncNotice.status === "error"
+                          ? "border-danger bg-bg text-danger"
+                          : "border-line bg-bg text-muted"
+                      }`}
+                    >
+                      {syncNotice.status === "loading"
+                        ? "正在按新答案更新解析…"
+                        : syncNotice.message}
+                    </p>
+                  )}
                   <ItemView
                     item={entry.node}
                     mode={mode}
@@ -230,11 +285,138 @@ export function PreviewPanel({
                           }
                     }
                     {...(onFieldChange === undefined ? {} : { onFieldChange })}
+                    {...(onRewriteExplanation === undefined ? {} : { onRewriteExplanation })}
+                    {...(syncNotice === undefined ? {} : { explanationSync: syncNotice })}
+                    {...(explanationBaseline === undefined ? {} : { explanationBaseline })}
+                    {...(onExplanationBaselineChange === undefined
+                      ? {}
+                      : {
+                          onExplanationBaselineChange: (sig: string | null) => {
+                            onExplanationBaselineChange(entry.node.id, sig);
+                          },
+                        })}
+                    {...(previewFigure === undefined ? {} : { previewFigure })}
+                    {...(onRegenerateFigure === undefined ? {} : { onRegenerateFigure })}
+                    {...(onRemoveFigure === undefined ? {} : { onRemoveFigure })}
                   />
                 </div>
               );
             })}
           </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function PreviewFigureBlock({
+  item,
+  mode,
+  entry,
+  onRegenerate,
+  onRemove,
+}: {
+  readonly item: FormItem;
+  readonly mode: PreviewMode;
+  readonly entry: PreviewFigureEntry | undefined;
+  readonly onRegenerate?: (item: FormItem) => void;
+  readonly onRemove?: (itemId: string) => void;
+}): JSX.Element | null {
+  if (entry === undefined || entry.status === "removed" || item.image !== undefined) {
+    return null;
+  }
+
+  // 学生视角仅渲染干净白底配图图像，绝不渲染教师操作按钮、加载/失败提示或元信息。
+  if (mode !== "edit") {
+    if (entry.status !== "ready") return null;
+    return (
+      <div
+        data-testid={`preview-figure-image-${item.id}`}
+        className="my-2 rounded-sm border border-line bg-white p-2"
+      >
+        <img
+          src={svgToDataUrl(entry.candidate.svg)}
+          alt={entry.candidate.alt.trim() === "" ? "题目配图" : entry.candidate.alt}
+          className="mx-auto block max-h-72 w-auto max-w-full object-contain"
+        />
+      </div>
+    );
+  }
+
+  if (entry.status === "loading") {
+    return (
+      <p
+        data-testid={`preview-figure-loading-${item.id}`}
+        role="status"
+        className="my-1 text-xs text-muted"
+      >
+        正在自动生成配图…
+      </p>
+    );
+  }
+
+  if (entry.status === "failed") {
+    return (
+      <div
+        data-testid={`preview-figure-error-${item.id}`}
+        className="my-1 flex flex-wrap items-center gap-2 rounded-sm border border-line bg-bg px-2 py-1 text-xs text-muted"
+      >
+        <span>{`自动配图未生成：${entry.message}`}</span>
+        {onRegenerate === undefined ? null : (
+          <button
+            type="button"
+            data-testid={`preview-figure-regenerate-${item.id}`}
+            onClick={() => {
+              onRegenerate(item);
+            }}
+            className="rounded-sm border border-line bg-surface px-2 py-0.5 text-xs text-ink hover:border-accent hover:text-accent"
+          >
+            重试配图
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      data-testid={`preview-figure-card-${item.id}`}
+      className="my-2 flex flex-col gap-1.5 rounded-sm border border-line bg-bg p-2"
+    >
+      <div
+        data-testid={`preview-figure-image-${item.id}`}
+        className="rounded-sm border border-line bg-white p-2"
+      >
+        <img
+          src={svgToDataUrl(entry.candidate.svg)}
+          alt={entry.candidate.alt.trim() === "" ? "题目配图" : entry.candidate.alt}
+          className="mx-auto block max-h-72 w-auto max-w-full object-contain"
+        />
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {onRegenerate === undefined ? null : (
+          <button
+            type="button"
+            data-testid={`preview-figure-regenerate-${item.id}`}
+            onClick={() => {
+              onRegenerate(item);
+            }}
+            className="rounded-sm border border-line bg-surface px-2 py-1 text-xs text-ink hover:border-accent hover:text-accent"
+          >
+            重新生成
+          </button>
+        )}
+        {onRemove === undefined ? null : (
+          <button
+            type="button"
+            data-testid={`preview-figure-remove-${item.id}`}
+            onClick={() => {
+              onRemove(item.id);
+            }}
+            className="rounded-sm border border-line bg-surface px-2 py-1 text-xs text-muted hover:border-danger hover:text-danger"
+          >
+            移除配图
+          </button>
         )}
       </div>
     </div>
@@ -248,6 +430,13 @@ function ItemView({
   editing,
   onToggleEdit,
   onFieldChange,
+  onRewriteExplanation,
+  explanationSync,
+  explanationBaseline,
+  onExplanationBaselineChange,
+  previewFigure,
+  onRegenerateFigure,
+  onRemoveFigure,
 }: {
   readonly item: FormItem;
   readonly mode: PreviewMode;
@@ -255,9 +444,26 @@ function ItemView({
   readonly editing: boolean;
   readonly onToggleEdit?: (() => void) | undefined;
   readonly onFieldChange?: (item: FormItem) => void;
+  readonly onRewriteExplanation?: (item: FormItem) => Promise<ApiResult<RewriteExplanationResponse>>;
+  readonly explanationSync?: ExplanationSyncStatus;
+  readonly explanationBaseline?: string | null;
+  readonly onExplanationBaselineChange?: (baselineSig: string | null) => void;
+  readonly previewFigure?: PreviewFigureEntry;
+  readonly onRegenerateFigure?: (item: FormItem) => void;
+  readonly onRemoveFigure?: (itemId: string) => void;
 }): JSX.Element {
+  const figureNode = (
+    <PreviewFigureBlock
+      item={item}
+      mode={mode}
+      entry={previewFigure}
+      {...(onRegenerateFigure === undefined ? {} : { onRegenerate: onRegenerateFigure })}
+      {...(onRemoveFigure === undefined ? {} : { onRemove: onRemoveFigure })}
+    />
+  );
+
   // 两态各自走自己的注册表：这里没有 `if (mode === "fill") hideAnswer()` 之类的分支。
-  if (mode !== "edit") return <FillField item={item} />;
+  if (mode !== "edit") return <FillField item={item} figureSlot={figureNode} />;
   return (
     <div className="flex flex-col gap-1">
       {onToggleEdit === undefined ? null : (
@@ -271,9 +477,17 @@ function ItemView({
         </button>
       )}
       {editing && onFieldChange !== undefined ? (
-        <GeneratedItemEditor item={item} objectives={objectives} onChange={onFieldChange} />
+        <GeneratedItemEditor
+          item={item}
+          objectives={objectives}
+          onChange={onFieldChange}
+          {...(onRewriteExplanation === undefined ? {} : { onRewriteExplanation })}
+          {...(explanationSync === undefined ? {} : { explanationSync })}
+          {...(explanationBaseline === undefined ? {} : { explanationBaseline })}
+          {...(onExplanationBaselineChange === undefined ? {} : { onExplanationBaselineChange })}
+        />
       ) : (
-        <EditField item={item} />
+        <EditField item={item} figureSlot={figureNode} />
       )}
     </div>
   );

@@ -963,3 +963,496 @@ describe("generateForm · repair.v1 录制与回放闭环（P48）", () => {
     expect(badReport.problems.some((problem) => problem.includes("合法 FormItem"))).toBe(true);
   });
 });
+
+describe("generateForm · 出题 explanation 与 answer 高置信自洽纠偏/拦截（#2）", () => {
+  it("出题单选 explanation 末尾明确写「故选 b」而 answer 误落 c：自动纠偏为 b 后发 field", async () => {
+    const line = JSON.stringify({
+      type: "single",
+      id: "q_gen_fix",
+      title: "计算 $15 \\times 16$",
+      required: true,
+      score: 5,
+      bloom: "apply",
+      knowledgePoint: "kp_calc",
+      options: [
+        { id: "a", text: "160" },
+        { id: "b", text: "240" },
+        { id: "c", text: "320" },
+      ],
+      explanation: "计算得 $15 \\times 16 = 240$，故选 b。",
+      answer: "c",
+    });
+    const bodies = await collect(
+      { config: MOCK_CONFIG, source: scriptedSource([`${line}\n`], "mock") },
+      "出一份数学测验",
+    );
+    const field = bodies.find(
+      (body): body is Extract<SseEventBody, { type: "field" }> =>
+        body.type === "field" && body.node.id === "q_gen_fix",
+    );
+    expect(field).toBeDefined();
+    expect(field?.node.type === "single" ? field.node.answer : undefined).toBe("b");
+    expect(bodies.at(-1)).toMatchObject({ type: "done" });
+  });
+
+  it("出题单选 explanation 结论与任何选项都不匹配且与 answer 矛盾：拦截为 field_error 交由修复环处理", async () => {
+    const contradictory = JSON.stringify({
+      type: "single",
+      id: "q_gen_conflict",
+      title: "计算某值",
+      required: true,
+      score: 5,
+      bloom: "apply",
+      knowledgePoint: "kp_calc",
+      options: [
+        { id: "a", text: "100" },
+        { id: "b", text: "160" },
+      ],
+      explanation: "推导得最终结果 = 240",
+      answer: "b",
+    });
+    const repaired = JSON.stringify({
+      type: "single",
+      id: "q_gen_conflict",
+      title: "计算某值",
+      required: true,
+      score: 5,
+      bloom: "apply",
+      knowledgePoint: "kp_calc",
+      options: [
+        { id: "a", text: "100" },
+        { id: "b", text: "160" },
+      ],
+      explanation: "重新核算得最终结果 = 160，故选 b。",
+      answer: "b",
+    });
+    const bodies = await collect(
+      {
+        config: MOCK_CONFIG,
+        source: scriptedSource([`${contradictory}\n`], "mock"),
+        repair: async () => [repaired],
+      },
+      "出一份数学测验",
+    );
+    const errorEvent = bodies.find((body) => body.type === "field_error");
+    expect(errorEvent).toBeDefined();
+    const repairEvent = bodies.find((body) => body.type === "repair");
+    expect(repairEvent).toMatchObject({ id: "q_gen_conflict", status: "fixed" });
+    expect(bodies.at(-1)).toMatchObject({ type: "done", stats: { errors: 0, repairs: 1 } });
+  });
+
+  it("Round 2 回归：数值题含「验算：2×2=4」或裸等式时绝不把正确答案 2 误改成 4（Blocker #1）", async () => {
+    const lineWithVerifyClause = JSON.stringify({
+      type: "number",
+      id: "q_num_eq",
+      title: "解 $2x=4$",
+      required: true,
+      score: 5,
+      bloom: "apply",
+      knowledgePoint: "kp_eq",
+      explanation: "故答案为 2。验算：2×2=4。",
+      answer: { value: 2, tolerance: 0 },
+    });
+    const lineWithBareEq = JSON.stringify({
+      type: "number",
+      id: "q_num_bare",
+      title: "解 $3x=6$",
+      required: true,
+      score: 5,
+      bloom: "apply",
+      knowledgePoint: "kp_eq",
+      explanation: "两边同除 3，代入检查 3×2=6。",
+      answer: { value: 2, tolerance: 0 },
+    });
+    const bodies = await collect(
+      { config: MOCK_CONFIG, source: scriptedSource([`${lineWithVerifyClause}\n${lineWithBareEq}\n`], "mock") },
+      "出一份解方程测验",
+    );
+    const fields = bodies.filter(
+      (body): body is Extract<SseEventBody, { type: "field" }> => body.type === "field",
+    );
+    const f1 = fields.find((f) => f.node.id === "q_num_eq");
+    const f2 = fields.find((f) => f.node.id === "q_num_bare");
+    expect(f1?.node.type === "number" ? f1.node.answer?.value : undefined).toBe(2);
+    expect(f2?.node.type === "number" ? f2.node.answer?.value : undefined).toBe(2);
+    expect(bodies.at(-1)).toMatchObject({ type: "done" });
+  });
+
+  it("Round 2 回归：同一合成录像在 record 与 replay 模式下发出完全相同的标准答案与 versionId（Major #3）", async () => {
+    const fixtureDir = await makeTempDir();
+    const requirement = "出一道关于 record 与 replay 一致性的单选题";
+    const line = JSON.stringify({
+      type: "single",
+      id: "q_rec_rep",
+      title: "计算 $10+10$",
+      required: true,
+      score: 5,
+      bloom: "remember",
+      knowledgePoint: "kp_add",
+      options: [
+        { id: "a", text: "10" },
+        { id: "b", text: "20" },
+        { id: "c", text: "30" },
+      ],
+      explanation: "直接相加得 20，故选 B。",
+      answer: "c",
+    });
+
+    const recordConfig = resolveLlmRuntimeConfig(
+      "record",
+      { LLM_API_KEY: "sk-test-parity" },
+      { fixtureDir },
+    );
+    const fetchImpl: FetchLike = async () => fakeSseResponse(`${line}\n`);
+    const recordSource = createRecordSource(recordConfig, {
+      fetchImpl,
+      clock: () => 1_700_000_000_000,
+    });
+    const recordedBodies = await collect({ config: recordConfig, source: recordSource }, requirement);
+
+    const replayConfig = resolveLlmRuntimeConfig(
+      "replay",
+      { LLM_REPLAY_SPEED: "instant" },
+      { fixtureDir },
+    );
+    const replayedBodies = await collect({ config: replayConfig }, requirement);
+
+    const recordedField = recordedBodies.find(
+      (b): b is Extract<SseEventBody, { type: "field" }> => b.type === "field" && b.node.id === "q_rec_rep",
+    );
+    const replayedField = replayedBodies.find(
+      (b): b is Extract<SseEventBody, { type: "field" }> => b.type === "field" && b.node.id === "q_rec_rep",
+    );
+    const recordedDone = recordedBodies.find(
+      (b): b is Extract<SseEventBody, { type: "done" }> => b.type === "done",
+    );
+    const replayedDone = replayedBodies.find(
+      (b): b is Extract<SseEventBody, { type: "done" }> => b.type === "done",
+    );
+
+    expect(recordedDone?.versionId).toBe(replayedDone?.versionId);
+    expect(recordedField?.node.type === "single" ? recordedField.node.answer : undefined).toBe("b");
+    expect(replayedField?.node.type === "single" ? replayedField.node.answer : undefined).toBe("b");
+  });
+
+  it("Round 3 回归：反证/假设分句绝不误改答案，且显示字母与内部 ID 错位时保留正确答案不误改（Blocker #1/#2）", async () => {
+    const hypoNum = JSON.stringify({
+      type: "number",
+      id: "q_r3_num",
+      title: "解 $2x=4$",
+      required: true,
+      score: 5,
+      bloom: "apply",
+      knowledgePoint: "kp_eq",
+      explanation: "若答案为 4，则 2×4≠4，所以 x=2。",
+      answer: { value: 2, tolerance: 0 },
+    });
+    const hypoSingle = JSON.stringify({
+      type: "single",
+      id: "q_r3_opt",
+      title: "$1+1$ 等于几？",
+      required: true,
+      score: 5,
+      bloom: "remember",
+      knowledgePoint: "kp_add",
+      options: [
+        { id: "a", text: "1" },
+        { id: "b", text: "2" },
+      ],
+      explanation: "若 A 正确，则 1+1=1，矛盾。故 B 为正确选项。",
+      answer: "b",
+    });
+    const scrambledIds = JSON.stringify({
+      type: "single",
+      id: "q_r3_scrambled",
+      title: "$1+1$ 等于几？",
+      required: true,
+      score: 5,
+      bloom: "remember",
+      knowledgePoint: "kp_add",
+      options: [
+        { id: "b", text: "1" },
+        { id: "c", text: "2" },
+        { id: "a", text: "3" },
+      ],
+      explanation: "1+1=2，所以选 B。",
+      answer: "c",
+    });
+
+    const bodies = await collect(
+      {
+        config: MOCK_CONFIG,
+        source: scriptedSource([`${hypoNum}\n${hypoSingle}\n${scrambledIds}\n`], "mock"),
+      },
+      "出一份基础数学测验",
+    );
+    const fields = bodies.filter(
+      (body): body is Extract<SseEventBody, { type: "field" }> => body.type === "field",
+    );
+    const fNum = fields.find((f) => f.node.id === "q_r3_num");
+    const fOpt = fields.find((f) => f.node.id === "q_r3_opt");
+    const fScrambled = fields.find((f) => f.node.id === "q_r3_scrambled");
+
+    expect(fNum?.node.type === "number" ? fNum.node.answer?.value : undefined).toBe(2);
+    expect(fOpt?.node.type === "single" ? fOpt.node.answer : undefined).toBe("b");
+    expect(fScrambled?.node.type === "single" ? fScrambled.node.answer : undefined).toBe("c");
+    expect(bodies.at(-1)).toMatchObject({ type: "done" });
+  });
+
+  it("Round 4 回归：「不妨假设答案为 4。代入后不成立，所以 x=2。」及未知前缀/错解/疑问句均绝不误改正确答案（Blocker #1）", async () => {
+    const assumeLine = JSON.stringify({
+      type: "number",
+      id: "q_r4_assume",
+      title: "解 $2x=4$",
+      required: true,
+      score: 5,
+      bloom: "apply",
+      knowledgePoint: "kp_eq",
+      explanation: "不妨假设答案为 4。代入后不成立，所以 x=2。",
+      answer: { value: 2, tolerance: 0 },
+    });
+    const arbitraryPrefixLine = JSON.stringify({
+      type: "number",
+      id: "q_r4_arbitrary",
+      title: "解 $2x=4$",
+      required: true,
+      score: 5,
+      bloom: "apply",
+      knowledgePoint: "kp_eq",
+      explanation: "试测得答案为 4，带回原式不符，最终所以 x=2。",
+      answer: { value: 2, tolerance: 0 },
+    });
+    const commonWrongLine = JSON.stringify({
+      type: "number",
+      id: "q_r4_wrong_prefix",
+      title: "解 $2x=4$",
+      required: true,
+      score: 5,
+      bloom: "apply",
+      knowledgePoint: "kp_eq",
+      explanation: "常见错误答案为 4。由 2x=4 可知 x=2。",
+      answer: { value: 2, tolerance: 0 },
+    });
+    const questionLine = JSON.stringify({
+      type: "number",
+      id: "q_r4_question",
+      title: "解 $2x=4$",
+      required: true,
+      score: 5,
+      bloom: "apply",
+      knowledgePoint: "kp_eq",
+      explanation: "答案为 4？代入 2×4≠4，所以 x=2。",
+      answer: { value: 2, tolerance: 0 },
+    });
+    const unknownOpenerConflictTail = JSON.stringify({
+      type: "number",
+      id: "q_r4_unknown_tail",
+      title: "解 $2x=4$",
+      required: true,
+      score: 5,
+      bloom: "apply",
+      knowledgePoint: "kp_eq",
+      explanation: "甲算得答案为 4，最终所以 x=2。",
+      answer: { value: 2, tolerance: 0 },
+    });
+
+    const bodies = await collect(
+      {
+        config: MOCK_CONFIG,
+        source: scriptedSource(
+          [
+            `${assumeLine}\n${arbitraryPrefixLine}\n${commonWrongLine}\n${questionLine}\n${unknownOpenerConflictTail}\n`,
+          ],
+          "mock",
+        ),
+      },
+      "出一份基础数学测验",
+    );
+    const fields = bodies.filter(
+      (body): body is Extract<SseEventBody, { type: "field" }> => body.type === "field",
+    );
+    for (const id of [
+      "q_r4_assume",
+      "q_r4_arbitrary",
+      "q_r4_wrong_prefix",
+      "q_r4_question",
+      "q_r4_unknown_tail",
+    ] as const) {
+      expect(fields.find((f) => f.node.id === id)?.node).toMatchObject({
+        type: "number",
+        answer: { value: 2, tolerance: 0 },
+      });
+    }
+    expect(bodies.at(-1)).toMatchObject({ type: "done" });
+  });
+
+  it("Round 5 回归：数值题带单位结论「最终答案为 2 米」对 cm 数值框 200 绝不丢单位改错为 2，交由修复环处理（Blocker #1）", async () => {
+    const unitMismatchLine = JSON.stringify({
+      type: "number",
+      id: "q_r5_unit_cm",
+      title: "将 2 米换算为厘米，答案框单位为 cm",
+      required: true,
+      score: 5,
+      bloom: "apply",
+      knowledgePoint: "kp_unit",
+      explanation: "1 米 = 100 厘米，2 米 = 200 厘米，最终答案为 2 米。",
+      answer: { value: 200, tolerance: 0 },
+    });
+    const repairedLine = JSON.stringify({
+      type: "number",
+      id: "q_r5_unit_cm",
+      title: "将 2 米换算为厘米，答案框单位为 cm",
+      required: true,
+      score: 5,
+      bloom: "apply",
+      knowledgePoint: "kp_unit",
+      explanation: "1 米 = 100 厘米，故最终答案为 200。",
+      answer: { value: 200, tolerance: 0 },
+    });
+
+    // 1) 无修复钩子时：绝不发出被改成 2 的 field，而是发 field_error 拦截
+    const withoutRepair = await collect(
+      {
+        config: MOCK_CONFIG,
+        source: scriptedSource([`${unitMismatchLine}\n`], "mock"),
+      },
+      "出一道长度单位换算题",
+    );
+    const badField = withoutRepair.find(
+      (b): b is Extract<SseEventBody, { type: "field" }> =>
+        b.type === "field" && b.node.id === "q_r5_unit_cm",
+    );
+    expect(badField).toBeUndefined();
+    expect(withoutRepair.some((b) => b.type === "field_error" && b.id === "q_r5_unit_cm")).toBe(true);
+
+    // 2) 有修复钩子时：交给修复环收敛为正确的 200
+    const withRepair = await collect(
+      {
+        config: MOCK_CONFIG,
+        source: scriptedSource([`${unitMismatchLine}\n`], "mock"),
+        repair: async () => [repairedLine],
+      },
+      "出一道长度单位换算题",
+    );
+    const fixedField = withRepair.find(
+      (b): b is Extract<SseEventBody, { type: "field" }> =>
+        b.type === "field" && b.node.id === "q_r5_unit_cm",
+    );
+    expect(fixedField?.node.type === "number" ? fixedField.node.answer?.value : undefined).toBe(200);
+    expect(withRepair.some((b) => b.type === "repair" && b.id === "q_r5_unit_cm" && b.status === "fixed")).toBe(true);
+  });
+
+  it("Round 6 回归：括号单位「2（米）」「2（单位：米）」「2（m）」均不丢单位改错 200→2，统一交修复环（Blocker #1）", async () => {
+    const cases = [
+      { id: "q_r6_paren_zh", explanation: "1 米 = 100 厘米，最终答案为 2（米）。" },
+      { id: "q_r6_paren_label", explanation: "1 米 = 100 厘米，最终答案为 2（单位：米）。" },
+      { id: "q_r6_paren_en", explanation: "1 米 = 100 厘米，最终答案为 2（m）。" },
+    ] as const;
+    const lines = cases
+      .map((c) =>
+        JSON.stringify({
+          type: "number",
+          id: c.id,
+          title: "2 米换算为厘米",
+          required: true,
+          score: 5,
+          bloom: "apply",
+          knowledgePoint: "kp_unit",
+          explanation: c.explanation,
+          answer: { value: 200, tolerance: 0 },
+        }),
+      )
+      .join("\n");
+
+    const bodies = await collect(
+      {
+        config: MOCK_CONFIG,
+        source: scriptedSource([`${lines}\n`], "mock"),
+      },
+      "出一组长度单位换算题",
+    );
+    const emittedFields = bodies.filter(
+      (b): b is Extract<SseEventBody, { type: "field" }> => b.type === "field",
+    );
+    expect(emittedFields).toHaveLength(0);
+    for (const c of cases) {
+      expect(bodies.some((b) => b.type === "field_error" && b.id === c.id)).toBe(true);
+    }
+  });
+
+  it("Round 7 回归：复合括号单位与未确认括注（「2（以米为单位）」「2（米，未换算）」「2（未换算）」）均绝不改错 200→2，统一交修复环（Blocker #1）", async () => {
+    const cases = [
+      { id: "q_r7_as_unit", explanation: "最终答案为 2（以米为单位）。" },
+      { id: "q_r7_unconverted", explanation: "最终答案为 2（米，未换算）。" },
+      { id: "q_r7_unknown_note", explanation: "最终答案为 2（未换算）。" },
+    ] as const;
+    const lines = cases
+      .map((c) =>
+        JSON.stringify({
+          type: "number",
+          id: c.id,
+          title: "2 米换算为厘米",
+          required: true,
+          score: 5,
+          bloom: "apply",
+          knowledgePoint: "kp_unit",
+          explanation: c.explanation,
+          answer: { value: 200, tolerance: 0 },
+        }),
+      )
+      .join("\n");
+
+    const bodies = await collect(
+      {
+        config: MOCK_CONFIG,
+        source: scriptedSource([`${lines}\n`], "mock"),
+      },
+      "出一组长度单位换算题",
+    );
+    const emittedFields = bodies.filter(
+      (b): b is Extract<SseEventBody, { type: "field" }> => b.type === "field",
+    );
+    expect(emittedFields).toHaveLength(0);
+    for (const c of cases) {
+      expect(bodies.some((b) => b.type === "field_error" && b.id === c.id)).toBe(true);
+    }
+  });
+
+  it("Round 8 回归：单位写在数值前/另起一句/省略单位时，带单位题干绝不改错 200→2，统一交修复环（Blocker #1）", async () => {
+    const cases = [
+      { id: "q_r8_prefix_unit", explanation: "以米为单位，最终答案为 2。" },
+      { id: "q_r8_next_sentence_unit", explanation: "最终答案为 2。单位为米。" },
+      { id: "q_r8_bare_unit_stem", explanation: "换算前数值如此，最终答案为 2。" },
+    ] as const;
+    const lines = cases
+      .map((c) =>
+        JSON.stringify({
+          type: "number",
+          id: c.id,
+          title: "2 米换算成厘米，答案框单位为 cm",
+          required: true,
+          score: 5,
+          bloom: "apply",
+          knowledgePoint: "kp_unit",
+          explanation: c.explanation,
+          answer: { value: 200, tolerance: 0 },
+        }),
+      )
+      .join("\n");
+
+    const bodies = await collect(
+      {
+        config: MOCK_CONFIG,
+        source: scriptedSource([`${lines}\n`], "mock"),
+      },
+      "出一组长度单位换算题",
+    );
+    const emittedFields = bodies.filter(
+      (b): b is Extract<SseEventBody, { type: "field" }> => b.type === "field",
+    );
+    expect(emittedFields).toHaveLength(0);
+    for (const c of cases) {
+      expect(bodies.some((b) => b.type === "field_error" && b.id === c.id)).toBe(true);
+    }
+  });
+});

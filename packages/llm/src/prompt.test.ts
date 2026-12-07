@@ -74,6 +74,19 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain("不能写「开口方向」这种中文名称");
     expect(prompt).toContain("kp_ 前缀 id");
   });
+
+  it("客观题字段顺序严格要求先输出 explanation 推导过程、最后输出 answer（#2）", () => {
+    const prompt = buildSystemPrompt("generate.v7");
+    expect(prompt).toContain("先写 explanation 推导过程，最后再写 answer");
+    const singleShapeLine = prompt.split("\n").find((line) => line.startsWith("- single:"));
+    expect(singleShapeLine).toBeDefined();
+    expect(singleShapeLine!.indexOf("explanation")).toBeLessThan(singleShapeLine!.indexOf("answer"));
+    const sampleLine = prompt
+      .split("\n")
+      .find((line) => line.startsWith('{"type":"single"'));
+    expect(sampleLine).toBeDefined();
+    expect(sampleLine!.indexOf('"explanation"')).toBeLessThan(sampleLine!.indexOf('"answer"'));
+  });
 });
 
 describe("buildUserPrompt", () => {

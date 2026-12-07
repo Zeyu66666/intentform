@@ -16,7 +16,6 @@ import {
   FIGURE_WIDTH,
   fmt,
   fmtNum,
-  niceStep,
   svgArrow,
   svgCircle,
   svgDocument,
@@ -84,20 +83,6 @@ function resolveYRange(
   return { yMin, yMax };
 }
 
-function generateTicks(min: number, max: number, step: number): readonly number[] {
-  const ticks: number[] = [];
-  const start = Math.ceil(min / step) * step;
-  const maxCount = 24;
-  for (let i = 0; i < maxCount; i += 1) {
-    const val = start + i * step;
-    if (val > max + step * 1e-6) break;
-    if (val >= min - step * 1e-6) {
-      ticks.push(Math.abs(val) < step * 1e-6 ? 0 : val);
-    }
-  }
-  return ticks;
-}
-
 export function renderM01(spec: Readonly<M01FigureSpec>): FigureRenderOutput {
   const warnings: string[] = [];
   const vertexX = -spec.b / (2 * spec.a);
@@ -115,27 +100,7 @@ export function renderM01(spec: Readonly<M01FigureSpec>): FigureRenderOutput {
   ];
   const body: string[] = [];
 
-  // 1. 网格线
-  const xStep = niceStep(xSpan, 8);
-  const yStep = niceStep(ySpan, 6);
-  const xTicks = generateTicks(spec.xMin, spec.xMax, xStep);
-  const yTicks = generateTicks(yMin, yMax, yStep);
-
-  for (const x of xTicks) {
-    const sx = toSvgX(x);
-    body.push(svgLine(sx, PLOT_TOP, sx, PLOT_BOTTOM, { stroke: FIGURE_COLORS.grid, strokeWidth: 0.9 }));
-  }
-  for (const y of yTicks) {
-    const sy = toSvgY(y);
-    body.push(svgLine(PLOT_LEFT, sy, PLOT_RIGHT, sy, { stroke: FIGURE_COLORS.grid, strokeWidth: 0.9 }));
-  }
-
-  // 外框细线
-  body.push(
-    `<rect x="${fmt(PLOT_LEFT)}" y="${fmt(PLOT_TOP)}" width="${fmt(PLOT_WIDTH)}" height="${fmt(PLOT_HEIGHT)}" fill="none" stroke="${FIGURE_COLORS.grid}" stroke-width="1"/>`,
-  );
-
-  // 2. 坐标轴（若 0 不在视口内则贴边绘制并提示）
+  // 1. 纯黑带箭头坐标轴与原点 O（高中试卷黑白极简风：无灰色网格、无外框、无冗余数字刻度）
   const hasOriginX = spec.xMin <= 0 && spec.xMax >= 0;
   const hasOriginY = yMin <= 0 && yMax >= 0;
   const xAxisY = hasOriginY ? toSvgY(0) : PLOT_BOTTOM;
@@ -145,7 +110,7 @@ export function renderM01(spec: Readonly<M01FigureSpec>): FigureRenderOutput {
     ...svgArrow(
       { x: PLOT_LEFT - 6, y: xAxisY },
       { x: PLOT_RIGHT + 16, y: xAxisY },
-      { stroke: FIGURE_COLORS.ink, strokeWidth: 1.6, headLength: 8, headHalfWidth: 3.5 },
+      { stroke: FIGURE_COLORS.ink, strokeWidth: 1.5, headLength: 8, headHalfWidth: 3.5 },
     ),
   );
   body.push(
@@ -161,7 +126,7 @@ export function renderM01(spec: Readonly<M01FigureSpec>): FigureRenderOutput {
     ...svgArrow(
       { x: yAxisX, y: PLOT_BOTTOM + 6 },
       { x: yAxisX, y: PLOT_TOP - 14 },
-      { stroke: FIGURE_COLORS.ink, strokeWidth: 1.6, headLength: 8, headHalfWidth: 3.5 },
+      { stroke: FIGURE_COLORS.ink, strokeWidth: 1.5, headLength: 8, headHalfWidth: 3.5 },
     ),
   );
   body.push(
@@ -173,40 +138,11 @@ export function renderM01(spec: Readonly<M01FigureSpec>): FigureRenderOutput {
     }),
   );
 
-  // 刻度与数字
   const originShown = hasOriginX && hasOriginY;
-  for (const x of xTicks) {
-    const sx = toSvgX(x);
-    if (originShown && Math.abs(x) < 1e-9) continue;
-    body.push(svgLine(sx, xAxisY - 3, sx, xAxisY + 3, { stroke: FIGURE_COLORS.ink, strokeWidth: 1.2 }));
-    const labelY = xAxisY + 15 > FIGURE_HEIGHT - 8 ? xAxisY - 13 : xAxisY + 15;
-    body.push(
-      svgText(sx, labelY, fmtNum(x), {
-        fontSize: 11,
-        fill: FIGURE_COLORS.muted,
-        halo: true,
-      }),
-    );
-  }
-  for (const y of yTicks) {
-    const sy = toSvgY(y);
-    if (originShown && Math.abs(y) < 1e-9) continue;
-    body.push(svgLine(yAxisX - 3, sy, yAxisX + 3, sy, { stroke: FIGURE_COLORS.ink, strokeWidth: 1.2 }));
-    const labelX = yAxisX - 10 < 22 ? yAxisX + 12 : yAxisX - 10;
-    const anchor = yAxisX - 10 < 22 ? "start" : "end";
-    body.push(
-      svgText(labelX, sy, fmtNum(y), {
-        fontSize: 11,
-        fill: FIGURE_COLORS.muted,
-        anchor,
-        halo: true,
-      }),
-    );
-  }
   if (originShown) {
     body.push(
       svgText(yAxisX - 10, xAxisY + 14, "O", {
-        fontSize: 12,
+        fontSize: 12.5,
         fontStyle: "italic",
         fill: FIGURE_COLORS.ink,
         anchor: "end",
@@ -215,13 +151,13 @@ export function renderM01(spec: Readonly<M01FigureSpec>): FigureRenderOutput {
     );
   }
 
-  // 3. 对称轴（虚线）
+  // 2. 对称轴（纯黑虚线）
   if (spec.showAxisOfSymmetry !== false && vertexX >= spec.xMin && vertexX <= spec.xMax) {
     const vxSvg = toSvgX(vertexX);
     body.push(
       svgLine(vxSvg, PLOT_TOP, vxSvg, PLOT_BOTTOM, {
-        stroke: FIGURE_COLORS.muted,
-        strokeWidth: 1.3,
+        stroke: FIGURE_COLORS.ink,
+        strokeWidth: 1.2,
         dashArray: "5 4",
         clipPath: "m01-clip",
       }),
@@ -230,15 +166,15 @@ export function renderM01(spec: Readonly<M01FigureSpec>): FigureRenderOutput {
     const symOffset = symAnchor === "end" ? -6 : 6;
     body.push(
       svgText(vxSvg + symOffset, PLOT_TOP + 12, `x = ${fmtNum(vertexX)}`, {
-        fontSize: 11,
-        fill: FIGURE_COLORS.muted,
+        fontSize: 11.5,
+        fill: FIGURE_COLORS.ink,
         anchor: symAnchor,
         halo: true,
       }),
     );
   }
 
-  // 4. 抛物线主体（160 点平滑采样，裁剪在绘图区内）
+  // 3. 抛物线主体（纯黑实线 1.9px，160 点平滑采样）
   const curvePoints: Point2D[] = [];
   const yClampLo = yMin - ySpan * 2;
   const yClampHi = yMax + ySpan * 2;
@@ -249,28 +185,28 @@ export function renderM01(spec: Readonly<M01FigureSpec>): FigureRenderOutput {
   }
   body.push(
     svgPolyline(curvePoints, {
-      stroke: FIGURE_COLORS.accent,
-      strokeWidth: 2.4,
+      stroke: FIGURE_COLORS.ink,
+      strokeWidth: 1.9,
       clipPath: "m01-clip",
     }),
   );
 
-  // 5. 顶点标注
+  // 4. 顶点标注
   const vertexInView =
     vertexX >= spec.xMin && vertexX <= spec.xMax && vertexY >= yMin && vertexY <= yMax;
   if (spec.showVertex !== false) {
     if (vertexInView) {
       const vxSvg = toSvgX(vertexX);
       const vySvg = toSvgY(vertexY);
-      body.push(svgCircle(vxSvg, vySvg, 4, { fill: FIGURE_COLORS.accent, stroke: FIGURE_COLORS.white, strokeWidth: 1.5 }));
+      body.push(svgCircle(vxSvg, vySvg, 2.6, { fill: FIGURE_COLORS.ink }));
       const labelOffsetY = spec.a > 0 ? 18 : -16;
       const ly = clamp(vySvg + labelOffsetY, PLOT_TOP + 14, PLOT_BOTTOM - 10);
       const lx = clamp(vxSvg, PLOT_LEFT + 44, PLOT_RIGHT - 44);
       body.push(
         svgText(lx, ly, `(${fmtNum(vertexX)}, ${fmtNum(vertexY)})`, {
-          fontSize: 12,
+          fontSize: 11.5,
           fontWeight: "600",
-          fill: FIGURE_COLORS.accent,
+          fill: FIGURE_COLORS.ink,
           halo: true,
         }),
       );
@@ -279,7 +215,7 @@ export function renderM01(spec: Readonly<M01FigureSpec>): FigureRenderOutput {
     }
   }
 
-  // 6. 实根标注
+  // 5. 实根标注
   if (spec.showRoots !== false && hasOriginY) {
     const disc = spec.b * spec.b - 4 * spec.a * spec.c;
     if (disc > 1e-9) {
@@ -291,7 +227,7 @@ export function renderM01(spec: Readonly<M01FigureSpec>): FigureRenderOutput {
         if (root < spec.xMin || root > spec.xMax) continue;
         const rx = toSvgX(root);
         const ry = toSvgY(0);
-        body.push(svgCircle(rx, ry, 3.6, { fill: FIGURE_COLORS.ink, stroke: FIGURE_COLORS.white, strokeWidth: 1.2 }));
+        body.push(svgCircle(rx, ry, 2.5, { fill: FIGURE_COLORS.ink }));
         const dx = idx === 0 ? -12 : 12;
         const dy = spec.a > 0 ? -14 : 16;
         body.push(
@@ -306,7 +242,7 @@ export function renderM01(spec: Readonly<M01FigureSpec>): FigureRenderOutput {
       if (vertexX >= spec.xMin && vertexX <= spec.xMax) {
         const rx = toSvgX(vertexX);
         const ry = toSvgY(0);
-        body.push(svgCircle(rx, ry, 3.6, { fill: FIGURE_COLORS.ink, stroke: FIGURE_COLORS.white, strokeWidth: 1.2 }));
+        body.push(svgCircle(rx, ry, 2.5, { fill: FIGURE_COLORS.ink }));
         body.push(
           svgText(rx, clamp(ry + (spec.a > 0 ? 16 : -14), PLOT_TOP + 12, PLOT_BOTTOM - 10), `(${fmtNum(vertexX)}, 0)`, {
             fontSize: 11,
@@ -318,13 +254,13 @@ export function renderM01(spec: Readonly<M01FigureSpec>): FigureRenderOutput {
     }
   }
 
-  // 7. y 截距标注
+  // 6. y 截距标注
   if (spec.showYIntercept === true && hasOriginX && spec.c >= yMin && spec.c <= yMax) {
     const dupVertex = spec.showVertex !== false && Math.abs(vertexX) < 1e-6;
     if (!dupVertex) {
       const ix = toSvgX(0);
       const iy = toSvgY(spec.c);
-      body.push(svgCircle(ix, iy, 3.5, { fill: FIGURE_COLORS.ink, stroke: FIGURE_COLORS.white, strokeWidth: 1.2 }));
+      body.push(svgCircle(ix, iy, 2.5, { fill: FIGURE_COLORS.ink }));
       body.push(
         svgText(clamp(ix + 10, PLOT_LEFT + 20, PLOT_RIGHT - 40), iy - 10, `(0, ${fmtNum(spec.c)})`, {
           fontSize: 11,
@@ -336,7 +272,7 @@ export function renderM01(spec: Readonly<M01FigureSpec>): FigureRenderOutput {
     }
   }
 
-  // 8. 自定义高亮点
+  // 7. 自定义高亮点
   if (spec.highlightPoints !== undefined) {
     for (const pt of spec.highlightPoints) {
       if (pt.x < spec.xMin || pt.x > spec.xMax || pt.y < yMin || pt.y > yMax) {
@@ -345,12 +281,12 @@ export function renderM01(spec: Readonly<M01FigureSpec>): FigureRenderOutput {
       }
       const px = toSvgX(pt.x);
       const py = toSvgY(pt.y);
-      body.push(svgCircle(px, py, 4, { fill: FIGURE_COLORS.white, stroke: FIGURE_COLORS.accent, strokeWidth: 2 }));
+      body.push(svgCircle(px, py, 2.8, { fill: FIGURE_COLORS.white, stroke: FIGURE_COLORS.ink, strokeWidth: 1.6 }));
       body.push(
         svgText(clamp(px + 10, PLOT_LEFT + 16, PLOT_RIGHT - 20), clamp(py - 10, PLOT_TOP + 12, PLOT_BOTTOM - 10), pt.label, {
           fontSize: 12,
           fontWeight: "600",
-          fill: FIGURE_COLORS.accent,
+          fill: FIGURE_COLORS.ink,
           anchor: "start",
           halo: true,
         }),

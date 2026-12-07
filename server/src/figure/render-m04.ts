@@ -16,7 +16,6 @@ import {
   FIGURE_WIDTH,
   fmt,
   fmtNum,
-  niceStep,
   svgArrow,
   svgCircle,
   svgDocument,
@@ -44,8 +43,8 @@ interface WaveStyle {
 }
 
 const WAVE_STYLES: readonly WaveStyle[] = [
-  { stroke: FIGURE_COLORS.accent, strokeWidth: 2.4 },
-  { stroke: FIGURE_COLORS.ink, strokeWidth: 2.0, dashArray: "7 4" },
+  { stroke: FIGURE_COLORS.ink, strokeWidth: 1.9 },
+  { stroke: FIGURE_COLORS.ink, strokeWidth: 1.6, dashArray: "7 4" },
 ];
 
 interface TickEntry {
@@ -111,21 +110,6 @@ function generatePiTicks(xMin: number, xMax: number): readonly TickEntry[] {
       value: Math.abs(value) < 1e-9 ? 0 : value,
       label: formatPiFraction(k * chosen.num, chosen.den),
     });
-  }
-  return ticks;
-}
-
-function generateNumericTicks(min: number, max: number, targetCount: number): readonly TickEntry[] {
-  const step = niceStep(max - min, targetCount);
-  const start = Math.ceil(min / step) * step;
-  const ticks: TickEntry[] = [];
-  for (let i = 0; i < 24; i += 1) {
-    const val = start + i * step;
-    if (val > max + step * 1e-6) break;
-    if (val >= min - step * 1e-6) {
-      const clean = Math.abs(val) < step * 1e-6 ? 0 : val;
-      ticks.push({ value: clean, label: fmtNum(clean) });
-    }
   }
   return ticks;
 }
@@ -205,24 +189,10 @@ export function renderM04(spec: Readonly<M04FigureSpec>): FigureRenderOutput {
   ];
   const body: string[] = [];
 
-  // 1. 网格与边框
-  const usePiTicks = spec.piTicks !== false;
-  const xTicks = usePiTicks ? generatePiTicks(xMin, xMax) : generateNumericTicks(xMin, xMax, 8);
-  const yTicks = generateNumericTicks(yMin, yMax, 6);
+  // 1. 纯黑带箭头坐标轴与原点 O（无网格、无外框、仅在显式 piTicks === true 时绘制 π 刻度）
+  const usePiTicks = spec.piTicks === true;
+  const xTicks = usePiTicks ? generatePiTicks(xMin, xMax) : [];
 
-  for (const t of xTicks) {
-    const sx = toSvgX(t.value);
-    body.push(svgLine(sx, PLOT_TOP, sx, PLOT_BOTTOM, { stroke: FIGURE_COLORS.grid, strokeWidth: 0.9 }));
-  }
-  for (const t of yTicks) {
-    const sy = toSvgY(t.value);
-    body.push(svgLine(PLOT_LEFT, sy, PLOT_RIGHT, sy, { stroke: FIGURE_COLORS.grid, strokeWidth: 0.9 }));
-  }
-  body.push(
-    `<rect x="${fmt(PLOT_LEFT)}" y="${fmt(PLOT_TOP)}" width="${fmt(PLOT_WIDTH)}" height="${fmt(PLOT_HEIGHT)}" fill="none" stroke="${FIGURE_COLORS.grid}" stroke-width="1"/>`,
-  );
-
-  // 2. 坐标轴与刻度
   const hasOriginX = xMin <= 0 && xMax >= 0;
   const hasOriginY = yMin <= 0 && yMax >= 0;
   const xAxisY = hasOriginY ? toSvgY(0) : PLOT_BOTTOM;
@@ -232,7 +202,7 @@ export function renderM04(spec: Readonly<M04FigureSpec>): FigureRenderOutput {
     ...svgArrow(
       { x: PLOT_LEFT - 6, y: xAxisY },
       { x: PLOT_RIGHT + 16, y: xAxisY },
-      { stroke: FIGURE_COLORS.ink, strokeWidth: 1.6, headLength: 8, headHalfWidth: 3.5 },
+      { stroke: FIGURE_COLORS.ink, strokeWidth: 1.5, headLength: 8, headHalfWidth: 3.5 },
     ),
   );
   body.push(
@@ -248,7 +218,7 @@ export function renderM04(spec: Readonly<M04FigureSpec>): FigureRenderOutput {
     ...svgArrow(
       { x: yAxisX, y: PLOT_BOTTOM + 6 },
       { x: yAxisX, y: PLOT_TOP - 14 },
-      { stroke: FIGURE_COLORS.ink, strokeWidth: 1.6, headLength: 8, headHalfWidth: 3.5 },
+      { stroke: FIGURE_COLORS.ink, strokeWidth: 1.5, headLength: 8, headHalfWidth: 3.5 },
     ),
   );
   body.push(
@@ -269,22 +239,7 @@ export function renderM04(spec: Readonly<M04FigureSpec>): FigureRenderOutput {
     body.push(
       svgText(sx, labelY, t.label, {
         fontSize: 11,
-        fill: FIGURE_COLORS.muted,
-        halo: true,
-      }),
-    );
-  }
-  for (const t of yTicks) {
-    if (originShown && Math.abs(t.value) < 1e-6) continue;
-    const sy = toSvgY(t.value);
-    body.push(svgLine(yAxisX - 3, sy, yAxisX + 3, sy, { stroke: FIGURE_COLORS.ink, strokeWidth: 1.2 }));
-    const labelX = yAxisX - 10 < 22 ? yAxisX + 12 : yAxisX - 10;
-    const anchor = yAxisX - 10 < 22 ? "start" : "end";
-    body.push(
-      svgText(labelX, sy, t.label, {
-        fontSize: 11,
-        fill: FIGURE_COLORS.muted,
-        anchor,
+        fill: FIGURE_COLORS.ink,
         halo: true,
       }),
     );
@@ -292,7 +247,7 @@ export function renderM04(spec: Readonly<M04FigureSpec>): FigureRenderOutput {
   if (originShown) {
     body.push(
       svgText(yAxisX - 10, xAxisY + 14, "O", {
-        fontSize: 12,
+        fontSize: 12.5,
         fontStyle: "italic",
         fill: FIGURE_COLORS.ink,
         anchor: "end",
@@ -325,8 +280,8 @@ export function renderM04(spec: Readonly<M04FigureSpec>): FigureRenderOutput {
       }),
     );
 
-    // 可选极大/极小值标注圆点
-    if (spec.showExtrema !== false) {
+    // 可选极大/极小值标注圆点（仅显式 showExtrema === true 时绘制）
+    if (spec.showExtrema === true) {
       const extrema = collectWaveExtrema(wave, xMin, xMax);
       let labeledMax = false;
       let labeledMin = false;
@@ -334,10 +289,10 @@ export function renderM04(spec: Readonly<M04FigureSpec>): FigureRenderOutput {
         const exSvg = toSvgX(ex.x);
         const eySvg = toSvgY(ex.y);
         body.push(
-          svgCircle(exSvg, eySvg, 3.6, {
+          svgCircle(exSvg, eySvg, 2.6, {
             fill: ex.isMax ? style.stroke : FIGURE_COLORS.white,
             stroke: style.stroke,
-            strokeWidth: 1.8,
+            strokeWidth: 1.5,
           }),
         );
         // 仅对主波首组极大/极小值加数值标签，避免密集压字

@@ -27,6 +27,7 @@ import { inferFormKind } from "./generate.ts";
 import { LineSplitter } from "./line-splitter.ts";
 import { extractOpsJson, parseOpsPayload } from "./patch-suggest.ts";
 import { REPLAY_HASH_PATTERN, normalizeRequirement, replayKey } from "./replay-key.ts";
+import { validateRewriteExplanationPayload } from "./rewrite-explanation.ts";
 import { parseBlueprint } from "@intentform/schema";
 
 import { validateLine } from "./validate-line.ts";
@@ -307,6 +308,19 @@ async function checkOne(
       detail: figureDetail,
     });
     if (!parsed.ok) problems.push(`${hash}: figure 录像不合法（${figureDetail}）`);
+  } else if (promptVersion.startsWith("explain.")) {
+    const fullText = chunks.map((chunk) => chunk.d).join("");
+    const validated = validateRewriteExplanationPayload(fullText);
+    items.push({
+      name: "重写解析录像能被 validateRewriteExplanationPayload 吃下",
+      ok: validated.ok,
+      detail: validated.ok
+        ? `解析非空且长度合法（${String(validated.explanation.length)} 字）`
+        : validated.message,
+    });
+    if (!validated.ok) {
+      problems.push(`${hash}: explain 录像不合法（${validated.message}）`);
+    }
   } else if (promptVersion.startsWith("verify.")) {
     const badVerifyLines = nonEmpty.filter((line) => !validateVerifyLine(line));
     const verifyOk = nonEmpty.length > 0 && badVerifyLines.length === 0;

@@ -592,6 +592,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
               <ItemEditor
                 key={selected.id}
                 item={selected}
+                savedItem={edit.schema.items.find((entry) => entry.id === selected.id) ?? null}
                 draft={draftOf(edit, selected)}
                 hasDraft={edit.drafts[selected.id] !== undefined}
                 index={selectedOrdinal < 1 ? 0 : selectedOrdinal - 1}

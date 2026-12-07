@@ -239,11 +239,12 @@ export function buildFigureSystemPrompt(promptVersion: string = FIGURE_PROMPT_VE
     "",
     "标注与语言规范（必须遵守）：",
     "- `spec` 内部所有文字标签（如顶点、力符号、器件、化学式、短标注）只能使用简短英文/数学/化学符号（例如 A, B, C, D, F, F', 2F, G, N, f, T, R1, L1, O, θ, H2O, NaOH），不要在 `spec` 内写中文长句。",
-    "- 把所有中文符号说明放到 `legend` 数组（每项 `{\"symbol\":\"G\",\"text\":\"重力\"}`，最多 8 项），并把简明中文无障碍描述写到 `alt` 字段。",
-    "- 可选输出图内坐标中文标注 `annotations`（最多 12 项）：每项 `{ x: 0.05..0.95, y: 0.05..0.95, text: \"中文短标注\"(1–24字), anchor?: \"start\"|\"middle\"|\"end\", boxed?: boolean }`（合法区间 `[0.02, 0.98]`，推荐 `[0.05, 0.95]` 防贴边裁切）；仅用于说明已知部件/区域名称，**绝不标出答案或待判方向**。",
+    "- **高中试卷黑白极简印刷风（必须遵守）**：配图须符合高考/中考试卷的克制黑白线稿风格。`legend` 默认输出空数组 `[]`；**默认不输出 `annotations`**（省略或 `[]`），禁止添加“三棱锥 P-ABC”、“底面 ABC”、物体名称、题目条件复述或底部图例说明等冗余中文文字。",
+    "- M08 立体几何只留顶点字母（如 P, A, B, C, A1），不使用花哨高亮（`highlightEdges` 默认省略，仅题目明确强调某条棱时使用）；M01–M05 数学函数图保持简洁纯净（仅黑白坐标轴与曲线），**不要默认开启** `piTicks`/`showExtrema`/`showVertex`/`showRoots`/`showYIntercept`/`showAxisOfSymmetry`/`showFoci`/`showVertices`/`showAsymptote`/`highlightPoints`（均设为 `false` 或省略），仅当题干明确要求标出对称轴/顶点/焦点/准线/π刻度/极值/特定点时才开启对应选项。",
+    "- 把简明中文无障碍描述写到 `alt` 字段（绝不泄露答案或待判方向）；仅在教师明确要求额外图内文字注释时才可选附带 `annotations`（最多 12 项，`{ x: 0.05..0.95, y: 0.05..0.95, text: \"中文短标注\"(1–24字), anchor?: \"start\"|\"middle\"|\"end\", boxed?: boolean }`）。",
     "",
     "输出协议（只输出一个合法 JSON 对象，不要代码围栏、不要解释文字）：",
-    '1. 命中标准模板或 CUSTOM 时输出：{"status":"ready","spec":{...},"alt":"中文无障碍描述","legend":[{"symbol":"...","text":"..."}],"annotations":[{"x":0.5,"y":0.12,"text":"中文短标注","anchor":"middle","boxed":true}]}（annotations 可省略）',
+    '1. 命中标准模板或 CUSTOM 时输出：{"status":"ready","spec":{...},"alt":"中文无障碍描述","legend":[]}（annotations 默认省略）',
     '2. 意图模糊或缺少关键信息时输出：{"status":"clarify","question":"简明追问","hints":["可执行示例1","可执行示例2"]}',
     '3. 明确超出 24 类标准模板与 CUSTOM 受约束组合图（如实景照片、人像、历史地图、细胞显微结构、人体解剖等）时输出：{"status":"unsupported","reason":"不支持原因","suggestion":"建议手动上传图片"}',
     "",
@@ -296,7 +297,7 @@ export function buildFigureSystemPrompt(promptVersion: string = FIGURE_PROMPT_VE
     `- 18 种可用器件 \`component.part\`：${CUSTOM_COMPONENT_PARTS.join(" / ")}。`,
     "",
     "样例：",
-    '{"status":"ready","spec":{"templateId":"M01","a":-1,"b":2,"c":3,"xMin":-3,"xMax":5,"showAxisOfSymmetry":true,"showVertex":true,"showRoots":true,"showYIntercept":true},"alt":"二次函数 y = -x^2 + 2x + 3 的图像，标出顶点与对称轴","legend":[{"symbol":"V","text":"抛物线顶点"},{"symbol":"x=1","text":"对称轴"}],"annotations":[{"x":0.55,"y":0.16,"text":"抛物线顶点 V","anchor":"start","boxed":true}]}',
+    '{"status":"ready","spec":{"templateId":"M01","a":-1,"b":2,"c":3,"xMin":-3,"xMax":5,"showAxisOfSymmetry":true,"showVertex":true,"showRoots":true,"showYIntercept":false},"alt":"二次函数 y = -x^2 + 2x + 3 的图像","legend":[]}',
   ].join("\n");
 }
 
@@ -802,23 +803,18 @@ function buildMockM01(text: string): ReadyFigurePlanResult {
     c,
     xMin,
     xMax,
-    showAxisOfSymmetry: true,
-    showVertex: true,
-    showRoots: true,
-    showYIntercept: true,
+    showAxisOfSymmetry: /对称轴/u.test(text),
+    showVertex: /顶点/u.test(text),
+    showRoots: /交点|实根|零点/u.test(text),
+    showYIntercept: /截距|y\s*轴/iu.test(text),
   });
 
-  const axisLabel = `x = ${String(roundTo(vertexX, 2))}`;
   return {
     ok: true,
     status: "ready",
     spec,
-    alt: `二次函数 ${formatQuadraticFormula(a, b, c)} 的图像，标出对称轴、顶点与坐标轴交点`,
-    legend: [
-      { symbol: "V", text: "抛物线顶点" },
-      { symbol: axisLabel, text: "对称轴" },
-      { symbol: "x1, x2", text: "与 x 轴交点" },
-    ],
+    alt: `二次函数 ${formatQuadraticFormula(a, b, c)} 的图像`,
+    legend: [],
     source: "mock",
     promptVersion: FIGURE_PROMPT_VERSION,
   };
@@ -838,24 +834,26 @@ function buildMockM02(text: string): ReadyFigurePlanResult {
           { k: 1, b: 1, xStart: -4, xEnd: 1, endOpen: false },
           { k: -0.5, b: 3, xStart: 1, xEnd: 5, startOpen: true },
         ];
-    const highlightPoints = isAbs ? [{ label: "O", x: 0, y: 0 }] : [{ label: "P", x: 1, y: 2 }];
+    const wantHighlight = /端点|转折|拐点|交点|坐标|点\s*[A-Z]/u.test(text);
+    const highlightPoints = wantHighlight
+      ? isAbs
+        ? [{ label: "O", x: 0, y: 0 }]
+        : [{ label: "P", x: 1, y: 2 }]
+      : undefined;
     const spec: M02FigureSpec = m02FigureSpecSchema.parse({
       templateId: "M02",
       segments,
       xMin: -5,
       xMax: 6,
-      highlightPoints,
+      ...(highlightPoints === undefined ? {} : { highlightPoints }),
     });
 
     return {
       ok: true,
       status: "ready",
       spec,
-      alt: isAbs ? "绝对值分段函数 y = |x| 的图像" : "分段一次函数图像，标出分段区间与端点",
-      legend: [
-        { symbol: "f(x)", text: isAbs ? "分段绝对值函数图像" : "分段一次函数图像" },
-        { symbol: isAbs ? "O" : "P", text: "分段转折/断点" },
-      ],
+      alt: isAbs ? "绝对值分段函数 y = |x| 的图像" : "分段一次函数图像",
+      legend: [],
       source: "mock",
       promptVersion: FIGURE_PROMPT_VERSION,
     };
@@ -870,13 +868,15 @@ function buildMockM02(text: string): ReadyFigurePlanResult {
   const rawB = linearMatch?.[2] === undefined ? (linearMatch === null ? -1 : 0) : Number(linearMatch[2].replace(/\s+/gu, ""));
   const b = clamp(Number.isFinite(rawB) ? roundTo(rawB, 2) : -1, -50, 50);
 
-  const highlightPoints: Array<{ readonly label: string; readonly x: number; readonly y: number }> = [
-    { label: "B", x: 0, y: b },
-  ];
-  if (Math.abs(k) >= 0.05) {
-    const xIntercept = roundTo(-b / k, 2);
-    if (xIntercept >= -4 && xIntercept <= 4 && Math.abs(xIntercept) > 0.05) {
-      highlightPoints.push({ label: "A", x: xIntercept, y: 0 });
+  const wantHighlight = /交点|截距|坐标|点\s*[A-Z]/u.test(text);
+  const highlightPoints: Array<{ readonly label: string; readonly x: number; readonly y: number }> = [];
+  if (wantHighlight) {
+    highlightPoints.push({ label: "B", x: 0, y: b });
+    if (Math.abs(k) >= 0.05) {
+      const xIntercept = roundTo(-b / k, 2);
+      if (xIntercept >= -4 && xIntercept <= 4 && Math.abs(xIntercept) > 0.05) {
+        highlightPoints.push({ label: "A", x: xIntercept, y: 0 });
+      }
     }
   }
 
@@ -885,7 +885,7 @@ function buildMockM02(text: string): ReadyFigurePlanResult {
     segments: [{ k, b, xStart: -4, xEnd: 4 }],
     xMin: -5,
     xMax: 5,
-    highlightPoints,
+    ...(highlightPoints.length > 0 ? { highlightPoints } : {}),
   });
 
   const bStr = b === 0 ? "" : b > 0 ? ` + ${String(b)}` : ` - ${String(Math.abs(b))}`;
@@ -893,11 +893,8 @@ function buildMockM02(text: string): ReadyFigurePlanResult {
     ok: true,
     status: "ready",
     spec,
-    alt: `一次函数 y = ${String(k)}x${bStr} 的直线图像，标出坐标轴交点`,
-    legend: [
-      { symbol: `y = ${String(k)}x${bStr}`, text: "一次函数直线" },
-      { symbol: "B", text: "与 y 轴交点" },
-    ],
+    alt: `一次函数 y = ${String(k)}x${bStr} 的直线图像`,
+    legend: [],
     source: "mock",
     promptVersion: FIGURE_PROMPT_VERSION,
   };
@@ -925,6 +922,9 @@ function buildMockM03(text: string): ReadyFigurePlanResult {
   const expLabel = isNatural ? "y=e^x" : `y=${String(base)}^x`;
   const logLabel = isNatural ? "y=ln x" : `y=log_${String(base)} x`;
 
+  const showAsymptote = /渐近线/u.test(text);
+  const wantKeyPoints = /定点|交点|过点|坐标/u.test(text);
+
   if (hasExp && hasLog) {
     const spec: M03FigureSpec = m03FigureSpecSchema.parse({
       templateId: "M03",
@@ -936,11 +936,15 @@ function buildMockM03(text: string): ReadyFigurePlanResult {
       xMax: 6,
       yMin: -4,
       yMax: 6,
-      showAsymptote: true,
-      highlightPoints: [
-        { label: "A", x: 0, y: 1 },
-        { label: "B", x: 1, y: 0 },
-      ],
+      showAsymptote,
+      ...(wantKeyPoints
+        ? {
+            highlightPoints: [
+              { label: "A", x: 0, y: 1 },
+              { label: "B", x: 1, y: 0 },
+            ],
+          }
+        : {}),
     });
 
     return {
@@ -948,11 +952,7 @@ function buildMockM03(text: string): ReadyFigurePlanResult {
       status: "ready",
       spec,
       alt: `指数函数 ${expLabel} 与对数函数 ${logLabel} 的对照图像`,
-      legend: [
-        { symbol: expLabel, text: "指数函数曲线" },
-        { symbol: logLabel, text: "对数函数曲线" },
-        { symbol: "A, B", text: "定点 (0,1) 与 (1,0)" },
-      ],
+      legend: [],
       source: "mock",
       promptVersion: FIGURE_PROMPT_VERSION,
     };
@@ -966,20 +966,16 @@ function buildMockM03(text: string): ReadyFigurePlanResult {
       xMax: 8,
       yMin: -4,
       yMax: 4,
-      showAsymptote: true,
-      highlightPoints: [{ label: "A", x: 1, y: 0 }],
+      showAsymptote,
+      ...(wantKeyPoints ? { highlightPoints: [{ label: "A", x: 1, y: 0 }] } : {}),
     });
 
     return {
       ok: true,
       status: "ready",
       spec,
-      alt: `对数函数 ${logLabel} 的图像，标出定点 (1,0) 与渐近线 x=0`,
-      legend: [
-        { symbol: logLabel, text: "对数函数曲线" },
-        { symbol: "A", text: "定点 (1, 0)" },
-        { symbol: "x = 0", text: "竖直渐近线" },
-      ],
+      alt: `对数函数 ${logLabel} 的图像`,
+      legend: [],
       source: "mock",
       promptVersion: FIGURE_PROMPT_VERSION,
     };
@@ -992,20 +988,16 @@ function buildMockM03(text: string): ReadyFigurePlanResult {
     xMax: 4,
     yMin: -1,
     yMax: 8,
-    showAsymptote: true,
-    highlightPoints: [{ label: "A", x: 0, y: 1 }],
+    showAsymptote,
+    ...(wantKeyPoints ? { highlightPoints: [{ label: "A", x: 0, y: 1 }] } : {}),
   });
 
   return {
     ok: true,
     status: "ready",
     spec,
-    alt: `指数函数 ${expLabel} 的图像，标出定点 (0,1) 与水平渐近线 y=0`,
-    legend: [
-      { symbol: expLabel, text: "指数函数曲线" },
-      { symbol: "A", text: "定点 (0, 1)" },
-      { symbol: "y = 0", text: "水平渐近线" },
-    ],
+    alt: `指数函数 ${expLabel} 的图像`,
+    legend: [],
     source: "mock",
     promptVersion: FIGURE_PROMPT_VERSION,
   };
@@ -1056,8 +1048,8 @@ function buildMockM04(text: string): ReadyFigurePlanResult {
     waves,
     xMin: -halfRange,
     xMax: halfRange,
-    piTicks: true,
-    showExtrema: true,
+    piTicks: /π|周期|刻度/u.test(text),
+    showExtrema: /最值|极大|极小|峰值|最大|最小/u.test(text),
   });
 
   const waveNames = waves.map((w) => w.label).join(" 与 ");
@@ -1065,14 +1057,8 @@ function buildMockM04(text: string): ReadyFigurePlanResult {
     ok: true,
     status: "ready",
     spec,
-    alt: `三角函数 ${waveNames} 的图像，按 π 刻度标注周期与最值点`,
-    legend: [
-      ...waves.map((w) => ({
-        symbol: w.label,
-        text: w.kind === "sin" ? "正弦函数曲线" : "余弦函数曲线",
-      })),
-      { symbol: "T", text: "三角函数周期刻度" },
-    ],
+    alt: `三角函数 ${waveNames} 的图像`,
+    legend: [],
     source: "mock",
     promptVersion: FIGURE_PROMPT_VERSION,
   };
@@ -1107,21 +1093,17 @@ function buildMockM05(text: string): ReadyFigurePlanResult {
       orientation,
       a: clamp(p, 0.5, 10),
       p,
-      showFoci: true,
-      showDirectrix: true,
-      showVertices: true,
+      showFoci: /焦点/u.test(text),
+      showDirectrix: /准线/u.test(text),
+      showVertices: /顶点/u.test(text),
     });
 
     return {
       ok: true,
       status: "ready",
       spec,
-      alt: `圆锥曲线抛物线（${orientation === "horizontal" ? "焦点在 x 轴" : "焦点在 y 轴"}，p=${String(p)}），标出焦点与准线`,
-      legend: [
-        { symbol: "F", text: "抛物线焦点" },
-        { symbol: "l", text: "抛物线准线" },
-        { symbol: "O", text: "抛物线顶点" },
-      ],
+      alt: `圆锥曲线抛物线（${orientation === "horizontal" ? "焦点在 x 轴" : "焦点在 y 轴"}，p=${String(p)}）`,
+      legend: [],
       source: "mock",
       promptVersion: FIGURE_PROMPT_VERSION,
     };
@@ -1154,21 +1136,17 @@ function buildMockM05(text: string): ReadyFigurePlanResult {
       orientation,
       a,
       b,
-      showFoci: true,
-      showAsymptotes: true,
-      showVertices: true,
+      showFoci: /焦点/u.test(text),
+      showAsymptotes: /渐近线/u.test(text),
+      showVertices: /顶点/u.test(text),
     });
 
     return {
       ok: true,
       status: "ready",
       spec,
-      alt: `双曲线标准图像（a=${String(a)}, b=${String(b)}），标出焦点、顶点与渐近线`,
-      legend: [
-        { symbol: "F1, F2", text: "双曲线焦点" },
-        { symbol: "A1, A2", text: "双曲线顶点" },
-        { symbol: "l1, l2", text: "渐近线" },
-      ],
+      alt: `双曲线标准图像（a=${String(a)}, b=${String(b)}）`,
+      legend: [],
       source: "mock",
       promptVersion: FIGURE_PROMPT_VERSION,
     };
@@ -1202,20 +1180,16 @@ function buildMockM05(text: string): ReadyFigurePlanResult {
     orientation,
     a,
     b,
-    showFoci: true,
-    showVertices: true,
+    showFoci: /焦点/u.test(text),
+    showVertices: /顶点/u.test(text),
   });
 
   return {
     ok: true,
     status: "ready",
     spec,
-    alt: `椭圆标准图像（a=${String(a)}, b=${String(b)}），标出焦点与长短轴顶点`,
-    legend: [
-      { symbol: "F1, F2", text: "椭圆焦点" },
-      { symbol: "A1, A2", text: "长轴顶点" },
-      { symbol: "B1, B2", text: "短轴顶点" },
-    ],
+    alt: `椭圆标准图像（a=${String(a)}, b=${String(b)}）`,
+    legend: [],
     source: "mock",
     promptVersion: FIGURE_PROMPT_VERSION,
   };
@@ -1300,10 +1274,7 @@ function buildMockM06(text: string): ReadyFigurePlanResult {
     status: "ready",
     spec,
     alt: `三角形 ABC 及${auxKindLabel} ${fromVertex}${footLabel} 示意图`,
-    legend: [
-      { symbol: "A, B, C", text: "三角形顶点" },
-      { symbol: `${fromVertex}${footLabel}`, text: auxKindLabel },
-    ],
+    legend: [],
     source: "mock",
     promptVersion: FIGURE_PROMPT_VERSION,
   };
@@ -1336,11 +1307,7 @@ function buildMockM07(text: string): ReadyFigurePlanResult {
     status: "ready",
     spec,
     alt: `圆 O 及弦 AB、过切点 P 的切线示意图（半径 r=${String(radius)}）`,
-    legend: [
-      { symbol: "O", text: "圆心" },
-      { symbol: "AB", text: "圆的弦" },
-      { symbol: "P", text: "切线切点（OP 垂直切线）" },
-    ],
+    legend: [],
     source: "mock",
     promptVersion: FIGURE_PROMPT_VERSION,
   };
@@ -1355,7 +1322,6 @@ function buildMockM08(text: string): ReadyFigurePlanResult {
       viewAzimuthDeg: 30,
       viewElevationDeg: 25,
       vertexLabels: ["P", "A", "B", "C"],
-      highlightEdges: [["P", "A"]],
       showHiddenDashed: true,
     });
 
@@ -1363,11 +1329,8 @@ function buildMockM08(text: string): ReadyFigurePlanResult {
       ok: true,
       status: "ready",
       spec,
-      alt: "三棱锥 P-ABC 立体几何线框示意图，不可见棱以虚线表示",
-      legend: [
-        { symbol: "P-ABC", text: "三棱锥顶点" },
-        { symbol: "---", text: "空间不可见棱（虚线）" },
-      ],
+      alt: "三棱锥 P-ABC 立体几何线框示意图",
+      legend: [],
       source: "mock",
       promptVersion: FIGURE_PROMPT_VERSION,
     };
@@ -1389,11 +1352,8 @@ function buildMockM08(text: string): ReadyFigurePlanResult {
       ok: true,
       status: "ready",
       spec,
-      alt: "四棱锥 P-ABCD 立体几何线框示意图，含底面对角线 AC",
-      legend: [
-        { symbol: "P-ABCD", text: "四棱锥顶点" },
-        { symbol: "AC", text: "底面辅助对角线" },
-      ],
+      alt: "四棱锥 P-ABCD 立体几何线框示意图",
+      legend: [],
       source: "mock",
       promptVersion: FIGURE_PROMPT_VERSION,
     };
@@ -1415,10 +1375,7 @@ function buildMockM08(text: string): ReadyFigurePlanResult {
       status: "ready",
       spec,
       alt: "三棱柱 ABC-A1B1C1 立体几何线框示意图",
-      legend: [
-        { symbol: "ABC", text: "下底面顶点" },
-        { symbol: "A1B1C1", text: "上底面顶点" },
-      ],
+      legend: [],
       source: "mock",
       promptVersion: FIGURE_PROMPT_VERSION,
     };
@@ -1440,12 +1397,8 @@ function buildMockM08(text: string): ReadyFigurePlanResult {
     ok: true,
     status: "ready",
     spec,
-    alt: `${isCube ? "正方体" : "长方体"} ABCD-A1B1C1D1 立体几何线框示意图，含体对角线 AC1`,
-    legend: [
-      { symbol: "ABCD", text: "下底面顶点" },
-      { symbol: "A1B1C1D1", text: "上底面顶点" },
-      { symbol: "AC1", text: "空间辅助体对角线" },
-    ],
+    alt: `${isCube ? "正方体" : "长方体"} ABCD-A1B1C1D1 立体几何线框示意图`,
+    legend: [],
     source: "mock",
     promptVersion: FIGURE_PROMPT_VERSION,
   };
@@ -1482,11 +1435,7 @@ function buildMockP01(text: string): ReadyFigurePlanResult {
     status: "ready",
     spec,
     alt: `${compName} ${components[0]?.label ?? ""} 与 ${components[1]?.label ?? ""} 的基础${topoName}电路示意图`,
-    legend: [
-      { symbol: "U", text: "直流电源" },
-      { symbol: isBulb ? "L1, L2" : "R1, R2", text: `${topoName}${compName}` },
-      { symbol: "S", text: switchClosed ? "闭合开关" : "断开开关" },
-    ],
+    legend: [],
     source: "mock",
     promptVersion: FIGURE_PROMPT_VERSION,
   };
@@ -1533,20 +1482,12 @@ function buildMockP02(text: string): ReadyFigurePlanResult {
     meterLabels: { ammeter: "A", voltmeter: "V" },
   });
 
-  const legend: FigureLegendItem[] = [
-    { symbol: "E", text: "直流电源" },
-    { symbol: resistorLabels.join(", "), text: variant === "series_parallel" ? "混联电阻" : "待测/定值电阻" },
-  ];
-  if (showAmmeter) legend.push({ symbol: "A", text: "电流表" });
-  if (showVoltmeter) legend.push({ symbol: "V", text: "电压表" });
-  if (showRheostat) legend.push({ symbol: "Rp", text: "滑动变阻器" });
-
   return {
     ok: true,
     status: "ready",
     spec,
     alt: `${variantName}示意图`,
-    legend,
+    legend: [],
     source: "mock",
     promptVersion: FIGURE_PROMPT_VERSION,
   };
@@ -1577,20 +1518,12 @@ function buildMockP03(text: string): ReadyFigurePlanResult {
     { label: "N", direction: "normal_up", magnitude: 1.2 },
   ];
 
-  const legend: FigureLegendItem[] = [
-    { symbol: "G", text: "重力" },
-    { symbol: "N", text: "斜面对物块的支持力" },
-  ];
-
   if (hasPull) {
     forces.push({ label: "F", direction: "up_slope", magnitude: 1.1 });
-    legend.push({ symbol: "F", text: "沿斜面的外力" });
   }
   if (!isSmooth) {
     forces.push({ label: "f", direction: hasPull ? "down_slope" : "up_slope", magnitude: 0.9 });
-    legend.push({ symbol: "f", text: "摩擦力" });
   }
-  legend.push({ symbol: "θ", text: `斜面倾角（${String(angleDeg)}°）` });
 
   const spec: P03FigureSpec = p03FigureSpecSchema.parse({
     templateId: "P03",
@@ -1607,7 +1540,7 @@ function buildMockP03(text: string): ReadyFigurePlanResult {
     status: "ready",
     spec,
     alt: `倾角 ${String(angleDeg)}° 斜面上物块 m 的受力分析示意图`,
-    legend,
+    legend: [],
     source: "mock",
     promptVersion: FIGURE_PROMPT_VERSION,
   };
@@ -1628,10 +1561,7 @@ function buildMockP04(text: string): ReadyFigurePlanResult {
       status: "ready",
       spec,
       alt: "动滑轮提升重物 G 与拉力 F 示意图",
-      legend: [
-        { symbol: "G", text: "所吊重物重力" },
-        { symbol: "F", text: "绳端拉力" },
-      ],
+      legend: [],
       source: "mock",
       promptVersion: FIGURE_PROMPT_VERSION,
     };
@@ -1651,10 +1581,7 @@ function buildMockP04(text: string): ReadyFigurePlanResult {
       status: "ready",
       spec,
       alt: "定滑轮提升重物 G 与拉力 F 示意图",
-      legend: [
-        { symbol: "G", text: "所吊重物重力" },
-        { symbol: "F", text: "绳端拉力" },
-      ],
+      legend: [],
       source: "mock",
       promptVersion: FIGURE_PROMPT_VERSION,
     };
@@ -1677,11 +1604,7 @@ function buildMockP04(text: string): ReadyFigurePlanResult {
     status: "ready",
     spec,
     alt: "以 O 为支点的杠杆平衡示意图，标出动力 F1、阻力 F2 与力臂",
-    legend: [
-      { symbol: "O", text: "杠杆支点" },
-      { symbol: "F1, F2", text: "动力与阻力" },
-      { symbol: "L1, L2", text: "对应力臂" },
-    ],
+    legend: [],
     source: "mock",
     promptVersion: FIGURE_PROMPT_VERSION,
   };
@@ -1772,21 +1695,12 @@ function buildMockP05(text: string): ReadyFigurePlanResult {
   });
 
   const lensName = lensType === "convex" ? "凸透镜" : "凹透镜";
-  const legend: FigureLegendItem[] = [
-    { symbol: "O", text: "透镜光心" },
-    { symbol: "F, F'", text: "透镜焦点" },
-    { symbol: "AB", text: "物体" },
-  ];
-  if (showImage) {
-    legend.push({ symbol: "A'B'", text: "所成像" });
-  }
-
   return {
     ok: true,
     status: "ready",
     spec,
     alt: `${lensName}成像光路示意图（焦距 f=${String(focalLength)}，物距 u=${String(objectDistance)}）`,
-    legend,
+    legend: [],
     source: "mock",
     promptVersion: FIGURE_PROMPT_VERSION,
   };
@@ -1840,11 +1754,7 @@ function buildMockP06(text: string): ReadyFigurePlanResult {
     status: "ready",
     spec,
     alt: `光线以 ${String(incidentAngleDeg)}° 入射角在两种介质界面发生${phenoName}的光路示意图`,
-    legend: [
-      { symbol: "NN'", text: "界面法线" },
-      { symbol: "i", text: `入射角（${String(incidentAngleDeg)}°）` },
-      { symbol: phenomenon === "reflection" ? "r" : "n1, n2", text: phenomenon === "reflection" ? "反射角" : "两种介质折射率" },
-    ],
+    legend: [],
     source: "mock",
     promptVersion: FIGURE_PROMPT_VERSION,
   };
@@ -1886,10 +1796,7 @@ function buildMockP07(text: string): ReadyFigurePlanResult {
     status: "ready",
     spec,
     alt: isXt ? "质点直线运动的 x-t 位移时间图像" : "质点直线运动的 v-t 速度时间图像",
-    legend: [
-      { symbol: isXt ? "x(t)" : "v(t)", text: isXt ? "位移随时间变化折线" : "速度随时间变化折线" },
-      { symbol: "t (s)", text: "时间坐标轴" },
-    ],
+    legend: [],
     source: "mock",
     promptVersion: FIGURE_PROMPT_VERSION,
   };
@@ -1918,10 +1825,7 @@ function buildMockP08(text: string): ReadyFigurePlanResult {
       alt: hideFieldDirection
         ? "通电螺线管与周围小磁针分布示意图（磁感线方向已隐藏，供判断）"
         : "通电螺线管磁场分布与小磁针指向示意图",
-      legend: [
-        { symbol: "I", text: "线圈电流方向" },
-        { symbol: "B", text: hideFieldDirection ? "待判断磁场区域" : "磁感线分布" },
-      ],
+      legend: [],
       source: "mock",
       promptVersion: FIGURE_PROMPT_VERSION,
     };
@@ -1950,10 +1854,7 @@ function buildMockP08(text: string): ReadyFigurePlanResult {
       alt: hideFieldDirection
         ? "通电直导线周围磁场示意图（磁感线方向已隐藏，供判断）"
         : "通电直导线周围环形磁感线分布示意图",
-      legend: [
-        { symbol: "I", text: "直导线电流方向" },
-        { symbol: "B", text: hideFieldDirection ? "待判断磁感线方向" : "环形磁感线" },
-      ],
+      legend: [],
       source: "mock",
       promptVersion: FIGURE_PROMPT_VERSION,
     };
@@ -1978,10 +1879,7 @@ function buildMockP08(text: string): ReadyFigurePlanResult {
     alt: hideFieldDirection
       ? "条形磁铁周围磁感线与小磁针示意图（磁场方向已隐藏，供判断）"
       : "条形磁铁磁极与外部磁感线分布示意图",
-    legend: [
-      { symbol: "N, S", text: "条形磁铁磁极" },
-      { symbol: "B", text: hideFieldDirection ? "待判断磁感线方向" : "磁感线" },
-    ],
+    legend: [],
     source: "mock",
     promptVersion: FIGURE_PROMPT_VERSION,
   };
@@ -2031,20 +1929,12 @@ function buildMockP09(text: string): ReadyFigurePlanResult {
     depthMarkers,
   });
 
-  const legend: FigureLegendItem[] = [
-    { symbol: "G", text: "物体所受重力" },
-    { symbol: "F_buoy", text: "液体对物体的浮力" },
-  ];
-  if (forces.includes("N")) legend.push({ symbol: "N", text: "容器底支持力" });
-  if (forces.includes("T")) legend.push({ symbol: "T", text: "细线拉力" });
-  legend.push({ symbol: depthMarkers.map((m) => m.label).join(", "), text: "液体深度标尺" });
-
   return {
     ok: true,
     status: "ready",
     spec,
     alt: `物体在液体中${stateName}时的浮力与液体压强示意图`,
-    legend,
+    legend: [],
     source: "mock",
     promptVersion: FIGURE_PROMPT_VERSION,
   };
@@ -2074,11 +1964,7 @@ function buildMockC01(text: string): ReadyFigurePlanResult {
     alt: allowErrorDemo
       ? "待纠错的化学过滤装置示意图"
       : "标准化学过滤装置示意图（含铁架台、漏斗、滤纸、玻璃棒引流与烧杯）",
-    legend: [
-      { symbol: "funnel", text: "普通漏斗与滤纸" },
-      { symbol: "rod", text: "引流玻璃棒" },
-      { symbol: "beaker", text: "承接滤液烧杯" },
-    ],
+    legend: [],
     source: "mock",
     promptVersion: FIGURE_PROMPT_VERSION,
   };
@@ -2117,12 +2003,7 @@ function buildMockC02(text: string): ReadyFigurePlanResult {
     alt: allowErrorDemo
       ? "待纠错的实验室蒸馏装置示意图"
       : "标准实验室蒸馏装置示意图（温度计水银球位于支管口，冷凝水下进上出）",
-    legend: [
-      { symbol: "flask", text: "蒸馏烧瓶" },
-      { symbol: "T", text: "温度计（支管口测馏分温度）" },
-      { symbol: "condenser", text: "直形冷凝管（下进上出）" },
-      { symbol: "receiver", text: "接收锥形瓶" },
-    ],
+    legend: [],
     source: "mock",
     promptVersion: FIGURE_PROMPT_VERSION,
   };
@@ -2154,11 +2035,7 @@ function buildMockC03(text: string): ReadyFigurePlanResult {
     status: "ready",
     spec,
     alt: `${buretteType === "alkali" ? "碱式" : "酸式"}滴定管酸碱中和滴定装置示意图（读数 ${String(readingMl)} mL）`,
-    legend: [
-      { symbol: titrantLabel, text: "滴定管内标准溶液" },
-      { symbol: analyteLabel, text: "锥形瓶内待测溶液" },
-      { symbol: `${String(readingMl)} mL`, text: "凹液面最低处刻度读数" },
-    ],
+    legend: [],
     source: "mock",
     promptVersion: FIGURE_PROMPT_VERSION,
   };
@@ -2196,10 +2073,7 @@ function buildMockC04(text: string): ReadyFigurePlanResult {
     status: "ready",
     spec,
     alt: `${methodName}收集气体 ${gasLabel} 的实验装置示意图`,
-    legend: [
-      { symbol: gasLabel, text: "待收集目标气体" },
-      { symbol: methodName, text: "气体收集方式" },
-    ],
+    legend: [],
     source: "mock",
     promptVersion: FIGURE_PROMPT_VERSION,
   };
@@ -2222,10 +2096,7 @@ function buildMockC05(text: string): ReadyFigurePlanResult {
       status: "ready",
       spec,
       alt: "蒸发皿蒸发浓缩结晶实验装置示意图，含玻璃棒搅拌与加热装置",
-      legend: [
-        { symbol: soluteLabel, text: "待蒸发浓缩溶液" },
-        { symbol: "rod", text: "搅拌防飞溅玻璃棒" },
-      ],
+      legend: [],
       source: "mock",
       promptVersion: FIGURE_PROMPT_VERSION,
     };
@@ -2246,10 +2117,7 @@ function buildMockC05(text: string): ReadyFigurePlanResult {
     status: "ready",
     spec,
     alt: "分液漏斗萃取分液装置示意图，标出上下两相液层",
-    legend: [
-      { symbol: upperLayerLabel, text: "上层液体" },
-      { symbol: lowerLayerLabel, text: "下层液体" },
-    ],
+    legend: [],
     source: "mock",
     promptVersion: FIGURE_PROMPT_VERSION,
   };
@@ -2328,17 +2196,12 @@ function buildMockC06(text: string): ReadyFigurePlanResult {
     ...(customFunctionalGroup === undefined ? {} : { customFunctionalGroup }),
   });
 
-  const legend: FigureLegendItem[] = [{ symbol: formulaLabel, text: `${moleculeCn}结构简式` }];
-  if (highlightGroup !== undefined) {
-    legend.push({ symbol: highlightGroup, text: "核心官能团" });
-  }
-
   return {
     ok: true,
     status: "ready",
     spec,
     alt: `${moleculeCn}（${formulaLabel}）有机分子结构式示意图`,
-    legend,
+    legend: [],
     source: "mock",
     promptVersion: FIGURE_PROMPT_VERSION,
   };
@@ -2369,11 +2232,7 @@ function buildMockC07(text: string): ReadyFigurePlanResult {
       status: "ready",
       spec,
       alt: "酸碱中和反应前后溶液中离子与水分子微观变化示意图",
-      legend: [
-        { symbol: "H+, OH-", text: "参与中和反应的氢离子与氢氧根离子" },
-        { symbol: "Na+, Cl-", text: "反应前后数目不变的旁观离子" },
-        { symbol: "H2O", text: "生成的水分子" },
-      ],
+      legend: [],
       source: "mock",
       promptVersion: FIGURE_PROMPT_VERSION,
     };
@@ -2394,10 +2253,7 @@ function buildMockC07(text: string): ReadyFigurePlanResult {
     status: "ready",
     spec,
     alt: "氯化钠水溶液中钠离子与氯离子微观分布示意图",
-    legend: [
-      { symbol: "Na+", text: "溶液中的钠离子" },
-      { symbol: "Cl-", text: "溶液中的氯离子" },
-    ],
+    legend: [],
     source: "mock",
     promptVersion: FIGURE_PROMPT_VERSION,
   };
@@ -2434,10 +2290,6 @@ function detectCustomMockScenario(text: string): CustomMockScenario | null {
   if (CUSTOM_MATH_RIGHT_TRAPEZOID_PATTERN.test(text)) return "math_right_trapezoid";
 
   return null;
-}
-
-function parseMockAnnotations(raw: readonly FigureAnnotation[]): readonly FigureAnnotation[] {
-  return figureAnnotationSchema.array().max(MAX_FIGURE_ANNOTATIONS).parse(raw);
 }
 
 function buildMockCustom(text: string): ReadyFigurePlanResult {
@@ -2485,15 +2337,7 @@ function buildMockCustom(text: string): ReadyFigurePlanResult {
         status: "ready",
         spec,
         alt: `反比例函数 y = ${String(k)}/x 图像与第一象限点 P 向坐标轴作垂线围成的矩形 OAPB 面积示意图`,
-        legend: [
-          { symbol: "y = k/x", text: "反比例函数双曲线" },
-          { symbol: "P", text: "双曲线上一点" },
-          { symbol: "OAPB", text: "垂线与坐标轴围成的矩形（面积 |k|）" },
-        ],
-        annotations: parseMockAnnotations([
-          { x: 0.78, y: 0.22, text: "反比例双曲线", anchor: "middle", boxed: true },
-          { x: 0.64, y: 0.42, text: "矩形面积 S=|k|", anchor: "start", boxed: true },
-        ]),
+        legend: [],
         source: "mock",
         promptVersion: FIGURE_PROMPT_VERSION,
       };
@@ -2538,15 +2382,7 @@ function buildMockCustom(text: string): ReadyFigurePlanResult {
         status: "ready",
         spec,
         alt: "圆 O 的内接四边形 ABCD 及对角线 AC、BD 几何示意图",
-        legend: [
-          { symbol: "O", text: "外接圆圆心" },
-          { symbol: "ABCD", text: "圆内接四边形顶点" },
-          { symbol: "AC, BD", text: "四边形对角线" },
-        ],
-        annotations: parseMockAnnotations([
-          { x: 0.5, y: 0.08, text: "圆内接四边形 ABCD", anchor: "middle", boxed: true },
-          { x: 0.54, y: 0.54, text: "对角线 AC 与 BD", anchor: "start" },
-        ]),
+        legend: [],
         source: "mock",
         promptVersion: FIGURE_PROMPT_VERSION,
       };
@@ -2587,16 +2423,7 @@ function buildMockCustom(text: string): ReadyFigurePlanResult {
         status: "ready",
         spec,
         alt: "抛物线 y = 0.5x^2 - x - 1.5 与直线 l 相交于 A、B 两点及围成区域示意图",
-        legend: [
-          { symbol: "y = 0.5x^2-x-1.5", text: "二次函数抛物线" },
-          { symbol: "l", text: "相交直线" },
-          { symbol: "A, B", text: "抛物线与直线交点" },
-          { symbol: "V", text: "抛物线顶点" },
-        ],
-        annotations: parseMockAnnotations([
-          { x: 0.72, y: 0.24, text: "抛物线与直线交点", anchor: "middle", boxed: true },
-          { x: 0.52, y: 0.62, text: "围成封闭区域", anchor: "middle" },
-        ]),
+        legend: [],
         source: "mock",
         promptVersion: FIGURE_PROMPT_VERSION,
       };
@@ -2637,15 +2464,7 @@ function buildMockCustom(text: string): ReadyFigurePlanResult {
         status: "ready",
         spec,
         alt: "直角梯形 ABCD 与底边 BC 上动点 P 的几何运动示意图",
-        legend: [
-          { symbol: "ABCD", text: "直角梯形（∠A=∠B=90°）" },
-          { symbol: "P", text: "沿底边 BC 运动的动点" },
-          { symbol: "v", text: "动点运动方向" },
-        ],
-        annotations: parseMockAnnotations([
-          { x: 0.42, y: 0.14, text: "直角梯形 ABCD", anchor: "middle", boxed: true },
-          { x: 0.48, y: 0.88, text: "动点 P 沿 BC 运动", anchor: "middle", boxed: true },
-        ]),
+        legend: [],
         source: "mock",
         promptVersion: FIGURE_PROMPT_VERSION,
       };
@@ -2676,16 +2495,7 @@ function buildMockCustom(text: string): ReadyFigurePlanResult {
         status: "ready",
         spec,
         alt: "凸透镜与平面镜组合的多级光学成像光路示意图",
-        legend: [
-          { symbol: "AB", text: "发光物体" },
-          { symbol: "L", text: "凸透镜" },
-          { symbol: "M", text: "竖直平面镜" },
-          { symbol: "F1, F2", text: "凸透镜焦点" },
-        ],
-        annotations: parseMockAnnotations([
-          { x: 0.48, y: 0.14, text: "凸透镜折射", anchor: "middle", boxed: true },
-          { x: 0.82, y: 0.16, text: "平面镜反射面", anchor: "middle", boxed: true },
-        ]),
+        legend: [],
         source: "mock",
         promptVersion: FIGURE_PROMPT_VERSION,
       };
@@ -2714,14 +2524,7 @@ function buildMockCustom(text: string): ReadyFigurePlanResult {
         status: "ready",
         spec,
         alt: "三棱镜与凹透镜联用的折射及发散复合光路示意图",
-        legend: [
-          { symbol: "P", text: "玻璃三棱镜" },
-          { symbol: "L", text: "发散凹透镜" },
-        ],
-        annotations: parseMockAnnotations([
-          { x: 0.34, y: 0.14, text: "三棱镜折射", anchor: "middle", boxed: true },
-          { x: 0.68, y: 0.14, text: "凹透镜发散", anchor: "middle", boxed: true },
-        ]),
+        legend: [],
         source: "mock",
         promptVersion: FIGURE_PROMPT_VERSION,
       };
@@ -2768,16 +2571,7 @@ function buildMockCustom(text: string): ReadyFigurePlanResult {
         status: "ready",
         spec,
         alt: "惠斯通电桥测量待测电阻 Rx 的四臂桥式电路示意图",
-        legend: [
-          { symbol: "R1, R2, R3", text: "已知比例电阻" },
-          { symbol: "Rx", text: "待测电阻" },
-          { symbol: "G", text: "检流计（桥路平衡检测）" },
-          { symbol: "E, S", text: "直流电源与开关" },
-        ],
-        annotations: parseMockAnnotations([
-          { x: 0.5, y: 0.08, text: "惠斯通电桥回路", anchor: "middle", boxed: true },
-          { x: 0.78, y: 0.62, text: "待测桥臂 Rx", anchor: "start", boxed: true },
-        ]),
+        legend: [],
         source: "mock",
         promptVersion: FIGURE_PROMPT_VERSION,
       };
@@ -2814,17 +2608,7 @@ function buildMockCustom(text: string): ReadyFigurePlanResult {
         status: "ready",
         spec,
         alt: "斜面物块 m1 经轻质弹簧与顶端定滑轮连接悬挂重物 m2 的复合力学装置示意图",
-        legend: [
-          { symbol: "m1, m2", text: "斜面物块与悬挂重物" },
-          { symbol: "k", text: "斜面底端轻质弹簧" },
-          { symbol: "O", text: "斜面顶端定滑轮" },
-          { symbol: "θ", text: "斜面倾角" },
-        ],
-        annotations: parseMockAnnotations([
-          { x: 0.28, y: 0.66, text: "轻质弹簧", anchor: "middle", boxed: true },
-          { x: 0.68, y: 0.16, text: "顶端定滑轮", anchor: "middle", boxed: true },
-          { x: 0.82, y: 0.68, text: "悬挂重物 m2", anchor: "start", boxed: true },
-        ]),
+        legend: [],
         source: "mock",
         promptVersion: FIGURE_PROMPT_VERSION,
       };
@@ -2889,19 +2673,7 @@ function buildMockCustom(text: string): ReadyFigurePlanResult {
         status: "ready",
         spec,
         alt: "气体制备、洗气除杂、干燥、收集与尾气吸收串接实验装置示意图",
-        legend: [
-          { symbol: "A", text: "气体发生装置" },
-          { symbol: "B", text: "洗气除杂瓶（长进短出）" },
-          { symbol: "C", text: "干燥装置" },
-          { symbol: "D", text: "集气瓶" },
-          { symbol: "E", text: "尾气吸收烧杯" },
-        ],
-        annotations: parseMockAnnotations([
-          { x: 0.14, y: 0.12, text: "发生装置", anchor: "middle", boxed: true },
-          { x: 0.36, y: 0.12, text: "洗气除杂", anchor: "middle", boxed: true },
-          { x: 0.56, y: 0.12, text: "干燥装置", anchor: "middle", boxed: true },
-          { x: 0.82, y: 0.12, text: "收集与尾气处理", anchor: "middle", boxed: true },
-        ]),
+        legend: [],
         source: "mock",
         promptVersion: FIGURE_PROMPT_VERSION,
       };
@@ -2945,16 +2717,7 @@ function buildMockCustom(text: string): ReadyFigurePlanResult {
         status: "ready",
         spec,
         alt: "带盐桥的双液原电池装置示意图（含 Zn/ZnSO4 半电池、Cu/CuSO4 半电池与外电路检流计）",
-        legend: [
-          { symbol: "Zn, Cu", text: "两个金属电极片" },
-          { symbol: "ZnSO4, CuSO4", text: "左右烧杯电解质溶液" },
-          { symbol: "A", text: "外电路电流表" },
-        ],
-        annotations: parseMockAnnotations([
-          { x: 0.24, y: 0.86, text: "左半电池 ZnSO4", anchor: "middle", boxed: true },
-          { x: 0.5, y: 0.34, text: "盐桥", anchor: "middle", boxed: true },
-          { x: 0.76, y: 0.86, text: "右半电池 CuSO4", anchor: "middle", boxed: true },
-        ]),
+        legend: [],
         source: "mock",
         promptVersion: FIGURE_PROMPT_VERSION,
       };
@@ -2999,15 +2762,7 @@ function buildMockCustom(text: string): ReadyFigurePlanResult {
         status: "ready",
         spec,
         alt: "直流电源驱动的电解池/电解水装置示意图（含电解槽、两根惰性电极与集气管）",
-        legend: [
-          { symbol: "DC", text: "直流电源" },
-          { symbol: "E1, E2", text: "电解池惰性电极" },
-          { symbol: "V1, V2", text: "两极气体收集管" },
-        ],
-        annotations: parseMockAnnotations([
-          { x: 0.5, y: 0.1, text: "直流电源", anchor: "middle", boxed: true },
-          { x: 0.5, y: 0.86, text: "电解槽与电解液", anchor: "middle", boxed: true },
-        ]),
+        legend: [],
         source: "mock",
         promptVersion: FIGURE_PROMPT_VERSION,
       };
@@ -3053,17 +2808,7 @@ function buildMockCustom(text: string): ReadyFigurePlanResult {
         status: "ready",
         spec,
         alt: "强碱滴定强酸的 pH 滴定曲线与酚酞、甲基橙指示剂变色区间示意图",
-        legend: [
-          { symbol: "pH(V)", text: "溶液 pH 随滴定体积变化曲线" },
-          { symbol: "P", text: "化学计量点（V=20 mL, pH=7）" },
-          { symbol: "PP", text: "酚酞变色区间（8.2–10.0）" },
-          { symbol: "MO", text: "甲基橙变色区间（3.1–4.4）" },
-        ],
-        annotations: parseMockAnnotations([
-          { x: 0.72, y: 0.32, text: "酚酞变色范围", anchor: "middle", boxed: true },
-          { x: 0.56, y: 0.52, text: "滴定突跃计量点", anchor: "start", boxed: true },
-          { x: 0.72, y: 0.74, text: "甲基橙变色范围", anchor: "middle", boxed: true },
-        ]),
+        legend: [],
         source: "mock",
         promptVersion: FIGURE_PROMPT_VERSION,
       };

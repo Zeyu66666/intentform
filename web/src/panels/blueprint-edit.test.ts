@@ -18,6 +18,7 @@ import {
   removeQuota,
   removeSection,
   withDifficultyCount,
+  withFigurePlanEnabled,
   withKnowledgeId,
   withKnowledgeName,
   withQuotaCount,
@@ -328,5 +329,30 @@ describe("难度分布编辑", () => {
     const next = withTypeCount(BASE, "single", 3);
     expect(next.difficultyMix).toBeUndefined();
     expectValid(next);
+  });
+});
+
+describe("自动配图计划编辑（#5）", () => {
+  it("切换考点自动配图开关写入 figurePlan，且删改知识点保持引用一致", () => {
+    const bp: FormBlueprint = {
+      ...BASE,
+      knowledgePoints: [
+        { id: "kp_solid", name: "立体几何" },
+        { id: "kp_complex", name: "复数运算" },
+      ],
+    };
+
+    const toggled = withFigurePlanEnabled(bp, "kp_solid", false);
+    expectValid(toggled);
+    expect(toggled.figurePlan?.find((e) => e.knowledgePoint === "kp_solid")?.enabled).toBe(false);
+    expect(toggled.figurePlan?.find((e) => e.knowledgePoint === "kp_complex")?.enabled).toBe(false);
+
+    const renamed = withKnowledgeId(toggled, 0, "kp_solid_2");
+    expectValid(renamed);
+    expect(renamed.figurePlan?.some((e) => e.knowledgePoint === "kp_solid_2")).toBe(true);
+
+    const removed = removeKnowledgePoint(renamed, 0);
+    expectValid(removed);
+    expect(removed.figurePlan?.every((e) => e.knowledgePoint !== "kp_solid_2")).toBe(true);
   });
 });

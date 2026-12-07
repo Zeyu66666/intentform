@@ -241,7 +241,13 @@ const EDIT_REGISTRY: {
     ),
 };
 
-export function EditField({ item }: { readonly item: FormItem }): JSX.Element {
+export function EditField({
+  item,
+  figureSlot,
+}: {
+  readonly item: FormItem;
+  readonly figureSlot?: React.ReactNode;
+}): JSX.Element {
   const meta = metaOf(item);
 
   if (item.type === "section") {
@@ -279,6 +285,7 @@ export function EditField({ item }: { readonly item: FormItem }): JSX.Element {
         <MathText text={item.title} />
       </p>
       <QuestionImage image={item.image} />
+      {figureSlot ?? null}
 
       {renderEditBody(item)}
 
@@ -464,7 +471,13 @@ const FILL_REGISTRY: FillRegistry = {
 };
 
 /** 学生视角入口：**先投影，再渲染**（顺序不能反）。 */
-export function FillField({ item }: { readonly item: FormItem }): JSX.Element {
+export function FillField({
+  item,
+  figureSlot,
+}: {
+  readonly item: FormItem;
+  readonly figureSlot?: React.ReactNode;
+}): JSX.Element {
   // 第 1 道闸门：publicView 剥答案；第 2 道闸门：fill-plan 白名单重建。
   const plan = toFillRenderPlan(toFillItem(item));
 
@@ -492,6 +505,7 @@ export function FillField({ item }: { readonly item: FormItem }): JSX.Element {
           </span>
         ) : null}
       </p>
+      {figureSlot ?? null}
       {renderFillBody(plan)}
     </article>
   );

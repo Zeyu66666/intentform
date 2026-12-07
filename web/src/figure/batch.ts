@@ -5,6 +5,7 @@
 import {
   LIMITS,
   assertNever,
+  assessItemFigureEligibility,
   type ChoiceOption,
   type FigureGenerateRequest,
   type FigureGenerateResponse,
@@ -23,6 +24,9 @@ export interface MissingFigureItem {
   readonly ordinal: number;
   readonly stem: string;
   readonly options?: readonly ChoiceOption[];
+  /** 是否经 `assessItemFigureEligibility` 判定为建议自动配图题（#5）。 */
+  readonly recommended: boolean;
+  readonly eligibilityReason: string;
 }
 
 export type BatchItemResult =
@@ -81,15 +85,28 @@ export function findMissingFigureItems(items: readonly FormItem[]): readonly Mis
     ordinal += 1;
     if (item.image !== undefined) continue;
 
+    const eligibility = assessItemFigureEligibility(item);
     missing.push({
       itemId: item.id,
       ordinal,
       stem: item.title,
       ...("options" in item ? { options: item.options } : {}),
+      recommended: eligibility.eligible,
+      eligibilityReason: eligibility.reason,
     });
   }
 
   return missing;
+}
+
+/** 默认仅勾选建议配图题（跳过纯计算题，仍允许教师手动勾选），最多 `MAX_FIGURE_BATCH` 题。 */
+export function defaultSelectedMissingFigureIds(
+  missingItems: readonly MissingFigureItem[],
+): readonly string[] {
+  return missingItems
+    .filter((item) => item.recommended)
+    .slice(0, MAX_FIGURE_BATCH)
+    .map((item) => item.itemId);
 }
 
 function buildBatchRequest(

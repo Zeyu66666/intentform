@@ -7,6 +7,7 @@
 
 import {
   API_PATHS,
+  assertNever,
   type AiGradeRequest,
   type AiGradeResponse,
   type AssetUploadResponse,
@@ -18,6 +19,7 @@ import {
   type FigureRecipeUpsertRequest,
   type FigureRenderRequest,
   type FormDetailResponse,
+  type FormItem,
   type FormRosterResponse,
   type FormSettingsRequest,
   type FormSettingsResponse,
@@ -32,12 +34,16 @@ import {
   type MeResponse,
   type PatchFormRequest,
   type PatchFormResponse,
+  type PreviewFigureRequest,
+  type PreviewFigureResponse,
   type PublishRequest,
   type PublishResponse,
   type RedoDraftRequest,
   type RedoDraftResponse,
   type RemedialBlueprintRequest,
   type RemedialBlueprintResponse,
+  type RewriteExplanationRequest,
+  type RewriteExplanationResponse,
   type SaveFigureRecipeResponse,
   type SubmissionsResponse,
   type SuggestPatchRequest,
@@ -52,6 +58,56 @@ import {
 import { createAssetApi } from "./assets";
 import type { ApiResult, HttpClient } from "./http";
 import type { ReferenceFileLike } from "./reference";
+
+/** 前端只读入参形态：兼容 `FormItem` 只读数组，发往服务端前转为契约线格式。 */
+export interface RewriteExplanationInput {
+  readonly item: FormItem;
+  readonly verifyReason?: string;
+}
+
+function toWireRewriteItem(item: FormItem): RewriteExplanationRequest["item"] {
+  switch (item.type) {
+    case "single":
+      return {
+        ...item,
+        options: item.options.map((opt) => ({ id: opt.id, text: opt.text })),
+      };
+    case "multi": {
+      const { answer, options, ...rest } = item;
+      return {
+        ...rest,
+        options: options.map((opt) => ({ id: opt.id, text: opt.text })),
+        ...(answer === undefined ? {} : { answer: [...answer] }),
+      };
+    }
+    case "fill": {
+      const { answer, ...rest } = item;
+      return {
+        ...rest,
+        ...(answer === undefined ? {} : { answer: [...answer] }),
+      };
+    }
+    case "number":
+      return { ...item };
+    case "short":
+      return { ...item };
+    case "scale": {
+      const { labels, ...rest } = item;
+      const wireLabels: [string, string] | undefined =
+        labels !== undefined && labels[0] !== undefined && labels[1] !== undefined
+          ? [labels[0], labels[1]]
+          : undefined;
+      return {
+        ...rest,
+        ...(wireLabels === undefined ? {} : { labels: wireLabels }),
+      };
+    }
+    case "section":
+      return { ...item };
+    default:
+      return assertNever(item);
+  }
+}
 
 export interface TeacherApi {
   readonly login: (request: LoginRequest) => Promise<ApiResult<LoginResponse>>;
@@ -178,6 +234,14 @@ export interface TeacherApi {
     formId: string,
     body: RemedialBlueprintRequest,
   ) => Promise<ApiResult<RemedialBlueprintResponse>>;
+  /** 答案修正后按最新题干/选项/答案重写教师侧解析（#3）。 */
+  readonly rewriteExplanation: (
+    request: RewriteExplanationInput,
+  ) => Promise<ApiResult<RewriteExplanationResponse>>;
+  /** 生成页免落库学科配图预览（#5）：严禁传入答案或解析。 */
+  readonly previewFigure: (
+    request: PreviewFigureRequest,
+  ) => Promise<ApiResult<PreviewFigureResponse>>;
 }
 
 export function createTeacherApi(client: HttpClient): TeacherApi {
@@ -304,6 +368,23 @@ export function createTeacherApi(client: HttpClient): TeacherApi {
       client.request<RemedialBlueprintResponse>(API_PATHS.remedialBlueprint(formId), {
         method: "POST",
         body,
+        csrf: true,
+      }),
+    rewriteExplanation: (request) => {
+      const body: RewriteExplanationRequest = {
+        item: toWireRewriteItem(request.item),
+        ...(request.verifyReason === undefined ? {} : { verifyReason: request.verifyReason }),
+      };
+      return client.request<RewriteExplanationResponse>(API_PATHS.rewriteExplanation, {
+        method: "POST",
+        body,
+        csrf: true,
+      });
+    },
+    previewFigure: (request) =>
+      client.request<PreviewFigureResponse>(API_PATHS.previewFigure, {
+        method: "POST",
+        body: request,
         csrf: true,
       }),
   };

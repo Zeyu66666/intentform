@@ -14,6 +14,7 @@ import {
   FIELD_TYPE_LABELS,
   LIMITS,
   SCHEMA_VERSION,
+  assertNever,
   compareWithBlueprint,
   formatVerifySummary,
   inferFormKind,
@@ -48,6 +49,10 @@ import { runPublishGate } from "./publish-gate.ts";
 import { isStrictSubset, normalizeCodes, validateLine } from "./validate-line.ts";
 import type { GeneratedNode } from "./validate-line.ts";
 import {
+  checkFillSelfConsistency,
+  checkMultiSelfConsistency,
+  checkNumberSelfConsistency,
+  checkSingleSelfConsistency,
   createDefaultVerifier,
   stripAnswersForVerify,
   toDisputePayload,
@@ -134,6 +139,100 @@ export interface GenerationSummary {
   readonly ms: number;
 }
 
+export type GeneratedConsistencyOutcome =
+  | { readonly status: "consistent"; readonly node: GeneratedNode }
+  | { readonly status: "corrected"; readonly node: GeneratedNode; readonly note: string }
+  | { readonly status: "conflict"; readonly note: string };
+
+/**
+ * 出题阶段高置信自洽检查（#2）：
+ * 当测验客观题的 `explanation` 末尾有明确选项或数值结论、却与 `answer` 冲突时，
+ * 优先按高置信推导结论纠偏，无法安全纠偏时拦截交由修复环处理。
+ */
+export function reconcileGeneratedItemConsistency(
+  node: GeneratedNode,
+  kind: FormKind,
+): GeneratedConsistencyOutcome {
+  if (kind !== "quiz") return { status: "consistent", node };
+  switch (node.type) {
+    case "single": {
+      if (node.answer === undefined || node.explanation === undefined) {
+        return { status: "consistent", node };
+      }
+      const checked = checkSingleSelfConsistency(node.options, node.answer, node.explanation, "generate");
+      if (checked.status === "consistent") return { status: "consistent", node };
+      if (checked.status === "corrected") {
+        return {
+          status: "corrected",
+          node: { ...node, answer: checked.corrected },
+          note: checked.note,
+        };
+      }
+      return { status: "conflict", note: checked.note };
+    }
+    case "multi": {
+      if (node.answer === undefined || node.explanation === undefined) {
+        return { status: "consistent", node };
+      }
+      const checked = checkMultiSelfConsistency(node.options, node.answer, node.explanation, "generate");
+      if (checked.status === "consistent") return { status: "consistent", node };
+      if (checked.status === "corrected") {
+        return {
+          status: "corrected",
+          node: { ...node, answer: [...checked.corrected] },
+          note: checked.note,
+        };
+      }
+      return { status: "conflict", note: checked.note };
+    }
+    case "fill": {
+      if (node.answer === undefined || node.explanation === undefined) {
+        return { status: "consistent", node };
+      }
+      const checked = checkFillSelfConsistency(node.answer, node.explanation, "generate");
+      if (checked.status === "consistent") return { status: "consistent", node };
+      if (checked.status === "corrected") {
+        return {
+          status: "corrected",
+          node: { ...node, answer: [...checked.corrected] },
+          note: checked.note,
+        };
+      }
+      return { status: "conflict", note: checked.note };
+    }
+    case "number": {
+      if (node.answer === undefined || node.explanation === undefined) {
+        return { status: "consistent", node };
+      }
+      const checked = checkNumberSelfConsistency(
+        node.answer.value,
+        node.answer.tolerance,
+        node.explanation,
+        "generate",
+        node.title,
+      );
+      if (checked.status === "consistent") return { status: "consistent", node };
+      if (checked.status === "corrected") {
+        return {
+          status: "corrected",
+          node: {
+            ...node,
+            answer: { value: checked.corrected, tolerance: node.answer.tolerance },
+          },
+          note: checked.note,
+        };
+      }
+      return { status: "conflict", note: checked.note };
+    }
+    case "short":
+    case "scale":
+    case "section":
+      return { status: "consistent", node };
+    default:
+      return assertNever(node);
+  }
+}
+
 /**
  * 核心编排。产出 `SseEventBody`，**最后一个**一定是 `done` 或 `error`。
  *
@@ -216,8 +315,27 @@ export async function* generateForm(
     }
     const outcome = validateLine(raw, { seenIds, kind });
     if (outcome.ok) {
+      let acceptedNode: GeneratedNode = outcome.node;
+      // live / record / replay / mock 四模式执行完全一致的自洽规则，杜绝 record 与 replay 结果分叉（#3）。
+      const reconciled = reconcileGeneratedItemConsistency(outcome.node, kind);
+      if (reconciled.status === "corrected") {
+        logger("info", "reconciled generated answer with explanation", `${outcome.id}: ${reconciled.note}`);
+        acceptedNode = reconciled.node;
+      } else if (reconciled.status === "conflict") {
+        logger("warn", "rejected self-contradictory generated item", `${outcome.id}: ${reconciled.note}`);
+        const failure: FailedLine = {
+          index: slot,
+          id: outcome.id,
+          raw: raw.slice(0, LIMITS.rawLineMax),
+          codes: normalizeCodes(["E_ANSWER_NOT_IN_OPTIONS"]),
+          detail: reconciled.note,
+        };
+        failures.push(failure);
+        slot += 1;
+        return { kind: "rejected", failure };
+      }
       seenIds.add(outcome.id);
-      const field: AcceptedField = { index: fields.length, node: outcome.node };
+      const field: AcceptedField = { index: fields.length, node: acceptedNode };
       fields.push(field);
       slot += 1;
       return { kind: "accepted", field };
@@ -289,19 +407,25 @@ export async function* generateForm(
         let progressed = false;
         for (const failure of pending) {
           const replacement = replacements.find((line) => validateLine(line).id === failure.id);
+          const replacementOutcome =
+            replacement === undefined ? undefined : validateLine(replacement, { seenIds, kind });
+          const replacementReconciled =
+            replacementOutcome !== undefined && replacementOutcome.ok
+              ? reconcileGeneratedItemConsistency(replacementOutcome.node, kind)
+              : undefined;
           const afterCodes: readonly ErrorCode[] =
-            replacement === undefined
+            replacementOutcome === undefined
               ? failure.codes
-              : (() => {
-                  const outcome = validateLine(replacement, { seenIds, kind });
-                  return outcome.ok ? [] : outcome.codes;
-                })();
+              : !replacementOutcome.ok
+                ? replacementOutcome.codes
+                : replacementReconciled?.status === "conflict"
+                  ? normalizeCodes(["E_ANSWER_NOT_IN_OPTIONS"])
+                  : [];
           const fixed = replacement !== undefined && isStrictSubset(afterCodes, failure.codes);
-          if (fixed && replacement !== undefined) {
-            const outcome = validateLine(replacement, { seenIds, kind });
-            if (outcome.ok) {
-              seenIds.add(outcome.id);
-              const field: AcceptedField = { index: fields.length, node: outcome.node };
+          if (fixed && replacementOutcome !== undefined) {
+            if (replacementOutcome.ok && replacementReconciled !== undefined && replacementReconciled.status !== "conflict") {
+              seenIds.add(replacementOutcome.id);
+              const field: AcceptedField = { index: fields.length, node: replacementReconciled.node };
               fields.push(field);
               repairs += 1;
               progressed = true;

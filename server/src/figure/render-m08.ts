@@ -15,12 +15,9 @@ import {
   FIGURE_COLORS,
   FIGURE_HEIGHT,
   FIGURE_WIDTH,
-  svgCircle,
   svgDocument,
   svgLine,
-  svgPolygon,
   svgText,
-  vecAdd,
   vecLen,
   vecScale,
   vecSub,
@@ -156,6 +153,147 @@ function edgeKey(u: number, v: number): string {
   return u < v ? `${String(u)}-${String(v)}` : `${String(v)}-${String(u)}`;
 }
 
+function pointToSegmentDist(p: Point2D, a: Point2D, b: Point2D): number {
+  const abx = b.x - a.x;
+  const aby = b.y - a.y;
+  const lenSq = abx * abx + aby * aby;
+  if (lenSq < 1e-9) return Math.hypot(p.x - a.x, p.y - a.y);
+  const t = clamp(((p.x - a.x) * abx + (p.y - a.y) * aby) / lenSq, 0, 1);
+  const projX = a.x + t * abx;
+  const projY = a.y + t * aby;
+  return Math.hypot(p.x - projX, p.y - projY);
+}
+
+interface PlacedVertexLabel {
+  readonly x: number;
+  readonly y: number;
+  readonly label: string;
+}
+
+const MIN_LABEL_CENTER_DIST = 22;
+const LABEL_SAFE_MARGIN = 20;
+const LABEL_CANDIDATE_RADII = [16, 22, 29, 36] as const;
+const LABEL_ANGLE_OFFSETS_DEG = [
+  0, 25, -25, 50, -50, 75, -75, 105, -105, 130, -130, 155, -155, 180,
+] as const;
+
+function labelHalfWidth(label: string): number {
+  return Math.max(9, label.length * 4.2 + 4);
+}
+
+function overlapsPlacedLabel(
+  cx: number,
+  cy: number,
+  label: string,
+  placed: readonly PlacedVertexLabel[],
+): boolean {
+  const hw = labelHalfWidth(label);
+  const hh = 9.5;
+  for (const prev of placed) {
+    const dx = Math.abs(cx - prev.x);
+    const dy = Math.abs(cy - prev.y);
+    if (dx * dx + dy * dy < MIN_LABEL_CENTER_DIST * MIN_LABEL_CENTER_DIST) {
+      return true;
+    }
+    if (dx < hw + labelHalfWidth(prev.label) && dy < hh * 2) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function placeVertexLabel(
+  vertexIdx: number,
+  label: string,
+  svgPts: readonly Point2D[],
+  centroid2: Point2D,
+  edges: readonly EdgeRecord[],
+  placed: readonly PlacedVertexLabel[],
+): Point2D {
+  const pt = svgPts[vertexIdx]!;
+  const outVec = vecSub(pt, centroid2);
+  const dist = vecLen(outVec);
+  const outDir: Point2D = dist > 1e-3 ? vecScale(outVec, 1 / dist) : { x: 0, y: -1 };
+  const baseAngle = Math.atan2(outDir.y, outDir.x);
+
+  let bestPos: Point2D | undefined;
+  let bestScore = Number.POSITIVE_INFINITY;
+
+  let fallbackPos: Point2D = {
+    x: clamp(pt.x + outDir.x * 16, LABEL_SAFE_MARGIN, FIGURE_WIDTH - LABEL_SAFE_MARGIN),
+    y: clamp(pt.y + outDir.y * 16, LABEL_SAFE_MARGIN, FIGURE_HEIGHT - LABEL_SAFE_MARGIN),
+  };
+  let bestFallbackMinDist = -1;
+
+  for (const radius of LABEL_CANDIDATE_RADII) {
+    for (const degOffset of LABEL_ANGLE_OFFSETS_DEG) {
+      const ang = baseAngle + (degOffset * Math.PI) / 180;
+      const dirX = Math.cos(ang);
+      const dirY = Math.sin(ang);
+      const cx = pt.x + dirX * radius;
+      const cy = pt.y + dirY * radius;
+
+      if (
+        cx < LABEL_SAFE_MARGIN ||
+        cx > FIGURE_WIDTH - LABEL_SAFE_MARGIN ||
+        cy < LABEL_SAFE_MARGIN ||
+        cy > FIGURE_HEIGHT - LABEL_SAFE_MARGIN
+      ) {
+        continue;
+      }
+
+      let minPlacedDist = Number.POSITIVE_INFINITY;
+      for (const prev of placed) {
+        const d = Math.hypot(cx - prev.x, cy - prev.y);
+        if (d < minPlacedDist) minPlacedDist = d;
+      }
+      if (minPlacedDist > bestFallbackMinDist) {
+        bestFallbackMinDist = minPlacedDist;
+        fallbackPos = { x: cx, y: cy };
+      }
+
+      if (overlapsPlacedLabel(cx, cy, label, placed)) {
+        continue;
+      }
+
+      const alignDot = dirX * outDir.x + dirY * outDir.y;
+      let score = (1 - alignDot) * 18 + (radius - 16) * 0.9;
+
+      for (const edge of edges) {
+        const p1 = svgPts[edge.u]!;
+        const p2 = svgPts[edge.v]!;
+        const dEdge = pointToSegmentDist({ x: cx, y: cy }, p1, p2);
+        if (dEdge < 12) {
+          score += (12 - dEdge) * 6;
+        }
+      }
+
+      for (let j = 0; j < svgPts.length; j += 1) {
+        if (j === vertexIdx) continue;
+        const other = svgPts[j]!;
+        const dPt = Math.hypot(cx - other.x, cy - other.y);
+        if (dPt < 14) {
+          score += (14 - dPt) * 5;
+        }
+      }
+
+      for (const prev of placed) {
+        const dLbl = Math.hypot(cx - prev.x, cy - prev.y);
+        if (dLbl < 28) {
+          score += (28 - dLbl) * 1.5;
+        }
+      }
+
+      if (score < bestScore) {
+        bestScore = score;
+        bestPos = { x: cx, y: cy };
+      }
+    }
+  }
+
+  return bestPos ?? fallbackPos;
+}
+
 export function renderM08(spec: Readonly<M08FigureSpec>): FigureRenderOutput {
   const warnings: string[] = [];
   const geom = buildSolidGeometry(spec);
@@ -285,21 +423,7 @@ export function renderM08(spec: Readonly<M08FigureSpec>): FigureRenderOutput {
 
   const body: string[] = [];
 
-  // 5. 可见面浅灰底色（增强黑白打印体块层次感）
-  for (let fIdx = 0; fIdx < geom.faces.length; fIdx += 1) {
-    if (faceVisible[fIdx] !== true) continue;
-    const face = geom.faces[fIdx]!;
-    const polyPts = face.map((vi) => svgPts[vi]!);
-    body.push(
-      svgPolygon(polyPts, {
-        fill: FIGURE_COLORS.surface,
-        stroke: "none",
-        opacity: 0.65,
-      }),
-    );
-  }
-
-  // 6. 先画隐藏棱，再画可见棱
+  // 5. 先画隐藏棱，再画可见棱（纯黑白试卷印刷风格，纯白底）
   const showHiddenDashed = spec.showHiddenDashed !== false;
   const edgeVisibilityByKey = new Map<string, boolean>();
   for (const edge of edges) {
@@ -309,8 +433,8 @@ export function renderM08(spec: Readonly<M08FigureSpec>): FigureRenderOutput {
     const p2 = svgPts[edge.v]!;
     body.push(
       svgLine(p1.x, p1.y, p2.x, p2.y, {
-        stroke: FIGURE_COLORS.muted,
-        strokeWidth: 1.5,
+        stroke: FIGURE_COLORS.ink,
+        strokeWidth: 1.3,
         ...(showHiddenDashed ? { dashArray: "5 4" } : {}),
       }),
     );
@@ -323,12 +447,12 @@ export function renderM08(spec: Readonly<M08FigureSpec>): FigureRenderOutput {
     body.push(
       svgLine(p1.x, p1.y, p2.x, p2.y, {
         stroke: FIGURE_COLORS.ink,
-        strokeWidth: 2.1,
+        strokeWidth: 1.8,
       }),
     );
   }
 
-  // 7. 高亮棱
+  // 6. 高亮棱（统一纯黑印刷风格）
   if (spec.highlightEdges !== undefined) {
     for (const [l1, l2] of spec.highlightEdges) {
       const i1 = labelToIndex.get(l1);
@@ -342,15 +466,15 @@ export function renderM08(spec: Readonly<M08FigureSpec>): FigureRenderOutput {
       const isVisible = edgeVisibilityByKey.get(edgeKey(i1, i2)) ?? true;
       body.push(
         svgLine(p1.x, p1.y, p2.x, p2.y, {
-          stroke: FIGURE_COLORS.accent,
-          strokeWidth: 2.8,
-          ...(!isVisible && showHiddenDashed ? { dashArray: "6 4" } : {}),
+          stroke: FIGURE_COLORS.ink,
+          strokeWidth: 2.3,
+          ...(!isVisible && showHiddenDashed ? { dashArray: "5 4" } : {}),
         }),
       );
     }
   }
 
-  // 8. 辅助线段（对角线/截面连线等）
+  // 7. 辅助线段（对角线/截面连线等，纯黑印刷风格）
   if (spec.auxSegments !== undefined) {
     for (const seg of spec.auxSegments) {
       const i1 = labelToIndex.get(seg.from);
@@ -364,15 +488,15 @@ export function renderM08(spec: Readonly<M08FigureSpec>): FigureRenderOutput {
       const dashed = seg.dashed !== false;
       body.push(
         svgLine(p1.x, p1.y, p2.x, p2.y, {
-          stroke: FIGURE_COLORS.accent,
-          strokeWidth: 1.8,
+          stroke: FIGURE_COLORS.ink,
+          strokeWidth: 1.4,
           ...(dashed ? { dashArray: "5 4" } : {}),
         }),
       );
     }
   }
 
-  // 9. 顶点圆点与自动外推标签（远离 2D 质心避免压线）
+  // 8. 确定性外推与碰撞避让放置顶点字母（重合/近距投影绝不叠印、不越界、不压线）
   let cx2 = 0;
   let cy2 = 0;
   for (const p of svgPts) {
@@ -380,28 +504,21 @@ export function renderM08(spec: Readonly<M08FigureSpec>): FigureRenderOutput {
     cy2 += p.y;
   }
   const centroid2: Point2D = { x: cx2 / svgPts.length, y: cy2 / svgPts.length };
+  const placedLabels: PlacedVertexLabel[] = [];
 
   for (let i = 0; i < svgPts.length; i += 1) {
-    const pt = svgPts[i]!;
     const label = labels[i] ?? "";
-    const outVec = vecSub(pt, centroid2);
-    const dist = vecLen(outVec);
-    const outDir: Point2D = dist > 1e-3 ? vecScale(outVec, 1 / dist) : { x: 0, y: -1 };
-    const labelPos = vecAdd(pt, vecScale(outDir, 17));
+    const pos = placeVertexLabel(i, label, svgPts, centroid2, edges, placedLabels);
+    placedLabels.push({ x: pos.x, y: pos.y, label });
 
-    body.push(svgCircle(pt.x, pt.y, 2.8, { fill: FIGURE_COLORS.ink }));
     body.push(
-      svgText(
-        clamp(labelPos.x, 18, FIGURE_WIDTH - 18),
-        clamp(labelPos.y, 16, FIGURE_HEIGHT - 16),
-        label,
-        {
-          fontSize: 13.5,
-          fontWeight: "700",
-          fill: FIGURE_COLORS.ink,
-          halo: true,
-        },
-      ),
+      svgText(pos.x, pos.y, label, {
+        fontSize: 14,
+        fontStyle: "italic",
+        fontWeight: "600",
+        fill: FIGURE_COLORS.ink,
+        halo: true,
+      }),
     );
   }
 

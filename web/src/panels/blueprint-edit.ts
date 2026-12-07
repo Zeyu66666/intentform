@@ -15,6 +15,8 @@ import {
   FIELD_TYPES,
   LIMITS,
   QUOTA_TYPES,
+  assessBlueprintFigureEligibility,
+  type BlueprintFigurePlanItem,
   type BlueprintQuota,
   type DifficultyLevel,
   type FieldType,
@@ -235,15 +237,26 @@ export function withKnowledgeId(blueprint: FormBlueprint, index: number, id: str
   const knowledgePoints = blueprint.knowledgePoints.map((point, at) =>
     at === index ? { ...point, id } : point,
   );
-  if (previous === undefined || previous === id || blueprint.quotas === undefined) {
+  if (previous === undefined || previous === id) {
     return { ...blueprint, knowledgePoints };
   }
   return {
     ...blueprint,
     knowledgePoints,
-    quotas: blueprint.quotas.map((quota) =>
-      quota.knowledgePoint === previous ? { ...quota, knowledgePoint: id } : quota,
-    ),
+    ...(blueprint.quotas === undefined
+      ? {}
+      : {
+          quotas: blueprint.quotas.map((quota) =>
+            quota.knowledgePoint === previous ? { ...quota, knowledgePoint: id } : quota,
+          ),
+        }),
+    ...(blueprint.figurePlan === undefined
+      ? {}
+      : {
+          figurePlan: blueprint.figurePlan.map((entry) =>
+            entry.knowledgePoint === previous ? { ...entry, knowledgePoint: id } : entry,
+          ),
+        }),
   };
 }
 
@@ -261,13 +274,46 @@ export function addKnowledgePoint(blueprint: FormBlueprint): FormBlueprint {
 export function removeKnowledgePoint(blueprint: FormBlueprint, index: number): FormBlueprint {
   const removed = blueprint.knowledgePoints[index];
   const knowledgePoints = blueprint.knowledgePoints.filter((_, at) => at !== index);
-  if (removed === undefined || blueprint.quotas === undefined) {
+  if (removed === undefined) {
     return { ...blueprint, knowledgePoints };
   }
   return {
     ...blueprint,
     knowledgePoints,
-    quotas: blueprint.quotas.filter((quota) => quota.knowledgePoint !== removed.id),
+    ...(blueprint.quotas === undefined
+      ? {}
+      : { quotas: blueprint.quotas.filter((quota) => quota.knowledgePoint !== removed.id) }),
+    ...(blueprint.figurePlan === undefined
+      ? {}
+      : {
+          figurePlan: blueprint.figurePlan.filter((entry) => entry.knowledgePoint !== removed.id),
+        }),
+  };
+}
+
+/** 切换蓝图里某个考点的生成后自动配图开关（写入 `blueprint.figurePlan`）。 */
+export function withFigurePlanEnabled(
+  blueprint: FormBlueprint,
+  knowledgePoint: string,
+  enabled: boolean,
+): FormBlueprint {
+  if (blueprint.kind === "survey") return blueprint;
+  if (blueprint.knowledgePoints.every((point) => point.id !== knowledgePoint)) {
+    return blueprint;
+  }
+  const assessed = assessBlueprintFigureEligibility(blueprint);
+  const nextPlan: BlueprintFigurePlanItem[] = assessed.items.map((item) => {
+    const nextEnabled = item.knowledgePoint === knowledgePoint ? enabled : item.enabled;
+    return {
+      knowledgePoint: item.knowledgePoint,
+      enabled: nextEnabled,
+      ...(item.templateHint === undefined ? {} : { templateHint: item.templateHint }),
+      ...(item.reason.trim() === "" ? {} : { reason: item.reason }),
+    };
+  });
+  return {
+    ...blueprint,
+    figurePlan: nextPlan,
   };
 }
 

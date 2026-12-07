@@ -72,6 +72,7 @@ export * from "./prompt.ts";
 export * from "./provider.ts";
 export * from "./repair.ts";
 export * from "./replay-key.ts";
+export * from "./rewrite-explanation.ts";
 export * from "./sources.ts";
 export * from "./supplement.ts";
 export * from "./sse-writer.ts";

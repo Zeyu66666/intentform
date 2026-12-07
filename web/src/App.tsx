@@ -24,17 +24,34 @@ import type {
   FormKind,
   Objective,
   PlanSearchStatus,
+  RewriteExplanationResponse,
 } from "@intentform/schema";
-import { summarizeBlueprint } from "@intentform/schema";
+import { assertNever, summarizeBlueprint } from "@intentform/schema";
 
 import { createClarifyApi } from "./api/clarify";
 import { createPlanApi } from "./api/plan";
 import { createReferenceApi } from "./api/reference";
 import { describeFailure } from "./api/failures";
-import { createHttpClient } from "./api/http";
+import { createHttpClient, type ApiResult } from "./api/http";
 import { readRuntimeMode } from "./api/runtime";
 import { createTeacherApi } from "./api/teacher";
 import { consumeRemedialHandoff } from "./dashboard/remediation";
+import {
+  answerSignatureOfItem,
+  isRewriteSnapshotEqual,
+  resolveDisputeRewriteDecision,
+  resolveManualRewriteDecision,
+  rewriteSnapshotOfItem,
+  withExplanationApplied,
+} from "./edit/answer-input";
+import {
+  buildPreviewFigureRequest,
+  figureContentSignatureOf,
+  mapPreviewFigureOutcome,
+  runAutoPreviewFigures,
+  selectAutoPreviewFigureItems,
+  type PreviewFigureEntry,
+} from "./figure/auto-preview";
 import { BlueprintCard } from "./panels/BlueprintCard";
 import { ClarifyForm } from "./panels/ClarifyForm";
 import {
@@ -45,14 +62,22 @@ import {
   type ClarifyDrafts,
 } from "./panels/clarify-model";
 import { RequirementPanel, type ReferenceUploadState } from "./panels/RequirementPanel";
-import { PreviewPanel, type PreviewMode } from "./panels/PreviewPanel";
+import {
+  PreviewPanel,
+  type ExplanationSyncStatus,
+  type PreviewMode,
+} from "./panels/PreviewPanel";
 import { TimelinePanel } from "./panels/TimelinePanel";
 import {
   applySuggestedAnswer,
   extractDisputes,
   type DisputeNotice,
 } from "./panels/verify-dispute";
-import { SaveDraftPanel } from "./publish/SaveDraftPanel";
+import {
+  SaveDraftPanel,
+  type PendingExplanationsSnapshot,
+  type PendingPreviewFiguresSnapshot,
+} from "./publish/SaveDraftPanel";
 import { readWebConfig } from "./config";
 import { selectPreviewFields, selectUnresolvedErrors } from "./stream/generate-machine";
 import { createDemoStreamSource, DEMO_NOTICE } from "./stream/demo-source";
@@ -105,7 +130,11 @@ function searchReceiptText(status: PlanSearchStatus, count: number): string {
   }
 }
 
-export function App(): JSX.Element {
+export interface AppProps {
+  readonly runtimeMode?: string | null;
+}
+
+export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Element {
   // 只读 `VITE_API_BASE`（`config.ts` 的白名单），且必须走 `resolveApiBase()`：
   // 前端零 Key，任何密钥类变量都不许出现在这里。
   const config = useMemo(() => readWebConfig({ VITE_API_BASE: import.meta.env.VITE_API_BASE }), []);
@@ -141,7 +170,9 @@ export function App(): JSX.Element {
    * 服务端当前 LLM 模式（`/healthz`）。`null` = 没读到（服务未起/网络问题）。
    * 只有确定为 `live` 才允许勾选联网，其余情况一律禁用并说明原因。
    */
-  const [runtimeMode, setRuntimeMode] = useState<string | null>(null);
+  const hasPropRuntimeMode = propRuntimeMode !== undefined;
+  const [localRuntimeMode, setLocalRuntimeMode] = useState<string | null>(null);
+  const runtimeMode = hasPropRuntimeMode ? propRuntimeMode : localRuntimeMode;
   /**
    * 「先看蓝图再生成」开关（A-02）：默认开，走两阶段；关掉时跳过规划直接生成。
    * 关掉之后两阶段对照不会出现——界面上如实写明，而不是让时间线"少一段"。
@@ -157,11 +188,132 @@ export function App(): JSX.Element {
   const [fieldEdits, setFieldEdits] = useState<Readonly<Record<string, FormItem>>>({});
   /** 教师已处理（采纳 / 保留 / 手改）的争议题目 id。 */
   const [resolvedDisputeIds, setResolvedDisputeIds] = useState<ReadonlySet<string>>(() => new Set());
+  /** #3 采纳模型答案后的单题解析异步重写状态。 */
+  const [explanationSync, setExplanationSync] = useState<Readonly<Record<string, ExplanationSyncStatus>>>({});
+  /** #3 持久化的每题「当前解析对应的答案签名基线」（收起编辑再展开不丢过期提示）。 */
+  const [explanationBaselines, setExplanationBaselines] = useState<Readonly<Record<string, string | null>>>({});
+  /** #5 生成完成后自动并行生成的预览配图状态。 */
+  const [previewFigures, setPreviewFigures] = useState<Readonly<Record<string, PreviewFigureEntry>>>({});
   /** 生成蓝图里的知识点，供预览里的「教学标注」下拉使用。 */
   const [objectives, setObjectives] = useState<readonly Objective[]>([]);
   /** P46 补救卷派生来源表单 id 与当前生成所使用的蓝图（N-13 对照用）。 */
   const [derivedFromFormId, setDerivedFromFormId] = useState<string | null>(null);
   const [activeBlueprint, setActiveBlueprint] = useState<FormBlueprint | null>(null);
+
+  /** 组件存活标记、生成轮次与异步请求防串台序号。 */
+  const aliveRef = useRef(true);
+  const generationEpochRef = useRef(0);
+  const rewriteTokenRef = useRef<Map<string, number>>(new Map());
+  const pendingRewritePromisesRef = useRef<
+    Map<string, { readonly token: number; readonly promise: Promise<unknown> }>
+  >(new Map());
+  const baseFieldNodesRef = useRef<readonly FormItem[]>([]);
+  const fieldEditsRef = useRef<Readonly<Record<string, FormItem>>>({});
+  const latestItemsRef = useRef<Map<string, FormItem>>(new Map());
+  const previewFiguresRef = useRef<Readonly<Record<string, PreviewFigureEntry>>>({});
+  const autoFigureAbortRef = useRef<AbortController | null>(null);
+  const autoFigureTriggeredEpochRef = useRef(-1);
+  const autoFigurePromiseRef = useRef<Promise<unknown> | null>(null);
+  const singleFigureTokenRef = useRef<Map<string, number>>(new Map());
+  const singleFigurePromisesRef = useRef<Set<Promise<unknown>>>(new Set());
+
+  const updateFieldEdits = useCallback(
+    (
+      updater:
+        | Readonly<Record<string, FormItem>>
+        | ((current: Readonly<Record<string, FormItem>>) => Readonly<Record<string, FormItem>>),
+    ): void => {
+      const next = typeof updater === "function" ? updater(fieldEditsRef.current) : updater;
+      if (next === fieldEditsRef.current) return;
+      fieldEditsRef.current = next;
+      setFieldEdits(next);
+    },
+    [],
+  );
+
+  const getLatestFieldNodes = useCallback(
+    (): readonly FormItem[] =>
+      baseFieldNodesRef.current.map((node) => fieldEditsRef.current[node.id] ?? node),
+    [],
+  );
+
+  const updatePreviewFigures = useCallback(
+    (
+      updater:
+        | Readonly<Record<string, PreviewFigureEntry>>
+        | ((
+            current: Readonly<Record<string, PreviewFigureEntry>>,
+          ) => Readonly<Record<string, PreviewFigureEntry>>),
+    ): void => {
+      const next = typeof updater === "function" ? updater(previewFiguresRef.current) : updater;
+      if (next === previewFiguresRef.current) return;
+      previewFiguresRef.current = next;
+      setPreviewFigures(next);
+    },
+    [],
+  );
+
+  const waitForPendingExplanationRewrites = useCallback(async (): Promise<PendingExplanationsSnapshot> => {
+    const pendingEntries = [...pendingRewritePromisesRef.current.values()];
+    if (pendingEntries.length > 0) {
+      let timerId: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        Promise.allSettled(pendingEntries.map((entry) => entry.promise)),
+        new Promise<void>((resolve) => {
+          timerId = setTimeout(resolve, 10_000);
+        }),
+      ]).finally(() => {
+        if (timerId !== undefined) clearTimeout(timerId);
+      });
+    }
+    return {
+      fields: getLatestFieldNodes(),
+      pendingItemIds: [...pendingRewritePromisesRef.current.keys()],
+    };
+  }, [getLatestFieldNodes]);
+
+  const waitForPendingPreviewFigures = useCallback(async (): Promise<PendingPreviewFiguresSnapshot> => {
+    const pending: Promise<unknown>[] = [];
+    if (autoFigurePromiseRef.current !== null) {
+      pending.push(autoFigurePromiseRef.current);
+    }
+    for (const promise of singleFigurePromisesRef.current) {
+      pending.push(promise);
+    }
+    if (pending.length > 0) {
+      let timerId: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        Promise.allSettled(pending),
+        new Promise<void>((resolve) => {
+          timerId = setTimeout(resolve, 15_000);
+        }),
+      ]).finally(() => {
+        if (timerId !== undefined) clearTimeout(timerId);
+      });
+    }
+    const figures = previewFiguresRef.current;
+    const pendingItemIds = Object.entries(figures)
+      .filter(([itemId, entry]) => {
+        if (entry.status !== "loading") return false;
+        if (entry.contentSignature === undefined) return true;
+        const current = latestItemsRef.current.get(itemId);
+        return current !== undefined && figureContentSignatureOf(current) === entry.contentSignature;
+      })
+      .map(([itemId]) => itemId);
+    return { figures, pendingItemIds };
+  }, []);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      autoFigureAbortRef.current?.abort();
+      autoFigureAbortRef.current = null;
+      autoFigurePromiseRef.current = null;
+      pendingRewritePromisesRef.current.clear();
+      singleFigurePromisesRef.current.clear();
+    };
+  }, []);
 
   // 唯一的 HTTP 出口（`credentials: "include"` + CSRF 头都在 `http.ts` 里）。
   const api = useMemo(() => createTeacherApi(createHttpClient()), []);
@@ -206,14 +358,15 @@ export function App(): JSX.Element {
   );
 
   useEffect(() => {
+    if (hasPropRuntimeMode) return;
     let cancelled = false;
     void readRuntimeMode().then((mode) => {
-      if (!cancelled) setRuntimeMode(mode);
+      if (!cancelled) setLocalRuntimeMode(mode);
     });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [hasPropRuntimeMode]);
   const [plan, setPlan] = useState<PlanState>({ status: "idle" });
   const planTokenRef = useRef(0);
   /** 最近一次规划用的补答：规划失败重试时不能把教师刚答的东西弄丢。 */
@@ -252,9 +405,21 @@ export function App(): JSX.Element {
       clarifications: readonly Clarification[],
       blueprint?: FormBlueprint,
     ): void => {
+      generationEpochRef.current += 1;
+      autoFigureAbortRef.current?.abort();
+      autoFigureAbortRef.current = null;
+      autoFigurePromiseRef.current = null;
+      autoFigureTriggeredEpochRef.current = -1;
+      rewriteTokenRef.current.clear();
+      pendingRewritePromisesRef.current.clear();
+      singleFigureTokenRef.current.clear();
+      singleFigurePromisesRef.current.clear();
       setSaved(null);
-      setFieldEdits({});
+      updateFieldEdits({});
       setResolvedDisputeIds(new Set());
+      setExplanationSync({});
+      setExplanationBaselines({});
+      updatePreviewFigures({});
       setObjectives(blueprint?.knowledgePoints ?? []);
       setActiveBlueprint(blueprint ?? null);
       setClarify({ status: "idle" });
@@ -267,7 +432,7 @@ export function App(): JSX.Element {
       };
       start(requirementText, clarifications, blueprint, kind, kind === "quiz" && verifyAnswers);
     },
-    [start, kind, verifyAnswers],
+    [start, kind, verifyAnswers, updateFieldEdits, updatePreviewFigures],
   );
 
   /**
@@ -290,7 +455,7 @@ export function App(): JSX.Element {
           kind,
           clarifications: [...clarifications],
           ...(trimmedReference === "" ? {} : { reference: trimmedReference }),
-          ...(webSearch ? { webSearch: true } : {}),
+          ...(webSearch && runtimeMode === "live" ? { webSearch: true } : {}),
         })
         .then((outcome) => {
           if (planTokenRef.current !== token) return;
@@ -314,7 +479,7 @@ export function App(): JSX.Element {
           });
         });
     },
-    [planApi, kind, reference, webSearch],
+    [planApi, kind, reference, webSearch, runtimeMode],
   );
 
   /**
@@ -355,6 +520,7 @@ export function App(): JSX.Element {
   }, [requirement, mode, clarifyApi, kind, requestPlan, beginGeneration, planFirst]);
 
   const fields = selectPreviewFields(state);
+  baseFieldNodesRef.current = fields.map((entry) => entry.node);
   const editedFields = useMemo(
     () =>
       fields.map((entry) => ({
@@ -364,6 +530,22 @@ export function App(): JSX.Element {
     [fields, fieldEdits],
   );
   const fieldNodes = useMemo(() => editedFields.map((entry) => entry.node), [editedFields]);
+  const effectiveExplanationBaselines = useMemo(() => {
+    const baselines: Record<string, string | null> = {};
+    for (const entry of fields) {
+      baselines[entry.node.id] = Object.hasOwn(explanationBaselines, entry.node.id)
+        ? (explanationBaselines[entry.node.id] ?? null)
+        : answerSignatureOfItem(entry.node);
+    }
+    return baselines;
+  }, [fields, explanationBaselines]);
+  {
+    const synced = new Map<string, FormItem>();
+    for (const node of fieldNodes) {
+      synced.set(node.id, node);
+    }
+    latestItemsRef.current = synced;
+  }
   const errors = selectUnresolvedErrors(state);
   const disputes = useMemo(
     () => extractDisputes(editedFields, errors, resolvedDisputeIds),
@@ -379,17 +561,351 @@ export function App(): JSX.Element {
   }, []);
   const handleAcceptDispute = useCallback(
     (notice: DisputeNotice): void => {
+      const itemId = notice.item.id;
       const updated = applySuggestedAnswer(notice.item, notice.payload);
-      setFieldEdits((current) => ({ ...current, [notice.item.id]: updated }));
-      markDisputeResolved(notice.item.id);
+      latestItemsRef.current.set(itemId, updated);
+      updateFieldEdits((current) => ({ ...current, [itemId]: updated }));
+      markDisputeResolved(itemId);
+
+      // 异步按新答案重写解析；记录发起时的完整快照，无论成功或回退 verifyReason 都校验快照未被改写。
+      const requestSnapshot = rewriteSnapshotOfItem(updated);
+      const token = (rewriteTokenRef.current.get(itemId) ?? 0) + 1;
+      rewriteTokenRef.current.set(itemId, token);
+      const epoch = generationEpochRef.current;
+      const trimmedReason = (notice.payload.reason ?? "").trim();
+
+      setExplanationSync((current) => ({ ...current, [itemId]: { status: "loading" } }));
+
+      const rewritePromise = api
+        .rewriteExplanation({
+          item: updated,
+          ...(trimmedReason === "" ? {} : { verifyReason: trimmedReason }),
+        })
+        .then((outcome) => {
+          if (
+            !aliveRef.current ||
+            generationEpochRef.current !== epoch ||
+            rewriteTokenRef.current.get(itemId) !== token
+          ) {
+            return;
+          }
+
+          const decision = resolveDisputeRewriteDecision({
+            requestSnapshot,
+            currentItem: latestItemsRef.current.get(itemId),
+            outcome,
+            verifyReason: trimmedReason,
+          });
+
+          switch (decision.kind) {
+            case "discard":
+              setExplanationSync((current) => {
+                if (current[itemId] === undefined) return current;
+                const next = { ...current };
+                delete next[itemId];
+                return next;
+              });
+              return;
+            case "apply": {
+              let appliedItem: FormItem | null = null;
+              updateFieldEdits((current) => {
+                const target = current[itemId] ?? updated;
+                if (!isRewriteSnapshotEqual(requestSnapshot, rewriteSnapshotOfItem(target))) {
+                  return current;
+                }
+                const applied = withExplanationApplied(target, decision.explanation);
+                appliedItem = applied;
+                latestItemsRef.current.set(itemId, applied);
+                return { ...current, [itemId]: applied };
+              });
+              if (appliedItem !== null) {
+                const sig = answerSignatureOfItem(appliedItem);
+                setExplanationBaselines((current) => ({ ...current, [itemId]: sig }));
+              }
+              setExplanationSync((current) => {
+                if (current[itemId] === undefined) return current;
+                const next = { ...current };
+                delete next[itemId];
+                return next;
+              });
+              return;
+            }
+            case "fallback": {
+              let appliedItem: FormItem | null = null;
+              updateFieldEdits((current) => {
+                const target = current[itemId] ?? updated;
+                if (!isRewriteSnapshotEqual(requestSnapshot, rewriteSnapshotOfItem(target))) {
+                  return current;
+                }
+                const applied = withExplanationApplied(target, decision.explanation);
+                appliedItem = applied;
+                latestItemsRef.current.set(itemId, applied);
+                return { ...current, [itemId]: applied };
+              });
+              if (appliedItem !== null) {
+                const sig = answerSignatureOfItem(appliedItem);
+                setExplanationBaselines((current) => ({ ...current, [itemId]: sig }));
+              }
+              setExplanationSync((current) => ({
+                ...current,
+                [itemId]: {
+                  status: "fallback",
+                  message: decision.message,
+                },
+              }));
+              return;
+            }
+            case "error":
+              setExplanationSync((current) => ({
+                ...current,
+                [itemId]: {
+                  status: "error",
+                  message: decision.message,
+                },
+              }));
+              return;
+            default:
+              return assertNever(decision);
+          }
+        })
+        .finally(() => {
+          if (pendingRewritePromisesRef.current.get(itemId)?.token === token) {
+            pendingRewritePromisesRef.current.delete(itemId);
+          }
+        });
+      pendingRewritePromisesRef.current.set(itemId, { token, promise: rewritePromise });
+      void rewritePromise;
     },
-    [markDisputeResolved],
+    [api, markDisputeResolved, updateFieldEdits],
   );
   const handleKeepDispute = useCallback(
     (id: string): void => {
       markDisputeResolved(id);
     },
     [markDisputeResolved],
+  );
+
+  // #5 流式生成进入 done 且为判分卷时，自动筛选可配图题并行生成预览 SVG（并发 2，上限 6 题，双重 Abort 守卫）。
+  useEffect(() => {
+    if (state.status !== "done" || kind !== "quiz" || mode === "fixture") return;
+    const epoch = generationEpochRef.current;
+    if (autoFigureTriggeredEpochRef.current === epoch) return;
+    autoFigureTriggeredEpochRef.current = epoch;
+
+    const targets = selectAutoPreviewFigureItems(fieldNodes, activeBlueprint);
+    if (targets.length === 0) return;
+
+    autoFigureAbortRef.current?.abort();
+    const controller = new AbortController();
+    autoFigureAbortRef.current = controller;
+
+    updatePreviewFigures((current) => {
+      const next: Record<string, PreviewFigureEntry> = { ...current };
+      for (const item of targets) {
+        if (next[item.id]?.status !== "removed") {
+          next[item.id] = { status: "loading", contentSignature: figureContentSignatureOf(item) };
+        }
+      }
+      return next;
+    });
+
+    const batchPromise = runAutoPreviewFigures({
+      items: targets,
+      previewFigure: api.previewFigure,
+      signal: controller.signal,
+      getCurrentContentSignature: (itemId) => {
+        const current = latestItemsRef.current.get(itemId);
+        return current === undefined ? undefined : figureContentSignatureOf(current);
+      },
+      onUpdate: ({ itemId, entry, contentSignature }) => {
+        if (
+          !aliveRef.current ||
+          controller.signal.aborted ||
+          autoFigureAbortRef.current !== controller ||
+          generationEpochRef.current !== epoch
+        ) {
+          return;
+        }
+        const currentItem = latestItemsRef.current.get(itemId);
+        if (
+          contentSignature !== undefined &&
+          (currentItem === undefined || figureContentSignatureOf(currentItem) !== contentSignature)
+        ) {
+          return;
+        }
+        updatePreviewFigures((current) => {
+          if (current[itemId]?.status === "removed") return current;
+          if (entry === null) {
+            const existing = current[itemId];
+            if (existing === undefined) return current;
+            if (
+              contentSignature !== undefined &&
+              existing.contentSignature !== undefined &&
+              existing.contentSignature !== contentSignature
+            ) {
+              return current;
+            }
+            const next = { ...current };
+            delete next[itemId];
+            return next;
+          }
+          return { ...current, [itemId]: entry };
+        });
+      },
+    }).finally(() => {
+      if (autoFigurePromiseRef.current === batchPromise) {
+        autoFigurePromiseRef.current = null;
+      }
+      if (!aliveRef.current || autoFigureAbortRef.current !== controller) return;
+      autoFigureAbortRef.current = null;
+    });
+    autoFigurePromiseRef.current = batchPromise;
+    void batchPromise;
+  }, [state.status, kind, mode, fieldNodes, activeBlueprint, api, updatePreviewFigures]);
+
+  const handleRegenerateFigure = useCallback(
+    (item: FormItem): void => {
+      const itemId = item.id;
+      const epoch = generationEpochRef.current;
+      const token = (singleFigureTokenRef.current.get(itemId) ?? 0) + 1;
+      singleFigureTokenRef.current.set(itemId, token);
+      const contentSignature = figureContentSignatureOf(item);
+
+      updatePreviewFigures((current) => ({
+        ...current,
+        [itemId]: { status: "loading", contentSignature },
+      }));
+
+      const singlePromise = api
+        .previewFigure(buildPreviewFigureRequest(item))
+        .then((outcome) => {
+          if (
+            !aliveRef.current ||
+            generationEpochRef.current !== epoch ||
+            singleFigureTokenRef.current.get(itemId) !== token
+          ) {
+            return;
+          }
+          const currentItem = latestItemsRef.current.get(itemId);
+          if (
+            currentItem === undefined ||
+            figureContentSignatureOf(currentItem) !== contentSignature
+          ) {
+            return;
+          }
+          const mapped = mapPreviewFigureOutcome(outcome, true, contentSignature);
+          updatePreviewFigures((current) => {
+            if (current[itemId]?.status === "removed") return current;
+            if (mapped === null) {
+              const next = { ...current };
+              delete next[itemId];
+              return next;
+            }
+            return { ...current, [itemId]: mapped };
+          });
+        })
+        .finally(() => {
+          singleFigurePromisesRef.current.delete(singlePromise);
+        });
+      singleFigurePromisesRef.current.add(singlePromise);
+      void singlePromise;
+    },
+    [api, updatePreviewFigures],
+  );
+
+  const handleRemoveFigure = useCallback(
+    (itemId: string): void => {
+      const token = (singleFigureTokenRef.current.get(itemId) ?? 0) + 1;
+      singleFigureTokenRef.current.set(itemId, token);
+      updatePreviewFigures((current) => ({ ...current, [itemId]: { status: "removed" } }));
+    },
+    [updatePreviewFigures],
+  );
+
+  const handleManualRewriteExplanation = useCallback(
+    (item: FormItem): Promise<ApiResult<RewriteExplanationResponse>> => {
+      const itemId = item.id;
+      const requestSnapshot = rewriteSnapshotOfItem(item);
+      const token = (rewriteTokenRef.current.get(itemId) ?? 0) + 1;
+      rewriteTokenRef.current.set(itemId, token);
+      const epoch = generationEpochRef.current;
+
+      setExplanationSync((current) => ({ ...current, [itemId]: { status: "loading" } }));
+
+      const trackedPromise = api
+        .rewriteExplanation({ item })
+        .then((outcome) => {
+          if (
+            !aliveRef.current ||
+            generationEpochRef.current !== epoch ||
+            rewriteTokenRef.current.get(itemId) !== token
+          ) {
+            return outcome;
+          }
+
+          const currentItem = latestItemsRef.current.get(itemId);
+          const decision = resolveManualRewriteDecision({
+            requestSnapshot,
+            currentSnapshot:
+              currentItem === undefined
+                ? { ...requestSnapshot, stem: "__missing__" }
+                : rewriteSnapshotOfItem(currentItem),
+            outcome,
+          });
+
+          switch (decision.kind) {
+            case "discard":
+              setExplanationSync((current) => {
+                if (current[itemId] === undefined) return current;
+                const next = { ...current };
+                delete next[itemId];
+                return next;
+              });
+              return outcome;
+            case "error":
+              setExplanationSync((current) => ({
+                ...current,
+                [itemId]: { status: "error", message: decision.message },
+              }));
+              return outcome;
+            case "apply": {
+              let appliedItem: FormItem | null = null;
+              updateFieldEdits((current) => {
+                const target = current[itemId] ?? latestItemsRef.current.get(itemId) ?? item;
+                if (!isRewriteSnapshotEqual(requestSnapshot, rewriteSnapshotOfItem(target))) {
+                  return current;
+                }
+                const applied = withExplanationApplied(target, decision.explanation);
+                appliedItem = applied;
+                latestItemsRef.current.set(itemId, applied);
+                return { ...current, [itemId]: applied };
+              });
+              if (appliedItem !== null) {
+                const sig = answerSignatureOfItem(appliedItem);
+                setExplanationBaselines((current) => ({ ...current, [itemId]: sig }));
+              }
+              setExplanationSync((current) => {
+                if (current[itemId] === undefined) return current;
+                const next = { ...current };
+                delete next[itemId];
+                return next;
+              });
+              return outcome;
+            }
+            default:
+              return assertNever(decision);
+          }
+        })
+        .finally(() => {
+          if (pendingRewritePromisesRef.current.get(itemId)?.token === token) {
+            pendingRewritePromisesRef.current.delete(itemId);
+          }
+        });
+
+      pendingRewritePromisesRef.current.set(itemId, { token, promise: trackedPromise });
+      return trackedPromise;
+    },
+    [api, updateFieldEdits],
   );
   const retryGeneration = useCallback((): void => {
     const last = lastGenerationRef.current;
@@ -536,6 +1052,15 @@ export function App(): JSX.Element {
               onStart={requestStart}
               onCancel={cancel}
               onReset={() => {
+                generationEpochRef.current += 1;
+                autoFigureAbortRef.current?.abort();
+                autoFigureAbortRef.current = null;
+                autoFigurePromiseRef.current = null;
+                autoFigureTriggeredEpochRef.current = -1;
+                rewriteTokenRef.current.clear();
+                pendingRewritePromisesRef.current.clear();
+                singleFigureTokenRef.current.clear();
+                singleFigurePromisesRef.current.clear();
                 reset();
                 setRequirement("");
                 setReference("");
@@ -543,8 +1068,11 @@ export function App(): JSX.Element {
                 setWebSearch(false);
                 setVerifyAnswers(false);
                 setSaved(null);
-                setFieldEdits({});
+                updateFieldEdits({});
                 setResolvedDisputeIds(new Set());
+                setExplanationSync({});
+                setExplanationBaselines({});
+                updatePreviewFigures({});
                 setObjectives([]);
                 setDerivedFromFormId(null);
                 setActiveBlueprint(null);
@@ -576,6 +1104,10 @@ export function App(): JSX.Element {
               api={api}
               saved={saved}
               onSaved={setSaved}
+              waitForPendingExplanationRewrites={waitForPendingExplanationRewrites}
+              explanationSync={explanationSync}
+              previewFigures={previewFigures}
+              waitForPendingPreviewFigures={waitForPendingPreviewFigures}
               pendingDisputes={disputes.size}
               plannedTotalScore={activeBlueprint?.totalScore ?? null}
               derivedFrom={derivedFromFormId}
@@ -594,8 +1126,50 @@ export function App(): JSX.Element {
             disputes={disputes}
             onAcceptDispute={handleAcceptDispute}
             onKeepDispute={handleKeepDispute}
+            explanationSync={explanationSync}
+            explanationBaselines={effectiveExplanationBaselines}
+            onExplanationBaselineChange={(itemId, baselineSig) => {
+              setExplanationBaselines((current) => ({ ...current, [itemId]: baselineSig }));
+            }}
+            onRewriteExplanation={handleManualRewriteExplanation}
+            previewFigures={previewFigures}
+            onRegenerateFigure={handleRegenerateFigure}
+            onRemoveFigure={handleRemoveFigure}
             onFieldChange={(item) => {
-              setFieldEdits((current) => ({ ...current, [item.id]: item }));
+              const previous = latestItemsRef.current.get(item.id);
+              latestItemsRef.current.set(item.id, item);
+              if (
+                previous === undefined ||
+                !isRewriteSnapshotEqual(rewriteSnapshotOfItem(previous), rewriteSnapshotOfItem(item))
+              ) {
+                rewriteTokenRef.current.set(
+                  item.id,
+                  (rewriteTokenRef.current.get(item.id) ?? 0) + 1,
+                );
+                pendingRewritePromisesRef.current.delete(item.id);
+                setExplanationSync((current) => {
+                  if (current[item.id] === undefined) return current;
+                  const next = { ...current };
+                  delete next[item.id];
+                  return next;
+                });
+              }
+              if (
+                previous !== undefined &&
+                figureContentSignatureOf(previous) !== figureContentSignatureOf(item)
+              ) {
+                singleFigureTokenRef.current.set(
+                  item.id,
+                  (singleFigureTokenRef.current.get(item.id) ?? 0) + 1,
+                );
+                updatePreviewFigures((current) => {
+                  if (current[item.id] === undefined) return current;
+                  const next = { ...current };
+                  delete next[item.id];
+                  return next;
+                });
+              }
+              updateFieldEdits((current) => ({ ...current, [item.id]: item }));
               markDisputeResolved(item.id);
             }}
             mode={previewMode}

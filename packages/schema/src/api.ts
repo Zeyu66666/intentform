@@ -29,7 +29,7 @@ import {
   CLARIFY_SLOTS,
   type ClarifyQuestion,
 } from "./clarify.ts";
-import { formSchema, type FormItem, type FormSchema } from "./types.ts";
+import { formItemSchema, formSchema, type FormItem, type FormSchema } from "./types.ts";
 import type { FormBlueprint } from "./blueprint.ts";
 import type { CoverageMatrix } from "./coverage.ts";
 import type {
@@ -131,6 +131,10 @@ export const API_PATHS = {
   clarify: "/api/clarify",
   /** 两阶段蓝图（省赛 R-06）：只回结构，不写库。 */
   plan: "/api/plan",
+  /** 按新答案重写单题解析（#3）：只回新解析，不写库。 */
+  rewriteExplanation: "/api/items/rewrite-explanation",
+  /** 免落库学科配图预览（#5）：流式生成后自动配图用，仅收题干/选项/意图，绝不收答案。 */
+  previewFigure: "/api/figure/preview",
   /** 上传参考试卷（.docx / .pdf）并提取纯文本；只读，不写库。 */
   referenceExtract: "/api/reference/extract",
   forms: "/api/forms",
@@ -1187,3 +1191,44 @@ export type FigureGenerateResponse =
       readonly source: FigureSource;
       readonly promptVersion: string;
     };
+
+/* --------------------------- 答案变更后重写解析（#3） --------------------------- */
+
+/**
+ * `POST /api/items/rewrite-explanation` 的请求：当教师采纳模型建议答案或手动修改答案后，
+ * 按最新题干、选项与答案重新生成教师侧解析。
+ */
+export const rewriteExplanationRequestSchema = z.object({
+  item: formItemSchema,
+  /** 可选：来自答案独立核对（verify）的核对依据，便于离线兜底或提示模型对齐思路。 */
+  verifyReason: z.string().trim().max(LIMITS.explanationMax).optional(),
+});
+
+export type RewriteExplanationRequest = z.infer<typeof rewriteExplanationRequestSchema>;
+
+export interface RewriteExplanationResponse {
+  readonly ok: true;
+  readonly explanation: string;
+  readonly source: LlmModeName;
+  readonly promptVersion: string;
+}
+
+/* --------------------------- 免落库配图预览（#5） --------------------------- */
+
+/**
+ * `POST /api/figure/preview` 的请求：流式生成完成尚未保存为草稿时生成学科配图预览。
+ *
+ * 严格零答案泄漏：契约层不接收 `answer`、`explanation` 等字段。
+ */
+export const previewFigureRequestSchema = z.object({
+  itemId: z.string().trim().min(1).max(64),
+  stem: z.string().trim().min(1).max(LIMITS.titleMax),
+  options: z
+    .array(z.string().trim().max(LIMITS.optionTextMax))
+    .max(LIMITS.optionsMax)
+    .optional(),
+  intent: z.string().trim().max(300).optional(),
+});
+
+export type PreviewFigureRequest = z.infer<typeof previewFigureRequestSchema>;
+export type PreviewFigureResponse = FigureGenerateResponse;

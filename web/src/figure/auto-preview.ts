@@ -1,0 +1,201 @@
+/**
+ * 生成页流式完成后的自动并行配图引擎（#5）：
+ * - 复用 `@intentform/schema` 的 `assessItemFigureEligibility` 筛选可配图题；
+ * - 严格有界并发（默认 2，单批上限 6 题）；
+ * - 请求体仅包含题干/选项，严禁携带答案或解析；
+ * - 双重 AbortSignal 校验（请求前 + 返回后）防范重新生成/切页时的晚到串台。
+ */
+
+import {
+  LIMITS,
+  assertNever,
+  assessItemFigureEligibility,
+  type FormBlueprint,
+  type FormItem,
+  type PreviewFigureRequest,
+  type PreviewFigureResponse,
+} from "@intentform/schema";
+
+import { describeFailure } from "../api/failures";
+import type { ApiResult } from "../api/http";
+import type { ReadyFigureCandidate } from "./figure-state";
+
+export const MAX_AUTO_PREVIEW_FIGURES = 6 as const;
+export const AUTO_PREVIEW_CONCURRENCY = 2 as const;
+
+export type PreviewFigureEntry =
+  | { readonly status: "loading"; readonly contentSignature?: string }
+  | { readonly status: "ready"; readonly candidate: ReadyFigureCandidate; readonly contentSignature?: string }
+  | { readonly status: "failed"; readonly message: string; readonly contentSignature?: string }
+  | { readonly status: "removed" };
+
+export interface AutoPreviewProgress {
+  readonly itemId: string;
+  readonly entry: PreviewFigureEntry | null;
+  readonly contentSignature?: string;
+}
+
+export interface RunAutoPreviewOptions {
+  readonly items: readonly FormItem[];
+  readonly previewFigure: (request: PreviewFigureRequest) => Promise<ApiResult<PreviewFigureResponse>>;
+  readonly signal?: AbortSignal;
+  readonly concurrency?: number;
+  /** 返回该题当前最新的题干/选项内容签名；不匹配时跳过请求或丢弃晚到响应，防旧题干配图串台。 */
+  readonly getCurrentContentSignature?: (itemId: string) => string | undefined;
+  readonly onUpdate?: (update: AutoPreviewProgress) => void;
+}
+
+/** 从生成结果中筛选适合自动配图的题目（最多 6 题，跳过分节、量表与已有配图题）。 */
+export function selectAutoPreviewFigureItems(
+  items: readonly FormItem[],
+  blueprint?: FormBlueprint | null,
+): readonly FormItem[] {
+  const selected: FormItem[] = [];
+  for (const item of items) {
+    if (selected.length >= MAX_AUTO_PREVIEW_FIGURES) break;
+    if (item.type === "section" || item.type === "scale") continue;
+    if (item.image !== undefined) continue;
+    if (item.title.trim() === "") continue;
+    const eligibility = assessItemFigureEligibility(item, blueprint ?? undefined);
+    if (!eligibility.eligible) continue;
+    selected.push(item);
+  }
+  return selected;
+}
+
+/** 构造免落库配图预览请求（严格零答案、零解析）。 */
+export function buildPreviewFigureRequest(item: FormItem): PreviewFigureRequest {
+  const stem = item.title.trim().slice(0, LIMITS.titleMax);
+  const options =
+    "options" in item
+      ? item.options
+          .slice(0, LIMITS.optionsMax)
+          .map((opt) => opt.text.trim().slice(0, LIMITS.optionTextMax))
+          .filter((text) => text !== "")
+      : [];
+  return {
+    itemId: item.id,
+    stem,
+    ...(options.length > 0 ? { options } : {}),
+  };
+}
+
+/**
+ * 计算配图绑定的题干与选项内容快照（严格零答案、零解析）：
+ * 同题 ID 下只要题干或选项文本发生改动，旧请求与旧预览图即视为失效，
+ * 防止 `y=x²` 的晚到配图误挂到已改为 `y=-x²` 的新题上。
+ */
+export function figureContentSignatureOf(item: FormItem): string {
+  const req = buildPreviewFigureRequest(item);
+  return JSON.stringify({
+    itemId: req.itemId,
+    stem: req.stem,
+    options: req.options ?? [],
+  });
+}
+
+/**
+ * 将 `previewFigure` 响应映射为预览条目：
+ * - `ready` → 挂载 SVG；
+ * - `unsupported` / `clarify` → 返回 `null`（自动流静默跳过，不阻断不噪扰）；
+ * - 接口失败 → 返回轻量 `failed` 状态（不阻断保存草稿）。
+ */
+export function mapPreviewFigureOutcome(
+  outcome: ApiResult<PreviewFigureResponse>,
+  keepUnsupportedAsFailed = false,
+  contentSignature?: string,
+): PreviewFigureEntry | null {
+  const sigPart = contentSignature === undefined ? {} : { contentSignature };
+  if (!outcome.ok) {
+    return {
+      status: "failed",
+      message: describeFailure(outcome.failure, { notFound: "配图服务暂不可用" }),
+      ...sigPart,
+    };
+  }
+  const data = outcome.data;
+  switch (data.status) {
+    case "ready":
+      return { status: "ready", candidate: data, ...sigPart };
+    case "unsupported":
+      return keepUnsupportedAsFailed ? { status: "failed", message: data.reason, ...sigPart } : null;
+    case "clarify":
+      return keepUnsupportedAsFailed ? { status: "failed", message: data.question, ...sigPart } : null;
+    default:
+      return assertNever(data);
+  }
+}
+
+/** 有界并发执行自动预览配图；支持中途 Abort 且晚到响应与旧题干响应绝不回调。 */
+export async function runAutoPreviewFigures(
+  options: RunAutoPreviewOptions,
+): Promise<{ readonly cancelled: boolean; readonly entries: Readonly<Record<string, PreviewFigureEntry>> }> {
+  const queue = options.items.slice(0, MAX_AUTO_PREVIEW_FIGURES);
+  const entries: Record<string, PreviewFigureEntry> = {};
+  const isAborted = (): boolean => options.signal?.aborted === true;
+
+  if (queue.length === 0 || isAborted()) {
+    return { cancelled: isAborted(), entries };
+  }
+
+  const workerCount = Math.max(
+    1,
+    Math.min(
+      MAX_AUTO_PREVIEW_FIGURES,
+      queue.length,
+      Number.isFinite(options.concurrency)
+        ? Math.floor(options.concurrency ?? AUTO_PREVIEW_CONCURRENCY)
+        : AUTO_PREVIEW_CONCURRENCY,
+    ),
+  );
+
+  let cursor = 0;
+
+  const isSignatureCurrent = (itemId: string, expected: string): boolean => {
+    if (options.getCurrentContentSignature === undefined) return true;
+    return options.getCurrentContentSignature(itemId) === expected;
+  };
+
+  const runWorker = async (): Promise<void> => {
+    while (true) {
+      if (isAborted()) return;
+      const index = cursor;
+      cursor += 1;
+      const item = queue[index];
+      if (item === undefined) return;
+
+      const contentSignature = figureContentSignatureOf(item);
+      if (!isSignatureCurrent(item.id, contentSignature)) {
+        continue;
+      }
+
+      options.onUpdate?.({
+        itemId: item.id,
+        entry: { status: "loading", contentSignature },
+        contentSignature,
+      });
+
+      let mapped: PreviewFigureEntry | null;
+      try {
+        const outcome = await options.previewFigure(buildPreviewFigureRequest(item));
+        if (isAborted() || !isSignatureCurrent(item.id, contentSignature)) continue;
+        mapped = mapPreviewFigureOutcome(outcome, false, contentSignature);
+      } catch (err: unknown) {
+        if (isAborted() || !isSignatureCurrent(item.id, contentSignature)) continue;
+        mapped = {
+          status: "failed",
+          message: err instanceof Error ? err.message : "自动配图失败",
+          contentSignature,
+        };
+      }
+
+      if (mapped !== null) {
+        entries[item.id] = mapped;
+      }
+      options.onUpdate?.({ itemId: item.id, entry: mapped, contentSignature });
+    }
+  };
+
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  return { cancelled: isAborted(), entries };
+}

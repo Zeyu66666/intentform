@@ -153,3 +153,79 @@ describe("teacherApi.undoDraft", () => {
     expect(result.data.undone).toBe(false);
   });
 });
+
+describe("teacherApi.rewriteExplanation", () => {
+  it("POST /api/items/rewrite-explanation，带 CSRF 头与题干/新答案载荷", async () => {
+    const captured: Captured[] = [];
+    const api = apiFor(
+      jsonResponse({
+        ok: true,
+        explanation: "由题意选 a。",
+        source: "mock",
+        promptVersion: "explain.v1",
+      }),
+      captured,
+    );
+
+    const request = {
+      item: {
+        id: "q_rewrite_1",
+        type: "single" as const,
+        title: "1+1=?",
+        required: true,
+        options: [
+          { id: "a", text: "2" },
+          { id: "b", text: "3" },
+        ],
+        answer: "a",
+        score: 5,
+      },
+      verifyReason: "1+1=2 对应选项 a",
+    };
+    const result = await api.rewriteExplanation(request);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data.explanation).toBe("由题意选 a。");
+    const [sent] = captured;
+    expect(sent?.url).toBe("/api/items/rewrite-explanation");
+    expect(sent?.init.method).toBe("POST");
+    expect(sent?.init.credentials).toBe("include");
+    const headers = sent?.init.headers as Record<string, string>;
+    expect(headers[CSRF_HEADER]).toBe(CSRF_HEADER_VALUE);
+    expect(JSON.parse(String(sent?.init.body))).toEqual(request);
+  });
+});
+
+describe("teacherApi.previewFigure", () => {
+  it("POST /api/figure/preview，带 CSRF 头且仅传题干/选项（零答案字段）", async () => {
+    const captured: Captured[] = [];
+    const api = apiFor(
+      jsonResponse({
+        ok: true,
+        status: "unsupported",
+        reason: "演示",
+        suggestion: "手工上传",
+        source: "mock",
+        promptVersion: "figure.v3",
+      }),
+      captured,
+    );
+
+    const request = {
+      itemId: "q_fig_1",
+      stem: "已知抛物线 y = x^2 - 2x",
+      options: ["(1, -1)", "(0, 0)"],
+    };
+    const result = await api.previewFigure(request);
+
+    expect(result.ok).toBe(true);
+    const [sent] = captured;
+    expect(sent?.url).toBe("/api/figure/preview");
+    expect(sent?.init.method).toBe("POST");
+    expect(sent?.init.credentials).toBe("include");
+    const headers = sent?.init.headers as Record<string, string>;
+    expect(headers[CSRF_HEADER]).toBe(CSRF_HEADER_VALUE);
+    expect(JSON.parse(String(sent?.init.body))).toEqual(request);
+  });
+});

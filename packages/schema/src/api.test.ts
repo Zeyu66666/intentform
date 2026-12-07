@@ -14,7 +14,9 @@ import {
   patchFormPayloadOf,
   patchFormRequestSchema,
   planRequestSchema,
+  previewFigureRequestSchema,
   publishRequestSchema,
+  rewriteExplanationRequestSchema,
   submitRequestSchema,
   suggestPatchRequestSchema,
   supplementItemRequestSchema,
@@ -462,6 +464,55 @@ describe("课堂交付契约（P47：N-10 / N-11 / N-12）", () => {
         formVersionId: "v_1",
         answers: { q_one: "a" },
         rosterSubmitCode: "x".repeat(129),
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("rewriteExplanationRequestSchema 与 previewFigureRequestSchema", () => {
+  it("API_PATHS 暴露 rewriteExplanation 与 previewFigure 路径", () => {
+    expect(API_PATHS.rewriteExplanation).toBe("/api/items/rewrite-explanation");
+    expect(API_PATHS.previewFigure).toBe("/api/figure/preview");
+  });
+
+  it("rewriteExplanationRequestSchema 校验合法题目与可选 verifyReason", () => {
+    const item = quizForm.items[0];
+    expect(item).toBeDefined();
+    const ok = rewriteExplanationRequestSchema.parse({
+      item,
+      verifyReason: "  按题干计算应选 A  ",
+    });
+    expect(ok.item.id).toBe("q_one");
+    expect(ok.verifyReason).toBe("按题干计算应选 A");
+
+    const withoutReason = rewriteExplanationRequestSchema.parse({ item });
+    expect(withoutReason.verifyReason).toBeUndefined();
+
+    expect(
+      rewriteExplanationRequestSchema.safeParse({
+        item: { id: "bad" },
+      }).success,
+    ).toBe(false);
+  });
+
+  it("previewFigureRequestSchema 拒绝空题干并剥离答案/解析字段（零答案泄漏）", () => {
+    const parsed = previewFigureRequestSchema.parse({
+      itemId: "q_solid_1",
+      stem: "  在三棱锥 P-ABC 中，PA ⊥ 底面 ABC  ",
+      options: ["A. 30°", "B. 45°"],
+      intent: "画立体几何线框",
+      answer: "a",
+      explanation: "绝不透传",
+    });
+    expect(parsed.itemId).toBe("q_solid_1");
+    expect(parsed.stem).toBe("在三棱锥 P-ABC 中，PA ⊥ 底面 ABC");
+    expect("answer" in parsed).toBe(false);
+    expect("explanation" in parsed).toBe(false);
+
+    expect(
+      previewFigureRequestSchema.safeParse({
+        itemId: "q_1",
+        stem: "   ",
       }).success,
     ).toBe(false);
   });

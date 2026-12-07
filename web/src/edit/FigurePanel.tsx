@@ -130,13 +130,16 @@ export function FigurePanel({
 }: FigurePanelProps): JSX.Element {
   const [intent, setIntent] = useState("");
   const [recipeNotice, setRecipeNotice] = useState<string | null>(null);
-  const [machine, setMachine] = useState<FigureMachineState>(() =>
-    createInitialFigureState(itemId, stem),
-  );
+  const [machine, setMachine] = useState<FigureMachineState>(() => {
+    const initial = createInitialFigureState(itemId, stem);
+    return batchCandidate !== null && batchCandidate !== undefined
+      ? loadFigureCandidate(initial, batchCandidate)
+      : initial;
+  });
   const machineRef = useRef(machine);
   machineRef.current = machine;
 
-  const loadedBatchRef = useRef<ReadyFigureCandidate | null>(null);
+  const loadedBatchRef = useRef<ReadyFigureCandidate | null>(batchCandidate ?? null);
   const prevItemIdRef = useRef(itemId);
 
   const aliveRef = useRef(true);
@@ -560,6 +563,9 @@ function ReadyCandidateView({
     adopting,
     adoptError,
   } = phase;
+  const visibleLegend = draftLegend.filter(
+    (item) => item.symbol.trim() !== "" || item.text.trim() !== "",
+  );
   const specValidation = validateFigureSpec(draftSpec);
   const busy = rerendering || adopting;
   const templateMeta = figureTemplateMetaOf(draftSpec);
@@ -613,12 +619,12 @@ function ReadyCandidateView({
             );
           })}
         </div>
-        {draftLegend.length > 0 ? (
+        {visibleLegend.length > 0 ? (
           <ul
             className="m-0 mt-2 flex list-none flex-wrap gap-x-4 gap-y-1 border-t border-line pt-2 text-xs text-[#111827]"
             data-testid="figure-legend"
           >
-            {draftLegend.map((item, index) => (
+            {visibleLegend.map((item, index) => (
               <li key={`${item.symbol}-${String(index)}`}>
                 <span className="font-medium">{item.symbol}</span>
                 <span>{`：${item.text}`}</span>
@@ -636,11 +642,23 @@ function ReadyCandidateView({
 
       <FigureTweakFields spec={draftSpec} disabled={busy} onChange={onChangeSpec} />
 
-      <AnnotationsEditor
-        annotations={draftAnnotations}
-        disabled={busy}
-        onChange={onChangeAnnotations}
-      />
+      <details
+        className="rounded-sm border border-line bg-bg"
+        data-testid="figure-annotations-details"
+      >
+        <summary className="cursor-pointer select-none px-2 py-1.5 text-xs font-medium text-muted hover:text-ink">
+          {draftAnnotations.length > 0
+            ? `高级：手动添加图内文字标注（已添加 ${String(draftAnnotations.length)} 条）`
+            : "高级：手动添加图内文字标注"}
+        </summary>
+        <div className="border-t border-line p-2">
+          <AnnotationsEditor
+            annotations={draftAnnotations}
+            disabled={busy}
+            onChange={onChangeAnnotations}
+          />
+        </div>
+      </details>
 
       {!specValidation.ok ? (
         <p className="m-0 text-xs text-danger" role="alert" data-testid="figure-spec-error">
@@ -737,7 +755,7 @@ function AnnotationsEditor({
   };
 
   return (
-    <div className="flex flex-col gap-1.5 rounded-sm border border-line bg-bg p-2" data-testid="figure-annotations-editor">
+    <div className="flex flex-col gap-1.5" data-testid="figure-annotations-editor">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-medium text-muted">
           {`图内标注（${String(annotations.length)}/${String(ANNOTATION_LIMIT)}）`}

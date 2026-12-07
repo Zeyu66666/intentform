@@ -32,6 +32,7 @@ export interface AppHeaderProps {
   readonly pathname: string;
   readonly busy: boolean;
   readonly onLogout: () => void;
+  readonly runtimeMode?: string | null;
 }
 
 function tabClass(active: boolean): string {
@@ -40,20 +41,29 @@ function tabClass(active: boolean): string {
     : "rounded-sm px-3 py-2 text-sm text-ink hover:bg-bg";
 }
 
-export function AppHeader({ teacher, pathname, busy, onLogout }: AppHeaderProps): JSX.Element {
-  const [runtimeMode, setRuntimeMode] = useState<string | null>(null);
+export function AppHeader({
+  teacher,
+  pathname,
+  busy,
+  onLogout,
+  runtimeMode,
+}: AppHeaderProps): JSX.Element {
+  const hasPropMode = runtimeMode !== undefined;
+  const [localRuntimeMode, setLocalRuntimeMode] = useState<string | null>(null);
 
   useEffect(() => {
+    if (hasPropMode) return;
     let cancelled = false;
     void readRuntimeMode().then((mode) => {
-      if (!cancelled) setRuntimeMode(mode);
+      if (!cancelled) setLocalRuntimeMode(mode);
     });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [hasPropMode]);
 
-  const modeBadge = formatRuntimeModeBadge(runtimeMode);
+  const effectiveRuntimeMode = hasPropMode ? runtimeMode : localRuntimeMode;
+  const modeBadge = formatRuntimeModeBadge(effectiveRuntimeMode);
   const onGenerate = pathname === "/";
   const onDashboard = pathname.startsWith(DASHBOARD_PATH);
   return (
