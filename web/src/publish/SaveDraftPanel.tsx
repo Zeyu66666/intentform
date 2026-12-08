@@ -19,8 +19,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   FIGURE_ENGINE_VERSION,
   LIMITS,
+  type BlueprintItemSpec,
   type CreateFormRequest,
   type CreateFormResponse,
+  type FormBlueprint,
   type FormItem,
   type FormKind,
   type Objective,
@@ -37,7 +39,11 @@ import {
   rewriteSnapshotOfItem,
   type RewriteItemSnapshot,
 } from "../edit/answer-input";
-import { figureContentSignatureOf, type PreviewFigureEntry } from "../figure/auto-preview";
+import {
+  figureContentSignatureOf,
+  findItemSpecById,
+  type PreviewFigureEntry,
+} from "../figure/auto-preview";
 import type { ReadyFigureCandidate } from "../figure/figure-state";
 import { rasterizeFigureToPng, type RasterizeFigureInput } from "../figure/rasterize";
 import { Link } from "../Link";
@@ -113,17 +119,21 @@ function isSameDraftItemContent(
   );
 }
 
-function isFigureEntryMatchingField(entry: PreviewFigureEntry, field: FormItem): boolean {
+function isFigureEntryMatchingField(
+  entry: PreviewFigureEntry,
+  field: FormItem,
+  itemSpec?: BlueprintItemSpec,
+): boolean {
   if (entry.status !== "ready") return false;
   if (entry.contentSignature === undefined) return true;
-  return entry.contentSignature === figureContentSignatureOf(field);
+  return entry.contentSignature === figureContentSignatureOf(field, itemSpec);
 }
 
 /**
  * 将保留的自动生成预览图依次光栅化 → 上传资产 → 合并一条 `patchForm(setImage)` + `saveFigureRecipe` 落盘。
  *
  * 纪律：
- * - 同题 ID 下内容签名与当前题干/选项不匹配的旧预览图直接作废，绝不上传或关联；
+ * - 同题 ID 下内容签名（含题干、选项、题型、主考点及蓝图材料绑定）不匹配的旧预览图直接作废，绝不上传或关联；
  * - 若传入 `uploadedAssets` 缓存且已有该候选图对应的已上传资产，直接复用不重复上传；
  * - 遇到 `409 version_conflict` 明确标记 `versionConflict: true` 提示刷新版本，不静默丢弃。
  */
@@ -131,6 +141,8 @@ export async function persistPreviewFigures(options: {
   readonly created: CreateFormResponse;
   readonly fields: readonly FormItem[];
   readonly previewFigures: Readonly<Record<string, PreviewFigureEntry>> | undefined;
+  readonly blueprint?: FormBlueprint | null | undefined;
+  readonly hasUnresolvedPositionGap?: boolean | undefined;
   readonly api: SaveDraftApi;
   readonly uploadedAssets?: Map<ReadyFigureCandidate, UploadedFigureAsset>;
   readonly rasterize?: (input: RasterizeFigureInput) => Promise<File>;
@@ -154,12 +166,15 @@ export async function persistPreviewFigures(options: {
   }
 
   const fieldById = new Map(fields.filter((f) => f.type !== "section").map((f) => [f.id, f]));
+  const itemSpecsById = findItemSpecById(fields, options.blueprint, {
+    hasUnresolvedPositionGap: options.hasUnresolvedPositionGap,
+  });
   const targets: { readonly itemId: string; readonly candidate: ReadyFigureCandidate }[] = [];
   for (const [itemId, entry] of Object.entries(previewFigures)) {
     if (entry.status !== "ready") continue;
     const field = fieldById.get(itemId);
     if (field === undefined) continue;
-    if (!isFigureEntryMatchingField(entry, field)) continue;
+    if (!isFigureEntryMatchingField(entry, field, itemSpecsById.get(itemId))) continue;
     targets.push({ itemId, candidate: entry.candidate });
   }
   if (targets.length === 0) {
@@ -391,6 +406,8 @@ export async function saveDraftWithFigures(options: {
   readonly request?: CreateFormRequest;
   readonly buildDraft?: (fields: readonly FormItem[]) => DraftOutcome;
   readonly fields: readonly FormItem[];
+  readonly blueprint?: FormBlueprint | null | undefined;
+  readonly hasUnresolvedPositionGap?: boolean | undefined;
   readonly api: SaveDraftApi;
   readonly getLatestPreviewFigures: () => Readonly<Record<string, PreviewFigureEntry>> | undefined;
   readonly waitForPendingExplanationRewrites?: () => Promise<
@@ -475,6 +492,8 @@ export async function saveDraftWithFigures(options: {
     created: created.data,
     fields: effectiveFields,
     previewFigures: latestFigures,
+    blueprint: options.blueprint,
+    hasUnresolvedPositionGap: options.hasUnresolvedPositionGap,
     api: options.api,
     ...(options.uploadedAssets === undefined ? {} : { uploadedAssets: options.uploadedAssets }),
     ...(options.rasterize === undefined ? {} : { rasterize: options.rasterize }),
@@ -533,6 +552,8 @@ export async function syncLateReadyPreviewFigures(options: {
   readonly saved: CreateFormResponse;
   readonly fields: readonly FormItem[];
   readonly previewFigures: Readonly<Record<string, PreviewFigureEntry>> | undefined;
+  readonly blueprint?: FormBlueprint | null | undefined;
+  readonly hasUnresolvedPositionGap?: boolean | undefined;
   readonly syncedCandidates: Readonly<Record<string, ReadyFigureCandidate>>;
   readonly skipCandidates?: ReadonlyMap<string, ReadyFigureCandidate>;
   readonly uploadedAssets?: Map<ReadyFigureCandidate, UploadedFigureAsset>;
@@ -556,6 +577,9 @@ export async function syncLateReadyPreviewFigures(options: {
 
   const alive = options.isAlive ?? (() => true);
   const fieldById = new Map(fields.filter((f) => f.type !== "section").map((f) => [f.id, f]));
+  const localSpecsById = findItemSpecById(fields, options.blueprint, {
+    hasUnresolvedPositionGap: options.hasUnresolvedPositionGap,
+  });
   const unsynced: Record<string, PreviewFigureEntry> = {};
   const targetIds: string[] = [];
 
@@ -563,7 +587,7 @@ export async function syncLateReadyPreviewFigures(options: {
     if (entry.status !== "ready") continue;
     const field = fieldById.get(itemId);
     if (field === undefined) continue;
-    if (!isFigureEntryMatchingField(entry, field)) continue;
+    if (!isFigureEntryMatchingField(entry, field, localSpecsById.get(itemId))) continue;
     if (syncedCandidates[itemId] === entry.candidate) continue;
     if (skipCandidates?.get(itemId) === entry.candidate) continue;
     unsynced[itemId] = entry;
@@ -632,12 +656,17 @@ export async function syncLateReadyPreviewFigures(options: {
     const remoteById = new Map(
       effectiveFields.filter((f) => f.type !== "section").map((f) => [f.id, f]),
     );
+    const remoteSpecsById = findItemSpecById(effectiveFields, options.blueprint);
     const nextUnsynced: Record<string, PreviewFigureEntry> = {};
     const nextTargetIds: string[] = [];
     for (const itemId of targetIds) {
       const entry = unsynced[itemId];
       const remoteField = remoteById.get(itemId);
-      if (entry === undefined || remoteField === undefined || !isFigureEntryMatchingField(entry, remoteField)) {
+      if (
+        entry === undefined ||
+        remoteField === undefined ||
+        !isFigureEntryMatchingField(entry, remoteField, remoteSpecsById.get(itemId))
+      ) {
         skippedRemoteMismatch += 1;
         continue;
       }
@@ -664,6 +693,9 @@ export async function syncLateReadyPreviewFigures(options: {
     created: effectiveSaved,
     fields: effectiveFields,
     previewFigures: verifiedUnsynced,
+    blueprint: options.blueprint,
+    hasUnresolvedPositionGap:
+      options.refreshBeforeSync === true ? undefined : options.hasUnresolvedPositionGap,
     api,
     ...(options.uploadedAssets === undefined ? {} : { uploadedAssets: options.uploadedAssets }),
     ...(options.rasterize === undefined ? {} : { rasterize: options.rasterize }),
@@ -987,6 +1019,9 @@ export interface SaveDraftPanelProps {
   /** P46 补救卷派生来源表单 id。 */
   readonly derivedFrom?: string | null;
   readonly plannedTotalScore?: number | null;
+  /** 本轮生成绑定的蓝图与未修复题位缺口状态：用于落盘与 409 冲突重试时重新核对配图签名。 */
+  readonly blueprint?: FormBlueprint | null;
+  readonly hasUnresolvedPositionGap?: boolean;
 }
 
 export function SaveDraftPanel({
@@ -1004,6 +1039,8 @@ export function SaveDraftPanel({
   pendingDisputes = 0,
   derivedFrom,
   plannedTotalScore = null,
+  blueprint = null,
+  hasUnresolvedPositionGap = false,
 }: SaveDraftPanelProps): JSX.Element {
   const [savingPhase, setSavingPhase] = useState<SaveDraftPhase>("idle");
   const saving = savingPhase !== "idle";
@@ -1022,6 +1059,10 @@ export function SaveDraftPanel({
   savedRef.current = saved;
   const fieldsRef = useRef(fields);
   fieldsRef.current = fields;
+  const blueprintRef = useRef(blueprint);
+  blueprintRef.current = blueprint;
+  const hasUnresolvedPositionGapRef = useRef(hasUnresolvedPositionGap);
+  hasUnresolvedPositionGapRef.current = hasUnresolvedPositionGap;
   const syncedCandidatesRef = useRef<Readonly<Record<string, ReadyFigureCandidate>>>({});
   const failedSkipRef = useRef<Map<string, ReadyFigureCandidate>>(new Map());
   const uploadedAssetsRef = useRef<Map<ReadyFigureCandidate, UploadedFigureAsset>>(new Map());
@@ -1200,15 +1241,18 @@ export function SaveDraftPanel({
         }
       }
 
-      // 2) 检查晚到就绪或待重试的预览配图：按题干/选项签名校验并复用已上传资产。
+      // 2) 检查晚到就绪或待重试的预览配图：按题干/选项/主考点/蓝图绑定签名校验并复用已上传资产。
       const currentFigures = previewFiguresRef.current;
       if (currentFigures === undefined) return;
+      const currentSpecsById = findItemSpecById(currentFields, blueprintRef.current, {
+        hasUnresolvedPositionGap: hasUnresolvedPositionGapRef.current,
+      });
 
       const hasPendingFigureWork = Object.entries(currentFigures).some(([itemId, entry]) => {
         if (entry.status !== "ready") return false;
         const field = currentFieldById.get(itemId);
         if (field === undefined || field.type === "section") return false;
-        if (!isFigureEntryMatchingField(entry, field)) return false;
+        if (!isFigureEntryMatchingField(entry, field, currentSpecsById.get(itemId))) return false;
         if (syncedCandidatesRef.current[itemId] === entry.candidate) return false;
         if (!ignoreFailedSkip && failedSkipRef.current.get(itemId) === entry.candidate) {
           return false;
@@ -1226,6 +1270,8 @@ export function SaveDraftPanel({
         saved: currentSaved,
         fields: currentFields,
         previewFigures: currentFigures,
+        blueprint: blueprintRef.current,
+        hasUnresolvedPositionGap: hasUnresolvedPositionGapRef.current,
         syncedCandidates: syncedCandidatesRef.current,
         ...(ignoreFailedSkip ? {} : { skipCandidates: failedSkipRef.current }),
         uploadedAssets: uploadedAssetsRef.current,
@@ -1277,7 +1323,7 @@ export function SaveDraftPanel({
   useEffect(() => {
     if (saved === null || saving) return;
     triggerDraftSync(false, false);
-  }, [saved, saving, fields, previewFigures, explanationSync, triggerDraftSync]);
+  }, [saved, saving, fields, previewFigures, explanationSync, blueprint, hasUnresolvedPositionGap, triggerDraftSync]);
 
   // 每次渲染都重算：本组件只在 `status === "done"` 之后挂载，
   // 渲染次数与"用户点了几个按钮"同级，为它加 memo 反而要维护一个不稳定的依赖数组。
@@ -1327,6 +1373,8 @@ export function SaveDraftPanel({
           derivedFrom ?? undefined,
         ),
       fields,
+      blueprint: blueprintRef.current,
+      hasUnresolvedPositionGap: hasUnresolvedPositionGapRef.current,
       api,
       getLatestPreviewFigures: () => previewFiguresRef.current,
       ...(waitForPendingExplanationRewrites === undefined

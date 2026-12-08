@@ -18,7 +18,7 @@
 
 import { createHash } from "node:crypto";
 
-import type { SchemaVersion } from "@intentform/schema";
+import type { FormBlueprint, SchemaVersion } from "@intentform/schema";
 
 /** 回放键的分隔符（NUL）。导出是为了测试能断言拼接口径，不是给业务用的。 */
 export const REPLAY_KEY_SEPARATOR = "\u0000";
@@ -46,6 +46,53 @@ export interface ReplayKeyInput {
    * 因此旧需求的回放键与旧公式逐字节相同。
    */
   readonly reference?: string | undefined;
+  /**
+   * 已确认的蓝图（含可选逐题规格）。只有带蓝图生成时传它；缺省时**不产生额外分隔段**，
+   * 保证无蓝图请求与历史 24 条夹具回放键逐字节相同。
+   */
+  readonly blueprint?: FormBlueprint | undefined;
+}
+
+/** 键序无关的规范 JSON 标准化，避免字段顺序差异造成同义蓝图换键。 */
+function canonicalizeJson(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalizeJson);
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      const entry = (value as Record<string, unknown>)[key];
+      if (entry !== undefined) out[key] = canonicalizeJson(entry);
+    }
+    return out;
+  }
+  return value;
+}
+
+/**
+ * 仅对 `blueprint.items` 按题号 `number` 升序规范化，确保提示词组装与回放指纹使用完全一致的顺序；
+ * 保留 `sections`、`knowledgePoints`、`quotas` 等确有顺序语义的数组不变，无 `items` 时原样返回。
+ */
+export function normalizeBlueprintItems(blueprint: FormBlueprint): FormBlueprint {
+  if (blueprint.items === undefined || blueprint.items.length <= 1) return blueprint;
+  for (let index = 1; index < blueprint.items.length; index += 1) {
+    if ((blueprint.items[index - 1]?.number ?? 0) > (blueprint.items[index]?.number ?? 0)) {
+      return {
+        ...blueprint,
+        items: [...blueprint.items].sort((left, right) => left.number - right.number),
+      };
+    }
+  }
+  return blueprint;
+}
+
+/** 蓝图指纹：对已确认蓝图做规范序列化后取 sha256 前 16 位；缺省返回空串。 */
+export function blueprintFingerprint(blueprint: FormBlueprint | undefined): string {
+  if (blueprint === undefined) return "";
+  const normalized = normalizeBlueprintItems(blueprint);
+  const digest = createHash("sha256")
+    .update(JSON.stringify(canonicalizeJson(normalized)), "utf8")
+    .digest("hex")
+    .slice(0, 16);
+  return `bp:${digest}`;
 }
 
 /** 参考卷指纹：规范化后取 sha256 前 16 位；空/纯空白视为没有参考。 */
@@ -102,6 +149,9 @@ export function replayKeyMaterial(input: ReplayKeyInput): string {
   const reference = referenceFingerprint(input.reference);
   // 没有参考卷时**不插空段**：旧需求的键必须与升级前逐字节相同。
   if (reference !== "") parts.push(reference);
+  const blueprint = blueprintFingerprint(input.blueprint);
+  // 没有蓝图时**不插空段**：保留既有回放键与历史 24 条录像逐字节相同。
+  if (blueprint !== "") parts.push(blueprint);
   parts.push(input.model, input.promptVersion, `v${input.schemaVersion}`);
   return parts.join(REPLAY_KEY_SEPARATOR);
 }

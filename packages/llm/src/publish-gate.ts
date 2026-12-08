@@ -16,7 +16,7 @@
  * - I4 有了真实元信息后，只需把候选壳换成真实 meta，这道门禁的其余部分不动。
  */
 
-import { LIMITS, validateForm } from "@intentform/schema";
+import { LIMITS, isAutoGradedType, validateForm } from "@intentform/schema";
 import type { ErrorCode, FormItem, FormKind, SchemaError } from "@intentform/schema";
 
 /** 门禁输入：已通过逐行校验的节点，`index` 是它在本次生成里的序位。 */
@@ -62,12 +62,7 @@ function itemIndexOf(path: string): number | null {
  * 所以「至少一道可判分题」不能拿简答凑数——整卷只有简答的测验，交上来一分也判不了。
  */
 function isAutoGraded(node: FormItem): boolean {
-  return (
-    node.type === "single" ||
-    node.type === "multi" ||
-    node.type === "fill" ||
-    node.type === "number"
-  );
+  return isAutoGradedType(node.type);
 }
 
 /**
@@ -161,19 +156,19 @@ export function runPublishGate(
   const formErrors: SchemaError[] = [];
 
   for (const error of result.errors) {
-    const index = itemIndexOf(error.path);
-    const field = index === null ? undefined : fields.find((candidate) => candidate.index === index);
-    if (index === null || field === undefined) {
+    const itemPos = itemIndexOf(error.path);
+    const field = itemPos === null ? undefined : fields[itemPos];
+    if (field === undefined) {
       formErrors.push(error);
       continue;
     }
-    const bucket = byIndex.get(index) ?? {
+    const bucket = byIndex.get(field.index) ?? {
       id: field.node.id,
       codes: [],
       raw: JSON.stringify(field.node).slice(0, LIMITS.rawLineMax),
     };
     if (!bucket.codes.includes(error.code)) bucket.codes.push(error.code);
-    byIndex.set(index, bucket);
+    byIndex.set(field.index, bucket);
   }
 
   const itemErrors = [...byIndex.entries()]

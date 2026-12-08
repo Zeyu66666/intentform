@@ -200,7 +200,7 @@ LLM_MODE=live LLM_API_KEY=sk-... pnpm dev:server
 ## 验证与质量
 
 <!-- metrics:start -->
-> 指标单一事实源：[`docs/evidence/metrics.json`](docs/evidence/metrics.json)（更新于 2026-12-01 · 119 个测试文件 / 1514 条用例 · HTTP 闭环 VC1–VC27，由 `node scripts/metrics.mjs --sync` 同步）。
+> 指标单一事实源：[`docs/evidence/metrics.json`](docs/evidence/metrics.json)（更新于 2026-12-08 · 125 个测试文件 / 1674 条用例 · HTTP 闭环 VC1–VC28，由 `node scripts/metrics.mjs --sync` 同步）。
 <!-- metrics:end -->
 
 ```bash
@@ -208,10 +208,10 @@ pnpm install --frozen-lockfile
 pnpm check                      # = lint + typecheck + test
 node scripts/secret-scan.mjs    # 工作区密钥扫描
 node scripts/secret-scan.mjs --history   # 全历史扫描
-pnpm verify                     # = node scripts/verify.mjs，VC1–VC27
+pnpm verify                     # = node scripts/verify.mjs，VC1–VC28
 pnpm replay:canonical           # 规范化回放一致性校验（同需求两次 replay SHA-256 一致）
 node --experimental-strip-types packages/llm/src/check-fixtures.ts  # 24/24 实录回放夹具自检
-node scripts/metrics.mjs --check         # 校验 metrics.json 与文档指标一致
+node scripts/metrics.mjs --check         # 校验 metrics.json、两份 README 与作品介绍 DOCX/PDF 文本层指标一致
 node scripts/browser-closed-loop.mjs     # 生产构建 + 真浏览器，最后验证零 Key 题图回放
 node --experimental-strip-types eval/classroom-load.mjs  # 50 份批次和千份看板的单进程基准
 pnpm eval                       # 整份需求达标率（模式随 LLM_MODE；未设置时为 mock，replay/mock 不用 Key）
@@ -221,12 +221,12 @@ node --experimental-strip-types eval/run-figure.mjs --mode mock      # 36 题全
 | 命令 | 覆盖范围 |
 |---|---|
 | `pnpm typecheck` | 四个包全量类型检查 |
-| `pnpm test` | 119 个测试文件 / 1514 条用例（oxlint `--deny-warnings`、Vitest） |
-| `node scripts/verify.mjs` | HTTP 语义闭环 VC1–VC27；自起临时服务与临时库，不碰 `data/intentform.db` |
+| `pnpm test` | 125 个测试文件 / 1674 条用例（oxlint `--deny-warnings`、Vitest） |
+| `node scripts/verify.mjs` | HTTP 语义闭环 VC1–VC28；自起临时服务与临时库，不碰 `data/intentform.db` |
 | `node scripts/replay-canonical.mjs --json` | 规范化回放一致性校验：独立起 `LLM_MODE=replay` 临时服务，两次生成同一预置需求并断言去挥发字段后的规范化 SSE 逐字节与 SHA-256 一致 |
 | `node --experimental-strip-types packages/llm/src/check-fixtures.ts` | 24/24 条真实 `api.deepseek.com` 实录夹具协议与时长核验（覆盖 `plan.v3` / `generate.v7` / `verify.v1` / `patch.v2` / `repair.v1` / `figure.v1–v3`） |
-| `node scripts/metrics.mjs --check` | 快速只读校验 `docs/evidence/metrics.json` 与 `README.md`、`docs/deliverables/README.md` 指标一致（`--sync` 实跑采集并写回） |
-| `node scripts/browser-closed-loop.mjs` | 同源生产构建的 23 步浏览器脚本。第 21 步检查 WebP 转 PNG 后嵌入 Word，第 23 步检查零 Key 回放图、发布、手机交卷及 PDF／Word 内嵌。历史 22 步截图见 `docs/evidence/` |
+| `node scripts/metrics.mjs --check` | 快速只读校验 `docs/evidence/metrics.json`、`README.md`、`docs/deliverables/README.md`，以及 `作品介绍-意卷IntentForm.{docx,pdf}` 的上下文指标文本、PDF 文件头/体积与时间戳鲜度（`--sync` 实跑采集并写回） |
+| `node scripts/browser-closed-loop.mjs` | 同源生产构建的 24 步浏览器脚本。第 21 步检查 WebP 转 PNG 后嵌入 Word，第 23 步验证逐题蓝图编辑/偏差与学生端零泄漏，第 24 步检查零 Key 回放图、发布、手机交卷及 PDF／Word 内嵌。历史 22 步截图见 `docs/evidence/` |
 | `node --experimental-strip-types eval/classroom-load.mjs` | 使用临时 SQLite 文件和应用路由，在单进程完成 50 份批次和 1,000 份累计写入，报告看板延迟 |
 | `pnpm eval` | 30 条需求集（28 条可判定需求 + 2 条澄清探针）的整份达标率，报告写入 `eval/runs/<runId>/` 并更新 `eval/runs/latest.json`；`latest.json` 记录最近一次运行，任何模式都会覆盖它（可能指向 mock/replay，不保证是 live） |
 | `node --experimental-strip-types eval/run-figure.mjs --mode mock` | 36 题全科目 AI 配图基准（覆盖全 24 类模板、5 题防泄题/纠错检查）+ 4 条独立澄清/超范围探针（实测 live 报告见 `docs/evidence/figure/g4-live-36-eval-2026-12-01.md`） |
@@ -255,6 +255,7 @@ node --experimental-strip-types eval/run-figure.mjs --mode mock      # 36 题全
 [verify] VC16 AI 辅助评分：默认关闭、只回建议、不写人工分 … 通过
 [verify] VC17 模型运行设置：登录后可改、立即生效、Key 只回 hasApiKey … 通过
 [verify] VC18 删除表单：列表/详情/学生短链/提交统计同时下线，重复删除 404 … 通过
+[verify] VC19 规范化回放一致性：同需求两次 replay SSE 规范化输出逐字节与 SHA-256 一致 … 通过
 [verify] VC20 答案独立核对：verify 阶段、E_ANSWER_DISPUTED 争议载荷、非阻断 done 与学生端零泄漏 … 通过
 [verify] VC21 错题巩固闭环：干扰项识别、巩固蓝图配额与隐私隔离、前后测掌握率正增益 … 通过
 [verify] VC22 课堂交付闭环：提交令牌防重放、轻量名单与重交取最后一次、CSV 脱敏与收卷控制 … 通过
@@ -263,7 +264,8 @@ node --experimental-strip-types eval/run-figure.mjs --mode mock      # 36 题全
 [verify] VC25 G2 全 24 类数理化模板端到端生成与学科负向拦截 … 通过
 [verify] VC26 G3 长尾原语 CUSTOM、独立重渲染、跨会话配方隔离与图内中文闭环 … 通过
 [verify] VC27 无 Key figure.v3 回放命中、未命中显式报错与学生端零泄漏 … 通过
-[verify] 全部通过（27/27）
+[verify] VC28 逐题蓝图与旧回放兼容：非法规格 400、逐题偏差定位到题、plan.v3/generate.v7 只读兼容 … 通过
+[verify] 全部通过（28/28）
 ```
 
 `pnpm verify` 证明的是 HTTP 语义闭环，不是浏览器里的真实操作；后者归 `browser-closed-loop.mjs`。两条证据链互不替代。
@@ -412,6 +414,6 @@ AI 辅助评分（A-23）是**教师侧**的另一个数据出口：只有教师
 - `docs/evidence/video.md` —— 已核验成片及国赛视频登记
 - `docs/evidence/eval/live-quality-summary-2026-11-12.md` —— 历次 live 评测与对比索引（含 2026-10-28 基线与 2026-11-27 全量核对实测 `live-comparison-2026-11-27.md` / `live-repair-2026-11-27.md`）
 - `docs/evidence/figure/` —— AI 学科配图全套实证（[`g4-live-36-eval-2026-12-01.md`](docs/evidence/figure/g4-live-36-eval-2026-12-01.md) 36 题 Live 36/36 + 探针 4/4、[`g3-longtail-eval-2026-11-27.md`](docs/evidence/figure/g3-longtail-eval-2026-11-27.md) 12 题长尾 12/12、[`g4-24-gallery-2026-12-01.html`](docs/evidence/figure/g4-24-gallery-2026-12-01.html) 与 [`g4-sample-gallery-2026-12-01.md`](docs/evidence/figure/g4-sample-gallery-2026-12-01.md) 24 类画册 48 正向 / 24 反例、[`g4-sample-exam-3subjects.pdf`](docs/evidence/figure/g4-sample-exam-3subjects.pdf) / [`.docx`](docs/evidence/figure/g4-sample-exam-3subjects.docx) 三科打印样卷、[`g4-teacher-cost-and-review-2026-12-01.md`](docs/evidence/figure/g4-teacher-cost-and-review-2026-12-01.md) 教师效率实测对照与审阅边界）
-- `docs/prompt-log/` —— 每个迭代的提问记录与 summary（`P00–P52`，总索引见 `docs/prompt-log/INDEX.md`，含被否决的 AI 建议、真实 bug、偏离计划项）
-- `docs/deliverables/` —— 作品介绍文档（`作品介绍-意卷IntentForm.docx` / `.pdf`，由 `build_intro_v2.py` 读取 `docs/evidence/metrics.json` 动态生成）；PDF 导出与提交口径见该目录 `README.md`
+- `docs/prompt-log/` —— 每个迭代的提问记录与 summary（`P00–P56`，总索引见 `docs/prompt-log/INDEX.md`，含被否决的 AI 建议、真实 bug、偏离计划项）
+- `docs/deliverables/` —— 作品介绍文档（`作品介绍-意卷IntentForm.docx` / `.pdf`，由 `build_intro_v3.py` 读取 `docs/evidence/metrics.json` 动态生成）；PDF 导出与提交口径见该目录 `README.md`
 - `fixtures/replays/README.md` —— 回放文件格式与录制约定

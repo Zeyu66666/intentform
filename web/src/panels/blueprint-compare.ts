@@ -8,12 +8,16 @@ import {
   FIELD_TYPE_LABELS,
   compareWithBlueprint,
   isFieldType,
+  materialRequiresFigure,
+  stemReferencesFigure,
   type BlueprintDeviation,
+  type BlueprintItemBindingConflict,
+  type BlueprintItemSpec,
   type FormBlueprint,
   type FormItem,
 } from "@intentform/schema";
 
-export type BlueprintDiffKey = "count" | "score" | "typeMix" | "knowledgePoints";
+export type BlueprintDiffKey = "count" | "score" | "typeMix" | "knowledgePoints" | "items";
 
 export interface BlueprintDiffItem {
   readonly key: BlueprintDiffKey;
@@ -182,6 +186,33 @@ function summarizeKnowledgeItem(
 }
 
 /**
+ * 逐题规格的兑现情况。只有蓝图真的给了 `items` 时才出现在对照条里——
+ * 旧蓝图没有规格，多一行人只会让人以为漏了什么。
+ */
+function summarizeItemSpecItem(
+  blueprint: FormBlueprint,
+  deviation: BlueprintDeviation,
+): BlueprintDiffItem {
+  const planned = blueprint.items?.length ?? 0;
+  const mismatches = deviation.itemMismatches;
+  if (mismatches.length === 0) {
+    return { key: "items", label: "逐题兑现", summary: `${String(planned)}/${String(planned)} 题`, ok: true };
+  }
+  const parts = mismatches
+    .slice(0, 2)
+    .map(
+      (entry) =>
+        `第 ${String(entry.number)} 题${entry.missing ? "（缺）" : `（${entry.itemId}）`}${entry.reasons[0] ?? ""}`,
+    );
+  return {
+    key: "items",
+    label: "逐题兑现",
+    summary: `${String(mismatches.length)} 题未兑现：${parts.join("；")}${mismatches.length > 2 ? "…" : ""}`,
+    ok: false,
+  };
+}
+
+/**
  * 对照教师确认的蓝图与当前生成字段，产出 N-13 对比栏所需的结构化状态。
  */
 export function summarizeBlueprintDiff(
@@ -201,15 +232,99 @@ export function summarizeBlueprintDiff(
   });
 
   const kpNames = new Map(blueprint.knowledgePoints.map((kp) => [kp.id, kp.name]));
+  const baseItems = [
+    summarizeCountItem(blueprint, actualCount, deviation),
+    summarizeScoreItem(blueprint, actualScore, deviation),
+    summarizeTypeMixItem(blueprint, kpNames, deviation),
+    summarizeKnowledgeItem(blueprint, kpNames, deviation),
+  ];
 
   return {
     isExact: deviation.isExact,
     deviation,
-    items: [
-      summarizeCountItem(blueprint, actualCount, deviation),
-      summarizeScoreItem(blueprint, actualScore, deviation),
-      summarizeTypeMixItem(blueprint, kpNames, deviation),
-      summarizeKnowledgeItem(blueprint, kpNames, deviation),
-    ],
+    items:
+      (blueprint.items?.length ?? 0) === 0
+        ? baseItems
+        : [...baseItems, summarizeItemSpecItem(blueprint, deviation)],
   };
+}
+
+export interface PreviewMaterialNotice {
+  readonly tone: "ok" | "pending" | "missing" | "info";
+  readonly label: string;
+  readonly needsFigureAction: boolean;
+}
+
+/** 教师预览单题材料状态：缺配图、配图生成中、已配图、纯文字/数据表要求，或偏离蓝图停用材料继承提示。 */
+export function assessPreviewMaterialStatus(
+  item: FormItem,
+  spec: BlueprintItemSpec | undefined,
+  previewFigure: { readonly status: "loading" | "ready" | "failed" | "removed" } | undefined,
+  options?: {
+    readonly specMatched?: boolean;
+    readonly conflicts?: readonly BlueprintItemBindingConflict[];
+  },
+): PreviewMaterialNotice | null {
+  if (item.type === "section" || item.type === "scale") return null;
+  const specMatched = options?.specMatched ?? true;
+  const hasPositionConflict = options?.conflicts?.includes("position") === true;
+  const mismatchLabel = hasPositionConflict
+    ? "材料未继承：该题题位无法确认或偏离蓝图，已停止继承蓝图材料，请教师复核"
+    : "材料未继承：该题分节/题型/主考点偏离蓝图，已停止继承蓝图材料，请教师复核";
+  const specMaterial = spec?.material?.trim() ?? "";
+  const stemNeedFigure = stemReferencesFigure(item.title);
+  if (spec !== undefined && !specMatched) {
+    if (specMaterial !== "") {
+      if (previewFigure?.status === "loading") {
+        return { tone: "pending", label: "材料：配图生成中（未继承偏离蓝图材料）", needsFigureAction: false };
+      }
+      if (item.image !== undefined || previewFigure?.status === "ready") {
+        return {
+          tone: "info",
+          label: "材料：已配图（未继承偏离蓝图材料，请教师复核）",
+          needsFigureAction: false,
+        };
+      }
+      if (previewFigure?.status === "failed") {
+        return {
+          tone: "missing",
+          label: mismatchLabel,
+          needsFigureAction: false,
+        };
+      }
+      return {
+        tone: "missing",
+        label: mismatchLabel,
+        needsFigureAction: stemNeedFigure,
+      };
+    }
+    if (!stemNeedFigure) return null;
+    if (item.image !== undefined || previewFigure?.status === "ready") {
+      return { tone: "ok", label: "材料：已配图", needsFigureAction: false };
+    }
+    if (previewFigure?.status === "loading") {
+      return { tone: "pending", label: "材料：配图生成中", needsFigureAction: false };
+    }
+    if (previewFigure?.status === "failed") {
+      return { tone: "missing", label: "材料：缺配图（自动生成失败）", needsFigureAction: false };
+    }
+    return { tone: "missing", label: "材料：待补配图", needsFigureAction: true };
+  }
+  const requiresFigure = materialRequiresFigure(spec?.material) || stemNeedFigure;
+  if (requiresFigure) {
+    if (item.image !== undefined || previewFigure?.status === "ready") {
+      return { tone: "ok", label: "材料：已配图", needsFigureAction: false };
+    }
+    if (previewFigure?.status === "loading") {
+      return { tone: "pending", label: "材料：配图生成中", needsFigureAction: false };
+    }
+    if (previewFigure?.status === "failed") {
+      return { tone: "missing", label: "材料：缺配图（自动生成失败）", needsFigureAction: false };
+    }
+    return { tone: "missing", label: "材料：待补配图", needsFigureAction: true };
+  }
+  if (specMaterial !== "") {
+    return { tone: "info", label: `材料要求：${specMaterial}`, needsFigureAction: false };
+  }
+  return null;
 }

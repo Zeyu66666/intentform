@@ -3117,6 +3117,17 @@ async function main() {
         20_000,
       );
 
+      const openAnnDetailsTap = await page.tap('[data-testid="figure-annotations-details"] > summary');
+      must(openAnnDetailsTap.ok === true, `点不到图内标注折叠区：${JSON.stringify(openAnnDetailsTap)}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(
+            "var d = byTestId('figure-annotations-details'); return d !== null && d.open === true;",
+          )),
+        "图内标注折叠区已展开",
+        5_000,
+      );
+
       const addAnnTap = await page.tap('[data-testid="figure-annotation-add"]');
       must(addAnnTap.ok === true, `点不到「+ 添加标注」：${JSON.stringify(addAnnTap)}`);
       await waitFor(
@@ -3444,6 +3455,250 @@ async function main() {
       };
     });
 
+    const itemBlueprintStep = await step("逐题蓝图：补全规格、自洽门禁、逐题兑现与材料状态", async () => {
+      const cspViolationsBefore = cspViolations.length;
+      const consoleErrorsBefore = consoleErrors.length;
+      await page.viewport(DESKTOP_VIEWPORT);
+      await page.goto(`${webBase}/`);
+      await waitFor(
+        async () => (await page.evaluate("return bySelector('#requirement-input') !== null")),
+        "逐题蓝图步骤：需求输入框渲染",
+      );
+      const specReq =
+        "出一份初二数学《二次函数》随堂测，5 道题：2 道单选、1 道填空、1 道数值、1 道简答，共 25 分，每题 5 分。";
+      const typed = await page.evaluate(
+        `return setValue('#requirement-input', ${JSON.stringify(specReq)});`,
+      );
+      must(typed.ok === true, `逐题蓝图需求未填进输入框：${JSON.stringify(typed)}`);
+      must(
+        await page.evaluate("return clickButtonByText('^生成表单$')"),
+        "逐题蓝图步骤：点不到「生成表单」",
+      );
+      await waitFor(
+        async () => (await page.evaluate("return byTestId('plan-card') !== null")),
+        "逐题蓝图步骤：蓝图卡片出现",
+        20_000,
+      );
+
+      const addSpecsTap = await page.tap('[data-testid="plan-items-add"]');
+      must(addSpecsTap.ok === true, `点不到「补全逐题规格」：${JSON.stringify(addSpecsTap)}`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(
+            "return document.querySelectorAll('[data-testid=plan-item]').length === 5;",
+          )),
+        "补全后出现 5 条逐题规格行",
+        10_000,
+      );
+
+      // 补全骨架默认关键动作为空，必须提示缺失且确认按钮禁用
+      const initialGuard = await page.evaluate(`
+        var issues = byTestId('plan-issues');
+        var confirm = byTestId('plan-confirm');
+        return {
+          issuesText: issues === null ? '' : issues.textContent,
+          disabled: confirm === null ? null : confirm.disabled
+        };
+      `);
+      must(
+        initialGuard.disabled === true && initialGuard.issuesText.includes("关键动作"),
+        `关键动作留空时应点名提示并禁用确认按钮：${JSON.stringify(initialGuard)}`,
+      );
+
+      // 逐题填入关键动作，并给第 1 题填写带空格的材料要求（验证输入空格不被吞掉）
+      const actions = [
+        "直接口算加法结果",
+        "辨别错误算式并改错",
+        "从等式反推未知数",
+        "求算术平方根数值",
+        "分点写出一份课堂建议并说明依据",
+      ];
+      for (let i = 0; i < actions.length; i += 1) {
+        const selector = `[aria-label="第 ${String(i + 1)} 题关键动作"]`;
+        const filled = await page.evaluate(
+          `return setValue(${JSON.stringify(selector)}, ${JSON.stringify(actions[i])});`,
+        );
+        must(filled.ok === true, `第 ${String(i + 1)} 题关键动作填写失败：${JSON.stringify(filled)}`);
+      }
+
+      await page.evaluate(`
+        var firstItem = document.querySelector('[data-testid=plan-item]');
+        var details = firstItem === null ? null : firstItem.querySelector('details');
+        if (details !== null) details.open = true;
+      `);
+      const materialSelector = '[aria-label="第 1 题材料要求"]';
+      const typingWithSpaces = await page.evaluate(
+        `return setValue(${JSON.stringify(materialSelector)}, "抛物线 y=x^2 交点 示意图 ");`,
+      );
+      must(
+        typingWithSpaces.ok === true && typingWithSpaces.value === "抛物线 y=x^2 交点 示意图 ",
+        `材料要求输入空格时不应被立即吞掉：${JSON.stringify(typingWithSpaces)}`,
+      );
+      await page.evaluate(`
+        var el = bySelector(${JSON.stringify(materialSelector)});
+        if (el !== null) { el.focus(); el.blur(); }
+      `);
+      const materialBlur = await waitFor(
+        async () => {
+          const value = await page.evaluate(
+            `var el = bySelector(${JSON.stringify(materialSelector)}); return el === null ? null : el.value;`,
+          );
+          return value === "抛物线 y=x^2 交点 示意图" ? value : null;
+        },
+        "材料要求 blur 后应只去除首尾空白并保留中间空格",
+        10_000,
+      );
+      must(materialBlur === "抛物线 y=x^2 交点 示意图", "材料要求 blur 检查失败");
+
+      const pitfallSelector = '[aria-label="第 1 题常见错因"]';
+      const pitfallWithSpaces = await page.evaluate(
+        `return setValue(${JSON.stringify(pitfallSelector)}, "  常见错因  ");`,
+      );
+      must(
+        pitfallWithSpaces.ok === true && pitfallWithSpaces.value === "  常见错因  ",
+        `常见错因输入空格时不应被立即吞掉：${JSON.stringify(pitfallWithSpaces)}`,
+      );
+      await page.evaluate(`
+        var el = bySelector(${JSON.stringify(pitfallSelector)});
+        if (el !== null) { el.focus(); el.blur(); }
+      `);
+      await waitFor(
+        async () => {
+          const value = await page.evaluate(
+            `var el = bySelector(${JSON.stringify(pitfallSelector)}); return el === null ? null : el.value;`,
+          );
+          return value === "常见错因" ? true : null;
+        },
+        "常见错因 blur 后应去除首尾空白",
+        10_000,
+      );
+      await page.evaluate(`return setValue(${JSON.stringify(pitfallSelector)}, "   ");`);
+      await page.evaluate(`
+        var el = bySelector(${JSON.stringify(pitfallSelector)});
+        if (el !== null) { el.focus(); el.blur(); }
+      `);
+      await waitFor(
+        async () => {
+          const value = await page.evaluate(
+            `var el = bySelector(${JSON.stringify(pitfallSelector)}); return el === null ? null : el.value;`,
+          );
+          return value === "" ? true : null;
+        },
+        "常见错因全空白 blur 后应清空",
+        10_000,
+      );
+
+      await waitFor(
+        async () =>
+          (await page.evaluate(
+            "return byTestId('plan-issues') === null && byTestId('plan-confirm') !== null && !byTestId('plan-confirm').disabled;",
+          )),
+        "补齐关键动作后蓝图自洽且确认按钮恢复可用",
+        10_000,
+      );
+
+      // 临时改第 1 题分值为 7，验证总分不一致拦截，再恢复原分值
+      const scoreSelector = '[aria-label="第 1 题分值"]';
+      const originalScore = await page.evaluate(
+        `var el = bySelector(${JSON.stringify(scoreSelector)}); return el === null ? '4' : el.value;`,
+      );
+      await page.evaluate(`return setValue(${JSON.stringify(scoreSelector)}, "7");`);
+      await waitFor(
+        async () =>
+          (await page.evaluate(`
+            var issues = byTestId('plan-issues');
+            var confirm = byTestId('plan-confirm');
+            return issues !== null && issues.textContent.includes('分值合计') && confirm !== null && confirm.disabled;
+          `)),
+        "改第 1 题分值制造总分不一致时应阻断并提示分值合计",
+        10_000,
+      );
+      await page.evaluate(
+        `return setValue(${JSON.stringify(scoreSelector)}, ${JSON.stringify(originalScore)});`,
+      );
+      await waitFor(
+        async () =>
+          (await page.evaluate(
+            "return byTestId('plan-issues') === null && byTestId('plan-confirm') !== null && !byTestId('plan-confirm').disabled;",
+          )),
+        "恢复原分值后确认按钮恢复可点",
+        10_000,
+      );
+
+      const confirmTap = await page.tap('[data-testid="plan-confirm"]');
+      must(confirmTap.ok === true, `逐题蓝图步骤：点不到确认生成：${JSON.stringify(confirmTap)}`);
+      await waitFor(
+        async () => (await page.evaluate("return byTestId('save-draft') !== null")),
+        "逐题蓝图生成完成",
+        30_000,
+      );
+
+      const teacherPreview = await waitFor(
+        async () =>
+          (await page.evaluate(`
+            var cmp = byTestId('blueprint-compare-items');
+            var mismatch = byTestId('blueprint-item-mismatch-q_short');
+            var mat = byTestId('preview-material-status-q_single');
+            if (cmp === null || mismatch === null || mat === null) return null;
+            if (!mat.textContent.includes('材料未继承') || !mat.textContent.includes('偏离蓝图')) return null;
+            return {
+              compareItems: cmp.textContent.trim(),
+              shortMismatch: mismatch.textContent.trim(),
+              materialStatus: mat.textContent.trim(),
+              hasGenerateButton: byTestId('preview-material-generate-q_single') !== null,
+              hasFigureCard: byTestId('preview-figure-card-q_single') !== null,
+              hasFigureImage: byTestId('preview-figure-image-q_single') !== null
+            };
+          `)),
+        "教师视角显示逐题兑现、第 5 题偏差与第 1 题偏离蓝图停用材料继承提示",
+        15_000,
+      );
+      must(
+        teacherPreview.compareItems.includes("未兑现") &&
+          teacherPreview.compareItems.includes("q_single") &&
+          teacherPreview.shortMismatch.includes("第 5 题") &&
+          teacherPreview.shortMismatch.includes("q_short") &&
+          teacherPreview.materialStatus.includes("材料未继承") &&
+          teacherPreview.hasGenerateButton === false &&
+          teacherPreview.hasFigureCard === false &&
+          teacherPreview.hasFigureImage === false,
+        `教师视角逐题偏差定位或材料隔离守卫未完整兑现：${JSON.stringify(teacherPreview)}`,
+      );
+
+      await page.evaluate("var el = byTestId('blueprint-compare'); if (el !== null) el.scrollIntoView({ block: 'start' });");
+      artifacts.push(await page.screenshot(nextArtifactName("item-blueprint")));
+
+      // 切换学生视角：逐题偏差、蓝图对照、材料状态标记必须彻底隐藏（零泄漏）
+      must(
+        await page.evaluate("return clickButtonByText('^学生视角$')"),
+        "逐题蓝图步骤：切不到「学生视角」",
+      );
+      const studentClean = await waitFor(
+        async () =>
+          (await page.evaluate(`
+            return byTestId('blueprint-compare') === null &&
+              byTestId('blueprint-item-mismatch-q_short') === null &&
+              byTestId('preview-material-status-q_single') === null &&
+              byTestId('preview-figure-card-q_single') === null;
+          `)),
+        "学生视角彻底隐藏蓝图对照、逐题偏差与材料状态",
+        10_000,
+      );
+      must(studentClean === true, "学生视角下不得出现蓝图偏差或材料状态标记");
+
+      const stepCspViolations = cspViolations.slice(cspViolationsBefore);
+      must(
+        stepCspViolations.length === 0,
+        `逐题蓝图步骤出现 CSP 违规：${JSON.stringify(stepCspViolations)}`,
+      );
+      return {
+        ...teacherPreview,
+        studentHidden: true,
+        cspViolations: stepCspViolations.length,
+        consoleErrorsInStep: consoleErrors.length - consoleErrorsBefore,
+      };
+    });
+
     const replayFigure = await step("零 Key 实录回放：求顶点题出图、发布、手机交卷与双格式导出", async () => {
       const modeChange = await request("POST", "/api/settings/llm", {
         cookie,
@@ -3519,8 +3774,14 @@ async function main() {
       return { source: "replay", assetId, publishedVersionId: detail.form.publishedVersionId, pdfEmbeddedImage: true, wordEmbeddedImage: true };
     });
 
+    must(
+      cspViolations.length === 0,
+      `浏览器全闭环出现 CSP 违规：${JSON.stringify(cspViolations)}`,
+    );
+
     const summary = {
       ok: true,
+      cspViolations: cspViolations.length,
       chrome,
       ports: { app: apiPort, cdp: debugPort },
       form: { formId: publish.formId, slug: publish.slug, publishMode: publish.mode },
@@ -3547,6 +3808,7 @@ async function main() {
       deletedForm,
       image: imageStep,
       aiFigure: aiFigureStep,
+      itemBlueprint: itemBlueprintStep,
       replayFigure,
       dashboard,
       graded,

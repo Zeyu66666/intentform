@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { describe, expect, it } from "vitest";
 
 import { FIELD_TYPES, LIMITS, SCHEMA_VERSION } from "@intentform/schema";
@@ -157,5 +159,76 @@ describe("buildUserPrompt · 蓝图块（R-06）", () => {
     const system = buildSystemPrompt("generate.v3");
     expect(system).toContain(BLUEPRINT_OPEN);
     expect(system).toContain("数据");
+  });
+});
+
+describe("提示词版本选择能力（质量改善）", () => {
+  it("系统提示不随版本漂移：v8 与 v7 除版本号外逐字节相同（新能力只在用户消息里按版本追加）", () => {
+    const v8 = buildSystemPrompt("generate.v8").replace("generate.v8", "<version>");
+    const v7Raw = buildSystemPrompt("generate.v7");
+    const v7 = v7Raw.replace("generate.v7", "<version>");
+    expect(v8).toBe(v7);
+    // 固定 generate.v7 系统提示 SHA-256 字节锁（与升级前逐字节一致）
+    expect(createHash("sha256").update(v7Raw, "utf8").digest("hex")).toBe(
+      "d1eea58316d8f5830ed71914cf270508aad2933c22b4aad5af6100e987cd77d2",
+    );
+  });
+
+  it("逐题规格说明只在 v8 追加；v7 即使收到带规格的蓝图也不追加", () => {
+    const blueprint = {
+      title: "二次函数入门测验",
+      kind: "quiz" as const,
+      sections: [{ title: "基础", count: 1 }],
+      totalCount: 1,
+      typeMix: { single: 1 },
+      totalScore: 5,
+      knowledgePoints: [{ id: "kp-open", name: "开口方向" }],
+      items: [
+        {
+          number: 1,
+          section: 1,
+          score: 5,
+          type: "single" as const,
+          knowledgePoint: "kp-open",
+          difficulty: "basic" as const,
+          action: "读出开口方向",
+        },
+      ],
+    };
+    const v7 = buildUserPrompt("出一份测验", blueprint, "generate.v7");
+    const v8 = buildUserPrompt("出一份测验", blueprint, "generate.v8");
+    expect(v7).not.toContain("items 是**逐题规格**");
+    expect(v8).toContain("items 是**逐题规格**");
+    expect(v7).toContain('"items":[');
+
+    const unordered = {
+      ...blueprint,
+      sections: [{ title: "基础", count: 2 }],
+      totalCount: 2,
+      typeMix: { single: 2 },
+      totalScore: 10,
+      items: [
+        {
+          number: 2,
+          section: 1,
+          score: 5,
+          type: "single" as const,
+          knowledgePoint: "kp-open",
+          difficulty: "basic" as const,
+          action: "第二题动作",
+        },
+        {
+          number: 1,
+          section: 1,
+          score: 5,
+          type: "single" as const,
+          knowledgePoint: "kp-open",
+          difficulty: "basic" as const,
+          action: "第一题动作",
+        },
+      ],
+    };
+    const orderedPrompt = buildUserPrompt("出一份测验", unordered, "generate.v8");
+    expect(orderedPrompt.indexOf('"number":1')).toBeLessThan(orderedPrompt.indexOf('"number":2'));
   });
 });

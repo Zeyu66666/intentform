@@ -15,7 +15,7 @@ import {
   summarizeBlueprint,
   type PlanResponse,
 } from "@intentform/schema";
-import { planForm } from "@intentform/llm";
+import { planFormWithMeta } from "@intentform/llm";
 
 import { describeZodError, readJsonBody, sendApiError, sendJson, type RouteContext } from "./http.ts";
 import { runWebSearch } from "./search.ts";
@@ -72,7 +72,7 @@ export async function handlePlan(ctx: RouteContext): Promise<void> {
   );
 
   try {
-    const blueprint = await planForm(
+    const planned = await planFormWithMeta(
       { config: ctx.llm.config, logger: ctx.llm.logger },
       {
         requirement: composed,
@@ -81,6 +81,7 @@ export async function handlePlan(ctx: RouteContext): Promise<void> {
         ...(search.results.length === 0 ? {} : { searchResults: search.results }),
       },
     );
+    const { blueprint } = planned;
     const response: PlanResponse = {
       ok: true,
       kind: blueprint.kind,
@@ -89,6 +90,9 @@ export async function handlePlan(ctx: RouteContext): Promise<void> {
       requirement: composed,
       searchStatus: search.status,
       searchCount: search.results.length,
+      ...(planned.legacyReplayNotice === undefined
+        ? {}
+        : { legacyReplayNotice: planned.legacyReplayNotice }),
     };
     sendJson(ctx.res, 200, response, {
       "x-intentform-search": search.status === "off" ? "off" : "on",

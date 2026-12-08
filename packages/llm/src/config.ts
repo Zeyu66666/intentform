@@ -53,9 +53,29 @@ export const DEFAULT_TEMPERATURE = 0;
  * 2026-11-05 的真实卷子里一道解析几何填空题落进了「四、解答题」。
  * v7：knowledgePoint 必须写 id，不能写中文名称——没有蓝图时模型会写「开口方向」，
  * 逐行校验直接判 E_KP_UNKNOWN/E_SCHEMA_SHAPE，修复环要重写整行。
+ * v8（出题质量改善·第一阶段）：蓝图可以带逐题规格（`items`），生成时按题号兑现题型/分值/
+ * 考点/关键动作，并在时间线上按题号报告没兑现的偏差。提示词结构本身不变，逐题说明只在
+ * 蓝图带 `items` 时追加到用户消息里；没有规格的请求与 v7 逐字节相同。
  * 升版是强制的：同一份需求在旧版下生成的输出与新版不同，两者不能共用一个回放键。
  */
-export const DEFAULT_PROMPT_VERSION = "generate.v7";
+export const DEFAULT_PROMPT_VERSION = "generate.v8";
+
+/**
+ * 回放读取的**兼容版本链**：当前提示词版本 → 允许只读回放的旧版本。
+ *
+ * 只有 `replay` 模式会用它，`record` 永远按当前版本写盘——旧版本不新增、不改写、
+ * 不伪造 fixture。命中旧版本时流首的 `MetaDelta` 会如实报告，
+ * 生成链路与规划接口据此如实说明「本次按旧录像回放，不含新提示词的能力」。
+ */
+export const LEGACY_PROMPT_VERSIONS: Readonly<Record<string, readonly string[]>> = {
+  "generate.v8": ["generate.v7"],
+  "plan.v4": ["plan.v3"],
+};
+
+/** 返回回放读取时按优先级尝试的提示词版本列表（当前版本优先，随后兼容旧版本）。 */
+export function replayPromptVersions(promptVersion: string): readonly string[] {
+  return [promptVersion, ...(LEGACY_PROMPT_VERSIONS[promptVersion] ?? [])];
+}
 
 export const REPLAY_SPEEDS = ["1x", "2x", "instant"] as const;
 

@@ -245,7 +245,7 @@ export async function* generateForm(
 ): AsyncGenerator<SseEventBody, void, undefined> {
   const logger = deps.logger ?? silentLogger;
   const requirement = options.requirement;
-  const kind = options.kind ?? inferFormKind(requirement);
+  const kind = options.kind ?? options.blueprint?.kind ?? inferFormKind(requirement);
   const wallClock = deps.clock ?? Date.now;
   // Replay is a recorded artifact, not a live stopwatch. Keep its absolute and
   // aggregate timing fields deterministic so a reviewer can diff two runs
@@ -260,14 +260,14 @@ export async function* generateForm(
     readonly startedAt: number;
     readonly signal?: AbortSignal;
     readonly blueprint?: FormBlueprint;
-    readonly kind?: FormKind;
+    readonly kind: FormKind;
     readonly verifyAnswers?: boolean;
   } = {
     requirement,
     startedAt,
     ...(options.signal === undefined ? {} : { signal: options.signal }),
     ...(options.blueprint === undefined ? {} : { blueprint: options.blueprint }),
-    ...(options.kind === undefined ? {} : { kind: options.kind }),
+    kind,
     ...(options.verifyAnswers === true ? { verifyAnswers: true } : {}),
   };
 
@@ -335,7 +335,7 @@ export async function* generateForm(
         return { kind: "rejected", failure };
       }
       seenIds.add(outcome.id);
-      const field: AcceptedField = { index: fields.length, node: acceptedNode };
+      const field: AcceptedField = { index: slot, node: acceptedNode };
       fields.push(field);
       slot += 1;
       return { kind: "accepted", field };
@@ -354,6 +354,24 @@ export async function* generateForm(
 
   try {
     for await (const delta of source.stream(streamInput)) {
+      if (delta.kind === "meta") {
+        // 旧版本录像被兼容读取时如实说明：这次是旧提示词的输出，不含新能力。
+        if (delta.promptVersion !== deps.config.promptVersion) {
+          logger(
+            "warn",
+            "replay hit a legacy prompt version",
+            `${delta.promptVersion} -> ${deps.config.promptVersion}`,
+          );
+          const scopeNote =
+            delta.legacyUnblueprinted === true ? "（未绑定蓝图指纹）" : "";
+          yield {
+            type: "thinking",
+            kind: "summary",
+            delta: `回放说明：本机录制的是 ${delta.promptVersion}${scopeNote}，当前提示词是 ${deps.config.promptVersion}；本次按旧录像原样回放，不含新提示词的能力`,
+          };
+        }
+        continue;
+      }
       if (delta.kind === "usage") {
         usage = delta.usage;
         continue;
@@ -425,7 +443,7 @@ export async function* generateForm(
           if (fixed && replacementOutcome !== undefined) {
             if (replacementOutcome.ok && replacementReconciled !== undefined && replacementReconciled.status !== "conflict") {
               seenIds.add(replacementOutcome.id);
-              const field: AcceptedField = { index: fields.length, node: replacementReconciled.node };
+              const field: AcceptedField = { index: failure.index, node: replacementReconciled.node };
               fields.push(field);
               repairs += 1;
               progressed = true;
@@ -445,6 +463,9 @@ export async function* generateForm(
         if (!progressed) break;
       }
     }
+
+    // 恢复原始槽位顺序：修复环补回的题必须回到失败前的原位，绝不追加到卷尾导致同考点题目互换规格。
+    fields.sort((left, right) => left.index - right.index);
 
     // 整表门禁（《计划 v3.0》§2.5）：逐行合法的节点拼起来未必是一份能发的表。
     // 不通过就**不发 `done`**（§3.6）——发布一个带错答案的整表，比报错更伤用户。
@@ -516,6 +537,18 @@ export async function* generateForm(
                 `${item.knowledgePoint} · ${FIELD_TYPE_LABELS[item.type]} 计划 ${String(item.planned)} 道、实际 ${String(item.actual)} 道`,
             )
             .join("；")}`,
+        );
+      }
+      // 逐题规格：按题号 + 字段 id 点名，教师据此直接改那一题，而不是通读整卷。
+      if (deviation.itemMismatches.length > 0) {
+        notes.push(
+          `逐题：${deviation.itemMismatches
+            .slice(0, 4)
+            .map(
+              (item) =>
+                `第 ${String(item.number)} 题${item.missing ? "（缺）" : `（${item.itemId}）`}${item.reasons.join("、")}`,
+            )
+            .join("；")}${deviation.itemMismatches.length > 4 ? ` 等 ${String(deviation.itemMismatches.length)} 题` : ""}`,
         );
       }
       yield {

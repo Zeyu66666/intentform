@@ -17,10 +17,13 @@
 import { z } from "zod";
 
 import {
+  AUTO_GRADED_TYPES,
+  DIFFICULTY_LABELS,
   DIFFICULTY_LEVELS,
   FIELD_TYPES,
   FORM_KINDS,
   LIMITS,
+  isAutoGradedType,
   type DifficultyLevel,
   type FieldType,
   type FormKind,
@@ -61,6 +64,38 @@ export interface BlueprintQuota {
   readonly count: number;
 }
 
+/**
+ * 逐题规格（可选）：教师确认前就把「每道题考什么、学生要做什么」写清楚。
+ *
+ * 它是**可选**的：旧蓝图、旧回放都没有这个字段，缺省时按原有流程生成。
+ * 一旦给出就必须**完整覆盖**全部题目（题号 1..totalCount 连续），并与章节题量、
+ * 题型分布、总分、难度分布、配额逐项对上——半份规格比没有规格更容易误导生成。
+ *
+ * `action` 写的是**考生必须完成的关键动作**（动词开头），不是「这题考什么」：
+ * 例如「给定区间内数出抛物线与水平线的交点，必须检查端点是否计入」。
+ * 生成阶段的硬要求是这一步由学生独立完成，题干不能代做。
+ */
+export interface BlueprintItemSpec {
+  /** 题号，1 起，按全卷顺序连续编号（不含分节）。 */
+  readonly number: number;
+  /** 所属分节序号，1 起，对应 `sections[number - 1]`。 */
+  readonly section: number;
+  readonly score: number;
+  /** 现有题型（量表没有考点，用它写不出逐题规格）。 */
+  readonly type: QuotaType;
+  /** 主考点，必须是 `knowledgePoints[].id`。 */
+  readonly knowledgePoint: string;
+  readonly difficulty: DifficultyLevel;
+  /** 考生必须完成的关键动作（动词开头，一句话）。 */
+  readonly action: string;
+  /** 材料要求：需要哪些图表、数据表、实验记录，才足以作答。 */
+  readonly material?: string | undefined;
+  /** 常见错因：干扰项与易错点从哪来。 */
+  readonly pitfall?: string | undefined;
+  /** 分步给分点（简答用，一句话描述各小问的得分点）。 */
+  readonly rubric?: string | undefined;
+}
+
 /** 蓝图自动配图计划项（#5）：记录每个知识点是否启用生成后自动配图。 */
 export interface BlueprintFigurePlanItem {
   /** 必须是 `knowledgePoints[].id` 之一。 */
@@ -96,6 +131,11 @@ export interface FormBlueprint {
   readonly styleNotes?: string | undefined;
   /** 可选自动配图计划（#5）；旧蓝图缺省时按知识点自动判定。 */
   readonly figurePlan?: readonly BlueprintFigurePlanItem[] | undefined;
+  /**
+   * 可选逐题规格。缺省（旧蓝图 / 旧回放）时生成器按原有流程走；
+   * 给出时必须是**全卷完整覆盖**，并与本蓝图的题量、题型、总分、难度与配额自洽。
+   */
+  readonly items?: readonly BlueprintItemSpec[] | undefined;
 }
 
 /** 题型的中文说法：摘要与界面共用一份。 */
@@ -159,6 +199,43 @@ export const blueprintFigurePlanItemSchema = z
   })
   .strict();
 
+/** 逐题规格的字段清单（人话），校验消息与界面共用一份说法。 */
+export const BLUEPRINT_ITEM_FIELDS = [
+  "number",
+  "section",
+  "score",
+  "type",
+  "knowledgePoint",
+  "difficulty",
+  "action",
+  "material",
+  "pitfall",
+  "rubric",
+] as const;
+
+function formatItemNumbers(items: readonly { readonly number: number }[], limit = 6): string {
+  if (items.length === 0) return "";
+  const sorted = [...items].map((item) => item.number).sort((left, right) => left - right);
+  const shown = sorted.slice(0, limit).join("、");
+  const rest = sorted.length > limit ? ` 等 ${String(sorted.length)} 题` : "";
+  return `（第 ${shown} 题${rest}）`;
+}
+
+export const blueprintItemSpecSchema = z
+  .object({
+    number: z.number().int().min(1, "题号从 1 开始").max(LIMITS.fieldsMax),
+    section: z.number().int().min(1, "所属分节已删除，请重新选择").max(20),
+    score: z.number().int().min(0, "分值不能为负").max(LIMITS.scoreMax),
+    type: quotaTypeSchema,
+    knowledgePoint: z.string().regex(LIMITS.idPattern, "主考点 id 需匹配 ^[a-z0-9_-]{3,32}$"),
+    difficulty: z.enum(DIFFICULTY_LEVELS),
+    action: z.string().trim().min(2, "关键动作至少要写清楚学生要做什么").max(120),
+    material: z.string().trim().max(200).optional(),
+    pitfall: z.string().trim().max(120).optional(),
+    rubric: z.string().trim().max(200).optional(),
+  })
+  .strict();
+
 /**
  * 契约本体。跨字段自洽性用 `superRefine` 表达——它不是"额外的业务校验"，
  * 而是蓝图这个概念的定义：对不上账的蓝图根本不算蓝图。
@@ -191,6 +268,11 @@ export const blueprintSchema = z
     difficultyMix: difficultyMixSchema.optional(),
     styleNotes: z.string().trim().max(500).optional(),
     figurePlan: z.array(blueprintFigurePlanItemSchema).max(20).optional(),
+    items: z
+      .array(blueprintItemSpecSchema)
+      .min(1, "逐题规格至少要有 1 题；不写就整份省略")
+      .max(LIMITS.fieldsMax)
+      .optional(),
   })
   .superRefine((blueprint, ctx) => {
     const sectionSum = blueprint.sections.reduce((sum, section) => sum + section.count, 0);
@@ -215,6 +297,17 @@ export const blueprintSchema = z
         code: z.ZodIssueCode.custom,
         path: ["totalScore"],
         message: "问卷没有分值语义，totalScore 必须是 0",
+      });
+    }
+    const autoGradedPlanned =
+      blueprint.kind === "quiz"
+        ? AUTO_GRADED_TYPES.reduce((sum, type) => sum + (blueprint.typeMix[type] ?? 0), 0)
+        : 0;
+    if (blueprint.kind === "quiz" && autoGradedPlanned === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["typeMix"],
+        message: "测验至少要包含 1 道可自动判分题（单选、多选、填空或数值），仅含简答或量表无法通过发布门禁",
       });
     }
 
@@ -293,6 +386,198 @@ export const blueprintSchema = z
       }
       seenFigureKps.add(entry.knowledgePoint);
     });
+
+    const specItems = blueprint.items ?? [];
+    if (specItems.length > 0 && blueprint.kind === "survey") {
+      // 问卷没有分值语义，逐题规格里的分值/难度/题型一律无从谈起：要么是模型照抄了
+      // 测验字段，要么是教师选错了品类。两种情况都该明说，而不是硬凑一套自洽校验。
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["items"],
+        message: "问卷没有分值语义，逐题规格请整份省略 items",
+      });
+    } else if (specItems.length > 0) {
+      const sectionSumValid =
+        blueprint.sections.reduce((sum, section) => sum + section.count, 0) === blueprint.totalCount;
+      const sectionRanges: {
+        readonly section: number;
+        readonly title: string;
+        readonly start: number;
+        readonly end: number;
+      }[] = [];
+      let numberCursor = 1;
+      blueprint.sections.forEach((section, index) => {
+        const start = numberCursor;
+        const end = numberCursor + section.count - 1;
+        sectionRanges.push({ section: index + 1, title: section.title, start, end });
+        numberCursor += section.count;
+      });
+
+      const pointNames = new Map(
+        blueprint.knowledgePoints.map((point) => [point.id, point.name] as const),
+      );
+      const seenNumbers = new Set<number>();
+      specItems.forEach((item, index) => {
+        if (seenNumbers.has(item.number)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["items", index, "number"],
+            message: `第 ${String(item.number)} 题写了两次逐题规格`,
+          });
+        }
+        seenNumbers.add(item.number);
+        if (item.number > blueprint.totalCount) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["items", index, "number"],
+            message: `第 ${String(item.number)} 题超出总题量 ${String(blueprint.totalCount)}`,
+          });
+        }
+        if (item.section > blueprint.sections.length) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["items", index, "section"],
+            message: `第 ${String(item.number)} 题指向第 ${String(item.section)} 节，但蓝图只有 ${String(blueprint.sections.length)} 节`,
+          });
+        } else if (
+          sectionSumValid &&
+          item.number >= 1 &&
+          item.number <= blueprint.totalCount &&
+          item.section >= 1
+        ) {
+          const expectedRange = sectionRanges.find(
+            (range) => range.start <= range.end && item.number >= range.start && item.number <= range.end,
+          );
+          if (expectedRange !== undefined && item.section !== expectedRange.section) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ["items", index, "section"],
+              message: `第 ${String(item.number)} 题应落在第 ${String(expectedRange.section)} 节「${expectedRange.title}」（题号 ${String(expectedRange.start)}–${String(expectedRange.end)}），不能指向第 ${String(item.section)} 节`,
+            });
+          }
+        }
+        if (!knownPoints.has(item.knowledgePoint)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["items", index, "knowledgePoint"],
+            message: `第 ${String(item.number)} 题的主考点已删除，请重新选择`,
+          });
+        }
+      });
+
+      const missingNumbers: number[] = [];
+      for (let number = 1; number <= blueprint.totalCount; number += 1) {
+        if (!seenNumbers.has(number)) missingNumbers.push(number);
+      }
+      if (missingNumbers.length > 0) {
+        const rest = missingNumbers.length > 5 ? ` 等 ${String(missingNumbers.length)} 题` : "";
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["items"],
+          message: `逐题规格缺少第 ${missingNumbers.slice(0, 5).join("、")}${rest} 题；必须连续覆盖 1–${String(blueprint.totalCount)}`,
+        });
+      }
+
+      blueprint.sections.forEach((section, index) => {
+        const matching = specItems.filter((item) => item.section === index + 1);
+        if (matching.length !== section.count) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["items"],
+            message: `第 ${String(index + 1)} 节「${section.title}」承诺 ${String(section.count)} 题，逐题规格写了 ${String(matching.length)} 题${formatItemNumbers(matching)}`,
+          });
+        }
+      });
+
+      // 量表题没有 knowledgePoint，逐题规格表达不了它；两者同时出现就是自相矛盾。
+      const scaleCount = blueprint.typeMix.scale ?? 0;
+      if (scaleCount > 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["items"],
+          message: `题型分布里有 ${String(scaleCount)} 道量表题，量表没有考点，写不了逐题规格；请去掉量表或整份省略逐题规格`,
+        });
+      }
+      for (const type of QUOTA_TYPES) {
+        const matching = specItems.filter((item) => item.type === type);
+        const planned = blueprint.typeMix[type] ?? 0;
+        if (matching.length !== planned) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["items"],
+            message: `逐题规格里${FIELD_TYPE_LABELS[type]} ${String(matching.length)} 道 ≠ 题型分布 ${String(planned)} 道${formatItemNumbers(matching)}`,
+          });
+        }
+      }
+      if (
+        blueprint.kind === "quiz" &&
+        autoGradedPlanned > 0 &&
+        !specItems.some((item) => isAutoGradedType(item.type))
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["items"],
+          message: "测验逐题规格至少要包含 1 道可自动判分题（单选、多选、填空或数值），仅含简答题无法通过发布门禁",
+        });
+      }
+
+      const specScoreSum = specItems.reduce((sum, item) => sum + item.score, 0);
+      if (specScoreSum !== blueprint.totalScore) {
+        const scoreSummary =
+          specItems
+            .slice(0, 6)
+            .map((item) => `第 ${String(item.number)} 题 ${String(item.score)} 分`)
+            .join("、") + (specItems.length > 6 ? "…" : "");
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["items"],
+          message: `逐题规格分值合计 ${String(specScoreSum)} ≠ 总分 ${String(blueprint.totalScore)}（${scoreSummary}）；对不上的题请逐题核对`,
+        });
+      }
+
+      if (blueprint.difficultyMix !== undefined) {
+        for (const level of DIFFICULTY_LEVELS) {
+          const matching = specItems.filter((item) => item.difficulty === level);
+          const planned = blueprint.difficultyMix[level] ?? 0;
+          if (matching.length !== planned) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ["items"],
+              message: `逐题规格里「${DIFFICULTY_LABELS[level]}」${String(matching.length)} 道 ≠ 难度分布 ${String(planned)} 道${formatItemNumbers(matching)}`,
+            });
+          }
+        }
+      }
+
+      for (const quota of blueprint.quotas ?? []) {
+        const matching = specItems.filter(
+          (item) => item.knowledgePoint === quota.knowledgePoint && item.type === quota.type,
+        );
+        if (matching.length === quota.count) continue;
+        const pointName = pointNames.get(quota.knowledgePoint) ?? quota.knowledgePoint;
+        const verb = matching.length < quota.count ? "只写了" : "写了";
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["items"],
+          message: `配额要求「${pointName} · ${FIELD_TYPE_LABELS[quota.type]}」${String(quota.count)} 道，逐题规格${verb} ${String(matching.length)} 道${formatItemNumbers(matching)}`,
+        });
+      }
+
+      // 分节标题已经写明题型（单选题/填空题/解答题）时，逐题规格不许把别的题型排进该节。
+      specItems.forEach((item, index) => {
+        const section = blueprint.sections[item.section - 1];
+        if (section === undefined) return;
+        const expected = expectedTypesOfSection(section.title);
+        if (expected === undefined || expected.includes(item.type)) return;
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["items", index, "type"],
+          message: `第 ${String(item.number)} 题是${FIELD_TYPE_LABELS[item.type]}，但第 ${String(item.section)} 节「${section.title}」只能放${expected
+            .map((type) => FIELD_TYPE_LABELS[type])
+            .join("/")}`,
+        });
+      });
+    }
   });
 
 export type BlueprintParseResult =
@@ -305,6 +590,51 @@ export function parseBlueprint(value: unknown): BlueprintParseResult {
   if (parsed.success) return { ok: true, blueprint: parsed.data };
   const first = parsed.error.issues[0];
   return { ok: false, message: first === undefined ? "蓝图不合法" : first.message };
+}
+
+export interface BlueprintIssue {
+  /** 出问题的字段路径，例如 `items[2].score`。 */
+  readonly path: string;
+  /** 带题号/分节定位的人话消息。 */
+  readonly message: string;
+}
+
+function formatIssuePath(path: readonly (string | number)[]): string {
+  return path
+    .map((segment, index) =>
+      typeof segment === "number" ? `[${String(segment)}]` : index === 0 ? segment : `.${segment}`,
+    )
+    .join("");
+}
+
+/**
+ * 列出蓝图全部不合法之处，供教师逐条对照修改（`parseBlueprint` 只回第一条）。
+ *
+ * 消息里带上题号：教师改的是某一道题或某一节，不该只看到「分数对不上」。
+ */
+export function blueprintIssues(value: unknown): readonly BlueprintIssue[] {
+  const parsed = blueprintSchema.safeParse(value);
+  if (parsed.success) return [];
+  const rawItems =
+    typeof value === "object" && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)["items"]
+      : undefined;
+  const items = Array.isArray(rawItems) ? rawItems : [];
+  return parsed.error.issues.map((issue) => {
+    const path = formatIssuePath(issue.path);
+    const [head, index] = issue.path;
+    if (head !== "items" || typeof index !== "number") return { path, message: issue.message };
+    const raw = items[index];
+    const number =
+      typeof raw === "object" && raw !== null && !Array.isArray(raw)
+        ? (raw as Record<string, unknown>)["number"]
+        : undefined;
+    const label = typeof number === "number" ? `第 ${String(number)} 题` : `逐题规格第 ${String(index + 1)} 条`;
+    return {
+      path,
+      message: issue.message.startsWith(label) ? issue.message : `${label}：${issue.message}`,
+    };
+  });
 }
 
 /** 蓝图的一句话摘要：`8 题 / 单选 4 · 填空 2 · 简答 2 / 共 40 分 / 2 个知识点`。 */
@@ -324,6 +654,159 @@ export interface BlueprintQuotaMismatch {
   readonly type: QuotaType;
   readonly planned: number;
   readonly actual: number;
+}
+
+/** 按权重把 `total` 分成整数，和精确等于 `total`（最大余数法）。 */
+function distributeIntegers(total: number, weights: readonly number[]): readonly number[] {
+  if (weights.length === 0) return [];
+  const sum = weights.reduce((acc, weight) => acc + Math.max(0, weight), 0);
+  if (sum === 0) {
+    const zero = weights.map(() => 0);
+    if (zero.length > 0) zero[0] = total;
+    return zero;
+  }
+  const raw = weights.map((weight) => (Math.max(0, weight) / sum) * total);
+  const floors = raw.map((value) => Math.floor(value));
+  let remainder = total - floors.reduce((acc, value) => acc + value, 0);
+  const order = raw
+    .map((value, index) => ({ index, fraction: value - Math.floor(value) }))
+    .sort((left, right) => right.fraction - left.fraction || left.index - right.index);
+  for (const entry of order) {
+    if (remainder <= 0) break;
+    floors[entry.index] = (floors[entry.index] ?? 0) + 1;
+    remainder -= 1;
+  }
+  return floors;
+}
+
+/** 难度序列：按 difficultyMix 的分档依次排开（基础 → 压轴），缺省按 4:3:2:1 递进。 */
+function difficultySequence(
+  totalCount: number,
+  mix: Readonly<Partial<Record<DifficultyLevel, number>>> | undefined,
+): readonly DifficultyLevel[] {
+  const sequence: DifficultyLevel[] = [];
+  if (mix !== undefined) {
+    for (const level of DIFFICULTY_LEVELS) {
+      for (let count = 0; count < (mix[level] ?? 0); count += 1) sequence.push(level);
+    }
+    if (sequence.length === totalCount) return sequence;
+  }
+  const weights = [4, 3, 2, 1];
+  const counts = distributeIntegers(totalCount, weights);
+  return DIFFICULTY_LEVELS.flatMap((level, index) =>
+    Array.from({ length: counts[index] ?? 0 }, () => level),
+  );
+}
+
+/**
+ * 按现有蓝图摊开一份**逐题规格骨架**：题型、分节、分值、考点、难度都能算出来，
+ * **关键动作留空**——那是命题意图，只能由人（或模型）写。
+ *
+ * 因此返回值不一定能通过 `blueprintSchema`：动作没写的规格本来就不该确认生成。
+ * 返回空数组表示这份蓝图摊不出规格（没有知识点、含量表题、题型/章节自相矛盾等）。
+ */
+export function defaultItemSpecs(blueprint: FormBlueprint): readonly BlueprintItemSpec[] {
+  if (blueprint.knowledgePoints.length === 0) return [];
+  if ((blueprint.typeMix.scale ?? 0) > 0) return [];
+
+  const sectionOfItem: number[] = [];
+  blueprint.sections.forEach((section, index) => {
+    for (let count = 0; count < section.count; count += 1) sectionOfItem.push(index + 1);
+  });
+  if (sectionOfItem.length !== blueprint.totalCount) return [];
+
+  const remaining = new Map<QuotaType, number>(
+    QUOTA_TYPES.map((type) => [type, blueprint.typeMix[type] ?? 0] as const),
+  );
+  const slottedTypes: (QuotaType | undefined)[] = Array.from(
+    { length: sectionOfItem.length },
+    () => undefined,
+  );
+  const constrainedSlots: {
+    readonly itemIndex: number;
+    readonly allowed: readonly QuotaType[];
+  }[] = [];
+  const freeSlotIndices: number[] = [];
+
+  sectionOfItem.forEach((sectionIndex, itemIndex) => {
+    const title = blueprint.sections[sectionIndex - 1]?.title ?? "";
+    const expected = expectedTypesOfSection(title);
+    if (expected === undefined) {
+      freeSlotIndices.push(itemIndex);
+      return;
+    }
+    const allowed = expected.filter((type): type is QuotaType =>
+      (QUOTA_TYPES as readonly string[]).includes(type),
+    );
+    constrainedSlots.push({ itemIndex, allowed });
+  });
+
+  // 先为题型受限的分节（按可选范围最窄优先）分配容量，再填自由分节，避免自由分节抢走稀缺题型。
+  constrainedSlots.sort(
+    (left, right) => left.allowed.length - right.allowed.length || left.itemIndex - right.itemIndex,
+  );
+  for (const slot of constrainedSlots) {
+    const chosen = slot.allowed.find((type) => (remaining.get(type) ?? 0) > 0);
+    if (chosen === undefined) return [];
+    slottedTypes[slot.itemIndex] = chosen;
+    remaining.set(chosen, (remaining.get(chosen) ?? 0) - 1);
+  }
+  for (const itemIndex of freeSlotIndices) {
+    const chosen = QUOTA_TYPES.find((type) => (remaining.get(type) ?? 0) > 0);
+    if (chosen === undefined) return [];
+    slottedTypes[itemIndex] = chosen;
+    remaining.set(chosen, (remaining.get(chosen) ?? 0) - 1);
+  }
+
+  const types: QuotaType[] = [];
+  for (const chosen of slottedTypes) {
+    if (chosen === undefined) return [];
+    types.push(chosen);
+  }
+
+  const pointIds = blueprint.knowledgePoints.map((point) => point.id);
+  const quotaLeft = new Map<string, number>();
+  const quotaKeys = new Set<string>();
+  for (const quota of blueprint.quotas ?? []) {
+    const key = `${quota.knowledgePoint}\u0000${quota.type}`;
+    quotaLeft.set(key, quota.count);
+    quotaKeys.add(key);
+  }
+  const points: string[] = [];
+  let cursor = 0;
+  for (const type of types) {
+    const quota = (blueprint.quotas ?? []).find(
+      (entry) => entry.type === type && (quotaLeft.get(`${entry.knowledgePoint}\u0000${type}`) ?? 0) > 0,
+    );
+    if (quota !== undefined) {
+      points.push(quota.knowledgePoint);
+      const key = `${quota.knowledgePoint}\u0000${type}`;
+      quotaLeft.set(key, (quotaLeft.get(key) ?? 0) - 1);
+      continue;
+    }
+    // 非配额槽位必须避开已有该题型配额的考点；若无可用非配额考点（例如仅 1 个考点且配额已满），
+    // 返回空数组交由教师决定，绝不硬塞导致配额被顶超从而生成无法确认的骨架。
+    const unquotedPoints = pointIds.filter((id) => !quotaKeys.has(`${id}\u0000${type}`));
+    if (unquotedPoints.length === 0) return [];
+    points.push(unquotedPoints[cursor % unquotedPoints.length] ?? unquotedPoints[0] ?? "");
+    cursor += 1;
+  }
+
+  const scores = distributeIntegers(
+    blueprint.totalScore,
+    types.map((type) => (type === "short" ? 2 : 1)),
+  );
+  const levels = difficultySequence(blueprint.totalCount, blueprint.difficultyMix);
+
+  return types.map((type, index) => ({
+    number: index + 1,
+    section: sectionOfItem[index] ?? 1,
+    score: scores[index] ?? 0,
+    type,
+    knowledgePoint: points[index] ?? pointIds[0] ?? "",
+    difficulty: levels[index] ?? "basic",
+    action: "",
+  }));
 }
 
 /** 某个分节的题量与蓝图对不上。`actualTitle` 是成品里实际的章节标题（可能被模型改写）。 */
@@ -359,8 +842,27 @@ export interface BlueprintDeviation {
   readonly sectionMismatches: readonly BlueprintSectionMismatch[];
   /** 分节标题写明题型但混入其它题型的条目；只列有问题的题。 */
   readonly sectionTypeMismatches: readonly BlueprintSectionTypeMismatch[];
-  /** 七项全对（题量、总分、题型、知识点、配额、分节题量、分节题型）。 */
+  /** 逐题规格对账：题号 → 实际字段，列出分值/题型/考点/分节没兑现的题。 */
+  readonly itemMismatches: readonly BlueprintItemMismatch[];
+  /** 八项全对（题量、总分、题型、知识点、配额、分节题量、分节题型、逐题规格）。 */
   readonly isExact: boolean;
+}
+
+/**
+ * 某一道题没有兑现逐题规格。
+ *
+ * 定位必须落到**题号 + 字段 id**：教师拿到「第 3 题（q03）分值是 4，规格要求 5」
+ * 才能直接去改；只报「整卷有偏差」，他只能从头翻一遍。
+ */
+export interface BlueprintItemMismatch {
+  /** 蓝图里的题号（1 起）。 */
+  readonly number: number;
+  /** 成品里对应的字段 id；该题没生成出来时为空串。 */
+  readonly itemId: string;
+  /** 这一题没有生成出来（成品题目数少于规格）。 */
+  readonly missing: boolean;
+  /** 逐项偏差的人话描述。 */
+  readonly reasons: readonly string[];
 }
 
 /**
@@ -411,12 +913,91 @@ const SECTION_TYPE_PATTERNS: ReadonlyArray<readonly [RegExp, readonly FieldType[
   [/量表/u, ["scale"]],
 ];
 
-function expectedTypesOfSection(title: string): readonly FieldType[] | undefined {
+export function expectedTypesOfSection(title: string): readonly FieldType[] | undefined {
   const hits = SECTION_TYPE_PATTERNS.filter(([pattern]) => pattern.test(title)).map(
     ([, types]) => types,
   );
   if (hits.length !== 1) return undefined;
   return hits[0];
+}
+
+export type BlueprintItemBindingConflict = "position" | "section" | "type" | "knowledgePoint";
+
+export interface BlueprintItemBinding {
+  readonly spec: BlueprintItemSpec;
+  readonly matched: boolean;
+  readonly conflicts: readonly BlueprintItemBindingConflict[];
+}
+
+export interface ResolveBlueprintItemBindingsOptions {
+  /** 存在未修复的逐行错误（不含 E_ANSWER_DISPUTED 答案争议）时，全卷题位均视为不可靠。 */
+  readonly hasUnresolvedPositionGap?: boolean | undefined;
+}
+
+interface PositionedActualItem {
+  readonly item: FormItem;
+  readonly groupIndex: number;
+}
+
+function collectPositionedItems(sections: readonly ActualSection[]): readonly PositionedActualItem[] {
+  const actualItems: PositionedActualItem[] = [];
+  sections.forEach((section, groupIndex) => {
+    for (const item of section.items) actualItems.push({ item, groupIndex });
+  });
+  return actualItems;
+}
+
+function evaluateItemSpecConflicts(
+  actual: PositionedActualItem,
+  spec: BlueprintItemSpec,
+): readonly BlueprintItemBindingConflict[] {
+  const conflicts: BlueprintItemBindingConflict[] = [];
+  if (actual.groupIndex !== spec.section - 1) conflicts.push("section");
+  if (actual.item.type !== spec.type) conflicts.push("type");
+  if (knowledgePointOf(actual.item) !== spec.knowledgePoint) conflicts.push("knowledgePoint");
+  return conflicts;
+}
+
+/**
+ * 将成品非分节题按题号绑定回逐题蓝图规格，并判定题位可靠性及分节、题型、主考点是否一致。
+ * 当存在未修复的逐行缺口、分节数/总题数不一致或任一分节题量漂移时，全卷题位均不可信（fail-closed），
+ * 所有题目一律记入 `position` 冲突并停止继承材料。
+ * 分值差异仅记入分数对账，不阻断同题号同考点的材料继承；其余任一错配则视为未绑定。
+ */
+export function resolveBlueprintItemBindings(
+  items: readonly FormItem[],
+  blueprint?: FormBlueprint | null,
+  options?: ResolveBlueprintItemBindingsOptions,
+): ReadonlyMap<string, BlueprintItemBinding> {
+  const bindings = new Map<string, BlueprintItemBinding>();
+  if (blueprint?.items === undefined || blueprint.items.length === 0) return bindings;
+  const sections = groupBySection(items);
+  const actualItems = collectPositionedItems(sections);
+  const specByNumber = new Map<number, BlueprintItemSpec>();
+  for (const spec of blueprint.items) {
+    specByNumber.set(spec.number, spec);
+  }
+  const hasGlobalPositionGap =
+    options?.hasUnresolvedPositionGap === true ||
+    sections.length !== blueprint.sections.length ||
+    actualItems.length !== blueprint.totalCount ||
+    blueprint.sections.some(
+      (planned, groupIndex) => (sections[groupIndex]?.items.length ?? 0) !== planned.count,
+    );
+
+  actualItems.forEach((actual, index) => {
+    const spec = specByNumber.get(index + 1);
+    if (spec === undefined) return;
+    const conflicts: BlueprintItemBindingConflict[] = [];
+    if (hasGlobalPositionGap) conflicts.push("position");
+    conflicts.push(...evaluateItemSpecConflicts(actual, spec));
+    bindings.set(actual.item.id, {
+      spec,
+      matched: conflicts.length === 0,
+      conflicts,
+    });
+  });
+  return bindings;
 }
 
 /**
@@ -504,6 +1085,63 @@ export function compareWithBlueprint(
 
   const countDelta = items.length - blueprint.totalCount;
   const scoreDelta = form.totalScore - blueprint.totalScore;
+
+  // 逐题规格：按题号对成品里的题目（含所在分节）逐项核分。没有逐题规格时这一项为空，
+  // 旧蓝图与旧回放的对照结果与改动前逐字段相同。
+  const itemMismatches: BlueprintItemMismatch[] = [];
+  const specItems = [...(blueprint.items ?? [])].sort((left, right) => left.number - right.number);
+  if (specItems.length > 0) {
+    const actualItems = collectPositionedItems(sections);
+    const pointNames = new Map(
+      blueprint.knowledgePoints.map((point) => [point.id, point.name] as const),
+    );
+    for (const spec of specItems) {
+      const actual = actualItems[spec.number - 1];
+      if (actual === undefined) {
+        itemMismatches.push({
+          number: spec.number,
+          itemId: "",
+          missing: true,
+          reasons: ["这一题没有生成出来"],
+        });
+        continue;
+      }
+      const reasons: string[] = [];
+      const conflicts = evaluateItemSpecConflicts(actual, spec);
+      if (conflicts.includes("section")) {
+        const actualTitle = sections[actual.groupIndex]?.title ?? "（未分节）";
+        const plannedTitle = blueprint.sections[spec.section - 1]?.title;
+        reasons.push(
+          `分节是「${actualTitle}」，规格要求第 ${String(spec.section)} 节${plannedTitle === undefined ? "" : `「${plannedTitle}」`}`,
+        );
+      }
+      if (conflicts.includes("type")) {
+        reasons.push(
+          `题型是${FIELD_TYPE_LABELS[actual.item.type]}，规格要求${FIELD_TYPE_LABELS[spec.type]}`,
+        );
+      }
+      const actualScore = scoreOfItem(actual.item);
+      if (actualScore !== spec.score) {
+        reasons.push(`分值是 ${String(actualScore)}，规格要求 ${String(spec.score)}`);
+      }
+      if (conflicts.includes("knowledgePoint")) {
+        const actualPoint = knowledgePointOf(actual.item);
+        const actualName =
+          actualPoint === undefined ? "未填" : (pointNames.get(actualPoint) ?? actualPoint);
+        const plannedName = pointNames.get(spec.knowledgePoint) ?? spec.knowledgePoint;
+        reasons.push(`主考点是${actualName}，规格要求${plannedName}`);
+      }
+      if (reasons.length > 0) {
+        itemMismatches.push({
+          number: spec.number,
+          itemId: actual.item.id,
+          missing: false,
+          reasons,
+        });
+      }
+    }
+  }
+
   const isExact =
     countDelta === 0 &&
     scoreDelta === 0 &&
@@ -512,7 +1150,8 @@ export function compareWithBlueprint(
     extraKnowledgePoints.length === 0 &&
     quotaMismatches.length === 0 &&
     sectionMismatches.length === 0 &&
-    sectionTypeMismatches.length === 0;
+    sectionTypeMismatches.length === 0 &&
+    itemMismatches.length === 0;
 
   return {
     countDelta,
@@ -523,8 +1162,24 @@ export function compareWithBlueprint(
     quotaMismatches,
     sectionMismatches,
     sectionTypeMismatches,
+    itemMismatches,
     isExact,
   };
+}
+
+/** 该题计入总分的分值（与 `server/src/grading.ts` 的 `maxScoreOf` 同口径：量表/分节不计分）。 */
+function scoreOfItem(item: FormItem): number {
+  switch (item.type) {
+    case "single":
+    case "multi":
+    case "fill":
+    case "number":
+    case "short":
+      return item.score ?? 0;
+    case "scale":
+    case "section":
+      return 0;
+  }
 }
 
 /** `knowledgePoint` 只有部分题型有；用窄属性读，避免为它写一套类型守卫。 */
@@ -566,6 +1221,28 @@ interface FigureRule {
 /** 题干明确要求配图、作图或看图的强正向信号（优先级高于负向代数排除）。 */
 const EXPLICIT_FIGURE_CUE_PATTERN =
   /如图所示|如图|见图|下图|右图|左图|图中|示意图|几何图|电路图|光路图|装置图|实验图|受力分析|受力图|函数图[像象]|图[像象]|草图|画出|绘制|作图|平面直角坐标系/u;
+
+/** 蓝图材料要求明确表明禁止或不需要配图的词（区分“纯文字”与明确“不要画电路图/不需要图表”等拒图指令）。 */
+const MATERIAL_EXPLICIT_NO_FIGURE_PATTERN =
+  /(?:无|无需|不用|不|不要|不需要)(?:额外|任何)?(?:配图|画图|作图|附图|附带图形|图形|图示|图表|图像)|(?:无需|不用|不|不要|不需要)(?:绘制|画出|画|附带|附)[\u4e00-\u9fa5A-Za-z0-9]{0,8}图[表像象形]?|无图/u;
+/** 蓝图材料要求需要绘制或展示图形的词。 */
+const MATERIAL_FIGURE_PATTERN =
+  /配图|图形|函数图|几何图|结构图|线框图|矢量图|曲线图|函数曲线|变化曲线|折线图|柱状图|条形图|饼图|散点图|统计图|直方图|分布图|趋势图|走势图|对比图|图表/u;
+/** 题干显式引用图形的词（供教师预览核对材料状态）。 */
+const STEM_FIGURE_REFERENCE_PATTERN = /如图所示|如图|见图|下图|右图|左图|图中/u;
+
+/** 蓝图材料要求是否明确需要配图（显式拒图指令优先，混合纯文字与图表描述时按图表 cue 识别）。 */
+export function materialRequiresFigure(material: string | undefined): boolean {
+  const trimmed = material?.trim() ?? "";
+  if (trimmed === "") return false;
+  if (MATERIAL_EXPLICIT_NO_FIGURE_PATTERN.test(trimmed)) return false;
+  return EXPLICIT_FIGURE_CUE_PATTERN.test(trimmed) || MATERIAL_FIGURE_PATTERN.test(trimmed);
+}
+
+/** 题干是否显式引用了图形（例如「如图所示」「如图」）。 */
+export function stemReferencesFigure(stem: string): boolean {
+  return STEM_FIGURE_REFERENCE_PATTERN.test(stem);
+}
 
 /**
  * 强学科视觉/几何/图像/实验正向规则（按专有度排序，规避关键字碰撞）。
@@ -843,14 +1520,15 @@ export function assessBlueprintFigureEligibility(
  * 优先级：
  * 1. 分节与量表永不配图。
  * 2. 若 `blueprint.figurePlan` 显式关闭了该题所属考点，直接返回不可配图。
- * 3. 若题干本身命中几何/函数图像/理化实验或显式配图词，判定可配图。
- * 4. 若题干命中纯代数负向特征（复数、二项式、集合、数列、纯分段求值等），判定不可配图
+ * 3. 若题干本身命中显式配图词，或逐题规格材料要求明确需要配图，判定可配图。
+ * 4. 若题干命中几何/函数图像/理化实验，判定可配图；纯代数负向特征判定不可配图
  *    （除非教师在蓝图中对该原本非推荐考点显式强制开启）。
  * 5. 若题干语义中性，但所属考点在蓝图中已启用自动配图，则继承考点建议。
  */
 export function assessItemFigureEligibility(
   item: FormItem,
   blueprint?: FormBlueprint,
+  itemSpec?: BlueprintItemSpec,
 ): ItemFigureEligibility {
   if (item.type === "section" || item.type === "scale") {
     return { eligible: false, reason: "非学科题目无需自动配图" };
@@ -886,6 +1564,18 @@ export function assessItemFigureEligibility(
       eligible: true,
       ...(templateHint === undefined ? {} : { templateHint }),
       reason: stemResult.reason,
+    };
+  }
+
+  // 1.5) 蓝图逐题规格材料要求明确需要配图（前提：蓝图未显式关闭该考点）
+  if (materialRequiresFigure(itemSpec?.material)) {
+    const materialResult = assessTextFigureEligibility(itemSpec?.material ?? "");
+    const templateHint =
+      materialResult.templateHint ?? stemResult.templateHint ?? kpEntry?.templateHint;
+    return {
+      eligible: true,
+      ...(templateHint === undefined ? {} : { templateHint }),
+      reason: "蓝图逐题材料要求需要配图",
     };
   }
 

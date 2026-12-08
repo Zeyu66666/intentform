@@ -2,9 +2,16 @@ import { createHash } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
-import { SCHEMA_VERSION } from "@intentform/schema";
+import { SCHEMA_VERSION, type FormBlueprint } from "@intentform/schema";
 
-import { REPLAY_HASH_PATTERN, normalizeRequirement, replayKey, requirementPreview } from "./replay-key.ts";
+import { buildUserPrompt } from "./prompt.ts";
+import {
+  REPLAY_HASH_PATTERN,
+  blueprintFingerprint,
+  normalizeRequirement,
+  replayKey,
+  requirementPreview,
+} from "./replay-key.ts";
 
 const MODEL = "deepseek-chat";
 const PROMPT = "generate.v1";
@@ -100,5 +107,131 @@ describe("replayKey · 参考卷指纹", () => {
     expect(withRef).not.toBe(replayKey(base));
     expect(withRef).toBe(sameRef);
     expect(withRef).not.toBe(otherRef);
+  });
+});
+
+describe("replayKey · 蓝图指纹", () => {
+  const requirement = "出一份二次函数测验";
+  const base = { requirement, model: MODEL, promptVersion: "generate.v8", schemaVersion: SCHEMA_VERSION };
+  const bpA: FormBlueprint = {
+    title: "二次函数测验",
+    kind: "quiz",
+    sections: [{ title: "基础", count: 1 }],
+    totalCount: 1,
+    typeMix: { single: 1 },
+    totalScore: 5,
+    knowledgePoints: [{ id: "kp_open", name: "开口方向" }],
+    items: [
+      {
+        number: 1,
+        section: 1,
+        score: 5,
+        type: "single",
+        knowledgePoint: "kp_open",
+        difficulty: "basic",
+        action: "读出开口方向",
+      },
+    ],
+  };
+
+  it("没有蓝图时指纹为空且与旧公式逐字节相同", () => {
+    expect(blueprintFingerprint(undefined)).toBe("");
+    const expected = createHash("sha256")
+      .update([normalizeRequirement(requirement), MODEL, "generate.v8", `v${String(SCHEMA_VERSION)}`].join("\u0000"), "utf8")
+      .digest("hex");
+    expect(replayKey(base)).toBe(expected);
+  });
+
+  it("带蓝图换键；改逐题题型/分值/考点换键；字段键序不同不换键", () => {
+    const keyA = replayKey({ ...base, blueprint: bpA });
+    expect(keyA).not.toBe(replayKey(base));
+
+    const reordered: FormBlueprint = {
+      items: [
+        {
+          action: "读出开口方向",
+          difficulty: "basic",
+          knowledgePoint: "kp_open",
+          type: "single",
+          score: 5,
+          section: 1,
+          number: 1,
+        },
+      ],
+      knowledgePoints: [{ name: "开口方向", id: "kp_open" }],
+      totalScore: 5,
+      typeMix: { single: 1 },
+      totalCount: 1,
+      sections: [{ count: 1, title: "基础" }],
+      kind: "quiz",
+      title: "二次函数测验",
+    };
+    expect(replayKey({ ...base, blueprint: reordered })).toBe(keyA);
+
+    const changedScore: FormBlueprint = {
+      ...bpA,
+      totalScore: 6,
+      items: [{ ...bpA.items![0]!, score: 6 }],
+    };
+    expect(replayKey({ ...base, blueprint: changedScore })).not.toBe(keyA);
+
+    const changedType: FormBlueprint = {
+      ...bpA,
+      typeMix: { fill: 1 },
+      items: [{ ...bpA.items![0]!, type: "fill" }],
+    };
+    expect(replayKey({ ...base, blueprint: changedType })).not.toBe(keyA);
+  });
+
+  it("逐题 items 数组仅重排顺序时不改变提示词也不换回放键；sections 换序必须换键", () => {
+    const bpOrdered: FormBlueprint = {
+      title: "函数两题测",
+      kind: "quiz",
+      sections: [
+        { title: "单选题", count: 1 },
+        { title: "填空题", count: 1 },
+      ],
+      totalCount: 2,
+      typeMix: { single: 1, fill: 1 },
+      totalScore: 10,
+      knowledgePoints: [{ id: "kp_open", name: "开口方向" }],
+      items: [
+        {
+          number: 1,
+          section: 1,
+          score: 5,
+          type: "single",
+          knowledgePoint: "kp_open",
+          difficulty: "basic",
+          action: "读开口方向",
+        },
+        {
+          number: 2,
+          section: 2,
+          score: 5,
+          type: "fill",
+          knowledgePoint: "kp_open",
+          difficulty: "standard",
+          action: "写顶点横坐标",
+        },
+      ],
+    };
+    const bpReversedItems: FormBlueprint = {
+      ...bpOrdered,
+      items: [bpOrdered.items![1]!, bpOrdered.items![0]!],
+    };
+    const bpSwappedSections: FormBlueprint = {
+      ...bpOrdered,
+      sections: [bpOrdered.sections[1]!, bpOrdered.sections[0]!],
+    };
+
+    expect(blueprintFingerprint(bpReversedItems)).toBe(blueprintFingerprint(bpOrdered));
+    expect(replayKey({ ...base, blueprint: bpReversedItems })).toBe(
+      replayKey({ ...base, blueprint: bpOrdered }),
+    );
+    expect(buildUserPrompt(base.requirement, bpReversedItems)).toBe(
+      buildUserPrompt(base.requirement, bpOrdered),
+    );
+    expect(blueprintFingerprint(bpSwappedSections)).not.toBe(blueprintFingerprint(bpOrdered));
   });
 });

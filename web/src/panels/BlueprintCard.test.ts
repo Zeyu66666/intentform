@@ -98,3 +98,213 @@ describe("BlueprintCard 的知识点标签", () => {
     expect(markup).not.toContain("kp_complex_num");
   });
 });
+
+describe("BlueprintCard 的逐题规格", () => {
+  const SPEC_BLUEPRINT = {
+    title: "二次函数入门",
+    kind: "quiz",
+    sections: [{ title: "基础", count: 2 }],
+    totalCount: 2,
+    typeMix: { single: 2 },
+    totalScore: 10,
+    knowledgePoints: [{ id: "kp_op", name: "开口方向" }],
+    items: [
+      {
+        number: 1,
+        section: 1,
+        score: 5,
+        type: "single",
+        knowledgePoint: "kp_op",
+        difficulty: "basic",
+        action: "说出抛物线的开口方向",
+      },
+      {
+        number: 2,
+        section: 1,
+        score: 5,
+        type: "single",
+        knowledgePoint: "kp_op",
+        difficulty: "basic",
+        action: "",
+      },
+    ],
+  } as const satisfies FormBlueprint;
+
+  it("逐行渲染题号、题型、分值、考点与关键动作，不把内部 id 当文本", () => {
+    const markup = renderToStaticMarkup(
+      createElement(BlueprintCard, {
+        blueprint: SPEC_BLUEPRINT,
+        onConfirm: () => undefined,
+        onSkip: () => undefined,
+        onChange: () => undefined,
+      }),
+    );
+
+    expect(markup).toContain('data-testid="plan-items"');
+    expect(markup).toContain('data-testid="plan-item"');
+    expect(markup).toContain("第 2 题");
+    expect(markup).toContain("说出抛物线的开口方向");
+    expect(markup).toContain("开口方向");
+    expect(markup).not.toContain(">kp_op<");
+  });
+
+  it("关键动作没写时逐条点名，并挡住确认按钮", () => {
+    const markup = renderToStaticMarkup(
+      createElement(BlueprintCard, {
+        blueprint: SPEC_BLUEPRINT,
+        onConfirm: () => undefined,
+        onSkip: () => undefined,
+        onChange: () => undefined,
+      }),
+    );
+
+    expect(markup).toContain('data-testid="plan-issues"');
+    expect(markup).toContain("第 2 题：关键动作至少要写清楚学生要做什么");
+    expect(markup).toMatch(/data-testid="plan-confirm"[^>]*disabled/u);
+  });
+
+  it("没有逐题规格时给出补全入口，而不是一排空行", () => {
+    const blueprint = {
+      title: "二次函数入门",
+      kind: "quiz",
+      sections: [{ title: "基础", count: 2 }],
+      totalCount: 2,
+      typeMix: { single: 2 },
+      totalScore: 10,
+      knowledgePoints: [{ id: "kp_op", name: "开口方向" }],
+    } as const satisfies FormBlueprint;
+
+    const markup = renderToStaticMarkup(
+      createElement(BlueprintCard, {
+        blueprint,
+        onConfirm: () => undefined,
+        onSkip: () => undefined,
+        onChange: () => undefined,
+      }),
+    );
+
+    expect(markup).toContain('data-testid="plan-items-add"');
+    expect(markup).not.toContain('data-testid="plan-item"');
+    expect(markup).toContain("按这个结构生成");
+  });
+
+  it("逐题规格指向已删分节或已删考点时展示禁用占位选项，且不暴露内部 id", () => {
+    const brokenRefs: FormBlueprint = {
+      ...SPEC_BLUEPRINT,
+      items: [
+        {
+          number: 1,
+          section: 2,
+          score: 5,
+          type: "single",
+          knowledgePoint: "kp_deleted",
+          difficulty: "basic",
+          action: "说出抛物线的开口方向",
+        },
+        SPEC_BLUEPRINT.items[1],
+      ],
+    };
+
+    const markup = renderToStaticMarkup(
+      createElement(BlueprintCard, {
+        blueprint: brokenRefs,
+        onConfirm: () => undefined,
+        onSkip: () => undefined,
+        onChange: () => undefined,
+      }),
+    );
+
+    expect(markup).toContain("第 2 节（已删）");
+    expect(markup).toContain("已删考点（请重选）");
+    expect(markup).not.toContain(">kp_deleted<");
+    const issuesMarkup = markup.slice(markup.indexOf('data-testid="plan-issues"'));
+    expect(issuesMarkup).toContain("第 1 题的主考点已删除，请重新选择");
+    expect(issuesMarkup).not.toContain("kp_deleted");
+  });
+
+  it("分节标记为 0 时展示「已删分节（请重选）」；超过 6 条错误提供展开切换按钮", () => {
+    const manyErrorsBlueprint: FormBlueprint = {
+      title: "多错蓝图",
+      kind: "quiz",
+      sections: [{ title: "一、选择题", count: 7 }],
+      totalCount: 7,
+      typeMix: { single: 7 },
+      totalScore: 35,
+      knowledgePoints: [{ id: "kp_1", name: "知识点一" }],
+      items: [
+        { number: 1, section: 0, score: 5, type: "single", knowledgePoint: "kp_1", difficulty: "basic", action: "" },
+        { number: 2, section: 1, score: 5, type: "single", knowledgePoint: "kp_1", difficulty: "basic", action: "" },
+        { number: 3, section: 1, score: 5, type: "single", knowledgePoint: "kp_1", difficulty: "basic", action: "" },
+        { number: 4, section: 1, score: 5, type: "single", knowledgePoint: "kp_1", difficulty: "basic", action: "" },
+        { number: 5, section: 1, score: 5, type: "single", knowledgePoint: "kp_1", difficulty: "basic", action: "" },
+        { number: 6, section: 1, score: 5, type: "single", knowledgePoint: "kp_1", difficulty: "basic", action: "" },
+        { number: 7, section: 1, score: 5, type: "single", knowledgePoint: "kp_1", difficulty: "basic", action: "" },
+      ],
+    };
+    const markup = renderToStaticMarkup(
+      createElement(BlueprintCard, {
+        blueprint: manyErrorsBlueprint,
+        onConfirm: () => undefined,
+        onSkip: () => undefined,
+        onChange: () => undefined,
+      }),
+    );
+
+    expect(markup).toContain("已删分节（请重选）");
+    expect(markup).toContain('data-testid="plan-issues-toggle"');
+    expect(markup).toContain("展开其余");
+  });
+
+  it("已有逐题规格时展示新增一题与逐行删题入口，总题量增加后新增按钮立即可点", () => {
+    const fullMarkup = renderToStaticMarkup(
+      createElement(BlueprintCard, {
+        blueprint: SPEC_BLUEPRINT,
+        onConfirm: () => undefined,
+        onSkip: () => undefined,
+        onChange: () => undefined,
+      }),
+    );
+    expect(fullMarkup).toContain('data-testid="plan-items-append"');
+    expect(fullMarkup).toMatch(/data-testid="plan-items-append"[^>]*\sdisabled=""/u);
+    expect(fullMarkup).toContain('data-testid="plan-item-remove-1"');
+    expect(fullMarkup).toContain('data-testid="plan-item-remove-2"');
+
+    const expandedMarkup = renderToStaticMarkup(
+      createElement(BlueprintCard, {
+        blueprint: {
+          ...SPEC_BLUEPRINT,
+          sections: [{ title: "基础", count: 3 }],
+          totalCount: 3,
+          typeMix: { single: 3 },
+          totalScore: 15,
+        },
+        onConfirm: () => undefined,
+        onSkip: () => undefined,
+        onChange: () => undefined,
+      }),
+    );
+    expect(expandedMarkup).toContain('data-testid="plan-items-append"');
+    expect(expandedMarkup).not.toMatch(/data-testid="plan-items-append"[^>]*\sdisabled=""/u);
+  });
+
+  it("P2-1：含量表题型或分节题量失衡时禁用新增一题按钮并展示可读原因", () => {
+    const scaleBlocked: FormBlueprint = {
+      ...SPEC_BLUEPRINT,
+      sections: [{ title: "综合", count: 3 }],
+      totalCount: 3,
+      typeMix: { single: 2, scale: 1 },
+      totalScore: 15,
+    };
+    const markup = renderToStaticMarkup(
+      createElement(BlueprintCard, {
+        blueprint: scaleBlocked,
+        onConfirm: () => undefined,
+        onSkip: () => undefined,
+        onChange: () => undefined,
+      }),
+    );
+    expect(markup).toMatch(/data-testid="plan-items-append"[^>]*\sdisabled=""/u);
+    expect(markup).toContain('data-testid="plan-items-append-reason"');
+    expect(markup).toContain("量表");
+  });
+});

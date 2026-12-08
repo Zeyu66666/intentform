@@ -10,6 +10,8 @@ import { useMemo, useState } from "react";
 
 import {
   ERROR_HINTS,
+  resolveBlueprintItemBindings,
+  type BlueprintItemMismatch,
   type FormBlueprint,
   type FormItem,
   type Objective,
@@ -17,9 +19,17 @@ import {
 } from "@intentform/schema";
 
 import type { ApiResult } from "../api/http";
-import type { PreviewFigureEntry } from "../figure/auto-preview";
+import {
+  figureContentSignatureOf,
+  hasUnresolvedPositionGapFromErrors,
+  type PreviewFigureEntry,
+} from "../figure/auto-preview";
 import { svgToDataUrl } from "../figure/rasterize";
-import { summarizeBlueprintDiff } from "./blueprint-compare";
+import {
+  assessPreviewMaterialStatus,
+  summarizeBlueprintDiff,
+  type PreviewMaterialNotice,
+} from "./blueprint-compare";
 import { GeneratedItemEditor } from "./GeneratedItemEditor";
 import {
   extractDisputes,
@@ -108,6 +118,28 @@ export function PreviewPanel({
       fields.map((entry) => entry.node),
     );
   }, [status, mode, blueprint, fields]);
+  const hasUnresolvedPositionGap = useMemo(
+    () => hasUnresolvedPositionGapFromErrors(errors),
+    [errors],
+  );
+  const itemBindingById = useMemo(
+    () =>
+      resolveBlueprintItemBindings(
+        fields.map((entry) => entry.node),
+        blueprint,
+        { hasUnresolvedPositionGap },
+      ),
+    [fields, blueprint, hasUnresolvedPositionGap],
+  );
+  const itemMismatchById = useMemo(() => {
+    const map = new Map<string, BlueprintItemMismatch>();
+    for (const entry of blueprintDiff?.deviation.itemMismatches ?? []) {
+      if (!entry.missing && entry.itemId !== "") {
+        map.set(entry.itemId, entry);
+      }
+    }
+    return map;
+  }, [blueprintDiff]);
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex flex-wrap items-center gap-2 border-b border-line px-2 py-1">
@@ -194,7 +226,25 @@ export function PreviewPanel({
               const explanationBaseline = hasBaseline
                 ? explanationBaselines[entry.node.id]
                 : undefined;
-              const previewFigure = previewFigures?.[entry.node.id];
+              const itemMismatch = mode === "edit" ? itemMismatchById.get(entry.node.id) : undefined;
+              const itemBinding = itemBindingById.get(entry.node.id);
+              const matchedSpec = itemBinding?.matched === true ? itemBinding.spec : undefined;
+              const rawPreviewFigure = previewFigures?.[entry.node.id];
+              const expectedFigureSig = figureContentSignatureOf(entry.node, matchedSpec);
+              const previewFigure =
+                rawPreviewFigure !== undefined &&
+                rawPreviewFigure.status !== "removed" &&
+                rawPreviewFigure.contentSignature !== undefined &&
+                rawPreviewFigure.contentSignature !== expectedFigureSig
+                  ? undefined
+                  : rawPreviewFigure;
+              const materialNotice: PreviewMaterialNotice | null =
+                mode === "edit"
+                  ? assessPreviewMaterialStatus(entry.node, itemBinding?.spec, previewFigure, {
+                      specMatched: itemBinding?.matched ?? true,
+                      ...(itemBinding === undefined ? {} : { conflicts: itemBinding.conflicts }),
+                    })
+                  : null;
               const borderClass = hasGenericError
                 ? "rounded-md border border-danger p-1"
                 : dispute !== undefined
@@ -203,6 +253,40 @@ export function PreviewPanel({
 
               return (
                 <div key={entry.node.id} className={borderClass}>
+                  {itemMismatch === undefined ? null : (
+                    <p
+                      data-testid={`blueprint-item-mismatch-${entry.node.id}`}
+                      className="mb-1 m-0 rounded-sm border border-danger bg-bg px-2 py-1 text-xs text-danger"
+                    >
+                      {`第 ${String(itemMismatch.number)} 题（${itemMismatch.itemId}）与蓝图偏差：${itemMismatch.reasons.join("；")}`}
+                    </p>
+                  )}
+                  {materialNotice === null ? null : (
+                    <div
+                      data-testid={`preview-material-status-${entry.node.id}`}
+                      className={`mb-1 flex flex-wrap items-center gap-2 rounded-sm border bg-bg px-2 py-1 text-xs ${
+                        materialNotice.tone === "missing"
+                          ? "border-danger text-danger"
+                          : materialNotice.tone === "ok"
+                            ? "border-success text-success"
+                            : "border-line text-muted"
+                      }`}
+                    >
+                      <span>{materialNotice.label}</span>
+                      {status === "done" && materialNotice.needsFigureAction && onRegenerateFigure !== undefined ? (
+                        <button
+                          type="button"
+                          data-testid={`preview-material-generate-${entry.node.id}`}
+                          onClick={() => {
+                            onRegenerateFigure(entry.node);
+                          }}
+                          className="rounded-sm border border-line bg-surface px-2 py-0.5 text-xs text-ink hover:border-accent hover:text-accent"
+                        >
+                          生成配图
+                        </button>
+                      ) : null}
+                    </div>
+                  )}
                   {hasGenericError ? (
                     <div className="mb-1">
                       <p className="m-0 text-xs text-danger">

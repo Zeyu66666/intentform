@@ -16,7 +16,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { SCHEMA_VERSION } from "@intentform/schema";
-import type { SchemaVersion } from "@intentform/schema";
+import type { FormBlueprint, SchemaVersion } from "@intentform/schema";
 
 import { LlmError } from "./errors.ts";
 import { asRecord, readNumber, readString, tryParseJson } from "./json.ts";
@@ -93,6 +93,8 @@ export interface CreateFixtureMetaInput {
   readonly model: string;
   readonly promptVersion: string;
   readonly schemaVersion: SchemaVersion;
+  readonly reference?: string | undefined;
+  readonly blueprint?: FormBlueprint | undefined;
   /** `describeUpstream()` 的产物，例如 `local-stub:127.0.0.1:53101`。 */
   readonly upstream: string;
   /** 录制完成的那一刻。由调用方传 `new Date()`，测试注入固定值。 */
@@ -122,6 +124,8 @@ export function createFixtureMeta(
     model: input.model,
     promptVersion: input.promptVersion,
     schemaVersion: input.schemaVersion,
+    reference: input.reference,
+    blueprint: input.blueprint,
   });
   return {
     recordedAt: input.recordedAt.toISOString(),
@@ -210,6 +214,20 @@ function missing(hash: string, dir: string): LlmError {
   return new LlmError("llm_config", REPLAY_MISS_HINT, {
     detail: `no fixture for hash ${hash} under ${dir}`,
   });
+}
+
+/**
+ * 这个错误是不是「本机没有这条录像」（而不是文件损坏）。
+ *
+ * 回放读取版本兼容链时只对**未命中**换下一个版本；文件损坏必须立刻报错，
+ * 不能拿「换个版本试试」把损坏藏起来。
+ */
+export function isReplayMissError(error: unknown): boolean {
+  return (
+    error instanceof LlmError &&
+    error.code === "llm_config" &&
+    (error.detail ?? "").startsWith("no fixture for hash ")
+  );
 }
 
 /** 一行 → chunk；形状不对返回 `undefined`（由调用方统一报损坏）。 */
@@ -349,4 +367,19 @@ export async function readFixture(dir: string, hash: string): Promise<LoadedFixt
   }
 
   return { hash, chunks, meta };
+}
+
+/**
+ * 只对「未命中」返回 `null`，其它错误（损坏、键非法、读盘失败）照常抛出。
+ *
+ * 回放的版本兼容链用它逐版本探测：`null` 才值得换下一个提示词版本再试，
+ * 损坏必须当场报错——兼容读取不能把损坏的录像藏起来。
+ */
+export async function tryReadFixture(dir: string, hash: string): Promise<LoadedFixture | null> {
+  try {
+    return await readFixture(dir, hash);
+  } catch (error) {
+    if (isReplayMissError(error)) return null;
+    throw error;
+  }
 }

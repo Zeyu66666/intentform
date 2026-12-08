@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { formItemSchema, parseDisputePayload, parseVerifySummary, SCHEMA_VERSION } from "@intentform/schema";
-import type { SseEventBody } from "@intentform/schema";
+import type { FormKind, SseEventBody } from "@intentform/schema";
 
 import { checkFixtures } from "./check-fixtures.ts";
 import { LlmError } from "./errors.ts";
@@ -95,8 +95,9 @@ describe("generateForm · mock 模式", () => {
     expect(phases.at(-1)).toBe("done");
 
     const fields = bodies.filter((body): body is Extract<SseEventBody, { type: "field" }> => body.type === "field");
-    // 5 个一次通过 + 1 个修复后补上的（索引按通过顺序分配，所以补上的排在最后）。
-    expect(fields.map((field) => field.index)).toEqual([0, 1, 2, 3, 4, 5]);
+    // 5 个一次通过 + 1 个修复后按原槽位（index=2）补回，绝不追加到卷尾导致题序错位。
+    expect(fields.map((field) => field.index)).toEqual([0, 1, 3, 4, 5, 2]);
+    expect(fields.map((field) => field.index).sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5]);
     for (const field of fields) expect(() => formItemSchema.parse(field.node)).not.toThrow();
 
     const done = bodies.at(-1);
@@ -494,6 +495,44 @@ describe("generateForm · 蓝图阶段（R-06）", () => {
     expect(
       bodies.some((body) => body.type === "thinking" && body.delta.includes("蓝图")),
     ).toBe(false);
+  });
+
+  it("蓝图带逐题规格时按题号报告没兑现的偏差（修复环保留原槽位，只点名真正缺考点的第 5 题）", async () => {
+    // mock 内置脚本中 q_repair_demo 位于原槽位第 2 题；修复后回到第 2 题原位，第 1–4 题完全对齐，
+    // 仅第 5 题 q_short 缺少 knowledgePoint，蓝图对照应精确点名「第 5 题（q_short）」而非把第 2 题推到卷尾。
+    const specBlueprint = {
+      title: "mock 逐题对账",
+      kind: "quiz",
+      sections: [{ title: "模拟表单", count: 5 }],
+      totalCount: 5,
+      typeMix: { single: 2, fill: 1, number: 1, short: 1 },
+      totalScore: 25,
+      knowledgePoints: [{ id: "kp_basic", name: "基础计算" }],
+      difficultyMix: { basic: 2, standard: 2, comprehensive: 1, advanced: 0 },
+      items: [
+        { number: 1, section: 1, score: 5, type: "single", knowledgePoint: "kp_basic", difficulty: "basic", action: "直接读出加法结果" },
+        { number: 2, section: 1, score: 5, type: "single", knowledgePoint: "kp_basic", difficulty: "basic", action: "改正错误选项" },
+        { number: 3, section: 1, score: 5, type: "fill", knowledgePoint: "kp_basic", difficulty: "standard", action: "在等式中填出未知数" },
+        { number: 4, section: 1, score: 5, type: "number", knowledgePoint: "kp_basic", difficulty: "standard", action: "开方求值" },
+        { number: 5, section: 1, score: 5, type: "short", knowledgePoint: "kp_basic", difficulty: "comprehensive", action: "写一条建议并说明理由" },
+      ],
+    } as const;
+
+    const bodies: SseEventBody[] = [];
+    for await (const body of generateForm(
+      { config: MOCK_CONFIG },
+      { requirement: "出一份初二数学测验，5 道题", blueprint: specBlueprint },
+    )) {
+      bodies.push(body);
+    }
+    const note = bodies.find(
+      (body) => body.type === "thinking" && body.delta.startsWith("蓝图对照："),
+    );
+    expect(note).toBeDefined();
+    const text = note?.type === "thinking" ? note.delta : "";
+    expect(text).toContain("逐题：");
+    expect(text).toContain("第 5 题（q_short）");
+    expect(text).not.toContain("q_repair_demo");
   });
 });
 
@@ -1454,5 +1493,160 @@ describe("generateForm · 出题 explanation 与 answer 高置信自洽纠偏/�
     for (const c of cases) {
       expect(bodies.some((b) => b.type === "field_error" && b.id === c.id)).toBe(true);
     }
+  });
+
+  it("省略外层 kind 时优先采纳 blueprint.kind，不被需求文本里的「调查问卷」关键词推翻", async () => {
+    let seenInputKind: FormKind | undefined;
+    const baseSource = scriptedSource(mockLines("做一份课堂学情调查问卷", "quiz"), "mock");
+    const spySource: DeltaSource = {
+      label: "mock",
+      async *stream(input) {
+        seenInputKind = input.kind;
+        yield* baseSource.stream(input);
+      },
+    };
+    const quizBlueprint = {
+      title: "数学测验蓝图",
+      kind: "quiz" as const,
+      sections: [{ title: "基础题", count: 1 }],
+      totalCount: 1,
+      typeMix: { single: 1 },
+      totalScore: 5,
+      knowledgePoints: [{ id: "kp_basic", name: "基础运算" }],
+      items: [
+        {
+          number: 1,
+          section: 1,
+          score: 5,
+          type: "single" as const,
+          knowledgePoint: "kp_basic",
+          difficulty: "basic" as const,
+          action: "计算加法结果",
+        },
+      ],
+    };
+
+    const bodies: SseEventBody[] = [];
+    for await (const body of generateForm(
+      { config: MOCK_CONFIG, source: spySource },
+      { requirement: "做一份课堂学情调查问卷", blueprint: quizBlueprint },
+    )) {
+      bodies.push(body);
+    }
+    expect(seenInputKind).toBe("quiz");
+    expect(
+      bodies.some(
+        (b) => b.type === "thinking" && b.kind === "summary" && b.delta.includes("判定为 考卷"),
+      ),
+    ).toBe(true);
+    expect(bodies.at(-1)?.type).toBe("done");
+  });
+
+  it("P1-2 回归：两道同节同考点同分值单选，第 1 题经修复环补回后仍保留原题位（index=1），绝不与第 2 题互换材料", async () => {
+    const secLine = JSON.stringify({ type: "section", id: "sec_1", title: "一、单选题" });
+    // 第 1 题首发答案越界触发修复环
+    const brokenQ1 = JSON.stringify({
+      type: "single",
+      id: "q_one",
+      title: "观察上开口抛物线，求顶点纵坐标",
+      required: true,
+      score: 5,
+      bloom: "understand",
+      knowledgePoint: "kp_quad",
+      options: [
+        { id: "a", text: "-1" },
+        { id: "b", text: "1" },
+      ],
+      answer: "c",
+      explanation: "上开口抛物线最小值为 -1。",
+    });
+    const fixedQ1 = JSON.stringify({
+      type: "single",
+      id: "q_one",
+      title: "观察上开口抛物线，求顶点纵坐标",
+      required: true,
+      score: 5,
+      bloom: "understand",
+      knowledgePoint: "kp_quad",
+      options: [
+        { id: "a", text: "-1" },
+        { id: "b", text: "1" },
+      ],
+      answer: "a",
+      explanation: "上开口抛物线最小值为 -1，选 a。",
+    });
+    const validQ2 = JSON.stringify({
+      type: "single",
+      id: "q_two",
+      title: "观察下开口抛物线，求最大值",
+      required: true,
+      score: 5,
+      bloom: "understand",
+      knowledgePoint: "kp_quad",
+      options: [
+        { id: "a", text: "3" },
+        { id: "b", text: "5" },
+      ],
+      answer: "a",
+      explanation: "下开口抛物线最大值为 3，选 a。",
+    });
+    const blueprint = {
+      title: "二次函数双图测验",
+      kind: "quiz" as const,
+      sections: [{ title: "一、单选题", count: 2 }],
+      totalCount: 2,
+      typeMix: { single: 2 },
+      totalScore: 10,
+      knowledgePoints: [{ id: "kp_quad", name: "二次函数" }],
+      items: [
+        {
+          number: 1,
+          section: 1,
+          score: 5,
+          type: "single" as const,
+          knowledgePoint: "kp_quad",
+          difficulty: "basic" as const,
+          action: "读出上开口抛物线顶点",
+          material: "开口向上的抛物线 y = x^2 - 1",
+        },
+        {
+          number: 2,
+          section: 1,
+          score: 5,
+          type: "single" as const,
+          knowledgePoint: "kp_quad",
+          difficulty: "basic" as const,
+          action: "读出下开口抛物线最大值",
+          material: "开口向下的抛物线 y = -x^2 + 3",
+        },
+      ],
+    };
+
+    const bodies: SseEventBody[] = [];
+    for await (const body of generateForm(
+      {
+        config: MOCK_CONFIG,
+        source: scriptedSource([`${secLine}\n${brokenQ1}\n${validQ2}\n`], "mock"),
+        repair: async () => [fixedQ1],
+      },
+      { requirement: "出两道二次函数单选题", blueprint },
+    )) {
+      bodies.push(body);
+    }
+
+    expect(bodies.at(-1)?.type).toBe("done");
+    const fieldEvents = bodies.filter(
+      (b): b is Extract<SseEventBody, { type: "field" }> => b.type === "field",
+    );
+    const orderedIds = [...fieldEvents]
+      .sort((left, right) => left.index - right.index)
+      .map((entry) => entry.node.id);
+    expect(orderedIds).toEqual(["sec_1", "q_one", "q_two"]);
+    expect(fieldEvents.find((entry) => entry.node.id === "q_one")?.index).toBe(1);
+    expect(fieldEvents.find((entry) => entry.node.id === "q_two")?.index).toBe(2);
+    const compareNote = bodies.find(
+      (b) => b.type === "thinking" && b.delta.startsWith("蓝图对照："),
+    );
+    expect(compareNote?.type === "thinking" ? compareNote.delta : "").toContain("完全对上");
   });
 });

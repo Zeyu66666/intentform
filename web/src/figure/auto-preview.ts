@@ -10,10 +10,13 @@ import {
   LIMITS,
   assertNever,
   assessItemFigureEligibility,
+  resolveBlueprintItemBindings,
+  type BlueprintItemSpec,
   type FormBlueprint,
   type FormItem,
   type PreviewFigureRequest,
   type PreviewFigureResponse,
+  type ResolveBlueprintItemBindingsOptions,
 } from "@intentform/schema";
 
 import { describeFailure } from "../api/failures";
@@ -37,6 +40,7 @@ export interface AutoPreviewProgress {
 
 export interface RunAutoPreviewOptions {
   readonly items: readonly FormItem[];
+  readonly itemSpecsById?: ReadonlyMap<string, BlueprintItemSpec> | undefined;
   readonly previewFigure: (request: PreviewFigureRequest) => Promise<ApiResult<PreviewFigureResponse>>;
   readonly signal?: AbortSignal;
   readonly concurrency?: number;
@@ -45,26 +49,63 @@ export interface RunAutoPreviewOptions {
   readonly onUpdate?: (update: AutoPreviewProgress) => void;
 }
 
+/** 存在尚未修复的逐行错误（不含 E_ANSWER_DISPUTED 答案争议）时，全卷题位视为不可靠。 */
+export function hasUnresolvedPositionGapFromErrors(
+  errors: ReadonlyMap<number, { readonly codes: readonly string[] }>,
+): boolean {
+  for (const entry of errors.values()) {
+    if (entry.codes.some((code) => code !== "E_ANSWER_DISPUTED")) return true;
+  }
+  return false;
+}
+
+/** 按题号与题位/分节/题型/主考点一致性绑定蓝图逐题规格；偏离或题位不可靠时不继承原规格材料。 */
+export function findItemSpecById(
+  items: readonly FormItem[],
+  blueprint?: FormBlueprint | null,
+  options?: ResolveBlueprintItemBindingsOptions,
+): ReadonlyMap<string, BlueprintItemSpec> {
+  const result = new Map<string, BlueprintItemSpec>();
+  for (const [itemId, binding] of resolveBlueprintItemBindings(items, blueprint, options)) {
+    if (binding.matched) result.set(itemId, binding.spec);
+  }
+  return result;
+}
+
 /** 从生成结果中筛选适合自动配图的题目（最多 6 题，跳过分节、量表与已有配图题）。 */
 export function selectAutoPreviewFigureItems(
   items: readonly FormItem[],
   blueprint?: FormBlueprint | null,
+  options?: ResolveBlueprintItemBindingsOptions,
 ): readonly FormItem[] {
+  const hasPerItemBlueprint = (blueprint?.items?.length ?? 0) > 0;
+  const bindings = resolveBlueprintItemBindings(items, blueprint, options);
   const selected: FormItem[] = [];
   for (const item of items) {
+    if (item.type === "section") continue;
     if (selected.length >= MAX_AUTO_PREVIEW_FIGURES) break;
-    if (item.type === "section" || item.type === "scale") continue;
+    if (item.type === "scale") continue;
     if (item.image !== undefined) continue;
     if (item.title.trim() === "") continue;
-    const eligibility = assessItemFigureEligibility(item, blueprint ?? undefined);
+    const binding = bindings.get(item.id);
+    if (hasPerItemBlueprint && (binding === undefined || !binding.matched)) continue;
+    const matchedSpec = binding?.spec;
+    const eligibility = assessItemFigureEligibility(
+      item,
+      blueprint ?? undefined,
+      matchedSpec,
+    );
     if (!eligibility.eligible) continue;
     selected.push(item);
   }
   return selected;
 }
 
-/** 构造免落库配图预览请求（严格零答案、零解析）。 */
-export function buildPreviewFigureRequest(item: FormItem): PreviewFigureRequest {
+/** 构造免落库配图预览请求（严格零答案、零解析；仅规格与当前题型/主考点一致时透传 `material` 为 `intent`）。 */
+export function buildPreviewFigureRequest(
+  item: FormItem,
+  itemSpec?: BlueprintItemSpec,
+): PreviewFigureRequest {
   const stem = item.title.trim().slice(0, LIMITS.titleMax);
   const options =
     "options" in item
@@ -73,24 +114,53 @@ export function buildPreviewFigureRequest(item: FormItem): PreviewFigureRequest 
           .map((opt) => opt.text.trim().slice(0, LIMITS.optionTextMax))
           .filter((text) => text !== "")
       : [];
+  const itemKnowledgePoint = "knowledgePoint" in item ? item.knowledgePoint : undefined;
+  const specAligned =
+    itemSpec !== undefined &&
+    item.type === itemSpec.type &&
+    itemKnowledgePoint === itemSpec.knowledgePoint;
+  const intent = specAligned ? (itemSpec.material?.trim().slice(0, 300) ?? "") : "";
   return {
     itemId: item.id,
     stem,
     ...(options.length > 0 ? { options } : {}),
+    ...(intent === "" ? {} : { intent }),
   };
 }
 
 /**
- * 计算配图绑定的题干与选项内容快照（严格零答案、零解析）：
- * 同题 ID 下只要题干或选项文本发生改动，旧请求与旧预览图即视为失效，
- * 防止 `y=x²` 的晚到配图误挂到已改为 `y=-x²` 的新题上。
+ * 计算配图绑定的题干、选项、主考点与已对齐蓝图材料快照（严格零答案、零解析、不含分值）：
+ * - 仅改分值/答案/解析时签名保持不变，已生成的合法配图得以保留；
+ * - 只要题干、选项、题型、主考点或对齐后的蓝图规格/材料要求变化，旧请求与旧预览图即刻作废，
+ *   防止旧图或跨题材料误挂、误展示或误落盘。
  */
-export function figureContentSignatureOf(item: FormItem): string {
-  const req = buildPreviewFigureRequest(item);
+export function figureContentSignatureOf(
+  item: FormItem,
+  itemSpec?: BlueprintItemSpec,
+): string {
+  const req = buildPreviewFigureRequest(item, itemSpec);
+  const itemKnowledgePoint = "knowledgePoint" in item ? item.knowledgePoint : undefined;
+  const specAligned =
+    itemSpec !== undefined &&
+    item.type === itemSpec.type &&
+    itemKnowledgePoint === itemSpec.knowledgePoint;
   return JSON.stringify({
     itemId: req.itemId,
+    type: item.type,
     stem: req.stem,
     options: req.options ?? [],
+    ...(itemKnowledgePoint === undefined ? {} : { knowledgePoint: itemKnowledgePoint }),
+    ...(specAligned
+      ? {
+          spec: {
+            number: itemSpec.number,
+            section: itemSpec.section,
+            type: itemSpec.type,
+            knowledgePoint: itemSpec.knowledgePoint,
+            material: req.intent ?? "",
+          },
+        }
+      : {}),
   });
 }
 
@@ -164,7 +234,8 @@ export async function runAutoPreviewFigures(
       const item = queue[index];
       if (item === undefined) return;
 
-      const contentSignature = figureContentSignatureOf(item);
+      const itemSpec = options.itemSpecsById?.get(item.id);
+      const contentSignature = figureContentSignatureOf(item, itemSpec);
       if (!isSignatureCurrent(item.id, contentSignature)) {
         continue;
       }
@@ -177,7 +248,7 @@ export async function runAutoPreviewFigures(
 
       let mapped: PreviewFigureEntry | null;
       try {
-        const outcome = await options.previewFigure(buildPreviewFigureRequest(item));
+        const outcome = await options.previewFigure(buildPreviewFigureRequest(item, itemSpec));
         if (isAborted() || !isSignatureCurrent(item.id, contentSignature)) continue;
         mapped = mapPreviewFigureOutcome(outcome, false, contentSignature);
       } catch (err: unknown) {

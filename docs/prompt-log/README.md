@@ -80,6 +80,8 @@ docs/prompt-log/
 | `P34` | 题目配图 | 已归档 | 教师上传 PNG/JPEG/WebP（5 MiB）；版本只存 assetId，资产按表单鉴权；学生页/预览/打印/Word 都显示；`setImage` 补丁与闭环第 21 步 |
 | `P35` | Docker 部署 | 已归档 | 三阶段镜像固定 Node 24/pnpm 11.24.0；SQLite named volume；非 root 运行；compose 强制 SESSION_SECRET；本机无 Docker，未实际构建 |
 | `P42` | 批改一次保存、覆盖缺口 | 已归档 | 整条提交底部一个「保存批改」；空分滚到该题；刷新不卸载表格、不回顶；看板六列矩阵改为「知识点缺哪一层」的可点缺口清单 |
+| `P43`–`P55` | 中文知识点、国赛 G0–G4 配图与自洽同步 | 已归档 | 各链详细记录、Git 提交范围与缺口说明见 [`INDEX.md`](./INDEX.md)（其中 `P55` 仅含 Git 提交 `376eaee`） |
+| `P56` | 出题质量改善第一阶段 | 已建 summary（待提交） | 逐题规格 `items`、`plan.v4`/`generate.v8` 蓝图指纹绑定与只读兼容、`VC28`、24 步真 Chrome 闭环与 DOCX/PDF 同步重建 |
 | `P06` | I6 | 未开始 | Prompt v1→v3 |
 
 > 编号说明：v3.0 曾把 `P09`/`P10` 预留给 I8 安全审计与 I9 设计评审；省赛迭代按发生顺序占用了这两个编号（R-04/R-05），I8 已并入 R-08，I9 文档终稿尚未开链。以本表为准。

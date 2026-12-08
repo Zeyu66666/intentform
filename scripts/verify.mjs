@@ -4078,6 +4078,337 @@ async function vc27ZeroKeyFigureReplayLoop() {
   }
 }
 
+/**
+ * VC28：逐题蓝图落实到题与旧回放版本兼容（出题质量改善 · 第一阶段）。
+ *
+ * 1. 非法逐题规格（总分对不上、缺题号、分节题型冲突）在生成前被明确拦下（400 invalid_blueprint）；
+ * 2. 合法逐题规格流入生成，流尾「蓝图对照」按题号与字段 id 定位逐题偏差；
+ * 3. 不带 items 的旧蓝图继续正常生成且不产生逐题偏差噪点；
+ * 4. 零 Key `LLM_MODE=replay` 下只读兼容命中 `plan.v3` / `generate.v7` 旧录像并诚实提示，
+ *    未命中自由输入仍显式报错 `llm_config`（不静默回退 mock）。
+ */
+async function vc28ItemBlueprintClosedLoop() {
+  const baseBlueprint = {
+    title: "mock 逐题规格闭环",
+    kind: "quiz",
+    sections: [{ title: "模拟表单", count: 5 }],
+    totalCount: 5,
+    typeMix: { single: 2, fill: 1, number: 1, short: 1 },
+    totalScore: 25,
+    knowledgePoints: [{ id: "kp_basic", name: "基础计算" }],
+    difficultyMix: { basic: 2, standard: 2, comprehensive: 1, advanced: 0 },
+  };
+  const validItems = [
+    {
+      number: 1,
+      section: 1,
+      score: 5,
+      type: "single",
+      knowledgePoint: "kp_basic",
+      difficulty: "basic",
+      action: "直接计算两数之和",
+      material: "抛物线示意图",
+    },
+    {
+      number: 2,
+      section: 1,
+      score: 5,
+      type: "single",
+      knowledgePoint: "kp_basic",
+      difficulty: "basic",
+      action: "判断乘法算式正误",
+    },
+    {
+      number: 3,
+      section: 1,
+      score: 5,
+      type: "fill",
+      knowledgePoint: "kp_basic",
+      difficulty: "standard",
+      action: "根据等式反推未知数",
+    },
+    {
+      number: 4,
+      section: 1,
+      score: 5,
+      type: "number",
+      knowledgePoint: "kp_basic",
+      difficulty: "standard",
+      action: "求解算术平方根数值",
+    },
+    {
+      number: 5,
+      section: 1,
+      score: 5,
+      type: "short",
+      knowledgePoint: "kp_basic",
+      difficulty: "comprehensive",
+      action: "写一条改进建议并分点说明依据",
+      rubric: "建议 2 分，理由 3 分",
+    },
+  ];
+
+  // 自起独立 mock 服务（避免共享服务每分钟生成限流计数串台）
+  const mockWorkDir = mkdtempSync(join(tmpdir(), "intentform-verify-vc28-mock-"));
+  const mockDbPath = join(mockWorkDir, "verify-vc28-mock.db");
+  let mockServer = null;
+  try {
+    const port = await findFreePort();
+    const baseUrl = `http://127.0.0.1:${String(port)}`;
+    mockServer = await spawnServer(
+      {
+        PORT: String(port),
+        DATABASE_PATH: mockDbPath,
+        SESSION_SECRET: `verify-vc28-mock-${randomUUID()}`,
+        SESSION_TTL_HOURS: "1",
+        COOKIE_SECURE: "false",
+        APP_ORIGIN: baseUrl,
+        LLM_MODE: "mock",
+        LLM_API_KEY: "",
+        RATE_GENERATE_PER_MIN: "200",
+        ARGON2_MEMORY_KIB: "8192",
+      },
+      port,
+    );
+    const request = makeClient(baseUrl);
+
+    // (1) 非法逐题规格被 400 invalid_blueprint 拦下
+    const badScore = await request("POST", "/api/generate", {
+      json: {
+        requirement: "出一份初二数学测验，5 道题",
+        blueprint: {
+          ...baseBlueprint,
+          items: validItems.map((item) => (item.number === 1 ? { ...item, score: 6 } : item)),
+        },
+      },
+    });
+    must(
+      badScore.status === 400 && badScore.json?.error === "invalid_blueprint",
+      `VC28(1a) 总分不一致规格应返回 400 invalid_blueprint，实际 ${String(badScore.status)}：${firstLine(badScore.text)}`,
+    );
+    must(
+      String(badScore.json?.message ?? "").includes("26"),
+      `VC28(1a) 错误消息应指出合计 26，实际 ${String(badScore.json?.message)}`,
+    );
+
+    const missingNumber = await request("POST", "/api/generate", {
+      json: {
+        requirement: "出一份初二数学测验，5 道题",
+        blueprint: {
+          ...baseBlueprint,
+          items: validItems.filter((item) => item.number !== 3),
+        },
+      },
+    });
+    must(
+      missingNumber.status === 400 &&
+        missingNumber.json?.error === "invalid_blueprint" &&
+        String(missingNumber.json?.message ?? "").includes("第 3 题"),
+      `VC28(1b) 缺题号规格应点名第 3 题，实际 ${String(missingNumber.status)}：${firstLine(missingNumber.text)}`,
+    );
+
+    const wrongSectionType = await request("POST", "/api/generate", {
+      json: {
+        requirement: "出一份初二数学测验，5 道题",
+        blueprint: {
+          ...baseBlueprint,
+          sections: [
+            { title: "一、基础题", count: 4 },
+            { title: "二、解答题", count: 1 },
+          ],
+          typeMix: { single: 2, fill: 2, number: 1 },
+          items: validItems.map((item) =>
+            item.number === 5 ? { ...item, section: 2, type: "fill" } : item,
+          ),
+        },
+      },
+    });
+    must(
+      wrongSectionType.status === 400 &&
+        wrongSectionType.json?.error === "invalid_blueprint" &&
+        String(wrongSectionType.json?.message ?? "").includes("第 5 题"),
+      `VC28(1c) 分节题型冲突应点名第 5 题，实际 ${String(wrongSectionType.status)}：${firstLine(wrongSectionType.text)}`,
+    );
+
+    // (2) 合法逐题规格流入生成并定位逐题偏差到题号 + 字段 id
+    const withSpecs = await request("POST", "/api/generate", {
+      json: {
+        requirement: "出一份初二数学测验，5 道题",
+        blueprint: { ...baseBlueprint, items: validItems },
+      },
+    });
+    must(
+      withSpecs.status === 200,
+      `VC28(2) 带逐题规格生成失败（${String(withSpecs.status)}）：${firstLine(withSpecs.text)}`,
+    );
+    const specEvents = parseSse(withSpecs.text);
+    must(
+      specEvents.some((event) => event.type === "phase" && event.phase === "plan"),
+      "VC28(2) 带逐题规格生成缺少 plan 阶段",
+    );
+    must(
+      specEvents.some((event) => event.type === "thinking" && String(event.delta).includes("蓝图已确认")),
+      "VC28(2) 缺少蓝图已确认摘要",
+    );
+    const specCompare = specEvents.find(
+      (event) => event.type === "thinking" && String(event.delta).startsWith("蓝图对照："),
+    );
+    must(
+      specCompare !== undefined &&
+        String(specCompare.delta).includes("逐题：") &&
+        String(specCompare.delta).includes("第 5 题（q_short）"),
+      `VC28(2) 蓝图对照应定位第 5 题（q_short）逐题偏差，实际：${String(specCompare?.delta)}`,
+    );
+    must(
+      specEvents.at(-1)?.type === "done",
+      `VC28(2) 生成未正常结束于 done：${JSON.stringify(specEvents.at(-1))}`,
+    );
+
+    // (3) 不带逐题规格的旧蓝图照常生成且无「逐题：」噪点
+    const legacyBlueprintRes = await request("POST", "/api/generate", {
+      json: {
+        requirement: "出一份初二数学测验，5 道题",
+        blueprint: baseBlueprint,
+      },
+    });
+    must(
+      legacyBlueprintRes.status === 200,
+      `VC28(3) 旧蓝图生成失败（${String(legacyBlueprintRes.status)}）：${firstLine(legacyBlueprintRes.text)}`,
+    );
+    const legacyEvents = parseSse(legacyBlueprintRes.text);
+    const legacyCompare = legacyEvents.find(
+      (event) => event.type === "thinking" && String(event.delta).startsWith("蓝图对照："),
+    );
+    must(
+      legacyCompare !== undefined && !String(legacyCompare.delta).includes("逐题："),
+      `VC28(3) 旧蓝图不应出现逐题偏差噪点：${String(legacyCompare?.delta)}`,
+    );
+    must(legacyEvents.at(-1)?.type === "done", "VC28(3) 旧蓝图生成未正常结束于 done");
+  } finally {
+    await stopServer(mockServer?.child);
+    rmSync(mockWorkDir, { recursive: true, force: true });
+  }
+
+  // (4) 零 Key LLM_MODE=replay 下只读兼容 plan.v3 / generate.v7 旧录像，未命中仍显式报错 llm_config
+  const workDir = mkdtempSync(join(tmpdir(), "intentform-verify-vc28-replay-"));
+  const dbPath = join(workDir, "verify-vc28-replay.db");
+  let replayServer = null;
+  try {
+    const port = await findFreePort();
+    const baseUrl = `http://127.0.0.1:${String(port)}`;
+    replayServer = await spawnServer(
+      {
+        PORT: String(port),
+        DATABASE_PATH: dbPath,
+        SESSION_SECRET: `verify-vc28-replay-${randomUUID()}`,
+        SESSION_TTL_HOURS: "1",
+        COOKIE_SECURE: "false",
+        APP_ORIGIN: baseUrl,
+        LLM_MODE: "replay",
+        LLM_REPLAY_SPEED: "instant",
+        LLM_CHAT_MODEL: "deepseek-chat",
+        LLM_API_KEY: "",
+        RATE_GENERATE_PER_MIN: "200",
+        ARGON2_MEMORY_KIB: "8192",
+      },
+      port,
+    );
+    const replayClient = makeClient(baseUrl);
+    const presetReq =
+      "出一份初二数学《二次函数》的入门测验，8 道题：4 道单选、2 道填空、2 道简答，覆盖开口方向、顶点坐标、对称轴三个知识点，难度偏基础，每题 5 分。";
+
+    const legacyPlan = await replayClient("POST", "/api/plan", { json: { requirement: presetReq } });
+    must(
+      legacyPlan.status === 200 &&
+        legacyPlan.json?.blueprint?.totalCount === 8 &&
+        legacyPlan.json?.blueprint?.items === undefined &&
+        typeof legacyPlan.json?.legacyReplayNotice === "string" &&
+        legacyPlan.json.legacyReplayNotice.includes("plan.v3") &&
+        legacyPlan.json.legacyReplayNotice.includes("plan.v4"),
+      `VC28(4a) replay 兼容命中 plan.v3 失败或缺少 legacyReplayNotice：${String(legacyPlan.status)} ${firstLine(legacyPlan.text)}`,
+    );
+
+    const legacyGen = await replayClient("POST", "/api/generate", { json: { requirement: presetReq } });
+    must(
+      legacyGen.status === 200 && legacyGen.headers.get("x-intentform-llm-mode") === "replay",
+      `VC28(4b) replay 兼容命中 generate.v7 失败：${String(legacyGen.status)}`,
+    );
+    const replayEvents = parseSse(legacyGen.text);
+    const notice = replayEvents.find(
+      (event) =>
+        event.type === "thinking" &&
+        String(event.delta).startsWith("回放说明：") &&
+        String(event.delta).includes("generate.v7") &&
+        String(event.delta).includes("generate.v8"),
+    );
+    must(notice !== undefined, "VC28(4b) 旧录像命中时应在时间线如实给出回放说明");
+    must(
+      replayEvents.some((event) => event.type === "field") && replayEvents.at(-1)?.type === "done",
+      "VC28(4b) 旧录像回放未产出完整字段并结束于 done",
+    );
+
+    // (4b2) 原样沿用 plan.v3 蓝图时可只读兼容 generate.v7，并在时间线注明「未绑定蓝图指纹」
+    const uneditedPlanGen = await replayClient("POST", "/api/generate", {
+      json: { requirement: presetReq, blueprint: legacyPlan.json.blueprint },
+    });
+    must(
+      uneditedPlanGen.status === 200 && uneditedPlanGen.headers.get("x-intentform-llm-mode") === "replay",
+      `VC28(4b2) 携带未改动 plan.v3 蓝图回放失败：${String(uneditedPlanGen.status)}`,
+    );
+    const uneditedEvents = parseSse(uneditedPlanGen.text);
+    const unblueprintedNotice = uneditedEvents.find(
+      (event) =>
+        event.type === "thinking" &&
+        String(event.delta).startsWith("回放说明：") &&
+        String(event.delta).includes("generate.v7") &&
+        String(event.delta).includes("generate.v8") &&
+        String(event.delta).includes("未绑定蓝图指纹"),
+    );
+    must(
+      unblueprintedNotice !== undefined &&
+        uneditedEvents.some((event) => event.type === "field") &&
+        uneditedEvents.at(-1)?.type === "done",
+      `VC28(4b2) 原样 plan.v3 蓝图回放应注明未绑定蓝图指纹并结束于 done：${JSON.stringify(uneditedEvents.at(-1))}`,
+    );
+
+    const missed = await replayClient("POST", "/api/generate", {
+      json: { requirement: "未录制自由需求：VC28-UNRECORDED-LEGACY-MISS" },
+    });
+    const missedEvents = parseSse(missed.text);
+    const lastMissed = missedEvents.at(-1);
+    must(
+      lastMissed?.type === "error" &&
+        lastMissed.code === "llm_config" &&
+        !missedEvents.some((event) => event.type === "field"),
+      `VC28(4c) 未录制需求必须显式报错 llm_config（禁回退 mock）：${JSON.stringify(lastMissed)}`,
+    );
+
+    // (4d) 教师修改蓝图后（即便是已合法结构，无 items）绝不误用旧 generate.v7 录像
+    const originalFirstSection = legacyPlan.json.blueprint.sections[0];
+    const modifiedBlueprint = {
+      ...legacyPlan.json.blueprint,
+      sections: [
+        { ...originalFirstSection, title: `${originalFirstSection.title}（已改）` },
+        ...legacyPlan.json.blueprint.sections.slice(1),
+      ],
+    };
+    const modifiedMiss = await replayClient("POST", "/api/generate", {
+      json: { requirement: presetReq, blueprint: modifiedBlueprint },
+    });
+    const modifiedEvents = parseSse(modifiedMiss.text);
+    const lastModified = modifiedEvents.at(-1);
+    must(
+      lastModified?.type === "error" &&
+        lastModified.code === "llm_config" &&
+        !modifiedEvents.some((event) => event.type === "field"),
+      `VC28(4d) 修改蓝图后不得误回放旧 generate.v7 录像：${JSON.stringify(lastModified)}`,
+    );
+  } finally {
+    await stopServer(replayServer?.child);
+    rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
 // ── 主流程 ────────────────────────────────────────────────────────────────
 const CHECKS = [
   ["VC1 发布快照：改草稿不影响已发布版本的收集页", vc1Snapshot],
@@ -4107,6 +4438,7 @@ const CHECKS = [
   ["VC25 G2 全 24 类数理化模板端到端生成与学科负向拦截", vc25All24CategoriesFigureLoop],
   ["VC26 G3 长尾原语 CUSTOM、独立重渲染、跨会话配方隔离与图内中文闭环", vc26LongTailRenderRecipeAndCjkLoop],
   ["VC27 无 Key figure.v3 回放命中、未命中显式报错与学生端零泄漏", vc27ZeroKeyFigureReplayLoop],
+  ["VC28 逐题蓝图与旧回放兼容：非法规格 400、逐题偏差定位到题、plan.v3/generate.v7 只读兼容", vc28ItemBlueprintClosedLoop],
 ];
 
 async function main() {

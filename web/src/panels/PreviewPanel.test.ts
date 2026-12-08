@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { FormBlueprint, FormItem } from "@intentform/schema";
 
 import { answerSignatureOfItem } from "../edit/answer-input";
+import { figureContentSignatureOf } from "../figure/auto-preview";
 import type { FieldEntry, FieldErrorEntry } from "../stream/generate-machine";
 import { GeneratedItemEditor, syncIncomingExplanation } from "./GeneratedItemEditor";
 import { PreviewPanel, type PreviewPanelProps } from "./PreviewPanel";
@@ -333,5 +334,326 @@ describe("PreviewPanel", () => {
     expect(syncIncomingExplanation("教师手写解析", "旧解析（针对 A）", "新解析（针对 B）")).toBe(
       "教师手写解析",
     );
+  });
+
+  it("教师视角对单题蓝图偏差与材料状态逐题标记，学生视角彻底隐藏且零泄漏", () => {
+    const secItem: FormItem = { id: "sec_1", type: "section", title: "基础" };
+    const figItem: FormItem = {
+      id: "q_fig_need",
+      type: "single",
+      title: "如图所示，判断导体棒电流方向",
+      required: true,
+      options: [
+        { id: "a", text: "向上" },
+        { id: "b", text: "向下" },
+      ],
+      answer: "a",
+      score: 4,
+      knowledgePoint: "kp_em",
+    };
+    const tableItem: FormItem = {
+      id: "q_table_ok",
+      type: "fill",
+      title: "根据实验记录写出感应电动势",
+      required: true,
+      answer: ["0.4"],
+      score: 6,
+      knowledgePoint: "kp_em",
+    };
+    const blueprint: FormBlueprint = {
+      title: "电磁感应测试",
+      kind: "quiz",
+      sections: [{ title: "基础", count: 2 }],
+      totalCount: 2,
+      typeMix: { single: 1, fill: 1 },
+      totalScore: 10,
+      knowledgePoints: [{ id: "kp_em", name: "电磁感应" }],
+      items: [
+        {
+          number: 1,
+          section: 1,
+          score: 5,
+          type: "single",
+          knowledgePoint: "kp_em",
+          difficulty: "basic",
+          action: "判定感应电流方向",
+          material: "平行金属导轨装置示意图",
+        },
+        {
+          number: 2,
+          section: 1,
+          score: 5,
+          type: "fill",
+          knowledgePoint: "kp_em",
+          difficulty: "standard",
+          action: "从表格读取数据算电动势",
+          material: "4 组磁通量随时间变化数据表",
+        },
+      ],
+    };
+    const fields: readonly FieldEntry[] = [
+      { seq: 1, index: 0, node: secItem, tMs: 10 },
+      { seq: 2, index: 1, node: figItem, tMs: 20 },
+      { seq: 3, index: 2, node: tableItem, tMs: 30 },
+    ];
+
+    const editMarkup = render({
+      mode: "edit",
+      status: "done",
+      fields,
+      blueprint,
+      onRegenerateFigure: () => undefined,
+    });
+    expect(editMarkup).toContain('data-testid="blueprint-item-mismatch-q_fig_need"');
+    expect(editMarkup).toContain("第 1 题（q_fig_need）与蓝图偏差：分值是 4，规格要求 5");
+    expect(editMarkup).toContain('data-testid="preview-material-status-q_fig_need"');
+    expect(editMarkup).toContain("材料：待补配图");
+    expect(editMarkup).toContain('data-testid="preview-material-generate-q_fig_need"');
+    expect(editMarkup).toContain('data-testid="preview-material-status-q_table_ok"');
+    expect(editMarkup).toContain("材料要求：4 组磁通量随时间变化数据表");
+
+    const streamingMarkup = render({
+      mode: "edit",
+      status: "streaming",
+      fields,
+      blueprint,
+      onRegenerateFigure: () => undefined,
+    });
+    expect(streamingMarkup).toContain('data-testid="preview-material-status-q_fig_need"');
+    expect(streamingMarkup).not.toContain('data-testid="preview-material-generate-q_fig_need"');
+
+    const readyMarkup = render({
+      mode: "edit",
+      status: "done",
+      fields,
+      blueprint,
+      previewFigures: {
+        q_fig_need: {
+          status: "ready",
+          candidate: {
+            ok: true,
+            status: "ready",
+            templateId: "M01",
+            spec: {
+              templateId: "M01",
+              a: 1,
+              b: 0,
+              c: 0,
+              xMin: -4,
+              xMax: 4,
+              showAxisOfSymmetry: false,
+              showVertex: false,
+              showRoots: false,
+              showYIntercept: false,
+            },
+            svg: '<svg xmlns="http://www.w3.org/2000/svg" width="560" height="340"></svg>',
+            width: 560,
+            height: 340,
+            alt: "导轨示意图",
+            legend: [],
+            warnings: [],
+            cached: false,
+            source: "mock",
+            promptVersion: "figure.v3",
+          },
+        },
+      },
+    });
+    expect(readyMarkup).toContain("材料：已配图");
+    expect(readyMarkup).not.toContain('data-testid="preview-material-generate-q_fig_need"');
+
+    const fillMarkup = render({
+      mode: "fill",
+      status: "done",
+      fields,
+      blueprint,
+      onRegenerateFigure: () => undefined,
+    });
+    expect(fillMarkup).not.toContain("blueprint-item-mismatch-");
+    expect(fillMarkup).not.toContain("preview-material-status-");
+    expect(fillMarkup).not.toContain("材料：待补配图");
+    expect(fillMarkup).not.toContain("4 组磁通量随时间变化数据表");
+  });
+
+  it("P1-1：主考点偏离蓝图时停止继承材料要求并渲染教师复核提示，学生视角彻底隐藏", () => {
+    const blueprint: FormBlueprint = {
+      title: "二次函数测验",
+      kind: "quiz",
+      sections: [{ title: "基础", count: 1 }],
+      totalCount: 1,
+      typeMix: { single: 1 },
+      totalScore: 5,
+      knowledgePoints: [{ id: "kp_quad", name: "二次函数" }],
+      items: [
+        {
+          number: 1,
+          section: 1,
+          score: 5,
+          type: "single",
+          knowledgePoint: "kp_quad",
+          difficulty: "basic",
+          action: "读出顶点坐标",
+          material: "二次函数抛物线图像",
+        },
+      ],
+    };
+    const fields: readonly FieldEntry[] = [
+      { seq: 1, index: 0, node: { id: "sec_1", type: "section", title: "基础" }, tMs: 10 },
+      {
+        seq: 2,
+        index: 1,
+        node: {
+          id: "q_drifted",
+          type: "single",
+          title: "计算磁通量变化率",
+          required: true,
+          options: [
+            { id: "a", text: "1" },
+            { id: "b", text: "2" },
+          ],
+          answer: "a",
+          score: 5,
+          knowledgePoint: "kp_em",
+        },
+        tMs: 20,
+      },
+    ];
+
+    const editMarkup = render({
+      mode: "edit",
+      status: "done",
+      fields,
+      blueprint,
+      onRegenerateFigure: () => undefined,
+    });
+    expect(editMarkup).toContain('data-testid="preview-material-status-q_drifted"');
+    expect(editMarkup).toContain("材料未继承：该题分节/题型/主考点偏离蓝图，已停止继承蓝图材料，请教师复核");
+    expect(editMarkup).not.toContain('data-testid="preview-material-generate-q_drifted"');
+    expect(editMarkup).not.toContain("材料：待补配图");
+
+    const fillMarkup = render({
+      mode: "fill",
+      status: "done",
+      fields,
+      blueprint,
+      onRegenerateFigure: () => undefined,
+    });
+    expect(fillMarkup).not.toContain("材料未继承");
+    expect(fillMarkup).not.toContain("preview-material-status-");
+  });
+
+  it("P1-1：改主考点后隐藏旧签名预览图并提示材料未继承，仅改分值时保留原图", () => {
+    const blueprint: FormBlueprint = {
+      title: "二次函数测验",
+      kind: "quiz",
+      sections: [{ title: "基础", count: 1 }],
+      totalCount: 1,
+      typeMix: { single: 1 },
+      totalScore: 5,
+      knowledgePoints: [
+        { id: "kp_quad", name: "二次函数" },
+        { id: "kp_em", name: "电磁感应" },
+      ],
+      items: [
+        {
+          number: 1,
+          section: 1,
+          score: 5,
+          type: "single",
+          knowledgePoint: "kp_quad",
+          difficulty: "basic",
+          action: "读出抛物线顶点坐标",
+          material: "二次函数抛物线图像",
+        },
+      ],
+    };
+    const originalItem: Extract<FormItem, { readonly type: "single" }> = {
+      id: "q_kp_edit",
+      type: "single",
+      title: "根据补充材料读出极值",
+      required: true,
+      options: [
+        { id: "a", text: "1" },
+        { id: "b", text: "2" },
+      ],
+      answer: "a",
+      score: 5,
+      knowledgePoint: "kp_quad",
+    };
+    const origSig = figureContentSignatureOf(originalItem, blueprint.items![0]!);
+    const staleFigure = {
+      q_kp_edit: {
+        status: "ready" as const,
+        contentSignature: origSig,
+        candidate: {
+          ok: true as const,
+          status: "ready" as const,
+          templateId: "M01" as const,
+          spec: {
+            templateId: "M01" as const,
+            a: 1,
+            b: -2,
+            c: 0,
+            xMin: -4,
+            xMax: 4,
+            showAxisOfSymmetry: false,
+            showVertex: false,
+            showRoots: false,
+            showYIntercept: false,
+          },
+          svg: '<svg xmlns="http://www.w3.org/2000/svg" width="560" height="340"></svg>',
+          width: 560,
+          height: 340,
+          alt: "旧抛物线图",
+          legend: [],
+          warnings: [],
+          cached: false,
+          source: "mock" as const,
+          promptVersion: "figure.v3",
+        },
+      },
+    };
+
+    // 1) 改主考点为 kp_em：旧签名图在教师视角与学生视角均被隐藏，教师视角弹出材料未继承提示
+    const editedKpFields: readonly FieldEntry[] = [
+      { seq: 1, index: 0, node: { id: "sec_1", type: "section", title: "基础" }, tMs: 10 },
+      { seq: 2, index: 1, node: { ...originalItem, knowledgePoint: "kp_em" }, tMs: 20 },
+    ];
+    const editAfterKp = render({
+      mode: "edit",
+      status: "done",
+      fields: editedKpFields,
+      blueprint,
+      previewFigures: staleFigure,
+      onRegenerateFigure: () => undefined,
+    });
+    expect(editAfterKp).not.toContain('data-testid="preview-figure-card-q_kp_edit"');
+    expect(editAfterKp).toContain("材料未继承");
+
+    const fillAfterKp = render({
+      mode: "fill",
+      status: "done",
+      fields: editedKpFields,
+      blueprint,
+      previewFigures: staleFigure,
+    });
+    expect(fillAfterKp).not.toContain('data-testid="preview-figure-card-q_kp_edit"');
+    expect(fillAfterKp).not.toContain("材料未继承");
+
+    // 2) 仅改分值（5 -> 8）：签名仍然匹配，原配图保留显示
+    const editedScoreFields: readonly FieldEntry[] = [
+      { seq: 1, index: 0, node: { id: "sec_1", type: "section", title: "基础" }, tMs: 10 },
+      { seq: 2, index: 1, node: { ...originalItem, score: 8 }, tMs: 20 },
+    ];
+    const editAfterScore = render({
+      mode: "edit",
+      status: "done",
+      fields: editedScoreFields,
+      blueprint,
+      previewFigures: staleFigure,
+      onRegenerateFigure: () => undefined,
+    });
+    expect(editAfterScore).toContain('data-testid="preview-figure-card-q_kp_edit"');
+    expect(editAfterScore).toContain("材料：已配图");
   });
 });

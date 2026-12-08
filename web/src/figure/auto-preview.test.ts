@@ -12,6 +12,7 @@ import {
   MAX_AUTO_PREVIEW_FIGURES,
   buildPreviewFigureRequest,
   figureContentSignatureOf,
+  findItemSpecById,
   runAutoPreviewFigures,
   selectAutoPreviewFigureItems,
   type PreviewFigureEntry,
@@ -272,5 +273,364 @@ describe("auto-preview（生成后自动并行配图）", () => {
     const summary = await runPromise;
     expect(summary.entries["q_parabola"]).toBeUndefined();
     expect(readyEvents).toEqual([]);
+  });
+
+  it("逐题蓝图 material 要求配图时联动自动配图队列（跳过 section 计数），且仍遵守 figurePlan 关闭开关", () => {
+    const items: FormItem[] = [
+      { id: "sec_1", type: "section", title: "一、基础题" },
+      {
+        id: "q_plain_calc",
+        type: "single",
+        title: "计算方程 $x^2 - 4 = 0$ 的解",
+        required: true,
+        options: [
+          { id: "a", text: "±2" },
+          { id: "b", text: "2" },
+        ],
+        answer: "a",
+        score: 5,
+        knowledgePoint: "kp_eq",
+      },
+      {
+        id: "q_blocked_kp",
+        type: "single",
+        title: "求电阻两端的电压",
+        required: true,
+        options: [
+          { id: "a", text: "2 V" },
+          { id: "b", text: "4 V" },
+        ],
+        answer: "a",
+        score: 5,
+        knowledgePoint: "kp_off",
+      },
+    ];
+    const blueprint: FormBlueprint = {
+      title: "逐题材料联动测试",
+      kind: "quiz",
+      sections: [{ title: "一、基础题", count: 2 }],
+      totalCount: 2,
+      typeMix: { single: 2 },
+      totalScore: 10,
+      knowledgePoints: [
+        { id: "kp_eq", name: "一元二次方程" },
+        { id: "kp_off", name: "电路计算" },
+      ],
+      figurePlan: [{ knowledgePoint: "kp_off", enabled: false, reason: "手动关闭" }],
+      items: [
+        {
+          number: 1,
+          section: 1,
+          score: 5,
+          type: "single",
+          knowledgePoint: "kp_eq",
+          difficulty: "basic",
+          action: "读取二次函数与 x 轴交点",
+          material: "抛物线 y=x^2-4 与 x 轴交点示意图",
+        },
+        {
+          number: 2,
+          section: 1,
+          score: 5,
+          type: "single",
+          knowledgePoint: "kp_off",
+          difficulty: "basic",
+          action: "计算电压",
+          material: "简单电路示意图",
+        },
+      ],
+    };
+
+    const selected = selectAutoPreviewFigureItems(items, blueprint);
+    expect(selected.map((item) => item.id)).toEqual(["q_plain_calc"]);
+  });
+
+  it("题干未提配图但逐题材料要求需图时：自动配图与构建请求透传 material 作为 intent，且仍零答案", async () => {
+    const items: FormItem[] = [
+      { id: "sec_1", type: "section", title: "一、选择题" },
+      {
+        id: "q_material_need",
+        type: "single",
+        title: "根据补充材料读出顶点坐标",
+        required: true,
+        options: [
+          { id: "a", text: "(1, -4)" },
+          { id: "b", text: "(1, 4)" },
+        ],
+        answer: "a",
+        explanation: "抛物线开口向上，顶点为 (1, -4)",
+        score: 5,
+        knowledgePoint: "kp_quad",
+      },
+    ];
+    const blueprint: FormBlueprint = {
+      title: "二次函数测验",
+      kind: "quiz",
+      sections: [{ title: "一、选择题", count: 1 }],
+      totalCount: 1,
+      typeMix: { single: 1 },
+      totalScore: 5,
+      knowledgePoints: [{ id: "kp_quad", name: "二次函数" }],
+      items: [
+        {
+          number: 1,
+          section: 1,
+          score: 5,
+          type: "single",
+          knowledgePoint: "kp_quad",
+          difficulty: "basic",
+          action: "读出图像顶点坐标",
+          material: "给出二次函数 y = x^2 - 2x - 3 的图像",
+        },
+      ],
+    };
+
+    const selected = selectAutoPreviewFigureItems(items, blueprint);
+    expect(selected.map((entry) => entry.id)).toEqual(["q_material_need"]);
+
+    const specsById = findItemSpecById(items, blueprint);
+    const directReq = buildPreviewFigureRequest(selected[0]!, specsById.get("q_material_need"));
+    expect(directReq.intent).toBe("给出二次函数 y = x^2 - 2x - 3 的图像");
+    expect("answer" in directReq).toBe(false);
+    expect("explanation" in directReq).toBe(false);
+
+    const captured: PreviewFigureRequest[] = [];
+    await runAutoPreviewFigures({
+      items: selected,
+      itemSpecsById: specsById,
+      previewFigure: async (req) => {
+        captured.push(req);
+        return { ok: true, data: makeReady("M01") };
+      },
+    });
+    expect(captured).toHaveLength(1);
+    expect(captured[0]?.intent).toBe("给出二次函数 y = x^2 - 2x - 3 的图像");
+  });
+
+  it("P1-1 回归：题目主考点/题型/分节偏离蓝图时停止继承该题规格材料，不误发另一道题的配图 intent", async () => {
+    const items: FormItem[] = [
+      { id: "sec_1", type: "section", title: "一、选择题" },
+      {
+        id: "q_drifted_em",
+        type: "single",
+        title: "计算穿过闭合线圈的磁通量变化量",
+        required: true,
+        options: [
+          { id: "a", text: "0.2 Wb" },
+          { id: "b", text: "0.4 Wb" },
+        ],
+        answer: "a",
+        score: 5,
+        knowledgePoint: "kp_em",
+      },
+    ];
+    const blueprint: FormBlueprint = {
+      title: "二次函数测验",
+      kind: "quiz",
+      sections: [{ title: "一、选择题", count: 1 }],
+      totalCount: 1,
+      typeMix: { single: 1 },
+      totalScore: 5,
+      knowledgePoints: [{ id: "kp_quad", name: "二次函数" }],
+      items: [
+        {
+          number: 1,
+          section: 1,
+          score: 5,
+          type: "single",
+          knowledgePoint: "kp_quad",
+          difficulty: "basic",
+          action: "读出抛物线顶点坐标",
+          material: "给出二次函数 y = x^2 - 2x - 3 的图像",
+        },
+      ],
+    };
+
+    expect(findItemSpecById(items, blueprint).get("q_drifted_em")).toBeUndefined();
+    expect(selectAutoPreviewFigureItems(items, blueprint)).toEqual([]);
+
+    const manualReq = buildPreviewFigureRequest(items[1]!, blueprint.items![0]!);
+    expect(manualReq.intent).toBeUndefined();
+
+    const selected = selectAutoPreviewFigureItems(items, blueprint);
+    expect(selected).toEqual([]);
+
+    const capturedEmpty: PreviewFigureRequest[] = [];
+    const emptyResult = await runAutoPreviewFigures({
+      items: selected,
+      itemSpecsById: findItemSpecById(items, blueprint),
+      previewFigure: async (req) => {
+        capturedEmpty.push(req);
+        return { ok: true, data: makeReady("M01") };
+      },
+    });
+    expect(capturedEmpty).toEqual([]);
+    expect(emptyResult.entries).toEqual({});
+
+    // Even if invoked directly on the deviated item, intent is never inherited from the mismatched spec.
+    const capturedDirect: PreviewFigureRequest[] = [];
+    await runAutoPreviewFigures({
+      items: [items[1]!],
+      itemSpecsById: findItemSpecById(items, blueprint),
+      previewFigure: async (req) => {
+        capturedDirect.push(req);
+        return { ok: true, data: makeReady("M01") };
+      },
+    });
+    expect(capturedDirect).toHaveLength(1);
+    expect(capturedDirect[0]?.intent).toBeUndefined();
+  });
+
+  it("P1-1 / P1-2：figureContentSignatureOf 绑定主考点与蓝图材料（改分值保留、改主考点立即失效），且有未修复缺口时停止继承", async () => {
+    const blueprint: FormBlueprint = {
+      title: "二次函数测验",
+      kind: "quiz",
+      sections: [{ title: "一、选择题", count: 1 }],
+      totalCount: 1,
+      typeMix: { single: 1 },
+      totalScore: 5,
+      knowledgePoints: [
+        { id: "kp_quad", name: "二次函数" },
+        { id: "kp_em", name: "电磁感应" },
+      ],
+      items: [
+        {
+          number: 1,
+          section: 1,
+          score: 5,
+          type: "single",
+          knowledgePoint: "kp_quad",
+          difficulty: "basic",
+          action: "读出抛物线顶点坐标",
+          material: "给出二次函数 y = x^2 - 2x - 3 的图像",
+        },
+      ],
+    };
+    const alignedItem: Extract<FormItem, { readonly type: "single" }> = {
+      id: "q_sig",
+      type: "single",
+      title: "根据补充材料求极值",
+      required: true,
+      options: [
+        { id: "a", text: "-4" },
+        { id: "b", text: "4" },
+      ],
+      answer: "a",
+      score: 5,
+      knowledgePoint: "kp_quad",
+    };
+    const spec = blueprint.items![0]!;
+    const baseSig = figureContentSignatureOf(alignedItem, spec);
+    // 仅改分值/答案/解析：签名保持一致，图得以保留
+    expect(
+      figureContentSignatureOf({ ...alignedItem, score: 10, answer: "b", explanation: "更新解析" }, spec),
+    ).toBe(baseSig);
+    // 改主考点后：无论是否传旧规格，签名立即变化，旧图失效
+    const changedKp = { ...alignedItem, knowledgePoint: "kp_em" };
+    expect(figureContentSignatureOf(changedKp, spec)).not.toBe(baseSig);
+    expect(figureContentSignatureOf(changedKp, undefined)).not.toBe(baseSig);
+
+    // 存在未修复逐行缺口时，findItemSpecById 与 selectAutoPreviewFigureItems 停止继承蓝图材料
+    const itemsWithSec: readonly FormItem[] = [
+      { id: "sec_1", type: "section", title: "一、选择题" },
+      alignedItem,
+    ];
+    expect(findItemSpecById(itemsWithSec, blueprint, { hasUnresolvedPositionGap: true }).size).toBe(0);
+    expect(
+      selectAutoPreviewFigureItems(itemsWithSec, blueprint, { hasUnresolvedPositionGap: true }),
+    ).toEqual([]);
+
+    // 请求在途期间主考点被改：runAutoPreviewFigures 必须丢弃晚到响应，不写回旧图
+    let latestSig = baseSig;
+    const updates: PreviewFigureEntry[] = [];
+    const result = await runAutoPreviewFigures({
+      items: [alignedItem],
+      itemSpecsById: new Map([["q_sig", spec]]),
+      getCurrentContentSignature: () => latestSig,
+      previewFigure: async () => {
+        latestSig = figureContentSignatureOf(changedKp, undefined);
+        return { ok: true, data: makeReady("M01") };
+      },
+      onUpdate: ({ entry }) => {
+        if (entry !== null) updates.push(entry);
+      },
+    });
+    expect(result.entries).toEqual({});
+    expect(updates.every((entry) => entry.status === "loading")).toBe(true);
+  });
+
+  it("Round 4 P1：较晚分节出现题量漂移（第 1 节 1/1、第 2 节 2/1）时全卷 fail-closed，第 1 节与多余题均停止继承材料与自动配图", () => {
+    const blueprint: FormBlueprint = {
+      title: "二次函数双节测验",
+      kind: "quiz",
+      sections: [
+        { title: "一、选择题", count: 1 },
+        { title: "二、填空题", count: 1 },
+      ],
+      totalCount: 2,
+      typeMix: { single: 1, fill: 1 },
+      totalScore: 10,
+      knowledgePoints: [{ id: "kp_quad", name: "二次函数" }],
+      items: [
+        {
+          number: 1,
+          section: 1,
+          score: 5,
+          type: "single",
+          knowledgePoint: "kp_quad",
+          difficulty: "basic",
+          action: "读出抛物线开口方向",
+          material: "给出二次函数 y = x^2 - 2x - 3 的图像",
+        },
+        {
+          number: 2,
+          section: 2,
+          score: 5,
+          type: "fill",
+          knowledgePoint: "kp_quad",
+          difficulty: "standard",
+          action: "读出抛物线顶点坐标",
+          material: "给出二次函数 y = -x^2 + 4x 的图像",
+        },
+      ],
+    };
+    const driftedItems: readonly FormItem[] = [
+      { id: "sec_1", type: "section", title: "一、选择题" },
+      {
+        id: "q_1",
+        type: "single",
+        title: "如图所示，判断抛物线开口方向",
+        required: true,
+        options: [
+          { id: "a", text: "向上" },
+          { id: "b", text: "向下" },
+        ],
+        answer: "a",
+        score: 5,
+        knowledgePoint: "kp_quad",
+      },
+      { id: "sec_2", type: "section", title: "二、填空题" },
+      {
+        id: "q_2",
+        type: "fill",
+        title: "如图所示，写出抛物线顶点坐标",
+        required: true,
+        answer: ["(2,4)"],
+        score: 5,
+        knowledgePoint: "kp_quad",
+      },
+      {
+        id: "q_extra",
+        type: "fill",
+        title: "如图所示，多出的二次函数图像题",
+        required: true,
+        answer: ["(0,0)"],
+        score: 5,
+        knowledgePoint: "kp_quad",
+      },
+    ];
+
+    expect(findItemSpecById(driftedItems, blueprint).size).toBe(0);
+    expect(selectAutoPreviewFigureItems(driftedItems, blueprint)).toEqual([]);
   });
 });

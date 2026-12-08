@@ -52,10 +52,23 @@ describe("buildPlanMessages", () => {
 describe("buildPlanSystemPrompt", () => {
   it("样例本身必须是合法蓝图（模型最爱照抄样例，样例坏=整份输出坏）", () => {
     const prompt = buildPlanSystemPrompt();
-    const sample = prompt.split(/\n/u).find((line) => line.startsWith('{"title"'));
+    expect(prompt).toContain("items");
+    const sample = prompt.split("\n").filter((line) => line.startsWith('{"title"')).pop();
     expect(sample).toBeDefined();
     const parsed = parseBlueprint(JSON.parse(sample ?? "{}"));
-    expect(parsed.ok, parsed.ok ? "" : parsed.message).toBe(true);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.ok ? parsed.blueprint.items?.length : 0).toBe(8);
+  });
+
+  it("plan.v3 保持原文本：没有逐题规格协议与 items 样例", () => {
+    const v3 = buildPlanSystemPrompt("plan.v3");
+    expect(v3).not.toContain("逐题规格");
+    expect(v3).not.toContain("/ items");
+    const sample = v3.split("\n").filter((line) => line.startsWith('{"title"')).pop();
+    expect(sample).toBeDefined();
+    const parsed = parseBlueprint(JSON.parse(sample ?? "{}"));
+    expect(parsed.ok).toBe(true);
+    expect(parsed.ok ? parsed.blueprint.items : undefined).toBeUndefined();
   });
 
   it(`知识点要求 id + name（题目里的 knowledgePoint 用的就是这些 id）`, () => {
@@ -208,6 +221,37 @@ describe("planForm", () => {
         requirement: "出一堆题",
       }),
     ).rejects.toMatchObject({ code: "llm_invalid_output" });
+  });
+
+  it("调用方指定 kind=survey 而模型返回带 items 的测验蓝图时，剥离逐题规格并保证问卷蓝图合法", async () => {
+    const quizWithItems = JSON.stringify({
+      title: "课堂反馈",
+      kind: "quiz",
+      sections: [{ title: "基础", count: 1 }],
+      totalCount: 1,
+      typeMix: { single: 1 },
+      totalScore: 5,
+      knowledgePoints: [{ id: "kp_feedback", name: "课堂感受" }],
+      items: [
+        {
+          number: 1,
+          section: 1,
+          score: 5,
+          type: "single",
+          knowledgePoint: "kp_feedback",
+          difficulty: "basic",
+          action: "选择最符合实际情况的选项",
+        },
+      ],
+    });
+    const blueprint = await planForm(
+      { config: MOCK_CONFIG, source: scripted([quizWithItems]) },
+      { requirement: "做个反馈问卷", kind: "survey" },
+    );
+    expect(blueprint.kind).toBe("survey");
+    expect(blueprint.totalScore).toBe(0);
+    expect(blueprint.items).toBeUndefined();
+    expect(parseBlueprint(blueprint).ok).toBe(true);
   });
 });
 

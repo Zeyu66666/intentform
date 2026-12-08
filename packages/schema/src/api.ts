@@ -1068,6 +1068,8 @@ export interface PlanResponse {
   readonly searchStatus: PlanSearchStatus;
   /** 实际送入规划提示的搜索结果条数（`off`/`failed` 时为 0）。 */
   readonly searchCount: number;
+  /** 回放命中旧版蓝图录像时的诚实说明（提醒教师不含逐题规格）。 */
+  readonly legacyReplayNotice?: string | undefined;
 }
 
 /* --------------------------- 错题巩固蓝图（P46） --------------------------- */

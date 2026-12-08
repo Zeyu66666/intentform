@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import type {
   CreateFormRequest,
   CreateFormResponse,
+  FormBlueprint,
   FormDetailResponse,
   FormItem,
   PatchFormRequest,
@@ -971,5 +972,209 @@ describe("persistPreviewFigures（#5 保存草稿自动上传落盘）", () => {
     expect(preserved.saved.version.id).toBe("version-2");
     expect(preserved.resolvedItemIds).toEqual(["q_r5_exp"]);
     expect(preserved.notice).toContain("保留远端内容");
+  });
+
+  it("P1-1：改主考点后 persistPreviewFigures 与 409 刷新重试均拒绝上传/关联旧图；仅改分值则继续正常落盘", async () => {
+    const blueprint: FormBlueprint = {
+      title: "二次函数测验",
+      kind: "quiz",
+      sections: [{ title: "一、选择题", count: 1 }],
+      totalCount: 1,
+      typeMix: { single: 1 },
+      totalScore: 5,
+      knowledgePoints: [
+        { id: "kp_quad", name: "二次函数" },
+        { id: "kp_em", name: "电磁感应" },
+      ],
+      items: [
+        {
+          number: 1,
+          section: 1,
+          score: 5,
+          type: "single",
+          knowledgePoint: "kp_quad",
+          difficulty: "basic",
+          action: "读出抛物线顶点坐标",
+          material: "二次函数抛物线图像",
+        },
+      ],
+    };
+    const secNode: FormItem = { id: "sec_1", type: "section", title: "一、选择题" };
+    const origItem: Extract<FormItem, { readonly type: "single" }> = {
+      id: "q_kp_persist",
+      type: "single",
+      title: "根据补充材料读出顶点纵坐标",
+      required: true,
+      options: [
+        { id: "a", text: "-1" },
+        { id: "b", text: "1" },
+      ],
+      answer: "a",
+      score: 5,
+      knowledgePoint: "kp_quad",
+    };
+    const candidate: ReadyFigureCandidate = {
+      ok: true,
+      status: "ready",
+      templateId: "M01",
+      spec: {
+        templateId: "M01",
+        a: 1,
+        b: -2,
+        c: 0,
+        xMin: -4,
+        xMax: 4,
+        showAxisOfSymmetry: false,
+        showVertex: false,
+        showRoots: false,
+        showYIntercept: false,
+      },
+      svg: '<svg xmlns="http://www.w3.org/2000/svg" width="560" height="340"></svg>',
+      width: 560,
+      height: 340,
+      alt: "二次函数图像",
+      legend: [],
+      warnings: [],
+      cached: false,
+      source: "mock",
+      promptVersion: "figure.v3",
+    };
+    const origSig = figureContentSignatureOf(origItem, blueprint.items![0]!);
+    const previewFigures: Readonly<Record<string, PreviewFigureEntry>> = {
+      q_kp_persist: { status: "ready", candidate, contentSignature: origSig },
+    };
+
+    // 1) 本地仅修改主考点 kp_quad -> kp_em：persistPreviewFigures 不得光栅化、上传或 setImage
+    let rasterCalls = 0;
+    let uploadCalls = 0;
+    let patchCalls = 0;
+    const blockedLocal = await persistPreviewFigures({
+      created: CREATED,
+      fields: [secNode, { ...origItem, knowledgePoint: "kp_em" }],
+      previewFigures,
+      blueprint,
+      rasterize: async () => {
+        rasterCalls += 1;
+        return new File(["png"], "fig.png", { type: "image/png" });
+      },
+      api: {
+        createForm: async () => ({ ok: true, data: CREATED }),
+        uploadAsset: async () => {
+          uploadCalls += 1;
+          return { ok: true, data: { ok: true, assetId: "asset-1", mime: "image/png", byteLength: 12 } };
+        },
+        patchForm: async () => {
+          patchCalls += 1;
+          return {
+            ok: true,
+            data: {
+              ok: true,
+              form: CREATED.form,
+              version: CREATED.version,
+              schema: { meta: { version: 1, kind: "quiz", title: "二次函数测验", objectives: [] }, items: [] },
+              changes: [],
+              issues: [],
+            },
+          };
+        },
+      },
+    });
+    expect(blockedLocal.uploadedCount).toBe(0);
+    expect(rasterCalls).toBe(0);
+    expect(uploadCalls).toBe(0);
+    expect(patchCalls).toBe(0);
+
+    // 2) 409 版本冲突刷新：远端 v2 修改了该题主考点（题干与选项未变）→ 必须跳过上传与 setImage
+    const remoteKpEdited: FormDetailResponse = {
+      ok: true,
+      form: { ...CREATED.form, draftVersionId: "version-2" },
+      version: { ...CREATED.version, id: "version-2", n: 2, source: "patch" },
+      schema: {
+        meta: { version: 1, kind: "quiz", title: "二次函数测验", objectives: [] },
+        items: [secNode, { ...origItem, knowledgePoint: "kp_em" }],
+      },
+      redoAvailable: false,
+    };
+    const blockedRemote = await syncLateReadyPreviewFigures({
+      saved: CREATED,
+      fields: [secNode, origItem],
+      previewFigures,
+      blueprint,
+      syncedCandidates: {},
+      refreshBeforeSync: true,
+      rasterize: async () => {
+        rasterCalls += 1;
+        return new File(["png"], "fig.png", { type: "image/png" });
+      },
+      api: {
+        createForm: async () => ({ ok: true, data: CREATED }),
+        getForm: async () => ({ ok: true, data: remoteKpEdited }),
+        uploadAsset: async () => {
+          uploadCalls += 1;
+          return { ok: true, data: { ok: true, assetId: "asset-1", mime: "image/png", byteLength: 12 } };
+        },
+        patchForm: async () => {
+          patchCalls += 1;
+          return {
+            ok: true,
+            data: {
+              ok: true,
+              form: CREATED.form,
+              version: CREATED.version,
+              schema: { meta: { version: 1, kind: "quiz", title: "二次函数测验", objectives: [] }, items: [] },
+              changes: [],
+              issues: [],
+            },
+          };
+        },
+      },
+    });
+    expect(blockedRemote.attempted).toBe(true);
+    expect(blockedRemote.failed).toBe(false);
+    expect(blockedRemote.syncedCandidates).toEqual({});
+    expect(rasterCalls).toBe(0);
+    expect(uploadCalls).toBe(0);
+    expect(patchCalls).toBe(0);
+
+    // 3) 仅修改分值（5 -> 8）：绑定与签名均保持一致，允许正常光栅化、上传并 setImage 落盘
+    const persistedScoreOnly = await persistPreviewFigures({
+      created: CREATED,
+      fields: [secNode, { ...origItem, score: 8 }],
+      previewFigures,
+      blueprint,
+      rasterize: async () => {
+        rasterCalls += 1;
+        return new File(["png"], "fig.png", { type: "image/png" });
+      },
+      api: {
+        createForm: async () => ({ ok: true, data: CREATED }),
+        uploadAsset: async () => {
+          uploadCalls += 1;
+          return { ok: true, data: { ok: true, assetId: "asset-score-ok", mime: "image/png", byteLength: 12 } };
+        },
+        patchForm: async () => {
+          patchCalls += 1;
+          return {
+            ok: true,
+            data: {
+              ok: true,
+              form: CREATED.form,
+              version: { ...CREATED.version, id: "version-3", n: 3 },
+              schema: {
+                meta: { version: 1, kind: "quiz", title: "二次函数测验", objectives: [] },
+                items: [secNode, { ...origItem, score: 8 }],
+              },
+              changes: [],
+              issues: [],
+            },
+          };
+        },
+      },
+    });
+    expect(persistedScoreOnly.uploadedCount).toBe(1);
+    expect(persistedScoreOnly.patchedOk).toBe(true);
+    expect(rasterCalls).toBe(1);
+    expect(uploadCalls).toBe(1);
+    expect(patchCalls).toBe(1);
   });
 });

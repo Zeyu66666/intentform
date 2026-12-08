@@ -29,7 +29,7 @@ soffice --headless --convert-to pdf --outdir "docs/deliverables" "docs/deliverab
 # 方式 B：Windows PowerShell + Microsoft Word COM（无 LibreOffice 时）
 # Word.Application -> Documents.Open("...作品介绍-意卷IntentForm.docx", $false, $true) -> ExportAsFixedFormat("...作品介绍-意卷IntentForm.pdf", 17)
 
-# 3) 校验指标与文档一致
+# 3) 校验指标与文档一致（含 metrics.json、两份 README 与 DOCX/PDF 文本层指标）
 node scripts/metrics.mjs --check
 ```
 
@@ -38,7 +38,7 @@ node scripts/metrics.mjs --check
 ## 内容口径
 
 <!-- metrics:start -->
-- 最新指标事实源（`docs/evidence/metrics.json`，更新于 2026-12-01）：119 个测试文件 / 1514 条用例，HTTP 闭环 VC1–VC27（27/27），由 `node scripts/metrics.mjs --sync` 自动同步；`build_intro_v3.py` 生成 `作品介绍-意卷IntentForm.docx` 时直接读取该文件。
+- 最新指标事实源（`docs/evidence/metrics.json`，更新于 2026-12-08）：125 个测试文件 / 1674 条用例，HTTP 闭环 VC1–VC28（28/28），由 `node scripts/metrics.mjs --sync` 自动同步；`build_intro_v3.py` 生成 `作品介绍-意卷IntentForm.docx` 时直接读取该文件。
 <!-- metrics:end -->
 
 - 历史评测与本轮复验分开标注：测试/HTTP/浏览器/安全数字以 `docs/evidence/metrics.json` 与对应脚本实测为准，模型质量以 `docs/evidence/eval/live-quality-summary-2026-11-12.md` 为准；

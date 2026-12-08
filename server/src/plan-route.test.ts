@@ -5,22 +5,38 @@
  * 「请求怎么解析、品类怎么定、补答怎么拼、失败怎么拒」，不是模型质量。
  */
 
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
   GENERATE_PRESETS,
   LIMITS,
   PLAN_REFERENCE_MAX_CHARS,
+  SCHEMA_VERSION,
+  type FormBlueprint,
   type PlanResponse,
 } from "@intentform/schema";
+import { createFixtureMeta, replayKey, resolveLlmRuntimeConfig, silentLogger, writeFixture } from "@intentform/llm";
 
-import { call, startTestServer, type TestServer } from "./testing/harness.ts";
+import { createApiApp } from "./app.ts";
+import { openDatabase } from "./db/index.ts";
+import { call, createTestEnv, startTestServer, type TestServer } from "./testing/harness.ts";
 
 let server: TestServer | undefined;
+const tempDirs: string[] = [];
 
 afterEach(async () => {
   await server?.close();
   server = undefined;
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir !== undefined) {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
 });
 
 async function boot(): Promise<TestServer> {
@@ -150,5 +166,76 @@ describe("POST /api/plan", () => {
       expect(response.status).toBe(200);
       expect(response.json.blueprint.totalCount).toBeGreaterThan(0);
     }
+  });
+
+  it("replay 模式只读命中 plan.v3 旧录像时返回 legacyReplayNotice 提示", async () => {
+    const fixtureDir = await mkdtemp(join(tmpdir(), "intentform-plan-legacy-"));
+    tempDirs.push(fixtureDir);
+    const requirement = "出 2 道二次函数单选题";
+    const legacyBlueprint: FormBlueprint = {
+      kind: "quiz",
+      title: "二次函数小测",
+      sections: [{ title: "基础题", count: 2 }],
+      totalCount: 2,
+      typeMix: { single: 2 },
+      totalScore: 10,
+      knowledgePoints: [{ id: "kp_quad", name: "二次函数" }],
+    };
+    const chunks = [{ d: `${JSON.stringify(legacyBlueprint)}\n`, dt: 0 }];
+    const hash = replayKey({
+      requirement,
+      model: "deepseek-chat",
+      promptVersion: "plan.v3",
+      schemaVersion: SCHEMA_VERSION,
+    });
+    const meta = createFixtureMeta(chunks, {
+      requirement,
+      model: "deepseek-chat",
+      promptVersion: "plan.v3",
+      schemaVersion: SCHEMA_VERSION,
+      upstream: "test:plan.v3",
+      recordedAt: new Date("2026-12-08T00:00:00Z"),
+      usage: { promptTokens: 10, completionTokens: 20 },
+    });
+    await writeFixture(fixtureDir, hash, chunks, meta);
+
+    const env = createTestEnv({ LLM_MODE: "replay", LLM_REPLAY_SPEED: "instant" });
+    const db = openDatabase(env.databasePath);
+    const config = resolveLlmRuntimeConfig("replay", env.rawEnv, { fixtureDir });
+    const apiApp = createApiApp({ db, env, llm: { config, logger: silentLogger } });
+    const httpServer = createServer((req, res) => {
+      if (apiApp.handle(req, res)) return;
+      res.writeHead(404, { "content-type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: false, error: "not_found" }));
+    });
+    await new Promise<void>((resolve) => {
+      httpServer.listen(0, "127.0.0.1", resolve);
+    });
+    const address = httpServer.address();
+    if (address === null || typeof address === "string") {
+      throw new Error("test server failed to bind");
+    }
+    server = {
+      baseUrl: `http://127.0.0.1:${String(address.port)}`,
+      db,
+      env,
+      close: async (): Promise<void> => {
+        httpServer.closeAllConnections();
+        await new Promise<void>((resolve) => {
+          httpServer.close(() => {
+            resolve();
+          });
+        });
+        db.close();
+      },
+    };
+    const response = await call<PlanResponse>(server, "POST", "/api/plan", {
+      body: { requirement },
+    });
+    expect(response.status).toBe(200);
+    expect(response.json.ok).toBe(true);
+    expect(response.json.blueprint.items).toBeUndefined();
+    expect(response.json.legacyReplayNotice).toContain("plan.v3");
+    expect(response.json.legacyReplayNotice).toContain("plan.v4");
   });
 });

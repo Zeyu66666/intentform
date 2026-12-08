@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type {
+  BlueprintItemSpec,
   Clarification,
   ClarifyQuestion,
   ClarifySlotId,
@@ -47,12 +48,19 @@ import {
 import {
   buildPreviewFigureRequest,
   figureContentSignatureOf,
+  findItemSpecById,
+  hasUnresolvedPositionGapFromErrors,
   mapPreviewFigureOutcome,
   runAutoPreviewFigures,
   selectAutoPreviewFigureItems,
   type PreviewFigureEntry,
 } from "./figure/auto-preview";
 import { BlueprintCard } from "./panels/BlueprintCard";
+import {
+  resolveRetryAction,
+  transitionBlueprintKind,
+  type GenerationRetryRecord,
+} from "./panels/blueprint-edit";
 import { ClarifyForm } from "./panels/ClarifyForm";
 import {
   EMPTY_DRAFTS,
@@ -113,6 +121,10 @@ type PlanState =
       readonly searchCount: number;
       /** 这次规划是否带了参考卷（回执用；之后改左栏文本不影响它）。 */
       readonly usedReference: boolean;
+      /** 回放命中旧版蓝图录像时的诚实说明。 */
+      readonly legacyReplayNotice?: string | undefined;
+      /** 测验切问卷时保留的原测验蓝图：切回测验时恢复分值与逐题规格。 */
+      readonly savedQuizBlueprint?: FormBlueprint | undefined;
     }
   | { readonly status: "error"; readonly message: string };
 
@@ -150,11 +162,8 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
 
   const { state, start, cancel, reset } = useGenerateStream(source);
 
-  const lastGenerationRef = useRef<{
-    readonly requirement: string;
-    readonly clarifications: readonly Clarification[];
-    readonly blueprint?: FormBlueprint;
-  } | null>(null);
+  const [lastGeneration, setLastGeneration] = useState<GenerationRetryRecord | null>(null);
+  const lastGenerationRef = useRef<GenerationRetryRecord | null>(null);
 
   const [requirement, setRequirement] = useState("");
   const [previewMode, setPreviewMode] = useState<PreviewMode>("edit");
@@ -210,6 +219,9 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   const baseFieldNodesRef = useRef<readonly FormItem[]>([]);
   const fieldEditsRef = useRef<Readonly<Record<string, FormItem>>>({});
   const latestItemsRef = useRef<Map<string, FormItem>>(new Map());
+  const latestItemSpecsByIdRef = useRef<ReadonlyMap<string, BlueprintItemSpec>>(new Map());
+  const activeBlueprintRef = useRef<FormBlueprint | null>(null);
+  const hasUnresolvedPositionGapRef = useRef(false);
   const previewFiguresRef = useRef<Readonly<Record<string, PreviewFigureEntry>>>({});
   const autoFigureAbortRef = useRef<AbortController | null>(null);
   const autoFigureTriggeredEpochRef = useRef(-1);
@@ -297,7 +309,11 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
         if (entry.status !== "loading") return false;
         if (entry.contentSignature === undefined) return true;
         const current = latestItemsRef.current.get(itemId);
-        return current !== undefined && figureContentSignatureOf(current) === entry.contentSignature;
+        const currentSpec = latestItemSpecsByIdRef.current.get(itemId);
+        return (
+          current !== undefined &&
+          figureContentSignatureOf(current, currentSpec) === entry.contentSignature
+        );
       })
       .map(([itemId]) => itemId);
     return { figures, pendingItemIds };
@@ -404,6 +420,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       requirementText: string,
       clarifications: readonly Clarification[],
       blueprint?: FormBlueprint,
+      savedQuizBlueprint?: FormBlueprint,
     ): void => {
       generationEpochRef.current += 1;
       autoFigureAbortRef.current?.abort();
@@ -425,11 +442,17 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       setClarify({ status: "idle" });
       setPlan({ status: "idle" });
       setDrafts(EMPTY_DRAFTS);
-      lastGenerationRef.current = {
+      const preservedQuiz =
+        savedQuizBlueprint ?? (blueprint?.kind === "quiz" ? blueprint : undefined);
+      const nextRecord: GenerationRetryRecord = {
         requirement: requirementText,
         clarifications,
+        confirmedKind: kind,
         ...(blueprint === undefined ? {} : { blueprint }),
+        ...(preservedQuiz === undefined ? {} : { savedQuizBlueprint: preservedQuiz }),
       };
+      lastGenerationRef.current = nextRecord;
+      setLastGeneration(nextRecord);
       start(requirementText, clarifications, blueprint, kind, kind === "quiz" && verifyAnswers);
     },
     [start, kind, verifyAnswers, updateFieldEdits, updatePreviewFigures],
@@ -476,6 +499,9 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
             searchStatus: outcome.data.searchStatus,
             searchCount: outcome.data.searchCount,
             usedReference: trimmedReference !== "",
+            ...(outcome.data.legacyReplayNotice === undefined
+              ? {}
+              : { legacyReplayNotice: outcome.data.legacyReplayNotice }),
           });
         });
     },
@@ -529,7 +555,16 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       })),
     [fields, fieldEdits],
   );
+  const errors = selectUnresolvedErrors(state);
+  const hasUnresolvedPositionGap = useMemo(
+    () => hasUnresolvedPositionGapFromErrors(errors),
+    [errors],
+  );
   const fieldNodes = useMemo(() => editedFields.map((entry) => entry.node), [editedFields]);
+  const itemSpecsById = useMemo(
+    () => findItemSpecById(fieldNodes, activeBlueprint, { hasUnresolvedPositionGap }),
+    [fieldNodes, activeBlueprint, hasUnresolvedPositionGap],
+  );
   const effectiveExplanationBaselines = useMemo(() => {
     const baselines: Record<string, string | null> = {};
     for (const entry of fields) {
@@ -545,8 +580,10 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       synced.set(node.id, node);
     }
     latestItemsRef.current = synced;
+    latestItemSpecsByIdRef.current = itemSpecsById;
+    activeBlueprintRef.current = activeBlueprint;
+    hasUnresolvedPositionGapRef.current = hasUnresolvedPositionGap;
   }
-  const errors = selectUnresolvedErrors(state);
   const disputes = useMemo(
     () => extractDisputes(editedFields, errors, resolvedDisputeIds),
     [editedFields, errors, resolvedDisputeIds],
@@ -692,18 +729,30 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
     if (autoFigureTriggeredEpochRef.current === epoch) return;
     autoFigureTriggeredEpochRef.current = epoch;
 
-    const targets = selectAutoPreviewFigureItems(fieldNodes, activeBlueprint);
+    const targets = selectAutoPreviewFigureItems(fieldNodes, activeBlueprint, {
+      hasUnresolvedPositionGap,
+    });
     if (targets.length === 0) return;
 
     autoFigureAbortRef.current?.abort();
     const controller = new AbortController();
     autoFigureAbortRef.current = controller;
 
+    const batchTokens = new Map<string, number>();
+    for (const item of targets) {
+      const nextToken = (singleFigureTokenRef.current.get(item.id) ?? 0) + 1;
+      singleFigureTokenRef.current.set(item.id, nextToken);
+      batchTokens.set(item.id, nextToken);
+    }
+
     updatePreviewFigures((current) => {
       const next: Record<string, PreviewFigureEntry> = { ...current };
       for (const item of targets) {
         if (next[item.id]?.status !== "removed") {
-          next[item.id] = { status: "loading", contentSignature: figureContentSignatureOf(item) };
+          next[item.id] = {
+            status: "loading",
+            contentSignature: figureContentSignatureOf(item, itemSpecsById.get(item.id)),
+          };
         }
       }
       return next;
@@ -711,25 +760,30 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
 
     const batchPromise = runAutoPreviewFigures({
       items: targets,
+      itemSpecsById,
       previewFigure: api.previewFigure,
       signal: controller.signal,
       getCurrentContentSignature: (itemId) => {
         const current = latestItemsRef.current.get(itemId);
-        return current === undefined ? undefined : figureContentSignatureOf(current);
+        if (current === undefined) return undefined;
+        return figureContentSignatureOf(current, latestItemSpecsByIdRef.current.get(itemId));
       },
       onUpdate: ({ itemId, entry, contentSignature }) => {
         if (
           !aliveRef.current ||
           controller.signal.aborted ||
           autoFigureAbortRef.current !== controller ||
-          generationEpochRef.current !== epoch
+          generationEpochRef.current !== epoch ||
+          singleFigureTokenRef.current.get(itemId) !== batchTokens.get(itemId)
         ) {
           return;
         }
         const currentItem = latestItemsRef.current.get(itemId);
         if (
           contentSignature !== undefined &&
-          (currentItem === undefined || figureContentSignatureOf(currentItem) !== contentSignature)
+          (currentItem === undefined ||
+            figureContentSignatureOf(currentItem, latestItemSpecsByIdRef.current.get(itemId)) !==
+              contentSignature)
         ) {
           return;
         }
@@ -761,7 +815,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
     });
     autoFigurePromiseRef.current = batchPromise;
     void batchPromise;
-  }, [state.status, kind, mode, fieldNodes, activeBlueprint, api, updatePreviewFigures]);
+  }, [state.status, kind, mode, fieldNodes, activeBlueprint, hasUnresolvedPositionGap, itemSpecsById, api, updatePreviewFigures]);
 
   const handleRegenerateFigure = useCallback(
     (item: FormItem): void => {
@@ -769,7 +823,8 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       const epoch = generationEpochRef.current;
       const token = (singleFigureTokenRef.current.get(itemId) ?? 0) + 1;
       singleFigureTokenRef.current.set(itemId, token);
-      const contentSignature = figureContentSignatureOf(item);
+      const itemSpec = latestItemSpecsByIdRef.current.get(itemId);
+      const contentSignature = figureContentSignatureOf(item, itemSpec);
 
       updatePreviewFigures((current) => ({
         ...current,
@@ -777,7 +832,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       }));
 
       const singlePromise = api
-        .previewFigure(buildPreviewFigureRequest(item))
+        .previewFigure(buildPreviewFigureRequest(item, itemSpec))
         .then((outcome) => {
           if (
             !aliveRef.current ||
@@ -789,7 +844,8 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
           const currentItem = latestItemsRef.current.get(itemId);
           if (
             currentItem === undefined ||
-            figureContentSignatureOf(currentItem) !== contentSignature
+            figureContentSignatureOf(currentItem, latestItemSpecsByIdRef.current.get(itemId)) !==
+              contentSignature
           ) {
             return;
           }
@@ -907,11 +963,55 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
     },
     [api, updateFieldEdits],
   );
+  const retryDecision = useMemo(
+    () => (lastGeneration === null ? null : resolveRetryAction(lastGeneration, kind, planFirst)),
+    [lastGeneration, kind, planFirst],
+  );
+  const retryLabel =
+    retryDecision?.action === "restore_plan"
+      ? retryDecision.blueprint.kind === "quiz"
+        ? "恢复测验蓝图并确认"
+        : "恢复问卷蓝图并确认"
+      : retryDecision?.action === "replan"
+        ? "按当前品类重新规划"
+        : "重试这次生成";
   const retryGeneration = useCallback((): void => {
     const last = lastGenerationRef.current;
     if (last === null) return;
-    beginGeneration(last.requirement, last.clarifications, last.blueprint);
-  }, [beginGeneration]);
+    const decision = resolveRetryAction(last, kind, planFirst);
+    switch (decision.action) {
+      case "rerun":
+        beginGeneration(
+          decision.requirement,
+          decision.clarifications,
+          decision.blueprint,
+          decision.savedQuizBlueprint,
+        );
+        return;
+      case "restore_plan":
+        reset();
+        setClarify({ status: "idle" });
+        setPlan({
+          status: "ready",
+          blueprint: decision.blueprint,
+          summary: summarizeBlueprint(decision.blueprint),
+          clarifications: decision.clarifications,
+          ...(decision.savedQuizBlueprint === undefined
+            ? {}
+            : { savedQuizBlueprint: decision.savedQuizBlueprint }),
+          searchStatus: "off",
+          searchCount: 0,
+          usedReference: false,
+        });
+        return;
+      case "replan":
+        reset();
+        requestPlan(decision.requirement, decision.clarifications);
+        return;
+      default:
+        return assertNever(decision);
+    }
+  }, [beginGeneration, kind, planFirst, requestPlan, reset]);
   /** 追问块：只在后端真的回了追问时出现；「跳过」永远在旁边。 */
   const clarifySlot =
     clarify.status === "ready" ? (
@@ -961,6 +1061,39 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       </section>
     ) : null;
 
+  const handleKindChange = useCallback((nextKind: FormKind): void => {
+    setKind(nextKind);
+    clarifyTokenRef.current += 1;
+    planTokenRef.current += 1;
+    setClarify((current) => (current.status === "idle" ? current : { status: "idle" }));
+    setPlan((current) => {
+      if (current.status === "loading" || current.status === "error") {
+        return { status: "idle" };
+      }
+      if (current.status !== "ready") return current;
+      const transition = transitionBlueprintKind(
+        current.blueprint,
+        nextKind,
+        current.savedQuizBlueprint ?? null,
+      );
+      if (transition.blueprint === null) {
+        return { status: "idle" };
+      }
+      if (
+        transition.blueprint === current.blueprint &&
+        (transition.quizDraft ?? undefined) === current.savedQuizBlueprint
+      ) {
+        return current;
+      }
+      return {
+        ...current,
+        blueprint: transition.blueprint,
+        summary: summarizeBlueprint(transition.blueprint),
+        savedQuizBlueprint: transition.quizDraft ?? undefined,
+      };
+    });
+  }, []);
+
   // 生成前的两步共用左栏同一块位置：先追问（若缺槽位），再蓝图确认。
   const preStepSlot =
     plan.status === "ready" ? (
@@ -977,15 +1110,26 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
         </div>
         <BlueprintCard
           blueprint={plan.blueprint}
+          legacyReplayNotice={plan.legacyReplayNotice}
           onChange={(blueprint) => {
             setPlan((current) =>
               current.status === "ready"
-                ? { ...current, blueprint, summary: summarizeBlueprint(blueprint) }
+                ? {
+                    ...current,
+                    blueprint,
+                    summary: summarizeBlueprint(blueprint),
+                    ...(blueprint.kind === "survey" ? { savedQuizBlueprint: undefined } : {}),
+                  }
                 : current,
             );
           }}
           onConfirm={() => {
-            beginGeneration(requirement.trim(), plan.clarifications, plan.blueprint);
+            beginGeneration(
+              requirement.trim(),
+              plan.clarifications,
+              plan.blueprint,
+              plan.savedQuizBlueprint,
+            );
           }}
           onSkip={() => {
             beginGeneration(requirement.trim(), plan.clarifications);
@@ -1043,7 +1187,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
               requirement={requirement}
               status={state.status}
               kind={kind}
-              onKindChange={setKind}
+              onKindChange={handleKindChange}
               onRequirementChange={(value) => {
                 setRequirement(value);
                 // 需求改了，上一轮的追问就不再对应当前文本：收起，下次重新检查。
@@ -1079,6 +1223,8 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
                 setClarify({ status: "idle" });
                 setPlan({ status: "idle" });
                 setDrafts(EMPTY_DRAFTS);
+                lastGenerationRef.current = null;
+                setLastGeneration(null);
               }}
               demoNotice={mode === "fixture" ? DEMO_NOTICE : null}
               preStepSlot={preStepSlot}
@@ -1111,6 +1257,8 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
               pendingDisputes={disputes.size}
               plannedTotalScore={activeBlueprint?.totalScore ?? null}
               derivedFrom={derivedFromFormId}
+              blueprint={activeBlueprint}
+              hasUnresolvedPositionGap={hasUnresolvedPositionGap}
             />
           ) : null}
         </section>
@@ -1137,7 +1285,16 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
             onRemoveFigure={handleRemoveFigure}
             onFieldChange={(item) => {
               const previous = latestItemsRef.current.get(item.id);
+              const previousSpec = latestItemSpecsByIdRef.current.get(item.id);
               latestItemsRef.current.set(item.id, item);
+              const nextNodes = baseFieldNodesRef.current.map((node) =>
+                node.id === item.id ? item : (fieldEditsRef.current[node.id] ?? node),
+              );
+              const nextSpecsById = findItemSpecById(nextNodes, activeBlueprintRef.current, {
+                hasUnresolvedPositionGap: hasUnresolvedPositionGapRef.current,
+              });
+              latestItemSpecsByIdRef.current = nextSpecsById;
+              const nextSpec = nextSpecsById.get(item.id);
               if (
                 previous === undefined ||
                 !isRewriteSnapshotEqual(rewriteSnapshotOfItem(previous), rewriteSnapshotOfItem(item))
@@ -1156,7 +1313,8 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
               }
               if (
                 previous !== undefined &&
-                figureContentSignatureOf(previous) !== figureContentSignatureOf(item)
+                figureContentSignatureOf(previous, previousSpec) !==
+                  figureContentSignatureOf(item, nextSpec)
               ) {
                 singleFigureTokenRef.current.set(
                   item.id,
@@ -1183,7 +1341,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
           aria-label="思考时间线"
           className="min-h-0 min-w-0 overflow-hidden rounded-md border border-line bg-surface"
         >
-          <TimelinePanel state={state} onRetry={retryGeneration} />
+          <TimelinePanel state={state} onRetry={retryGeneration} retryLabel={retryLabel} />
         </section>
       </main>
     </div>

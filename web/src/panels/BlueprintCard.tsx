@@ -6,6 +6,8 @@
  * 章节和 = 题型和 = 总题量；问卷总分恒为 0。
  */
 
+import { useState } from "react";
+
 import {
   DIFFICULTY_LABELS,
   DIFFICULTY_LEVELS,
@@ -13,6 +15,7 @@ import {
   FIELD_TYPES,
   QUOTA_TYPES,
   assessBlueprintFigureEligibility,
+  blueprintIssues,
   parseBlueprint,
   summarizeBlueprint,
   type DifficultyLevel,
@@ -21,16 +24,29 @@ import {
 } from "@intentform/schema";
 
 import {
+  addItemSpecs,
   addKnowledgePoint,
   addQuota,
   addSection,
+  appendItemSpec,
+  appendItemSpecBlockReason,
+  canAddItemSpecs,
+  clearItemSpecs,
   quotaPairFree,
   quotaRemaining,
+  removeItemSpec,
   removeKnowledgePoint,
   removeQuota,
   removeSection,
   withDifficultyCount,
   withFigurePlanEnabled,
+  withItemAction,
+  withItemDifficulty,
+  withItemKnowledgePoint,
+  withItemNote,
+  withItemScore,
+  withItemSection,
+  withItemType,
   withKnowledgeName,
   withQuotaCount,
   withQuotaKnowledgePoint,
@@ -44,6 +60,7 @@ import {
 
 export interface BlueprintCardProps {
   readonly blueprint: FormBlueprint;
+  readonly legacyReplayNotice?: string | undefined;
   readonly onConfirm: () => void;
   readonly onSkip: () => void;
   readonly onChange: (blueprint: FormBlueprint) => void;
@@ -54,13 +71,25 @@ const INPUT =
 
 export function BlueprintCard({
   blueprint,
+  legacyReplayNotice,
   onConfirm,
   onSkip,
   onChange,
 }: BlueprintCardProps): JSX.Element {
+  const [skeletonHint, setSkeletonHint] = useState(false);
+  const [showAllIssues, setShowAllIssues] = useState(false);
   const checked = parseBlueprint(blueprint);
   const summary = checked.ok ? summarizeBlueprint(checked.blueprint) : checked.message;
   const valid = checked.ok;
+  const issues = blueprintIssues(blueprint);
+  const items = blueprint.items ?? [];
+  const fallbackMessage = checked.ok ? "" : checked.message;
+  const visibleIssues =
+    issues.length === 0
+      ? [{ path: "blueprint", message: fallbackMessage }]
+      : showAllIssues
+        ? issues
+        : issues.slice(0, 6);
   const quotas = blueprint.quotas ?? [];
   const quotaTypes = QUOTA_TYPES;
   const canAddQuota = blueprint.knowledgePoints.length > 0 && addQuota(blueprint) !== blueprint;
@@ -95,6 +124,15 @@ export function BlueprintCard({
       <p className="m-0 text-xs text-ink" data-testid="plan-summary">
         {summary}
       </p>
+
+      {legacyReplayNotice === undefined ? null : (
+        <p
+          className="m-0 rounded-sm border border-line bg-surface px-2 py-1 text-xs text-muted"
+          data-testid="plan-legacy-replay-notice"
+        >
+          {legacyReplayNotice}
+        </p>
+      )}
 
       <div className="flex flex-col gap-1">
         <div className="flex items-baseline justify-between">
@@ -182,6 +220,250 @@ export function BlueprintCard({
               </label>
             ))}
           </div>
+        </div>
+      )}
+
+      {blueprint.kind === "survey" ? null : (
+        <div className="flex flex-col gap-1" data-testid="plan-items">
+          <div className="flex items-baseline justify-between gap-1">
+            <span className="text-xs font-medium text-muted">
+              {items.length === 0 ? "逐题规格" : `逐题规格（${String(items.length)} 题）`}
+            </span>
+            {items.length === 0 ? (
+              <button
+                type="button"
+                data-testid="plan-items-add"
+                disabled={!canAddItemSpecs(blueprint)}
+                className="rounded-sm border border-line px-2 py-1 text-xs text-muted disabled:opacity-40"
+                onClick={() => {
+                  const next = addItemSpecs(blueprint);
+                  setSkeletonHint(
+                    (next.items?.length ?? 0) > 0 && blueprint.knowledgePoints.length > 1,
+                  );
+                  onChange(next);
+                }}
+              >
+                补全逐题规格
+              </button>
+            ) : (
+              <div className="flex items-center gap-1">
+                {(() => {
+                  const appendBlockReason = appendItemSpecBlockReason(blueprint);
+                  return (
+                    <button
+                      type="button"
+                      data-testid="plan-items-append"
+                      disabled={appendBlockReason !== null}
+                      title={appendBlockReason ?? undefined}
+                      className="rounded-sm border border-line px-2 py-1 text-xs text-muted disabled:opacity-40"
+                      onClick={() => {
+                        onChange(appendItemSpec(blueprint));
+                      }}
+                    >
+                      新增一题
+                    </button>
+                  );
+                })()}
+                <button
+                  type="button"
+                  data-testid="plan-items-clear"
+                  className="rounded-sm border border-line px-2 py-1 text-xs text-muted disabled:opacity-40"
+                  onClick={() => {
+                    setSkeletonHint(false);
+                    onChange(clearItemSpecs(blueprint));
+                  }}
+                >
+                  清空
+                </button>
+              </div>
+            )}
+          </div>
+          {skeletonHint && items.length > 0 && blueprint.knowledgePoints.length > 1 ? (
+            <p className="m-0 text-xs text-muted" data-testid="plan-items-skeleton-hint">
+              已按总分与默认考点平均分摊初值；多考点试卷请顺手核对每题分值与主考点。
+            </p>
+          ) : null}
+          {(() => {
+            const appendBlockReason = appendItemSpecBlockReason(blueprint);
+            const showReason =
+              items.length > 0 &&
+              appendBlockReason !== null &&
+              (items.length < blueprint.totalCount || (blueprint.typeMix.scale ?? 0) > 0);
+            return showReason ? (
+              <p className="m-0 text-xs text-muted" data-testid="plan-items-append-reason">
+                {appendBlockReason}
+              </p>
+            ) : null;
+          })()}
+          {items.length === 0 ? (
+            <p className="m-0 text-xs text-muted">不写也能生成；写了就按题号逐题兑现。</p>
+          ) : (
+            <ul className="m-0 flex list-none flex-col gap-1 p-0">
+              {items.map((item, index) => {
+                const sectionMissing = item.section < 1 || item.section > blueprint.sections.length;
+                const pointMissing = blueprint.knowledgePoints.every(
+                  (point) => point.id !== item.knowledgePoint,
+                );
+                return (
+                <li
+                  key={`item-${String(item.number)}`}
+                  data-testid="plan-item"
+                  className="flex flex-col gap-1 rounded-sm border border-line p-1"
+                >
+                  <div className="flex items-center gap-1">
+                    <span className="w-14 shrink-0 text-xs tabular-nums text-muted">
+                      {`第 ${String(item.number)} 题`}
+                    </span>
+                    <button
+                      type="button"
+                      data-testid={`plan-item-remove-${String(item.number)}`}
+                      aria-label={`删除第 ${String(item.number)} 题规格`}
+                      className="shrink-0 rounded-sm border border-line px-1.5 py-0.5 text-xs text-muted hover:border-danger hover:text-danger"
+                      onClick={() => {
+                        onChange(removeItemSpec(blueprint, index));
+                      }}
+                    >
+                      删题
+                    </button>
+                    <select
+                      className={`${INPUT} min-w-0 flex-1`}
+                      aria-label={`第 ${String(item.number)} 题题型`}
+                      value={item.type}
+                      onChange={(event) => {
+                        onChange(withItemType(blueprint, index, event.target.value as FieldType));
+                      }}
+                    >
+                      {QUOTA_TYPES.map((type) => (
+                        <option key={type} value={type}>
+                          {FIELD_TYPE_LABELS[type]}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      className={`${INPUT} w-16 text-right tabular-nums`}
+                      aria-label={`第 ${String(item.number)} 题分值`}
+                      inputMode="numeric"
+                      value={String(item.score)}
+                      onChange={(event) => {
+                        onChange(withItemScore(blueprint, index, Number(event.target.value)));
+                      }}
+                    />
+                    <select
+                      className={INPUT}
+                      aria-label={`第 ${String(item.number)} 题分节`}
+                      value={String(item.section)}
+                      onChange={(event) => {
+                        onChange(withItemSection(blueprint, index, Number(event.target.value)));
+                      }}
+                    >
+                      {sectionMissing ? (
+                        <option value={String(item.section)} disabled>
+                          {item.section < 1 ? "已删分节（请重选）" : `第 ${String(item.section)} 节（已删）`}
+                        </option>
+                      ) : null}
+                      {blueprint.sections.map((_section, at) => (
+                        <option key={`sec-${String(at)}`} value={String(at + 1)}>
+                          {`第 ${String(at + 1)} 节`}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <select
+                      className={`${INPUT} min-w-0 flex-1`}
+                      aria-label={`第 ${String(item.number)} 题主考点`}
+                      value={item.knowledgePoint}
+                      onChange={(event) => {
+                        onChange(withItemKnowledgePoint(blueprint, index, event.target.value));
+                      }}
+                    >
+                      {pointMissing ? (
+                        <option value={item.knowledgePoint} disabled>
+                          已删考点（请重选）
+                        </option>
+                      ) : null}
+                      {blueprint.knowledgePoints.map((point) => (
+                        <option key={point.id} value={point.id}>
+                          {point.name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      className={INPUT}
+                      aria-label={`第 ${String(item.number)} 题目标难度`}
+                      value={item.difficulty}
+                      onChange={(event) => {
+                        onChange(withItemDifficulty(blueprint, index, event.target.value as DifficultyLevel));
+                      }}
+                    >
+                      {DIFFICULTY_LEVELS.map((level) => (
+                        <option key={level} value={level}>
+                          {DIFFICULTY_LABELS[level]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <input
+                    className={INPUT}
+                    aria-label={`第 ${String(item.number)} 题关键动作`}
+                    placeholder="关键动作：学生必须自己完成哪一步"
+                    value={item.action}
+                    onChange={(event) => {
+                      onChange(withItemAction(blueprint, index, event.target.value));
+                    }}
+                  />
+                  <details>
+                    <summary className="cursor-pointer text-[11px] text-muted">材料 · 错因 · 给分点</summary>
+                    <div className="mt-1 flex flex-col gap-1">
+                      <input
+                        className={INPUT}
+                        aria-label={`第 ${String(item.number)} 题材料要求`}
+                        placeholder="材料要求"
+                        value={item.material ?? ""}
+                        onChange={(event) => {
+                          onChange(
+                            withItemNote(blueprint, index, "material", event.target.value, { trim: false }),
+                          );
+                        }}
+                        onBlur={(event) => {
+                          onChange(withItemNote(blueprint, index, "material", event.target.value));
+                        }}
+                      />
+                      <input
+                        className={INPUT}
+                        aria-label={`第 ${String(item.number)} 题常见错因`}
+                        placeholder="常见错因"
+                        value={item.pitfall ?? ""}
+                        onChange={(event) => {
+                          onChange(
+                            withItemNote(blueprint, index, "pitfall", event.target.value, { trim: false }),
+                          );
+                        }}
+                        onBlur={(event) => {
+                          onChange(withItemNote(blueprint, index, "pitfall", event.target.value));
+                        }}
+                      />
+                      <input
+                        className={INPUT}
+                        aria-label={`第 ${String(item.number)} 题分步给分点`}
+                        placeholder="分步给分点"
+                        value={item.rubric ?? ""}
+                        onChange={(event) => {
+                          onChange(
+                            withItemNote(blueprint, index, "rubric", event.target.value, { trim: false }),
+                          );
+                        }}
+                        onBlur={(event) => {
+                          onChange(withItemNote(blueprint, index, "rubric", event.target.value));
+                        }}
+                      />
+                    </div>
+                  </details>
+                </li>
+                );
+              })}
+            </ul>
+          )}
         </div>
       )}
 
@@ -397,9 +679,28 @@ export function BlueprintCard({
       )}
 
       {valid ? null : (
-        <p className="m-0 text-xs text-danger" role="alert">
-          {checked.message}
-        </p>
+        <ul className="m-0 flex list-none flex-col gap-0.5 p-0" data-testid="plan-issues" role="alert">
+          {visibleIssues.map((issue, index) => (
+            // 同一个 `items` 路径下可能有多条跨字段错误，key 必须带上序号，否则 React 会重复。
+            <li key={`${issue.path}#${String(index)}`} className="m-0 text-xs text-danger">
+              {issue.message}
+            </li>
+          ))}
+          {issues.length > 6 ? (
+            <li className="m-0 text-xs text-muted">
+              <button
+                type="button"
+                data-testid="plan-issues-toggle"
+                className="cursor-pointer border-0 bg-transparent p-0 text-xs text-ink underline"
+                onClick={() => {
+                  setShowAllIssues((open) => !open);
+                }}
+              >
+                {showAllIssues ? "收起" : `展开其余 ${String(issues.length - 6)} 处不一致`}
+              </button>
+            </li>
+          ) : null}
+        </ul>
       )}
 
       <div className="sticky bottom-0 -mx-2 -mb-2 flex flex-col gap-1 border-t border-line bg-bg px-2 pb-2 pt-1">
