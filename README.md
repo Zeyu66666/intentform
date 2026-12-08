@@ -29,7 +29,7 @@
 粘贴课程大纲 / 一句话需求
    │
    ├─ 缺槽位 → 意图澄清：1–3 条追问
-   ├─ 两阶段蓝图：规划题量 / 题型 / 分值 / 知识点 / 难度四档（可参考教师试卷）
+   ├─ 两阶段蓝图：规划题量 / 题型 / 分值 / 知识点 / 难度四档与可选逐题规格（可参考教师试卷）
    ▼
 流式生成（SSE 逐字段上屏）
    ├─ 逐行 NDJSON 校验（规则 R1–R8）
@@ -49,10 +49,10 @@
 
 | 能力 | 说明 |
 |---|---|
-| 流式生成 | SSE 逐字段上屏，生成过程可观察（阶段、思考、逐题、修复、用量），前端实时渲染；失败且可重试时时间线底部提供「重试这次生成」 |
+| 流式生成 | SSE 逐字段上屏，生成过程可观察（阶段、思考、逐题、修复、用量），修复环保留原始槽位不重排；失败且可重试时时间线底部按当前品类提供「重试这次生成 / 恢复蓝图并确认 / 按当前品类重新规划」 |
 | 题目配图 | 教师可为任意题目上传 PNG / JPEG / WebP（≤5 MiB）；学生页与打印卷都显示，PNG / JPEG 会嵌进 Word 导出（WebP 导出时跳过）；版本只存资产 id，图片按表单归属鉴权 |
 | AI 学科配图 | 覆盖数学 `M01–M08`、物理 `P01–P09`、化学 `C01–C07` 共 24 类标准模板 + `CUSTOM` 受约束长尾原语引擎（双坐标系、10 种有界原语与 18 类理化器材）；`figure.v3`（最多 2 轮自动修复）+ `svg-engine.v2` 确定性 SVG（`< 2 ms`）+ 词法级净室校验；独立确定性重渲染 `/figure/render`、跨会话配方 `form_figure_recipes`、图内中文避让标注与 CSP 白底 PNG 光栅化（`<= 1 MiB`）；当前草稿缺图清单受控批量 `MAX_FIGURE_BATCH = 5` |
-| 两阶段生成 | 先出结构蓝图（题量/题型/分值/知识点/难度四档），确认后再生成整表；可上传 Word / PDF 参考试卷（≤10 MiB，提取文本 ≤20000 字）提炼结构（不复用原题）；偏离蓝图可量化 |
+| 两阶段生成 | 先出结构蓝图（题量/题型/分值/知识点/难度四档，及测验可选逐题规格 `items`：题号/分节/分值/题型/主考点/难度/关键动作与材料/错因/给分点），通过自洽与至少 1 道可自动判分题门禁后再生成整表；可上传 Word / PDF 参考试卷（≤10 MiB，提取文本 ≤20000 字）提炼结构（不复用原题）；生成后按题号与字段 id 量化逐题偏差，分节/题型/主考点错配或任一分节题量漂移时全卷 fail-closed 停用材料继承与自动配图 |
 | 联网参考 | 只有 `live` 模式且教师勾选、且配置了搜索端点与 Key 时，蓝图阶段才调用搜索，结果只取标题/摘要作结构与风格参考；`mock`/`replay`/`record` 零外呼，搜索失败按不联网继续，不阻断规划 |
 | 意图澄清 | 需求缺槽位（场景、题量、分值、题型、知识点）时先追问 1–3 条，补答并入同一条生成链路 |
 | 结构强约束 | Zod Schema + 规则 R1–R8（id 唯一、答案须在选项内、分值合计、LaTeX 可解析、知识点须声明等） |
@@ -63,7 +63,7 @@
 | 作答与收集 | 学生手机端零登录作答（页面明确标注匿名边界）；问卷（survey）走收集页闭环，测验（quiz）走自动判分 |
 | 判分与统计 | 客观题服务端判分；简答题一整条提交批量批改（底部一个保存、空分自动跳题）；每题正确率、得分分布、覆盖缺口；CSV 导出 |
 | 出卷与回看 | 打印版考卷（可含答案，可切「当前草稿 / 已发布版」，并可下载 Word）；教师可开启「提交后展示答案解析」，答案只随那次提交返回 |
-| 生成页直接编辑 | 蓝图可改题量/题型/分值/知识点；生成后的预览卡也能就地改题干、选项、答案，发布用的就是改过的版本 |
+| 生成页直接编辑 | 蓝图可改题量/题型/分值/知识点并支持逐题规格增量增删（按缺口分节安全插题）及测验/问卷往返切换恢复原测验草稿；生成后的预览卡也能就地改题干、选项、主考点与答案（改主考点自动作废旧配图，仅改分值保留），发布用的就是改过的版本 |
 | 模型设置 | 登录后可在网页切换 `live` / `record` / `replay` / `mock`、改 API 端点与模型名、填 API Key，并可配置联网参考的搜索端点与搜索 Key；只对当前进程生效，Key 不回显（只回 `hasApiKey` / `hasSearchKey`） |
 | 可复现 | `live` / `record` / `replay` / `mock` 四种模式；默认回放，无需 API Key 即可跑通完整闭环 |
 
@@ -186,7 +186,7 @@ LLM_MODE=live LLM_API_KEY=sk-... pnpm dev:server
 
 | 模式 | 行为 | 需要 Key |
 |---|---|---|
-| `replay`（默认） | 按「规范化需求 + 参考试卷 refHash（有参考卷时）+ 模型 + prompt 版本 + schema 版本」的哈希命中 `fixtures/replays/`，逐 chunk 重放 | 否 |
+| `replay`（默认） | 按「规范化需求 + 蓝图指纹 `bp:<16-hex>`（有蓝图时）+ 参考试卷 refHash（有参考卷时）+ 模型 + prompt 版本 + schema 版本」的哈希命中 `fixtures/replays/`，逐 chunk 重放；`plan.v4` / `generate.v8` 对无逐题规格请求受控只读兼容 `plan.v3` / `generate.v7`（带 `items` 时拒绝旧版并校验 `meta.promptVersion`） | 否 |
 | `mock` | 内置确定性脚本，不出网；含一条故意写坏再被修复的题，用于演示修复环 | 否 |
 | `live` | 真实调用上游模型 | 是（`LLM_API_KEY`） |
 | `record` | 真实调用并把上游 chunk 录成新 fixture（唯一会写 `fixtures/replays/` 的模式） | 是 |
@@ -202,6 +202,8 @@ LLM_MODE=live LLM_API_KEY=sk-... pnpm dev:server
 <!-- metrics:start -->
 > 指标单一事实源：[`docs/evidence/metrics.json`](docs/evidence/metrics.json)（更新于 2026-12-08 · 125 个测试文件 / 1674 条用例 · HTTP 闭环 VC1–VC28，由 `node scripts/metrics.mjs --sync` 同步）。
 <!-- metrics:end -->
+
+> 注：第一阶段（P56）全部五轮审查回归后，当前工作区实跑 `pnpm test` 为 **125 个测试文件 / 1687 条用例**；上方受控指标块、`docs/evidence/metrics.json` 与交付件（DOCX/PDF）保持上次 `metrics.mjs --sync` 同步快照，待后续统一重编交付件时同步刷新。
 
 ```bash
 pnpm install --frozen-lockfile
@@ -280,9 +282,9 @@ node --experimental-strip-types eval/run-figure.mjs --mode mock      # 36 题全
 | `POST` | `/api/auth/logout` | 退出 |
 | `GET` | `/api/auth/me` | 当前登录身份 |
 | `GET` / `POST` | `/api/settings/llm` | 当前进程的模型模式/端点/模型名，以及联网参考的搜索端点；可提交模型 Key 与搜索 Key（只存内存、只回 `hasApiKey` / `hasSearchKey`）；`ADMIN_EMAIL` 限定可写人 |
-| `POST` | `/api/generate` | 流式生成（SSE），限流 |
+| `POST` | `/api/generate` | 流式生成（SSE），支持逐题蓝图（`256 KiB` 上限）、显式品类冲突 `400 blueprint_kind_mismatch` 拦截与省略外层 `kind` 时继承 `blueprint.kind`，限流 |
 | `POST` | `/api/clarify` | 意图澄清：只回追问，不调模型、不写库，限流 |
-| `POST` | `/api/plan` | 两阶段蓝图：只回结构（可带参考试卷与联网参考），不写库，限流 |
+| `POST` | `/api/plan` | 两阶段蓝图：只回结构与可选逐题规格（可带参考试卷与联网参考，命中旧录像附 `legacyReplayNotice`），不写库，限流 |
 | `POST` | `/api/reference/extract` | 参考试卷解析：base64 JSON 上传 DOCX / PDF（≤10 MiB），返回提取文本、字数与截断标记；不调模型、不落盘，限流 |
 | `POST` | `/api/forms` | 保存草稿（新建） |
 | `GET` | `/api/forms` | 列出当前教师的表单 |
