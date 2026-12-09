@@ -1333,6 +1333,7 @@ export function SaveDraftPanel({
     kind,
     objectives,
     derivedFrom ?? undefined,
+    blueprint?.title,
   );
   const blocked = draft.ok ? null : describeDraftFailure(draft);
   const actualScore = draft.ok ? draft.totalScore : null;
@@ -1350,6 +1351,7 @@ export function SaveDraftPanel({
       kind,
       objectives,
       derivedFrom ?? undefined,
+      blueprintRef.current?.title,
     );
     if (!current.ok) {
       setFailure(describeDraftFailure(current));
@@ -1371,6 +1373,7 @@ export function SaveDraftPanel({
           kind,
           objectives,
           derivedFrom ?? undefined,
+          blueprintRef.current?.title,
         ),
       fields,
       blueprint: blueprintRef.current,

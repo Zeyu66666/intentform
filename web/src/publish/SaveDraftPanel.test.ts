@@ -88,6 +88,48 @@ describe("SaveDraftPanel", () => {
     expect(markup).toContain("去编辑并发布");
     expect(markup).not.toContain("/publish");
   });
+
+  it("带蓝图保存预览优先显示 blueprint.title，而不是首个「一、单项选择题」分节名", () => {
+    const blueprint: FormBlueprint = {
+      title: "高三数学综合测评卷",
+      kind: "quiz",
+      sections: [{ title: "一、单项选择题", count: 1 }],
+      totalCount: 1,
+      typeMix: { single: 1 },
+      totalScore: 5,
+      knowledgePoints: [{ id: "kp_func", name: "函数性质" }],
+    };
+    const fields: readonly FormItem[] = [
+      { type: "section", id: "sec_1", title: "一、单项选择题" },
+      {
+        type: "single",
+        id: "q_1",
+        title: "已知函数 $f(x)=x^2$",
+        required: true,
+        score: 5,
+        knowledgePoint: "kp_func",
+        options: [
+          { id: "a", text: "偶函数" },
+          { id: "b", text: "奇函数" },
+        ],
+        answer: "a",
+      },
+    ];
+    const markup = renderToStaticMarkup(
+      createElement(SaveDraftPanel, {
+        fields,
+        requirementText: "出一份高三数学综合测评卷",
+        kind: "quiz",
+        objectives: blueprint.knowledgePoints,
+        blueprint,
+        api: API,
+        saved: null,
+        onSaved: () => undefined,
+      }),
+    );
+    expect(markup).toContain("将保存：高三数学综合测评卷");
+    expect(markup).not.toContain("将保存：一、单项选择题");
+  });
 });
 
 describe("persistPreviewFigures（#5 保存草稿自动上传落盘）", () => {

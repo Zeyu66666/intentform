@@ -104,15 +104,48 @@ function singleLineTrimmed(text: string): string {
     .join(" ");
 }
 
+const SECTION_PREFIX_PATTERN =
+  /^(?:(?:第[一二三四五六七八九十百零\d]+(?:部分|节|章|大题)|(?:[Pp]art|[Ss]ection)\s*\d+)[\s、.．:：\-—]*|(?:[一二三四五六七八九十]+|[IVX]+|\d+)[\s、.．:：\-—]+)/u;
+const TRAILING_PAREN_PATTERN = /(?:\s*(?:（[^）]*）|\([^)]*\)))+$/u;
+const GENERIC_SECTION_CORE_PATTERN =
+  /^(?:(?:单项?|多项?|不定项)选(?:择)?(?:题)?|选择(?:题)?|判断(?:题)?|填空(?:题)?|数值(?:题)?|计算(?:题)?|简答(?:题)?|解答(?:题)?|问答(?:题)?|论述(?:题)?|主观(?:题)?|客观(?:题)?|应用(?:题)?|实验(?:题)?|作图(?:题)?|材料(?:题)?|阅读(?:理解)?|量表(?:题)?|开放(?:题)?|全部(?:题目)?|正文|题目|基础(?:题|巩固)?|提升(?:题)?|综合(?:题|应用)?|压轴(?:题)?|拓展(?:题)?|附加(?:题)?|选做(?:题)?)$/u;
+
 /**
- * 优先取首个非空 `section` 的标题（单行 trim 后截断至 ≤20 码点）；
- * 没有可用分节时返回 `null`，交由需求文案兜底。
+ * 判断分节标题是否只是题型/难度/序号占位（如「一、单项选择题」「选择题（单选）」「基础题」）。
+ * 这类结构分节名不应被当作整份试卷标题。
+ */
+export function isGenericSectionTitle(raw: string): boolean {
+  let core = singleLineTrimmed(raw);
+  if (core === "") return true;
+  for (let pass = 0; pass < 3; pass += 1) {
+    const stripped = core
+      .replace(SECTION_PREFIX_PATTERN, "")
+      .replace(TRAILING_PAREN_PATTERN, "")
+      .trim();
+    if (stripped === core) break;
+    core = stripped;
+  }
+  if (core === "") return true;
+  return GENERIC_SECTION_CORE_PATTERN.test(core);
+}
+
+function normalizePreferredTitle(preferredTitle: string | undefined, max: number): string | null {
+  if (preferredTitle === undefined) return null;
+  const line = singleLineTrimmed(preferredTitle);
+  if (line === "") return null;
+  const cut = sliceCodePoints(line, max).trim();
+  return cut === "" ? null : cut;
+}
+
+/**
+ * 优先取首个非空且有主题含义的 `section` 标题（跳过「一、单项选择题」「选择题（单选）」等纯题型/泛化分节名，
+ * 单行 trim 后截断至 ≤20 码点）；没有可用分节时返回 `null`，交由需求文案兜底。
  */
 function firstSectionTitle(fields: readonly FormItem[]): string | null {
   for (const item of fields) {
     if (item.type !== "section") continue;
     const line = singleLineTrimmed(item.title);
-    if (line === "") continue;
+    if (line === "" || isGenericSectionTitle(line)) continue;
     const cut = sliceCodePoints(line, SECTION_TITLE_MAX).trim();
     if (cut !== "") return cut;
   }
@@ -120,10 +153,21 @@ function firstSectionTitle(fields: readonly FormItem[]): string | null {
 }
 
 /**
- * 表单短标题：优先取首个非空生成分节标题（≤20 码点），否则回退到需求首行（≤40 码点）。
+ * 表单短标题：
+ * 1. 优先取教师确认过的蓝图标题 `preferredTitle`（≤40 码点）；
+ * 2. 否则取首个非泛化生成分节标题（≤20 码点，跳过「一、单项选择题」「选择题（单选）」等）；
+ * 3. 最后回退到需求首行（≤40 码点）。
  */
-export function deriveFormTitle(fields: readonly FormItem[], requirementText: string): string {
-  return firstSectionTitle(fields) ?? deriveTitle(requirementText);
+export function deriveFormTitle(
+  fields: readonly FormItem[],
+  requirementText: string,
+  preferredTitle?: string,
+): string {
+  return (
+    normalizePreferredTitle(preferredTitle, DRAFT_TITLE_MAX) ??
+    firstSectionTitle(fields) ??
+    deriveTitle(requirementText)
+  );
 }
 
 /**
@@ -316,6 +360,7 @@ export function buildPublishDraft(
   kind: FormKind,
   plannedObjectives: readonly Objective[] = [],
   derivedFrom?: string,
+  preferredTitle?: string,
 ): PublishDraftResult {
   if (fields.length === 0) {
     return {
@@ -327,12 +372,13 @@ export function buildPublishDraft(
 
   const items = fields.map((item) => toWireItem(item, kind));
   const scoreSum = fields.reduce((sum, item) => sum + scoreOf(item), 0);
-  const sectionTitle = firstSectionTitle(fields);
+  const preferredMetaTitle = normalizePreferredTitle(preferredTitle, LIMITS.formTitleMax);
+  const sectionTitle = preferredMetaTitle === null ? firstSectionTitle(fields) : null;
 
   const meta: CreateFormRequest["schema"]["meta"] = {
     version: SCHEMA_VERSION,
     kind,
-    title: sectionTitle ?? deriveMetaTitle(requirementText),
+    title: preferredMetaTitle ?? sectionTitle ?? deriveMetaTitle(requirementText),
     objectives: collectObjectives(fields, plannedObjectives),
     // 问卷绝不能带 totalScore（R6：`E_SCORE_SUM@meta.totalScore`）。
     ...(kind === "quiz" ? { totalScore: scoreSum } : {}),
@@ -340,7 +386,7 @@ export function buildPublishDraft(
 
   const trimmedDerivedFrom = derivedFrom?.trim();
   const request: CreateFormRequest = {
-    title: deriveFormTitle(fields, requirementText),
+    title: deriveFormTitle(fields, requirementText, preferredTitle),
     kind,
     schema: { meta, items },
     source: "generate",

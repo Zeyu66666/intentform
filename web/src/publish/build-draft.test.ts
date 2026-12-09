@@ -25,6 +25,7 @@ import {
   deriveFormTitle,
   deriveTitle,
   formatGateErrors,
+  isGenericSectionTitle,
 } from "./build-draft";
 
 const SECTION: FormItem = {
@@ -397,6 +398,56 @@ describe("buildPublishDraft — 标题", () => {
     if (!result.ok) throw new Error(result.message);
     expect(result.request.title).toBe(DEFAULT_FORM_TITLE);
     expect(result.request.schema.meta.title).toBe(DEFAULT_FORM_TITLE);
+  });
+
+  it("传入蓝图标题 preferredTitle 时优先采用，不再被「一、单项选择题」盖掉", () => {
+    const genericSection: FormItem = { type: "section", id: "sec-1", title: "一、单项选择题" };
+    const result = buildPublishDraft(
+      [genericSection, SINGLE],
+      "出一份高三数学综合测评卷",
+      "quiz",
+      [],
+      undefined,
+      "高三数学综合测评卷",
+    );
+    if (!result.ok) throw new Error(result.message);
+    expect(result.title).toBe("高三数学综合测评卷");
+    expect(result.request.title).toBe("高三数学综合测评卷");
+    expect(result.request.schema.meta.title).toBe("高三数学综合测评卷");
+  });
+
+  it("无蓝图标题且分节名仅为题型/泛化占位（选择题（单选）、一、单项选择题等）时跳过并回退需求文本", () => {
+    for (const heading of [
+      "选择题（单选）",
+      "一、单项选择题",
+      "一、单选题",
+      "二、多选题",
+      "二、多项选择题（每题 6 分）",
+      "三、填空题",
+      "四、解答题",
+      "第一部分：选择题（共 8 题）",
+      "全部题目",
+      "基础",
+      "Section 1",
+    ]) {
+      expect(isGenericSectionTitle(heading), heading).toBe(true);
+    }
+    for (const topicHeading of [
+      "第一部分：牛顿定律",
+      "函数性质巩固",
+      "初二数学·二次函数随堂测",
+      "Calculus 导数小测",
+    ]) {
+      expect(isGenericSectionTitle(topicHeading), topicHeading).toBe(false);
+    }
+
+    const sec1: FormItem = { type: "section", id: "sec-1", title: "选择题（单选）" };
+    const sec2: FormItem = { type: "section", id: "sec-2", title: "二、填空题" };
+    const result = buildPublishDraft([sec1, SINGLE, sec2], "高三数学综合测评卷", "quiz");
+    if (!result.ok) throw new Error(result.message);
+    expect(result.title).toBe("高三数学综合测评卷");
+    expect(result.request.title).toBe("高三数学综合测评卷");
+    expect(result.request.schema.meta.title).toBe("高三数学综合测评卷");
   });
 });
 
