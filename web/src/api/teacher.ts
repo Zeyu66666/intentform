@@ -27,6 +27,8 @@ import {
   type GradeResponse,
   type ListFigureRecipesResponse,
   type ListFormsResponse,
+  type LlmModelsRequest,
+  type LlmModelsResponse,
   type LlmSettingsRequest,
   type LlmSettingsResponse,
   type LoginRequest,
@@ -116,6 +118,7 @@ export interface TeacherApi {
   /** 全局模型设置（A-24）：读到的是当前运行值，Key 只以 hasApiKey 形式回显。 */
   readonly getLlmSettings: () => Promise<ApiResult<LlmSettingsResponse>>;
   readonly updateLlmSettings: (request: LlmSettingsRequest) => Promise<ApiResult<LlmSettingsResponse>>;
+  readonly listLlmModels: (request?: LlmModelsRequest) => Promise<ApiResult<LlmModelsResponse>>;
   readonly listForms: () => Promise<ApiResult<ListFormsResponse>>;
   readonly submissions: (formId: string) => Promise<ApiResult<SubmissionsResponse>>;
   /**
@@ -255,6 +258,12 @@ export function createTeacherApi(client: HttpClient): TeacherApi {
     getLlmSettings: () => client.request<LlmSettingsResponse>(API_PATHS.llmSettings),
     updateLlmSettings: (request) =>
       client.request<LlmSettingsResponse>(API_PATHS.llmSettings, {
+        method: "POST",
+        body: request,
+        csrf: true,
+      }),
+    listLlmModels: (request = {}) =>
+      client.request<LlmModelsResponse>(API_PATHS.llmModels, {
         method: "POST",
         body: request,
         csrf: true,

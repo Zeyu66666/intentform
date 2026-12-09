@@ -114,7 +114,7 @@ function providerConfigOf(config: LlmRuntimeConfig, fetchImpl: FetchLike | undef
     model: config.model,
     timeoutMs: config.timeoutMs,
     maxTokens: config.maxTokens,
-    temperature: config.temperature,
+    reasoningEffort: config.reasoningEffort,
     seed: config.seed,
     ...(fetchImpl === undefined ? {} : { fetchImpl }),
   };

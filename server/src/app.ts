@@ -37,7 +37,11 @@ import { handleGetFormSettings, handleUpdateFormSettings } from "./settings-rout
 import { handleGradeSubmission } from "./grade-route.ts";
 import { handleAiGrade } from "./ai-grade-route.ts";
 import { handleRemedialBlueprint } from "./remedial-route.ts";
-import { handleGetLlmSettings, handleUpdateLlmSettings } from "./llm-settings-route.ts";
+import {
+  handleGetLlmSettings,
+  handleListLlmModels,
+  handleUpdateLlmSettings,
+} from "./llm-settings-route.ts";
 import {
   handleCreateForm,
   handleDeleteForm,
@@ -104,6 +108,12 @@ export const ROUTES: readonly RouteDef[] = [
 
   { method: "GET", pattern: "/api/settings/llm", handler: handleGetLlmSettings },
   { method: "POST", pattern: "/api/settings/llm", handler: handleUpdateLlmSettings },
+  {
+    method: "POST",
+    pattern: "/api/settings/llm/models",
+    handler: handleListLlmModels,
+    rateLimit: { name: "llm-models", limitPerWindow: (env) => env.rateSuggestPerMin },
+  },
   { method: "POST", pattern: "/api/forms", handler: handleCreateForm },
   { method: "GET", pattern: "/api/forms", handler: handleListForms },
   { method: "GET", pattern: "/api/forms/:id", handler: handleGetForm },

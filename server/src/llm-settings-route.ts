@@ -8,7 +8,9 @@
  */
 
 import {
+  llmModelsRequestSchema,
   llmSettingsRequestSchema,
+  type LlmModelsResponse,
   type LlmSettingsResponse,
 } from "@intentform/schema";
 
@@ -40,6 +42,7 @@ function viewOf(ctx: RouteContext, email: string): LlmSettingsResponse | undefin
     mode: settings.mode,
     baseUrl: settings.baseUrl,
     model: settings.model,
+    reasoningEffort: settings.reasoningEffort,
     hasApiKey: settings.hasApiKey,
     searchBaseUrl: settings.searchBaseUrl,
     hasSearchKey: settings.hasSearchKey,
@@ -75,11 +78,13 @@ export async function handleUpdateLlmSettings(ctx: RouteContext): Promise<void> 
   }
 
   try {
-    const { mode, baseUrl, model, apiKey, searchBaseUrl, searchApiKey } = parsed.data;
+    const { mode, baseUrl, model, reasoningEffort, apiKey, searchBaseUrl, searchApiKey } =
+      parsed.data;
     const settings = ctx.llm.updateSettings({
       mode,
       baseUrl,
       model,
+      ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
       ...(apiKey === undefined ? {} : { apiKey }),
       ...(searchBaseUrl === undefined ? {} : { searchBaseUrl }),
       ...(searchApiKey === undefined ? {} : { searchApiKey }),
@@ -89,6 +94,7 @@ export async function handleUpdateLlmSettings(ctx: RouteContext): Promise<void> 
       mode: settings.mode,
       baseUrl: settings.baseUrl,
       model: settings.model,
+      reasoningEffort: settings.reasoningEffort,
       hasApiKey: settings.hasApiKey,
       searchBaseUrl: settings.searchBaseUrl,
       hasSearchKey: settings.hasSearchKey,
@@ -98,6 +104,46 @@ export async function handleUpdateLlmSettings(ctx: RouteContext): Promise<void> 
   } catch (error) {
     const code = (error as { code?: unknown }).code;
     const message = error instanceof Error ? error.message : "模型设置未通过校验";
+    sendApiError(ctx.res, code === "llm_config" ? "bad_request" : "internal", message);
+  }
+}
+
+export async function handleListLlmModels(ctx: RouteContext): Promise<void> {
+  const teacher = requireTeacher(ctx);
+  if (teacher === undefined) return;
+  if (!canEdit(ctx, teacher.email)) {
+    sendApiError(ctx.res, "forbidden", "当前账号没有拉取模型列表的权限");
+    return;
+  }
+  if (ctx.llm?.listModels === undefined) {
+    sendApiError(ctx.res, "internal", "服务端未配置模型运行时");
+    return;
+  }
+
+  const body = await readJsonBody(ctx, BODY_MAX_BYTES, "模型列表请求体过大");
+  if (!body.ok) return;
+  const parsed = llmModelsRequestSchema.safeParse(body.value);
+  if (!parsed.success) {
+    sendApiError(ctx.res, "bad_request", describeZodError(parsed.error));
+    return;
+  }
+
+  try {
+    const { mode, baseUrl, apiKey } = parsed.data;
+    const result = await ctx.llm.listModels({
+      ...(mode === undefined ? {} : { mode }),
+      ...(baseUrl === undefined ? {} : { baseUrl }),
+      ...(apiKey === undefined ? {} : { apiKey }),
+    });
+    const response: LlmModelsResponse = {
+      ok: true,
+      models: result.models,
+      source: result.source,
+    };
+    sendJson(ctx.res, 200, response);
+  } catch (error) {
+    const code = (error as { code?: unknown }).code;
+    const message = error instanceof Error ? error.message : "拉取模型列表失败";
     sendApiError(ctx.res, code === "llm_config" ? "bad_request" : "internal", message);
   }
 }

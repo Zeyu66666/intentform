@@ -1557,6 +1557,20 @@ async function vc17LlmSettings(request, ctx) {
   must(initial.json.hasApiKey === false, "VC17 mock 启动不应有 Key");
   must(!initial.text.includes('"apiKey"'), "VC17 响应体出现了 apiKey 键");
 
+  const anonModels = await request("POST", "/api/settings/llm/models", { json: {} });
+  must(anonModels.status === 401, `VC17 未登录拉取模型列表应 401，实际 ${String(anonModels.status)}`);
+  const offlineModels = await request("POST", "/api/settings/llm/models", {
+    cookie: ctx.cookie,
+    json: { mode: "mock" },
+  });
+  must(
+    offlineModels.status === 200 &&
+      offlineModels.json?.source === "offline" &&
+      Array.isArray(offlineModels.json?.models) &&
+      offlineModels.json.models.includes("deepseek-chat"),
+    `VC17 离线拉取模型列表异常：${firstLine(offlineModels.text)}`,
+  );
+
   const switched = await request("POST", "/api/settings/llm", {
     cookie: ctx.cookie,
     json: { mode: "replay", baseUrl: "https://api.example.com/v1", model: "verify-model" },
@@ -2499,7 +2513,7 @@ async function vc22ClassroomControls(request, ctx) {
  *
  * 自起独立 `LLM_MODE=replay`、`LLM_REPLAY_SPEED=instant`、`LLM_API_KEY=""` 临时服务
  * （与 VC19 同理，不干扰 VC1–VC22 的 `LLM_MODE=mock` 服务），端到端验证三组真实回放：
- *   (a) `verify.v1` + `generate.v7` 答案独立核对（`phase=verify`、`E_ANSWER_DISPUTED`、核对摘要、`done`）；
+ *   (a) `verify.v1` + `generate.v7` 答案独立核对（`phase=verify`、核对摘要「共 6 题，一致 6、存疑 0、不确定 0」、`done`；原 `q06` 空格差异已由 `canonicalizeFillMath` 消歧）；
  *   (b) `patch.v2` 三条「一句话改题」回放（测验整表、测验单题 `q1-vertex`、问卷整表，且不写库）；
  *   (c) N-14 真实 live 修复环回放（`generate.v7` + `repair.v1`：`E_SURVEY_HAS_ANSWER` → `repair` → `fixed` → `done`）。
  */
@@ -2579,23 +2593,16 @@ async function vc23RecordedReplayClosedLoop() {
       verifyEvents.some((event) => event.type === "phase" && event.phase === "verify"),
       "VC23(a) SSE 缺少 phase=verify 事件",
     );
-    must(
-      verifyEvents.some(
-        (event) =>
-          event.type === "field_error" &&
-          Array.isArray(event.codes) &&
-          event.codes.includes("E_ANSWER_DISPUTED"),
-      ),
-      "VC23(a) SSE 缺少 E_ANSWER_DISPUTED 事件",
-    );
+    // 原实录 q06 仅存在 `( -1 , -3 )` vs `(-1,-3)` 的纯空格差异，接入 `canonicalizeFillMath` 后
+    // 正确判为一致（6 题全一致、0 误报争议）；真实争议载荷仍由 VC20 覆盖。
     must(
       verifyEvents.some(
         (event) =>
           event.type === "thinking" &&
           typeof event.delta === "string" &&
-          event.delta.includes("答案核对完成："),
+          event.delta.includes("答案核对完成：共 6 题，一致 6、存疑 0、不确定 0"),
       ),
-      "VC23(a) SSE 缺少「答案核对完成：」thinking 摘要",
+      "VC23(a) SSE 缺少「答案核对完成：共 6 题，一致 6、存疑 0、不确定 0」thinking 摘要",
     );
     const verifyTerminal = verifyEvents.at(-1);
     must(

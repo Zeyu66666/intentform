@@ -11,6 +11,7 @@ function makeSettingsResponse(mode: LlmModeName): LlmSettingsResponse {
     mode,
     baseUrl: "https://api.deepseek.com/v1",
     model: "deepseek-chat",
+    reasoningEffort: "medium",
     hasApiKey: true,
     searchBaseUrl: "",
     hasSearchKey: false,

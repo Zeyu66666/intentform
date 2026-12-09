@@ -125,7 +125,7 @@ export async function aiGradeShort(input: AiGradeInput): Promise<AiGradeResult> 
       model: input.config.model,
       timeoutMs: input.config.timeoutMs,
       maxTokens: input.config.maxTokens,
-      temperature: input.config.temperature,
+      reasoningEffort: input.config.reasoningEffort,
       seed: input.config.seed,
       ...(input.fetchImpl === undefined ? {} : { fetchImpl: input.fetchImpl }),
     },

@@ -93,17 +93,38 @@ function isHttpUrl(value: string): boolean {
   }
 }
 
+function isDeepSeekSearchEndpoint(baseUrl: string): boolean {
+  try {
+    const parsed = new URL(baseUrl);
+    return (
+      parsed.hostname.toLowerCase() === "api.deepseek.com" &&
+      parsed.pathname.replace(/\/+$/, "") === "/v1/tools/search"
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * 单条结果的形状校验。标题与 URL 必须非空且 URL 是 http(s)；
- * `snippet` 允许空串（供应商常有「只有标题没有摘要」的条目），但字段本身必须是字符串。
+ * `snippet` 允许空串（供应商常有「只有标题没有摘要」的条目），若缺 `snippet` 或为空则兼容 DeepSeek 的 `summary` 字段。
  */
 function toResult(value: unknown): SearchResult | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const record = value as Record<string, unknown>;
   const title = record["title"];
-  const snippet = record["snippet"];
+  const rawSnippet =
+    typeof record["snippet"] === "string"
+      ? record["snippet"].trim() !== ""
+        ? record["snippet"]
+        : typeof record["summary"] === "string"
+          ? record["summary"]
+          : record["snippet"]
+      : typeof record["summary"] === "string"
+        ? record["summary"]
+        : undefined;
   const url = record["url"];
-  if (typeof title !== "string" || typeof snippet !== "string" || typeof url !== "string") {
+  if (typeof title !== "string" || rawSnippet === undefined || typeof url !== "string") {
     return undefined;
   }
   const trimmedTitle = title.trim();
@@ -111,7 +132,7 @@ function toResult(value: unknown): SearchResult | undefined {
   if (trimmedTitle === "" || trimmedUrl === "" || !isHttpUrl(trimmedUrl)) return undefined;
   return {
     title: truncateText(trimmedTitle, TITLE_MAX),
-    snippet: truncateText(snippet.trim(), SNIPPET_MAX),
+    snippet: truncateText(rawSnippet.trim(), SNIPPET_MAX),
     url: truncateText(trimmedUrl, URL_MAX),
   };
 }
@@ -153,6 +174,10 @@ export async function searchWeb(
     controller.abort();
   }, timeoutMs);
 
+  const requestBody = isDeepSeekSearchEndpoint(baseUrl)
+    ? { query, count: SEARCH_RESULT_LIMIT }
+    : { query, limit: SEARCH_RESULT_LIMIT };
+
   let payload: unknown;
   try {
     const response = await doFetch(baseUrl, {
@@ -162,7 +187,7 @@ export async function searchWeb(
         accept: "application/json",
         authorization: `Bearer ${credentials.apiKey}`,
       },
-      body: JSON.stringify({ query, limit: SEARCH_RESULT_LIMIT }),
+      body: JSON.stringify(requestBody),
       signal: controller.signal,
     });
     if (!response.ok) {

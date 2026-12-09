@@ -7,9 +7,10 @@
  * 3. 更新失败不改变正在运行的配置。
  */
 
+import { createServer } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { LlmSettingsResponse } from "@intentform/schema";
+import type { LlmModelsResponse, LlmSettingsResponse } from "@intentform/schema";
 
 import {
   call,
@@ -57,16 +58,27 @@ describe("POST /api/settings/llm", () => {
 
     const updated = await call<LlmSettingsResponse>(server, "POST", "/api/settings/llm", {
       cookie,
-      body: { mode: "replay", baseUrl: "https://api.example.com/v1", model: "model-x" },
+      body: {
+        mode: "replay",
+        baseUrl: "https://api.example.com/v1",
+        model: "model-x",
+        reasoningEffort: "high",
+      },
     });
     expect(updated.status).toBe(200);
-    expect(updated.json).toMatchObject({ mode: "replay", model: "model-x", hasApiKey: false });
+    expect(updated.json).toMatchObject({
+      mode: "replay",
+      model: "model-x",
+      reasoningEffort: "high",
+      hasApiKey: false,
+    });
 
     const read = await call<LlmSettingsResponse>(server, "GET", "/api/settings/llm", { cookie });
     expect(read.json).toMatchObject({
       mode: "replay",
       baseUrl: "https://api.example.com/v1",
       model: "model-x",
+      reasoningEffort: "high",
     });
   });
 
@@ -199,5 +211,77 @@ describe("POST /api/settings/llm", () => {
     });
     expect(allowed.status).toBe(200);
     expect(allowed.json.mode).toBe("replay");
+  });
+});
+
+describe("POST /api/settings/llm/models", () => {
+  it("未登录 401、无编辑权限 403、离线模式零外呼返回候选、live 模式可拉取本地 stub 模型列表", async () => {
+    server = await startTestServer(createTestEnv({ ADMIN_EMAIL: "admin@example.com" }));
+    const admin = seedTeacher(server.db, "admin@example.com");
+    const other = seedTeacher(server.db, "other@example.com");
+    const adminCookie = await login(server, admin.email);
+    const otherCookie = await login(server, other.email);
+
+    const anon = await call(server, "POST", "/api/settings/llm/models", { body: {} });
+    expect(anon.status).toBe(401);
+
+    const denied = await call(server, "POST", "/api/settings/llm/models", {
+      cookie: otherCookie,
+      body: {},
+    });
+    expect(denied.status).toBe(403);
+
+    const offline = await call<LlmModelsResponse>(server, "POST", "/api/settings/llm/models", {
+      cookie: adminCookie,
+      body: { mode: "mock" },
+    });
+    expect(offline.status).toBe(200);
+    expect(offline.json.source).toBe("offline");
+    expect(offline.json.models).toContain("deepseek-chat");
+
+    const badUrl = await call(server, "POST", "/api/settings/llm/models", {
+      cookie: adminCookie,
+      body: { mode: "live", baseUrl: "ftp://bad.example.test" },
+    });
+    expect(badUrl.status).toBe(400);
+
+    // 启动本地 stub 模拟上游 OpenAI 兼容 /v1/models
+    let receivedAuth: string | undefined;
+    const upstream = createServer((req, res) => {
+      receivedAuth = req.headers.authorization;
+      if (req.url === "/v1/models" && req.method === "GET") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ object: "list", data: [{ id: "deepseek-reasoner" }, { id: "deepseek-chat" }] }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => {
+      upstream.listen(0, "127.0.0.1", resolve);
+    });
+    try {
+      const addr = upstream.address();
+      if (addr === null || typeof addr === "string") throw new Error("stub bind failed");
+      const stubBase = `http://127.0.0.1:${String(addr.port)}/v1`;
+      const fetched = await call<LlmModelsResponse>(server, "POST", "/api/settings/llm/models", {
+        cookie: adminCookie,
+        body: { mode: "live", baseUrl: stubBase, apiKey: TEST_KEY },
+      });
+      expect(fetched.status).toBe(200);
+      expect(fetched.json).toEqual({
+        ok: true,
+        source: "upstream",
+        models: ["deepseek-chat", "deepseek-reasoner"],
+      });
+      expect(receivedAuth).toBe(`Bearer ${TEST_KEY}`);
+      expect(fetched.text).not.toContain(TEST_KEY);
+    } finally {
+      await new Promise<void>((resolve) => {
+        upstream.close(() => {
+          resolve();
+        });
+      });
+    }
   });
 });

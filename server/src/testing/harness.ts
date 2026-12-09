@@ -64,6 +64,7 @@ export async function startTestServer(env: ServerEnv = createTestEnv()): Promise
     settings: () => runtime.publicSettings(),
     search: () => runtime.searchSettings(),
     updateSettings: (input: Parameters<typeof runtime.update>[0]) => runtime.update(input),
+    listModels: (input?: Parameters<typeof runtime.listModels>[0]) => runtime.listModels(input),
   };
   const app = createApiApp({ db, env, llm });
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {

@@ -8,17 +8,22 @@
  * 免得有人以为网页改完就永久生效。
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   LLM_MODES,
   LLM_MODE_LABELS,
+  LLM_REASONING_EFFORTS,
+  LLM_REASONING_EFFORT_LABELS,
   type LlmModeName,
+  type LlmModelsRequest,
+  type LlmModelsResponse,
+  type LlmReasoningEffort,
   type LlmSettingsResponse,
 } from "@intentform/schema";
 
 import { describeFailure } from "../api/failures";
-import { createHttpClient } from "../api/http";
+import { createHttpClient, type ApiResult } from "../api/http";
 import { createTeacherApi } from "../api/teacher";
 import {
   createRuntimeModeCoordinator,
@@ -41,12 +46,27 @@ export interface SettingsPageProps {
   readonly onLoadLlmSettings?: () => Promise<LoadLlmSettingsResult>;
   /** 由常驻路由外壳注入的跨路由保存函数：即使本页在请求途中卸载仍会同步顶栏与生成页运行模式。 */
   readonly onSaveLlmSettings?: UpdateLlmSettingsFn;
+  /** 可选注入的模型拉取函数（测试用），缺省调用 `/api/settings/llm/models`。 */
+  readonly onListLlmModels?: (request?: LlmModelsRequest) => Promise<ApiResult<LlmModelsResponse>>;
+}
+
+/** 根据当前输入过滤下拉候选；点击展开或刚拉取完成时展示全量列表，避免像原生 datalist 那样藏掉其它模型。 */
+export function filterModelOptions(
+  models: readonly string[],
+  query: string,
+  filterActive: boolean,
+): readonly string[] {
+  if (!filterActive) return models;
+  const keyword = query.trim().toLowerCase();
+  if (keyword === "") return models;
+  return models.filter((entry) => entry.toLowerCase().includes(keyword));
 }
 
 export function SettingsPage({
   onRuntimeModeChange,
   onLoadLlmSettings,
   onSaveLlmSettings,
+  onListLlmModels,
 }: SettingsPageProps = {}): JSX.Element {
   const api = useMemo(() => createTeacherApi(createHttpClient()), []);
   const onRuntimeModeChangeRef = useRef(onRuntimeModeChange);
@@ -65,6 +85,7 @@ export function SettingsPage({
   const loadLlmSettings = onLoadLlmSettings ?? standaloneCoordinator.loadSettings;
   const saveLlmSettings: UpdateLlmSettingsFn =
     onSaveLlmSettings ?? standaloneCoordinator.saveSettings;
+  const listLlmModels = onListLlmModels ?? api.listLlmModels;
   const aliveRef = useRef(true);
   useEffect(() => {
     aliveRef.current = true;
@@ -77,6 +98,7 @@ export function SettingsPage({
   const [mode, setMode] = useState<LlmModeName>("mock");
   const [baseUrl, setBaseUrl] = useState("");
   const [model, setModel] = useState("");
+  const [reasoningEffort, setReasoningEffort] = useState<LlmReasoningEffort>("medium");
   const [apiKey, setApiKey] = useState("");
   const [searchBaseUrl, setSearchBaseUrl] = useState("");
   const [searchApiKey, setSearchApiKey] = useState("");
@@ -84,6 +106,62 @@ export function SettingsPage({
   const [notice, setNotice] = useState<{ readonly tone: "success" | "error"; readonly text: string } | null>(
     null,
   );
+  const [availableModels, setAvailableModels] = useState<readonly string[]>([]);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelsError, setModelsError] = useState<string | null>(null);
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [filterActive, setFilterActive] = useState(false);
+  const [activeOptionIndex, setActiveOptionIndex] = useState(-1);
+  const modelFetchSeqRef = useRef(0);
+  const comboboxRef = useRef<HTMLDivElement | null>(null);
+
+  const fetchModels = useCallback(
+    (
+      request: LlmModelsRequest,
+      options: { readonly openOnSuccess: boolean; readonly silentError: boolean },
+    ): void => {
+      const seq = modelFetchSeqRef.current + 1;
+      modelFetchSeqRef.current = seq;
+      setModelsLoading(true);
+      if (!options.silentError) setModelsError(null);
+      void listLlmModels(request).then((outcome) => {
+        if (!aliveRef.current || modelFetchSeqRef.current !== seq) return;
+        setModelsLoading(false);
+        if (!outcome.ok) {
+          if (!options.silentError) {
+            setModelsError(
+              describeFailure(outcome.failure, { notFound: "拉取模型接口不存在" }),
+            );
+          }
+          return;
+        }
+        setModelsError(null);
+        setAvailableModels(outcome.data.models);
+        if (options.openOnSuccess) {
+          setFilterActive(false);
+          setActiveOptionIndex(-1);
+          setDropdownOpen(outcome.data.models.length > 0);
+          if (outcome.data.models.length === 0) {
+            setModelsError("端点返回了空模型列表，请手动输入模型名。");
+          }
+        }
+      });
+    },
+    [listLlmModels],
+  );
+
+  useEffect(() => {
+    if (!dropdownOpen) return;
+    const onPointerDown = (event: MouseEvent): void => {
+      if (comboboxRef.current !== null && !comboboxRef.current.contains(event.target as Node)) {
+        setDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+    };
+  }, [dropdownOpen]);
 
   useEffect(() => {
     let cancelled = false;
@@ -92,7 +170,19 @@ export function SettingsPage({
       setMode(settings.mode);
       setBaseUrl(settings.baseUrl);
       setModel(settings.model);
+      setReasoningEffort(settings.reasoningEffort);
       setSearchBaseUrl(settings.searchBaseUrl);
+      if (
+        settings.canEdit &&
+        (settings.mode === "mock" ||
+          settings.mode === "replay" ||
+          settings.hasApiKey)
+      ) {
+        fetchModels(
+          { mode: settings.mode, baseUrl: settings.baseUrl },
+          { openOnSuccess: false, silentError: true },
+        );
+      }
     };
     void loadLlmSettings().then((loaded) => {
       if (cancelled) return;
@@ -112,7 +202,7 @@ export function SettingsPage({
     return () => {
       cancelled = true;
     };
-  }, [loadLlmSettings]);
+  }, [loadLlmSettings, fetchModels]);
 
   if (load.status === "loading") {
     return <main className={PAGE}><p className="text-sm text-muted">正在读取模型设置…</p></main>;
@@ -135,6 +225,7 @@ export function SettingsPage({
       mode,
       baseUrl: baseUrl.trim(),
       model: model.trim(),
+      reasoningEffort,
       ...(apiKey.trim() === "" ? {} : { apiKey: apiKey.trim() }),
       searchBaseUrl: searchBaseUrl.trim(),
       ...(searchApiKey.trim() === "" ? {} : { searchApiKey: searchApiKey.trim() }),
@@ -151,11 +242,46 @@ export function SettingsPage({
       setMode(outcome.data.mode);
       setBaseUrl(outcome.data.baseUrl);
       setModel(outcome.data.model);
+      setReasoningEffort(outcome.data.reasoningEffort);
       setSearchBaseUrl(outcome.data.searchBaseUrl);
       setApiKey("");
       setSearchApiKey("");
       setNotice({ tone: "success", text: "已应用；下一条模型请求立即使用新配置。" });
+      if (
+        outcome.data.mode === "mock" ||
+        outcome.data.mode === "replay" ||
+        outcome.data.hasApiKey
+      ) {
+        fetchModels(
+          { mode: outcome.data.mode, baseUrl: outcome.data.baseUrl },
+          { openOnSuccess: false, silentError: true },
+        );
+      }
     });
+  };
+
+  const visibleModels = filterModelOptions(availableModels, model, filterActive);
+
+  const handleManualFetchModels = (): void => {
+    if (!canEdit || busy || modelsLoading) return;
+    const trimmedBaseUrl = baseUrl.trim();
+    const trimmedKey = apiKey.trim();
+    fetchModels(
+      {
+        mode,
+        ...(trimmedBaseUrl === "" ? {} : { baseUrl: trimmedBaseUrl }),
+        ...(trimmedKey === "" ? {} : { apiKey: trimmedKey }),
+      },
+      { openOnSuccess: true, silentError: false },
+    );
+  };
+
+  const selectModel = (chosen: string): void => {
+    setModel(chosen);
+    setFilterActive(false);
+    setDropdownOpen(false);
+    setActiveOptionIndex(-1);
+    setNotice(null);
   };
 
   return (
@@ -194,24 +320,172 @@ export function SettingsPage({
             placeholder="https://api.deepseek.com/v1"
             onChange={(event) => {
               setBaseUrl(event.target.value);
+              setAvailableModels([]);
+              setDropdownOpen(false);
+              setModelsError(null);
               setNotice(null);
             }}
           />
         </label>
 
+        <div className="flex flex-col gap-1 text-sm text-ink" ref={comboboxRef}>
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="llm-model-input">模型名</label>
+            <button
+              type="button"
+              data-testid="llm-fetch-models"
+              className="rounded-sm border border-line bg-bg px-2 py-0.5 text-xs text-ink hover:border-accent hover:text-accent disabled:opacity-50"
+              disabled={!canEdit || busy || modelsLoading}
+              onClick={handleManualFetchModels}
+            >
+              {modelsLoading ? "拉取中…" : "拉取模型"}
+            </button>
+          </div>
+          <div className="relative">
+            <input
+              id="llm-model-input"
+              data-testid="llm-model"
+              className={`${INPUT} pr-10`}
+              role="combobox"
+              aria-expanded={dropdownOpen && visibleModels.length > 0}
+              aria-controls="llm-model-listbox"
+              aria-autocomplete="list"
+              value={model}
+              disabled={!canEdit || busy}
+              placeholder="deepseek-chat"
+              onFocus={() => {
+                if (availableModels.length > 0) {
+                  setFilterActive(false);
+                  setDropdownOpen(true);
+                }
+              }}
+              onChange={(event) => {
+                setModel(event.target.value);
+                setFilterActive(true);
+                setActiveOptionIndex(-1);
+                if (availableModels.length > 0) setDropdownOpen(true);
+                setNotice(null);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  setDropdownOpen(false);
+                  return;
+                }
+                if (event.key === "ArrowDown") {
+                  if (!dropdownOpen && availableModels.length > 0) {
+                    event.preventDefault();
+                    setFilterActive(false);
+                    setDropdownOpen(true);
+                    setActiveOptionIndex(0);
+                    return;
+                  }
+                  if (dropdownOpen && visibleModels.length > 0) {
+                    event.preventDefault();
+                    setActiveOptionIndex((idx) => (idx + 1) % visibleModels.length);
+                  }
+                  return;
+                }
+                if (event.key === "ArrowUp" && dropdownOpen && visibleModels.length > 0) {
+                  event.preventDefault();
+                  setActiveOptionIndex((idx) =>
+                    idx <= 0 ? visibleModels.length - 1 : idx - 1,
+                  );
+                  return;
+                }
+                if (event.key === "Enter" && dropdownOpen && activeOptionIndex >= 0) {
+                  const chosen = visibleModels[activeOptionIndex];
+                  if (chosen !== undefined) {
+                    event.preventDefault();
+                    selectModel(chosen);
+                  }
+                }
+              }}
+            />
+            <button
+              type="button"
+              data-testid="llm-model-dropdown-toggle"
+              aria-label="展开可用模型列表"
+              disabled={!canEdit || busy || modelsLoading}
+              className="absolute right-1 top-1 flex h-[44px] w-8 items-center justify-center text-muted hover:text-ink disabled:opacity-40"
+              onMouseDown={(event) => {
+                event.preventDefault();
+              }}
+              onClick={() => {
+                if (dropdownOpen) {
+                  setDropdownOpen(false);
+                  return;
+                }
+                if (availableModels.length > 0) {
+                  setFilterActive(false);
+                  setActiveOptionIndex(-1);
+                  setDropdownOpen(true);
+                  return;
+                }
+                handleManualFetchModels();
+              }}
+            >
+              ▾
+            </button>
+            {dropdownOpen && visibleModels.length > 0 ? (
+              <ul
+                id="llm-model-listbox"
+                role="listbox"
+                data-testid="llm-model-options"
+                className="absolute left-0 right-0 z-20 mt-1 max-h-60 overflow-y-auto rounded-sm border border-line bg-surface p-1 shadow-md"
+              >
+                {visibleModels.map((option, index) => {
+                  const selected = option === model.trim();
+                  const highlighted = index === activeOptionIndex;
+                  return (
+                    <li key={option} role="option" aria-selected={selected}>
+                      <button
+                        type="button"
+                        className={`flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-sm ${
+                          highlighted || selected
+                            ? "bg-accent/10 font-medium text-accent"
+                            : "text-ink hover:bg-bg"
+                        }`}
+                        onMouseDown={(event) => {
+                          event.preventDefault();
+                        }}
+                        onClick={() => {
+                          selectModel(option);
+                        }}
+                      >
+                        <span className="truncate">{option}</span>
+                        {selected ? <span className="ml-2 shrink-0 text-xs">当前</span> : null}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : null}
+          </div>
+          {modelsError === null ? null : (
+            <span className="text-xs text-danger" role="alert" data-testid="llm-models-error">
+              {modelsError}
+            </span>
+          )}
+        </div>
+
         <label className="flex flex-col gap-1 text-sm text-ink">
-          模型名
-          <input
-            data-testid="llm-model"
+          推理强度
+          <select
+            data-testid="llm-reasoning-effort"
             className={INPUT}
-            value={model}
+            value={reasoningEffort}
             disabled={!canEdit || busy}
-            placeholder="deepseek-chat"
             onChange={(event) => {
-              setModel(event.target.value);
+              setReasoningEffort(event.target.value as LlmReasoningEffort);
               setNotice(null);
             }}
-          />
+          >
+            {LLM_REASONING_EFFORTS.map((value) => (
+              <option key={value} value={value}>
+                {LLM_REASONING_EFFORT_LABELS[value]}
+              </option>
+            ))}
+          </select>
         </label>
 
         <label className="flex flex-col gap-1 text-sm text-ink">
@@ -226,6 +500,7 @@ export function SettingsPage({
             placeholder={load.settings.hasApiKey ? "已配置；留空保持不变" : "未配置；live/record 需要"}
             onChange={(event) => {
               setApiKey(event.target.value);
+              setModelsError(null);
               setNotice(null);
             }}
           />
@@ -236,11 +511,6 @@ export function SettingsPage({
 
         <div className="mt-1 border-t border-line pt-3">
           <h2 className="m-0 text-sm font-semibold text-ink">联网参考搜索（可选）</h2>
-          <p className="m-0 mt-1 text-xs text-muted">
-            只在 live 模式、且教师勾选「联网参考」时才会调用。端点需接受
-            <code> POST {'{query, limit}'} </code>并返回
-            <code> {'{results:[{title,snippet,url}]}'} </code>；供应商差异请用一行代理适配。
-          </p>
         </div>
 
         <label className="flex flex-col gap-1 text-sm text-ink">
@@ -250,7 +520,7 @@ export function SettingsPage({
             className={INPUT}
             value={searchBaseUrl}
             disabled={!canEdit || busy}
-            placeholder="留空 = 不启用联网参考"
+            placeholder="https://api.deepseek.com/v1/tools/search"
             onChange={(event) => {
               setSearchBaseUrl(event.target.value);
               setNotice(null);

@@ -14,6 +14,8 @@
 
 import { fileURLToPath } from "node:url";
 
+import { LLM_REASONING_EFFORTS, type LlmReasoningEffort } from "@intentform/schema";
+
 import { LlmError } from "./errors.ts";
 import type { LlmMode, LlmModeEnv } from "./index.ts";
 
@@ -39,7 +41,8 @@ export const DEFAULT_TIMEOUT_MS = 180_000;
  */
 export const DEFAULT_MAX_TOKENS = 16_384;
 
-export const DEFAULT_TEMPERATURE = 0;
+/** 默认推理强度：`medium` 兼顾数理推导验算质量与响应时延；遇到不支持该字段的上游会在 provider 层自动回退省略。 */
+export const DEFAULT_REASONING_EFFORT: LlmReasoningEffort = "medium";
 
 /**
  * prompt 版本号（`prompts/generate.v1.md` 里的文件名部分）。它进回放键，
@@ -97,7 +100,8 @@ export interface LlmRuntimeConfig {
   readonly model: string;
   readonly timeoutMs: number;
   readonly maxTokens: number;
-  readonly temperature: number;
+  /** 推理强度；`default` 表示请求上游时省略 `reasoning_effort`。 */
+  readonly reasoningEffort: LlmReasoningEffort;
   readonly seed: number | null;
   readonly promptVersion: string;
   readonly fixtureDir: string;
@@ -138,25 +142,19 @@ function readInteger(
   return value;
 }
 
-function readDecimal(
-  env: LlmModeEnv,
-  key: string,
-  fallback: number,
-  min: number,
-  max: number,
-): number {
-  const raw = readString(env, key);
-  if (raw === undefined) return fallback;
-  if (!/^-?\d+(?:\.\d+)?$/.test(raw)) {
-    throw new LlmError("llm_config", `${key} 必须是数字`, { detail: `received ${JSON.stringify(raw)}` });
+function readReasoningEffort(env: LlmModeEnv): LlmReasoningEffort {
+  const raw = readString(env, "LLM_REASONING_EFFORT");
+  if (raw === undefined) return DEFAULT_REASONING_EFFORT;
+  const normalized = raw.toLowerCase();
+  if (normalized === "none" || normalized === "off") return "default";
+  if ((LLM_REASONING_EFFORTS as readonly string[]).includes(normalized)) {
+    return normalized as LlmReasoningEffort;
   }
-  const value = Number.parseFloat(raw);
-  if (!Number.isFinite(value) || value < min || value > max) {
-    throw new LlmError("llm_config", `${key} 超出允许范围（${min}–${max}）`, {
-      detail: `received ${String(value)}`,
-    });
-  }
-  return value;
+  throw new LlmError(
+    "llm_config",
+    `LLM_REASONING_EFFORT 只能是 ${LLM_REASONING_EFFORTS.join(" / ")}`,
+    { detail: `received ${JSON.stringify(raw)}` },
+  );
 }
 
 /** 校验并去掉结尾多余的 `/`，避免拼出 `//chat/completions`。 */
@@ -243,7 +241,7 @@ export function resolveLlmRuntimeConfig(
     model,
     timeoutMs: readInteger(env, "LLM_TIMEOUT_MS", DEFAULT_TIMEOUT_MS, 1, 600_000),
     maxTokens: readInteger(env, "LLM_MAX_TOKENS", DEFAULT_MAX_TOKENS, 1, 65_536),
-    temperature: readDecimal(env, "LLM_TEMPERATURE", DEFAULT_TEMPERATURE, 0, 2),
+    reasoningEffort: readReasoningEffort(env),
     seed,
     promptVersion: options.promptVersion ?? DEFAULT_PROMPT_VERSION,
     fixtureDir,

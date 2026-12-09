@@ -182,7 +182,7 @@ export async function supplementItem(input: SupplementInput): Promise<Supplement
       model: input.config.model,
       timeoutMs: input.config.timeoutMs,
       maxTokens: input.config.maxTokens,
-      temperature: input.config.temperature,
+      reasoningEffort: input.config.reasoningEffort,
       seed: input.config.seed,
       ...(input.fetchImpl === undefined ? {} : { fetchImpl: input.fetchImpl }),
     },

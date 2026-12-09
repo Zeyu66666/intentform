@@ -71,6 +71,18 @@ export const LLM_MODE_LABELS: Readonly<Record<LlmModeName, string>> = {
   mock: "内置演示数据（mock，不联网）",
 };
 
+/** 上游推理强度（OpenAI 兼容 `reasoning_effort`）；`default` 表示省略该字段，交由模型默认策略。 */
+export const LLM_REASONING_EFFORTS = ["default", "low", "medium", "high"] as const;
+
+export type LlmReasoningEffort = (typeof LLM_REASONING_EFFORTS)[number];
+
+export const LLM_REASONING_EFFORT_LABELS: Readonly<Record<LlmReasoningEffort, string>> = {
+  default: "跟随模型默认（不传）",
+  low: "低（low）",
+  medium: "中（medium · 推荐）",
+  high: "高（high）",
+};
+
 /** 搜索端点只接受 http/https；空串表示「不配置搜索」。 */
 function isHttpUrl(value: string): boolean {
   try {
@@ -89,6 +101,8 @@ export const llmSettingsRequestSchema = z.object({
   mode: z.enum(LLM_MODES),
   baseUrl: z.string().trim().url("API 端点必须是合法 URL").max(300),
   model: z.string().trim().min(1, "模型名不能为空").max(120),
+  /** 推理强度；省略 = 保持当前值。 */
+  reasoningEffort: z.enum(LLM_REASONING_EFFORTS).optional(),
   apiKey: z.string().trim().max(300).optional(),
   /**
    * 联网参考搜索端点（仅 live 模式使用）。空串 = 不配置；省略 = 保持原值。
@@ -111,6 +125,7 @@ export interface LlmSettingsResponse {
   readonly mode: LlmModeName;
   readonly baseUrl: string;
   readonly model: string;
+  readonly reasoningEffort: LlmReasoningEffort;
   /** 只回「有没有 Key」，绝不回 Key 本身。 */
   readonly hasApiKey: boolean;
   /** 搜索端点；空串表示未配置联网参考。 */
@@ -119,6 +134,31 @@ export interface LlmSettingsResponse {
   readonly hasSearchKey: boolean;
   /** 当前登录教师是否允许改全局设置（由服务端 `ADMIN_EMAIL` 决定）。 */
   readonly canEdit: boolean;
+}
+
+/**
+ * `POST /api/settings/llm/models`：按当前或待保存端点拉取可用模型列表。
+ * 离线模式（`mock`/`replay`）零外呼并返回内置候选；`live`/`record` 才向 `${baseUrl}/models` 发只读查询。
+ */
+export const llmModelsRequestSchema = z.object({
+  mode: z.enum(LLM_MODES).optional(),
+  baseUrl: z
+    .string()
+    .trim()
+    .max(300)
+    .refine((value) => value === "" || isHttpUrl(value), "API 端点必须是 http/https URL")
+    .optional(),
+  apiKey: z.string().trim().max(300).optional(),
+});
+
+export type LlmModelsRequest = z.infer<typeof llmModelsRequestSchema>;
+
+export type LlmModelsSource = "upstream" | "offline";
+
+export interface LlmModelsResponse {
+  readonly ok: true;
+  readonly models: readonly string[];
+  readonly source: LlmModelsSource;
 }
 
 /** 路由表：前后端都从这里取路径，避免 "/api/forms/:id/publish" 手写成两种拼法。 */
@@ -177,6 +217,7 @@ export const API_PATHS = {
   aiGrade: (formId: string, submissionId: string) =>
     `/api/forms/${encodeURIComponent(formId)}/submissions/${encodeURIComponent(submissionId)}/ai-grade`,
   llmSettings: "/api/settings/llm",
+  llmModels: "/api/settings/llm/models",
   /** 表单级轻量名单管理（P47 N-10）。 */
   formRoster: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/roster`,
   submissions: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/submissions`,
