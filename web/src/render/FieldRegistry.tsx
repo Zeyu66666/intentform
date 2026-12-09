@@ -169,7 +169,7 @@ function FillAnswerValue({ text }: { readonly text: string }): JSX.Element {
 
 /** edit 注册表：键 = 题型，值是"这个题型在教师视角要显示的东西"。 */
 const EDIT_REGISTRY: {
-  readonly [K in FormItem["type"]]: (item: Extract<FormItem, { readonly type: K }>) => JSX.Element;
+  readonly [K in FormItem["type"]]: (item: Extract<FormItem, { readonly type: K }>) => JSX.Element | null;
 } = {
   // answer 可选之后，四种判分题型都要能表达"没有答案"：
   // survey 里这是**合法**的（只收集不判分），quiz 里则由门禁拦下并给可读原因。
@@ -220,11 +220,7 @@ const EDIT_REGISTRY: {
         <p className="mt-1 text-xs text-muted">允许容差 ±{item.answer.tolerance}</p>
       </>
     ),
-  short: (item) => (
-    <p className="mt-1 text-xs text-muted">
-      简答题不自动判分，学生作答上限 {item.maxLength} 字（人工/AI 评分在 I4 落地）。
-    </p>
-  ),
+  short: () => null,
   scale: (item) => (
     <p className="mt-1 text-xs text-muted">
       量表 {item.min}–{item.max}
@@ -302,7 +298,7 @@ export function EditField({
 }
 
 /** 穷举分派：注册表的键与 `FormItem["type"]` 一一对应。 */
-function renderEditBody(item: FormItem): JSX.Element {
+function renderEditBody(item: FormItem): JSX.Element | null {
   switch (item.type) {
     case "single":
       return EDIT_REGISTRY.single(item);

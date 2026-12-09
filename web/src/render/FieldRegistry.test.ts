@@ -51,6 +51,8 @@ describe("EditField 的公式渲染", () => {
     expect(markup).toContain("whitespace-pre-line");
     expect(markup).toContain("<br/>（1）");
     expect(markup).toContain("<br/>（2）");
+    expect(markup).not.toContain("简答题不自动判分");
+    expect(markup).not.toContain("I4 落地");
   });
 
   it("填空答案里的公式走 MathText：带 $ 的与裸 LaTeX 都不显示源码", () => {

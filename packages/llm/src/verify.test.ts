@@ -1179,4 +1179,29 @@ describe("verifyFormAnswers · 先推导后落答案与结论自洽拦截（#4�
       expect(res?.reason).toContain("自洽校验");
     }
   });
+
+  it("填空题原答案是 LaTeX（$\\sqrt{6}$）而核对模型返回 Unicode（√6）时判 agree，不再误报争议", async () => {
+    const items: readonly FormItem[] = [
+      {
+        type: "fill",
+        id: "q_sqrt6",
+        title: "在正四棱锥 $P-ABCD$ 中，底面边长为 $2$，侧棱长为 $\\sqrt{5}$，截面 $\\triangle PAC$ 的面积为____。",
+        required: true,
+        score: 5,
+        answer: ["$\\sqrt{6}$"],
+      },
+    ];
+    const source = scriptedVerifySource([
+      JSON.stringify({
+        id: "q_sqrt6",
+        reason: "正四棱锥底面边长 2，AC=2√2，PO=√3，面积=(1/2)·2√2·√3=√6。",
+        verdict: "solved",
+        answer: ["√6"],
+      }),
+    ]);
+
+    const outcome = await verifyFormAnswers({ config, source }, items);
+    expect(outcome.summary).toEqual({ total: 1, agree: 1, disagree: 0, unsure: 0 });
+    expect(outcome.results[0]?.verdict).toBe("agree");
+  });
 });

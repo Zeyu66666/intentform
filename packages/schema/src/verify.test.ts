@@ -5,6 +5,7 @@ import { ERROR_CODES, ERROR_HINTS } from "./errors.ts";
 import { PHASE_NAMES } from "./sse-events.ts";
 import {
   answerDisputePayloadSchema,
+  canonicalizeFillMath,
   compareFillAnswer,
   compareMultiAnswer,
   compareNumberAnswer,
@@ -88,6 +89,38 @@ describe("客观题答案比较器（与服务端判分同源）", () => {
     expect(compareFillAnswer(["2", "x"], "2")).toBe(false);
     expect(compareFillAnswer(["2", "x"], ["2.0", "x"])).toBe(false);
     expect(compareFillAnswer([], [])).toBe(false);
+  });
+
+  it("compareFillAnswer 识别 LaTeX 与 Unicode 数学记法等价，同时不误判不等价表达式", () => {
+    // 根号等价：$\sqrt{6}$ / \sqrt{6} / \sqrt 6 / √6 / √(6)
+    expect(compareFillAnswer(["$\\sqrt{6}$"], ["√6"])).toBe(true);
+    expect(compareFillAnswer(["\\sqrt{6}"], ["√6"])).toBe(true);
+    expect(compareFillAnswer(["\\sqrt 6"], ["√(6)"])).toBe(true);
+    expect(compareFillAnswer(["$2\\sqrt{3}$"], ["2√3"])).toBe(true);
+    expect(compareFillAnswer(["$\\frac{\\sqrt{6}}{2}$"], ["√6/2"])).toBe(true);
+    expect(compareFillAnswer(["$\\frac{\\sqrt{6}}{2}$"], ["(√6)/2"])).toBe(true);
+
+    // 分数、常数、区间、幂次、集合与角度等价
+    expect(compareFillAnswer(["$\\frac{1}{2}$"], ["1/2"])).toBe(true);
+    expect(compareFillAnswer(["$-\\frac{1}{2}$"], ["-1/2"])).toBe(true);
+    expect(compareFillAnswer(["\\frac{-1}{2}"], ["-1/2"])).toBe(true);
+    expect(compareFillAnswer(["$\\frac{\\pi}{3}$"], ["π/3"])).toBe(true);
+    expect(compareFillAnswer(["$(-\\infty, 0] \\cup [1, +\\infty)$"], ["(-∞,0]∪[1,+∞)"])).toBe(true);
+    expect(compareFillAnswer(["$2x^{2} - 3x + 1$"], ["2x^2-3x+1"])).toBe(true);
+    expect(compareFillAnswer(["$\\{1, 2, 3\\}$"], ["{1,2,3}"])).toBe(true);
+    expect(compareFillAnswer(["$60^{\\circ}$"], ["60°"])).toBe(true);
+    expect(compareFillAnswer(["$x \\le 2$"], ["x≤2"])).toBe(true);
+    expect(canonicalizeFillMath("$\\sqrt{6}$")).toBe("sqrt(6)");
+
+    // 不等价表达式与普通空格文本绝不误判为相等
+    expect(compareFillAnswer(["$\\sqrt{6}$"], ["√3"])).toBe(false);
+    expect(compareFillAnswer(["$\\sqrt{6}$"], ["6"])).toBe(false);
+    expect(compareFillAnswer(["$2\\sqrt{6}$"], ["√6"])).toBe(false);
+    expect(compareFillAnswer(["$\\sqrt{a+b}$"], ["√a+b"])).toBe(false);
+    expect(compareFillAnswer(["$\\frac{a+1}{2}$"], ["a+1/2"])).toBe(false);
+    expect(compareFillAnswer(["$\\frac{1}{a+1}$"], ["1/a+1"])).toBe(false);
+    expect(compareFillAnswer(["$\\frac{1}{2}$"], ["0.5"])).toBe(false);
+    expect(compareFillAnswer(["hello world"], ["helloworld"])).toBe(false);
   });
 
   it("compareNumberAnswer 支持 number / string / 单元素数组，按容差闭区间判定", () => {
