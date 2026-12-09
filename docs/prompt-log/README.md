@@ -81,7 +81,8 @@ docs/prompt-log/
 | `P35` | Docker 部署 | 已归档 | 三阶段镜像固定 Node 24/pnpm 11.24.0；SQLite named volume；非 root 运行；compose 强制 SESSION_SECRET；本机无 Docker，未实际构建 |
 | `P42` | 批改一次保存、覆盖缺口 | 已归档 | 整条提交底部一个「保存批改」；空分滚到该题；刷新不卸载表格、不回顶；看板六列矩阵改为「知识点缺哪一层」的可点缺口清单 |
 | `P43`–`P55` | 中文知识点、国赛 G0–G4 配图与自洽同步 | 已归档 | 各链详细记录、Git 提交范围与缺口说明见 [`INDEX.md`](./INDEX.md)（其中 `P55` 仅含 Git 提交 `376eaee`） |
-| `P56` | 出题质量改善第一阶段 | 已建 summary（待提交） | 逐题规格 `items`、`plan.v4`/`generate.v8` 蓝图指纹绑定与只读兼容、`VC28`、24 步真 Chrome 闭环与 DOCX/PDF 同步重建 |
+| `P56` | 出题质量改善第一阶段 | 已归档 | 逐题规格 `items`、`plan.v4`/`generate.v8` 蓝图指纹绑定与只读兼容、`VC28`、24 步真 Chrome 闭环与 DOCX/PDF 同步重建 |
+| `P57` | 第一阶段 Live 缺陷收口 | 已归档 | `plan.v4` 派生难度同步与带错因纠错/顶层兜底、单题难度联动 `difficultyMix` 与 `generate.v8` 难度硬约束、填空 `canonicalizeFillMath` 等价（`$\sqrt{6}$`↔`√6`）、移除简答 `I4 落地` 过时提示 |
 | `P06` | I6 | 未开始 | Prompt v1→v3 |
 
 > 编号说明：v3.0 曾把 `P09`/`P10` 预留给 I8 安全审计与 I9 设计评审；省赛迭代按发生顺序占用了这两个编号（R-04/R-05），I8 已并入 R-08，I9 文档终稿尚未开链。以本表为准。
