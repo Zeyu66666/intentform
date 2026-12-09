@@ -83,6 +83,7 @@ docs/prompt-log/
 | `P43`–`P55` | 中文知识点、国赛 G0–G4 配图与自洽同步 | 已归档 | 各链详细记录、Git 提交范围与缺口说明见 [`INDEX.md`](./INDEX.md)（其中 `P55` 仅含 Git 提交 `376eaee`） |
 | `P56` | 出题质量改善第一阶段 | 已归档 | 逐题规格 `items`、`plan.v4`/`generate.v8` 蓝图指纹绑定与只读兼容、`VC28`、24 步真 Chrome 闭环与 DOCX/PDF 同步重建 |
 | `P57` | 第一阶段 Live 缺陷收口 | 已归档 | `plan.v4` 派生难度同步与带错因纠错/顶层兜底、单题难度联动 `difficultyMix` 与 `generate.v8` 难度硬约束、填空 `canonicalizeFillMath` 等价（`$\sqrt{6}$`↔`√6`）、移除简答 `I4 落地` 过时提示 |
+| `P58` | 自动命名、模型拉取与推理强度治理 | 已归档 | 草稿优先 `blueprint.title` 并过滤纯题型分节名、`/api/settings/llm/models` 自动拉取下拉框、默认 DeepSeek 搜索端点、全链路去 `temperature` 并接入 `reasoning_effort`（默认 `medium` + 400 回退） |
 | `P06` | I6 | 未开始 | Prompt v1→v3 |
 
 > 编号说明：v3.0 曾把 `P09`/`P10` 预留给 I8 安全审计与 I9 设计评审；省赛迭代按发生顺序占用了这两个编号（R-04/R-05），I8 已并入 R-08，I9 文档终稿尚未开链。以本表为准。
