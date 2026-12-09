@@ -409,6 +409,33 @@ describe("逐题规格编辑", () => {
 
     const difficulty = withItemDifficulty(WITH_SPECS, 4, "advanced");
     expect(difficulty.items?.[4]?.difficulty).toBe("advanced");
+    // 改单题难度时同步刷新顶层 difficultyMix，教师不必再去上面手改对应档位计数
+    expect(difficulty.difficultyMix).toEqual({
+      basic: 2,
+      standard: 2,
+      comprehensive: 0,
+      advanced: 1,
+    });
+    expect(parseBlueprint(difficulty).ok).toBe(true);
+  });
+
+  it("连续调高多题难度时 difficultyMix 始终与逐题规格保持自洽，确认按钮不被误拦", () => {
+    const step1 = withItemDifficulty(WITH_SPECS, 2, "advanced");
+    const step2 = withItemDifficulty(step1, 3, "advanced");
+    expect(step2.difficultyMix).toEqual({
+      basic: 2,
+      standard: 0,
+      comprehensive: 1,
+      advanced: 2,
+    });
+    expect(parseBlueprint(step2).ok).toBe(true);
+
+    // 顶层无 difficultyMix 时不凭空补出该字段
+    const { difficultyMix: _omitted, ...noMix } = WITH_SPECS;
+    const updatedNoMix = withItemDifficulty(noMix, 0, "advanced");
+    expect(updatedNoMix.difficultyMix).toBeUndefined();
+    expect(updatedNoMix.items?.[0]?.difficulty).toBe("advanced");
+    expect(parseBlueprint(updatedNoMix).ok).toBe(true);
   });
 
   it("材料/错因/给分点清空即删键，不留下空串；输入中保留空格", () => {

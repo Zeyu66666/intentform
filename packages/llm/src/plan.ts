@@ -4,17 +4,21 @@
  * 两个刻意的设计：
  * 1. **独立 prompt 版本 `plan.v4`**：它与生成是两条提示词，回放键因此也是两个。
  *    合用一个版本号会让"蓝图改了"和"生成改了"共用一次换键，录像互相覆盖。
- * 2. **不合法就重试一次，再不行明确报错**。绝不降级成"没有蓝图也生成"——
- *    那会让两阶段在失败时静默退化成单阶段，证据链就断在这里。
+ * 2. **不合法就带错因定点重试一次；仅逐题规格仍未自洽时剥离 `items` 保留合法顶层蓝图，顶层也不合法则明确报错**。
+ *    绝不降级成"没有蓝图也生成"——那会让两阶段在失败时静默退化成单阶段，证据链就断在这里。
  *
  * 输出是**一行 JSON**（不流式展示）。蓝图要教师确认，逐字流出来没有意义；
  * 流式的价值在字段逐个落位（那是第二阶段）。
  */
 
 import {
+  DIFFICULTY_LEVELS,
   LIMITS,
+  blueprintIssues,
   inferFormKind,
   parseBlueprint,
+  type BlueprintIssue,
+  type DifficultyLevel,
   type FormBlueprint,
   type FormKind,
 } from "@intentform/schema";
@@ -180,8 +184,198 @@ export interface PlanOptions {
   readonly searchResults?: readonly PlanSearchResult[] | undefined;
 }
 
-/** 最多试两次：首次 + 一次重试。两次都不合法就是模型的问题，如实报错。 */
+/** 最多试两次：首次 + 一次带错因的定点纠错重试。 */
 const MAX_ATTEMPTS = 2;
+
+const DIFFICULTY_LEVEL_SET: ReadonlySet<string> = new Set(DIFFICULTY_LEVELS);
+const MAX_REPAIR_RAW_CHARS = 16_000;
+const MAX_REPAIR_ISSUES = 12;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+type ReconcileResult =
+  | { readonly value: unknown; readonly syncedDifficulty: false }
+  | {
+      readonly value: unknown;
+      readonly syncedDifficulty: true;
+      readonly previousDifficulty: Readonly<Record<DifficultyLevel, number>>;
+      readonly derivedDifficulty: Readonly<Record<DifficultyLevel, number>>;
+    };
+
+function formatDifficultyMix(mix: Readonly<Record<DifficultyLevel, number>>): string {
+  return DIFFICULTY_LEVELS.map((level) => `${level}=${String(mix[level])}`).join("/");
+}
+
+/**
+ * 派生汇总对齐：仅当 `items` 逐题完整覆盖 `1..totalCount` 且各题难度合法、顶层 `difficultyMix`
+ * 仅含合法键与非负整数时，从 `items` 反推同步 `difficultyMix`。
+ *
+ * `difficultyMix` 是模型先于 `items` 写下的粗略统计，单行 JSON 写 15–20 题时极易出现 1 题计数偏差；
+ * 同步它不改变任何逐题规格与总分承诺，也不会放宽 `blueprintSchema` 对未知键或缺失题号的严格校验。
+ */
+function reconcileDerivedFromItems(value: unknown): ReconcileResult {
+  if (!isPlainRecord(value)) return { value, syncedDifficulty: false };
+  if (value["kind"] === "survey") return { value, syncedDifficulty: false };
+
+  const rawDifficulty = value["difficultyMix"];
+  if (rawDifficulty === undefined || !isPlainRecord(rawDifficulty)) {
+    return { value, syncedDifficulty: false };
+  }
+  for (const [key, count] of Object.entries(rawDifficulty)) {
+    if (!DIFFICULTY_LEVEL_SET.has(key)) return { value, syncedDifficulty: false };
+    if (
+      typeof count !== "number" ||
+      !Number.isInteger(count) ||
+      count < 0 ||
+      count > LIMITS.fieldsMax
+    ) {
+      return { value, syncedDifficulty: false };
+    }
+  }
+
+  const totalCount = value["totalCount"];
+  const rawItems = value["items"];
+  if (
+    typeof totalCount !== "number" ||
+    !Number.isInteger(totalCount) ||
+    totalCount < 1 ||
+    totalCount > LIMITS.fieldsMax ||
+    !Array.isArray(rawItems) ||
+    rawItems.length !== totalCount
+  ) {
+    return { value, syncedDifficulty: false };
+  }
+
+  const seenNumbers = new Set<number>();
+  const derived: Record<DifficultyLevel, number> = {
+    basic: 0,
+    standard: 0,
+    comprehensive: 0,
+    advanced: 0,
+  };
+  for (const entry of rawItems) {
+    if (!isPlainRecord(entry)) return { value, syncedDifficulty: false };
+    const number = entry["number"];
+    const difficulty = entry["difficulty"];
+    if (
+      typeof number !== "number" ||
+      !Number.isInteger(number) ||
+      number < 1 ||
+      number > totalCount ||
+      seenNumbers.has(number) ||
+      typeof difficulty !== "string" ||
+      !DIFFICULTY_LEVEL_SET.has(difficulty)
+    ) {
+      return { value, syncedDifficulty: false };
+    }
+    seenNumbers.add(number);
+    derived[difficulty as DifficultyLevel] += 1;
+  }
+
+  const previous: Record<DifficultyLevel, number> = {
+    basic: (rawDifficulty["basic"] as number | undefined) ?? 0,
+    standard: (rawDifficulty["standard"] as number | undefined) ?? 0,
+    comprehensive: (rawDifficulty["comprehensive"] as number | undefined) ?? 0,
+    advanced: (rawDifficulty["advanced"] as number | undefined) ?? 0,
+  };
+  if (!DIFFICULTY_LEVELS.some((level) => previous[level] !== derived[level])) {
+    return { value, syncedDifficulty: false };
+  }
+
+  return {
+    value: { ...value, difficultyMix: derived },
+    syncedDifficulty: true,
+    previousDifficulty: previous,
+    derivedDifficulty: derived,
+  };
+}
+
+function buildScoreDeltaHint(value: unknown): string | undefined {
+  if (!isPlainRecord(value)) return undefined;
+  const totalScore = value["totalScore"];
+  const rawItems = value["items"];
+  if (
+    typeof totalScore !== "number" ||
+    !Number.isInteger(totalScore) ||
+    !Array.isArray(rawItems) ||
+    rawItems.length === 0
+  ) {
+    return undefined;
+  }
+  let sum = 0;
+  for (const entry of rawItems) {
+    if (!isPlainRecord(entry)) return undefined;
+    const score = entry["score"];
+    if (typeof score !== "number" || !Number.isInteger(score)) return undefined;
+    sum += score;
+  }
+  if (sum === totalScore) return undefined;
+  const diff = totalScore - sum;
+  const gap = diff > 0 ? `还差 +${String(diff)} 分` : `多出 ${String(Math.abs(diff))} 分`;
+  return `分值对账提示：当前逐题 score 合计 ${String(sum)} 分，目标 totalScore=${String(totalScore)} 分（${gap}）。请调整各题 score（或增减题目并同步更新 sections / totalCount / typeMix / difficultyMix），使所有 items[].score 之和严格等于 ${String(totalScore)}。`;
+}
+
+/** 第 2 轮把上一次模型输出与全部逐条错因回传，避免 temperature=0 盲重试原地复读。 */
+function buildPlanRepairMessages(
+  baseMessages: readonly ChatMessage[],
+  previousRaw: string,
+  issues: readonly BlueprintIssue[],
+  candidateValue: unknown,
+): readonly ChatMessage[] {
+  const trimmedRaw = previousRaw.trim();
+  if (trimmedRaw === "") return baseMessages;
+  const clippedRaw =
+    trimmedRaw.length > MAX_REPAIR_RAW_CHARS
+      ? `${trimmedRaw.slice(0, MAX_REPAIR_RAW_CHARS)}…（输出过长已截断）`
+      : trimmedRaw;
+
+  const lines: string[] = ["你刚输出的蓝图未通过结构校验，具体问题如下："];
+  if (candidateValue === undefined) {
+    lines.push("1. 输出不是合法的单行 JSON（可能被截断、包含解释文字或存在未转义引号）。");
+  } else if (issues.length === 0) {
+    lines.push("1. 蓝图字段不符合结构协议。");
+  } else {
+    issues.slice(0, MAX_REPAIR_ISSUES).forEach((issue, index) => {
+      const location = issue.path === "" ? "" : `[${issue.path}] `;
+      lines.push(`${String(index + 1)}. ${location}${issue.message}`);
+    });
+    if (issues.length > MAX_REPAIR_ISSUES) {
+      lines.push(`…其余 ${String(issues.length - MAX_REPAIR_ISSUES)} 处问题请一并核对。`);
+    }
+  }
+
+  const scoreHint = buildScoreDeltaHint(candidateValue);
+  if (scoreHint !== undefined) lines.push("", scoreHint);
+
+  lines.push(
+    "",
+    "请直接修正上述所有问题，并严格按原协议重新输出**完整的一行合法 JSON**（不要代码围栏、不要解释文字）。",
+  );
+
+  return [
+    ...baseMessages,
+    { role: "assistant", content: clippedRaw },
+    { role: "user", content: lines.join("\n") },
+  ];
+}
+
+/**
+ * 兜底候选提取：仅当原始输出带了 `items` 且去掉 `items` 后的顶层蓝图本身（及切换品类后）
+ * 完全通过 `blueprintSchema` 时才返回候选；顶层不合法一律拒收。
+ */
+function tryStripInvalidItemsFallback(
+  extracted: unknown,
+  kind: FormKind | undefined,
+): FormBlueprint | null {
+  if (!isPlainRecord(extracted) || extracted["items"] === undefined) return null;
+  const { items: _dropped, ...withoutItems } = extracted;
+  const parsed = parseBlueprint(withoutItems);
+  if (!parsed.ok) return null;
+  const resolved = withKind(parsed.blueprint, kind);
+  return parseBlueprint(resolved).ok ? parsed.blueprint : null;
+}
 
 /** 品类以调用方为准：教师在界面上选了"问卷"，蓝图就不能回一张判分卷，同时剥离逐题规格避免问卷带分值契约冲突。 */
 function withKind(blueprint: FormBlueprint, kind: FormKind | undefined): FormBlueprint {
@@ -313,7 +507,21 @@ export async function planFormWithMeta(
     };
   }
   const source = deps.source ?? resolveSource(deps.config, clock);
+  const logger = deps.logger ?? silentLogger;
+  const baseMessages = buildPlanMessages(options.requirement, {
+    reference: options.reference,
+    searchResults: options.searchResults,
+  });
+  let messages: readonly ChatMessage[] = baseMessages;
   let lastMessage = "模型没有返回可解析的蓝图";
+  let fallbackCandidate:
+    | {
+        readonly blueprint: FormBlueprint;
+        readonly usedPromptVersion: string;
+        readonly legacyReplayNotice?: string | undefined;
+        readonly reason: string;
+      }
+    | undefined;
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     const startedAt = clock();
@@ -323,10 +531,7 @@ export async function planFormWithMeta(
       requirement: options.requirement,
       startedAt,
       promptVersion: PLAN_PROMPT_VERSION,
-      messages: buildPlanMessages(options.requirement, {
-        reference: options.reference,
-        searchResults: options.searchResults,
-      }),
+      messages,
       ...(options.reference === undefined ? {} : { reference: options.reference }),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     })) {
@@ -340,13 +545,21 @@ export async function planFormWithMeta(
     if (usedPromptVersion !== PLAN_PROMPT_VERSION) {
       legacyReplayNotice = `回放说明：本机录制的是 ${usedPromptVersion}，当前提示词是 ${PLAN_PROMPT_VERSION}；本次按旧录像原样回放，蓝图不含逐题规格`;
       // 旧录像只读命中：同步通知前端与教师，同时在服务端留一条日志。
-      (deps.logger ?? silentLogger)(
+      logger(
         "warn",
         `plan 回放命中旧版本录像：${usedPromptVersion}（当前 ${PLAN_PROMPT_VERSION}），蓝图不含逐题规格`,
       );
     }
-    const parsed = parseBlueprint(extractPlanJson(raw));
+    const extracted = extractPlanJson(raw);
+    const reconciled = reconcileDerivedFromItems(extracted);
+    const parsed = parseBlueprint(reconciled.value);
     if (parsed.ok) {
+      if (reconciled.syncedDifficulty) {
+        logger(
+          "info",
+          `plan 已按逐题规格 items 同步 difficultyMix：${formatDifficultyMix(reconciled.previousDifficulty)} -> ${formatDifficultyMix(reconciled.derivedDifficulty)}`,
+        );
+      }
       const blueprint = await withChineseNames(deps, source, parsed.blueprint, options, clock);
       return {
         blueprint: withKind(blueprint, options.kind),
@@ -355,11 +568,43 @@ export async function planFormWithMeta(
       };
     }
     lastMessage = parsed.message;
+    const stripped =
+      tryStripInvalidItemsFallback(extracted, options.kind) ??
+      (reconciled.syncedDifficulty
+        ? tryStripInvalidItemsFallback(reconciled.value, options.kind)
+        : null);
+    if (stripped !== null) {
+      fallbackCandidate = {
+        blueprint: stripped,
+        usedPromptVersion,
+        ...(legacyReplayNotice === undefined ? {} : { legacyReplayNotice }),
+        reason: parsed.message,
+      };
+    }
     // 失败时把原文前 300 字打进日志：不打印就没法判断是"围栏""散文开场"还是双编码。
-    (deps.logger ?? silentLogger)(
+    logger(
       "warn",
       `plan attempt ${String(attempt)} invalid: ${parsed.message} | raw=${raw.slice(0, 300)}`,
     );
+    if (attempt < MAX_ATTEMPTS) {
+      const issues = reconciled.value === undefined ? [] : blueprintIssues(reconciled.value);
+      messages = buildPlanRepairMessages(baseMessages, raw, issues, reconciled.value);
+    }
+  }
+
+  if (fallbackCandidate !== undefined) {
+    logger(
+      "warn",
+      `plan 重试后逐题规格仍未自洽（${fallbackCandidate.reason}），已剥离 items 保留合法顶层蓝图`,
+    );
+    const blueprint = await withChineseNames(deps, source, fallbackCandidate.blueprint, options, clock);
+    return {
+      blueprint: withKind(blueprint, options.kind),
+      promptVersion: fallbackCandidate.usedPromptVersion,
+      ...(fallbackCandidate.legacyReplayNotice === undefined
+        ? {}
+        : { legacyReplayNotice: fallbackCandidate.legacyReplayNotice }),
+    };
   }
 
   throw new LlmError("llm_invalid_output", `蓝图不合法：${lastMessage}`, {

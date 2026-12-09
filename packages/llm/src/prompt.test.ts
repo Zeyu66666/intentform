@@ -231,4 +231,44 @@ describe("提示词版本选择能力（质量改善）", () => {
     const orderedPrompt = buildUserPrompt("出一份测验", unordered, "generate.v8");
     expect(orderedPrompt.indexOf('"number":1')).toBeLessThan(orderedPrompt.indexOf('"number":2'));
   });
+
+  it("v8 逐题规格按 difficulty 汇总题号并明确 difficulty 优先于顺位与旧版 action 难度暗示", () => {
+    const blueprint = {
+      title: "高三数学",
+      kind: "quiz" as const,
+      sections: [{ title: "一、单选", count: 2 }],
+      totalCount: 2,
+      typeMix: { single: 2 },
+      totalScore: 10,
+      knowledgePoints: [{ id: "kp_func", name: "函数性质" }],
+      difficultyMix: { basic: 1, standard: 0, comprehensive: 0, advanced: 1 },
+      items: [
+        {
+          number: 1,
+          section: 1,
+          score: 5,
+          type: "single" as const,
+          knowledgePoint: "kp_func",
+          difficulty: "advanced" as const,
+          action: "判断单调性",
+        },
+        {
+          number: 2,
+          section: 1,
+          score: 5,
+          type: "single" as const,
+          knowledgePoint: "kp_func",
+          difficulty: "basic" as const,
+          action: "含参分类讨论极值",
+        },
+      ],
+    };
+    const prompt = buildUserPrompt("出一份高三数学", blueprint, "generate.v8");
+    expect(prompt).toContain("逐题 difficulty 是单题硬约束");
+    expect(prompt).toContain("优先级高于「先易后难」的题号默认顺位");
+    expect(prompt).toContain("压轴（advanced");
+    expect(prompt).toContain("：第 1 题");
+    expect(prompt).toContain("基础（basic");
+    expect(prompt).toContain("：第 2 题");
+  });
 });

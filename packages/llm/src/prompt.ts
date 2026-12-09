@@ -10,7 +10,13 @@
  *   即便如此也必须逐行校验（模型不听话是常态），所以 `validate-line.ts` 不是冗余。
  */
 
-import { FIELD_TYPES, LIMITS, SCHEMA_VERSION, type FormBlueprint } from "@intentform/schema";
+import {
+  FIELD_TYPES,
+  LIMITS,
+  SCHEMA_VERSION,
+  type DifficultyLevel,
+  type FormBlueprint,
+} from "@intentform/schema";
 
 import { DEFAULT_PROMPT_VERSION } from "./config.ts";
 import type { ChatMessage } from "./provider.ts";
@@ -102,6 +108,31 @@ export function buildSystemPrompt(promptVersion: string): string {
   ].join("\n");
 }
 
+const DIFFICULTY_GENERATION_SPECS: ReadonlyArray<
+  readonly [DifficultyLevel, string, string]
+> = [
+  [
+    "basic",
+    "基础",
+    "bloom 取 remember/understand；考查单一核心概念识别或 1 步直接套公式/读图，计算简洁，不得加入多步转化、隐藏陷阱或分类讨论",
+  ],
+  [
+    "standard",
+    "提升",
+    "bloom 取 apply；需主动选择解题方法并完成 2–3 步标准推导或等价变形，设置常规易错干扰",
+  ],
+  [
+    "comprehensive",
+    "综合",
+    "bloom 取 analyze；必须综合至少 2 个知识点或 2 层条件转化，需中等综合分析而非直接套公式",
+  ],
+  [
+    "advanced",
+    "压轴",
+    "bloom 取 analyze/evaluate/create；必须包含参数分类讨论、隐含临界/边界分析、构造等价转化或严谨证明中的至少一项，严禁出成一步套公式的简单题",
+  ],
+];
+
 /**
  * 逐题规格的跟进说明。**只在蓝图带 `items` 时追加**：没有规格时用户消息与改动前
  * 逐字节相同（回放键认的是需求原文，但提示词漂移同样会让录像与它声称的提示词不符）。
@@ -109,10 +140,27 @@ export function buildSystemPrompt(promptVersion: string): string {
 function itemSpecLines(blueprint: FormBlueprint): readonly string[] {
   const items = blueprint.items ?? [];
   if (items.length === 0) return [];
+  const byDifficulty = new Map<DifficultyLevel, number[]>();
+  for (const item of items) {
+    const numbers = byDifficulty.get(item.difficulty);
+    if (numbers === undefined) byDifficulty.set(item.difficulty, [item.number]);
+    else numbers.push(item.number);
+  }
+  const tierLines: string[] = [];
+  for (const [level, label, rule] of DIFFICULTY_GENERATION_SPECS) {
+    const numbers = byDifficulty.get(level);
+    if (numbers === undefined || numbers.length === 0) continue;
+    tierLines.push(`  · ${label}（${level}，${rule}）：第 ${numbers.join("、")} 题`);
+  }
   return [
     "",
     `蓝图里的 items 是**逐题规格**（${String(items.length)} 条，第 n 条对应成品的第 n 道题，按题号顺序）：`,
-    "- 题号 n 的题必须落在第 section 节，题型、分值、主考点与规格一致，缺一项都算没兑现。",
+    "- 题号 n 的题必须落在第 section 节，题型、分值、主考点、难度（difficulty）与规格一致，缺一项都算没兑现。",
+    "- **逐题 difficulty 是单题硬约束，优先级高于「先易后难」的题号默认顺位，也高于旧版 action 措辞里的难易暗示**：",
+    "  若教师手动调高或调低了某题的 difficulty（例如把前面某题调成压轴，或把大题调成基础）但未同步重写 action，",
+    "  **必须按目标 difficulty 真正升级或简化该题的设问深度、条件隐蔽度与推理步数**（保持主考点 knowledgePoint 不变），",
+    "  不得沿用偏简单的旧 action 出低难度题，也不得沿用偏复杂的旧 action 出超纲难题：",
+    ...tierLines,
     "- action 是学生必须**自己完成**的一步：题干不能把这一步直接说出来、代做完或只留机械代入；",
     "  材料与数据要足以支撑这一步，且确实参与作答。",
     "- material 是所需材料（图、数据表、实验记录）：题里要真的给出；没有配图时用文字或表格给出数据，不要引用不存在的图。",

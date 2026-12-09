@@ -12,16 +12,23 @@ import { LIMITS, parseBlueprint } from "@intentform/schema";
 import { resolveLlmRuntimeConfig } from "./config.ts";
 import { LlmError } from "./errors.ts";
 import { PLAN_PROMPT_VERSION, buildPlanMessages, buildPlanSystemPrompt, needsChineseName, planForm } from "./plan.ts";
-import type { DeltaSource } from "./sources.ts";
+import type { ChatMessage } from "./provider.ts";
+import type { DeltaSource, StreamInput } from "./sources.ts";
 
 const MOCK_CONFIG = resolveLlmRuntimeConfig("mock", {}, {});
 
-function scripted(outputs: readonly string[], calls?: { count: number }): DeltaSource {
+function scripted(
+  outputs: readonly string[],
+  calls?: { count: number; messages?: (readonly ChatMessage[] | undefined)[] },
+): DeltaSource {
   let next = 0;
   return {
     label: "mock",
-    async *stream() {
-      if (calls !== undefined) calls.count += 1;
+    async *stream(input: StreamInput) {
+      if (calls !== undefined) {
+        calls.count += 1;
+        calls.messages?.push(input.messages);
+      }
       const text = outputs[Math.min(next, outputs.length - 1)] ?? "";
       next += 1;
       yield { kind: "content", delta: text, tMs: 1 };
@@ -252,6 +259,165 @@ describe("planForm", () => {
     expect(blueprint.totalScore).toBe(0);
     expect(blueprint.items).toBeUndefined();
     expect(parseBlueprint(blueprint).ok).toBe(true);
+  });
+
+  it("逐题规格合法但 difficultyMix 与 items 差 1 题 → 首轮自动按 items 同步 difficultyMix，无需额外重试", async () => {
+    const offByOneDifficulty = JSON.stringify({
+      title: "高三数学综合测评卷",
+      kind: "quiz",
+      sections: [{ title: "一、单项选择题", count: 4 }],
+      totalCount: 4,
+      typeMix: { single: 4 },
+      totalScore: 20,
+      knowledgePoints: [{ id: "kp_func", name: "函数性质" }],
+      // 模型开头误写 basic: 3 / standard: 1，但逐题规格实际是 basic: 2 / standard: 2
+      difficultyMix: { basic: 3, standard: 1, comprehensive: 0, advanced: 0 },
+      items: [
+        { number: 1, section: 1, score: 5, type: "single", knowledgePoint: "kp_func", difficulty: "basic", action: "判断函数奇偶性" },
+        { number: 2, section: 1, score: 5, type: "single", knowledgePoint: "kp_func", difficulty: "basic", action: "求出定义域范围" },
+        { number: 3, section: 1, score: 5, type: "single", knowledgePoint: "kp_func", difficulty: "standard", action: "比较对数与指数大小" },
+        { number: 4, section: 1, score: 5, type: "single", knowledgePoint: "kp_func", difficulty: "standard", action: "分析单调区间并求参" },
+      ],
+    });
+    const calls = { count: 0 };
+    const blueprint = await planForm(
+      { config: MOCK_CONFIG, source: scripted([offByOneDifficulty], calls) },
+      { requirement: "出 4 道高三数学单选题" },
+    );
+    expect(calls.count).toBe(1);
+    expect(blueprint.difficultyMix).toEqual({ basic: 2, standard: 2, comprehensive: 0, advanced: 0 });
+    expect(blueprint.items).toHaveLength(4);
+    expect(parseBlueprint(blueprint).ok).toBe(true);
+  });
+
+  it("difficultyMix 含未知键时不静默吞错，仍按非法触发纠错重试", async () => {
+    const unknownKeyDifficulty = JSON.stringify({
+      title: "函数测试",
+      kind: "quiz",
+      sections: [{ title: "基础", count: 2 }],
+      totalCount: 2,
+      typeMix: { single: 2 },
+      totalScore: 10,
+      knowledgePoints: [{ id: "kp_func", name: "函数性质" }],
+      difficultyMix: { basic: 1, easy: 1 },
+      items: [
+        { number: 1, section: 1, score: 5, type: "single", knowledgePoint: "kp_func", difficulty: "basic", action: "判断奇偶性" },
+        { number: 2, section: 1, score: 5, type: "single", knowledgePoint: "kp_func", difficulty: "standard", action: "求单调区间" },
+      ],
+    });
+    const calls = { count: 0 };
+    await expect(
+      planForm(
+        { config: MOCK_CONFIG, source: scripted([unknownKeyDifficulty, unknownKeyDifficulty], calls) },
+        { requirement: "出 2 道函数单选题" },
+      ),
+    ).rejects.toMatchObject({ code: "llm_invalid_output" });
+    expect(calls.count).toBe(2);
+  });
+
+  it("首次逐题分值对不上 → 第 2 次重试回传原输出、具体错因与分值差额，修正后保留完整 items", async () => {
+    const scoreShort = JSON.stringify({
+      title: "高三数学综合测试卷",
+      kind: "quiz",
+      sections: [
+        { title: "一、单项选择题", count: 2 },
+        { title: "二、解答题", count: 1 },
+      ],
+      totalCount: 3,
+      typeMix: { single: 2, short: 1 },
+      totalScore: 30,
+      knowledgePoints: [{ id: "kp_func", name: "函数性质" }],
+      difficultyMix: { basic: 1, standard: 1, comprehensive: 1, advanced: 0 },
+      items: [
+        { number: 1, section: 1, score: 5, type: "single", knowledgePoint: "kp_func", difficulty: "basic", action: "识别函数定义域" },
+        { number: 2, section: 1, score: 5, type: "single", knowledgePoint: "kp_func", difficulty: "standard", action: "比较函数值大小" },
+        { number: 3, section: 2, score: 12, type: "short", knowledgePoint: "kp_func", difficulty: "comprehensive", action: "分类讨论含参单调性" },
+      ],
+    });
+    const fixed = JSON.stringify({
+      ...JSON.parse(scoreShort),
+      items: [
+        { number: 1, section: 1, score: 5, type: "single", knowledgePoint: "kp_func", difficulty: "basic", action: "识别函数定义域" },
+        { number: 2, section: 1, score: 5, type: "single", knowledgePoint: "kp_func", difficulty: "standard", action: "比较函数值大小" },
+        { number: 3, section: 2, score: 20, type: "short", knowledgePoint: "kp_func", difficulty: "comprehensive", action: "分类讨论含参单调性" },
+      ],
+    });
+    const calls: { count: number; messages: (readonly ChatMessage[] | undefined)[] } = {
+      count: 0,
+      messages: [],
+    };
+    const blueprint = await planForm(
+      { config: MOCK_CONFIG, source: scripted([scoreShort, fixed], calls) },
+      { requirement: "出一份高三数学卷，总分 30 分" },
+    );
+    expect(calls.count).toBe(2);
+    expect(blueprint.items?.[2]?.score).toBe(20);
+    const secondMessages = calls.messages[1] ?? [];
+    expect(secondMessages).toHaveLength(4);
+    expect(secondMessages[2]?.role).toBe("assistant");
+    expect(secondMessages[2]?.content).toBe(scoreShort);
+    expect(secondMessages[3]?.role).toBe("user");
+    expect(secondMessages[3]?.content).toContain("逐题规格分值合计 22 ≠ 总分 30");
+    expect(secondMessages[3]?.content).toContain("还差 +8 分");
+  });
+
+  it("重试后顶层蓝图合法但仅 items 仍未自洽 → 剥离 items 保留合法顶层蓝图，不卡死生题流程", async () => {
+    const scoreMismatch = JSON.stringify({
+      title: "高三数学综合测试卷",
+      kind: "quiz",
+      sections: [
+        { title: "一、单项选择题", count: 2 },
+        { title: "二、解答题", count: 1 },
+      ],
+      totalCount: 3,
+      typeMix: { single: 2, short: 1 },
+      totalScore: 30,
+      knowledgePoints: [{ id: "kp_func", name: "函数性质" }],
+      difficultyMix: { basic: 1, standard: 1, comprehensive: 1, advanced: 0 },
+      items: [
+        { number: 1, section: 1, score: 5, type: "single", knowledgePoint: "kp_func", difficulty: "basic", action: "识别函数定义域" },
+        { number: 2, section: 1, score: 5, type: "single", knowledgePoint: "kp_func", difficulty: "standard", action: "比较函数值大小" },
+        { number: 3, section: 2, score: 12, type: "short", knowledgePoint: "kp_func", difficulty: "comprehensive", action: "分类讨论含参单调性" },
+      ],
+    });
+    const calls = { count: 0 };
+    const logs: string[] = [];
+    const blueprint = await planForm(
+      {
+        config: MOCK_CONFIG,
+        source: scripted([scoreMismatch, scoreMismatch], calls),
+        logger: (_level, message) => logs.push(message),
+      },
+      { requirement: "出一份高三数学卷，总分 30 分" },
+    );
+    expect(calls.count).toBe(2);
+    expect(blueprint.items).toBeUndefined();
+    expect(blueprint.totalCount).toBe(3);
+    expect(blueprint.totalScore).toBe(30);
+    expect(parseBlueprint(blueprint).ok).toBe(true);
+    expect(logs.some((line) => line.includes("已剥离 items 保留合法顶层蓝图"))).toBe(true);
+  });
+
+  it("顶层蓝图本身不合法（即便带 items）→ 绝不降级剥离，依然抛 llm_invalid_output", async () => {
+    const brokenTopLevel = JSON.stringify({
+      title: "坏顶层蓝图",
+      kind: "quiz",
+      sections: [{ title: "基础", count: 2 }],
+      totalCount: 3,
+      typeMix: { single: 2 },
+      totalScore: 10,
+      knowledgePoints: [{ id: "kp_func", name: "函数性质" }],
+      items: [
+        { number: 1, section: 1, score: 5, type: "single", knowledgePoint: "kp_func", difficulty: "basic", action: "识别定义域" },
+        { number: 2, section: 1, score: 5, type: "single", knowledgePoint: "kp_func", difficulty: "standard", action: "求单调区间" },
+      ],
+    });
+    await expect(
+      planForm(
+        { config: MOCK_CONFIG, source: scripted([brokenTopLevel, brokenTopLevel]) },
+        { requirement: "出 2 道函数题" },
+      ),
+    ).rejects.toMatchObject({ code: "llm_invalid_output" });
   });
 });
 

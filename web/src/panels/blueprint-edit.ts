@@ -664,13 +664,59 @@ export function withItemKnowledgePoint(
   return replaceItem(blueprint, index, (item) => ({ ...item, knowledgePoint }));
 }
 
+function syncDifficultyMixFromItems(
+  blueprint: FormBlueprint,
+  nextItems: readonly BlueprintItemSpec[],
+  previousDifficulty: DifficultyLevel,
+  nextDifficulty: DifficultyLevel,
+): Readonly<Partial<Record<DifficultyLevel, number>>> | undefined {
+  if (blueprint.difficultyMix === undefined) return undefined;
+  if (nextItems.length === blueprint.totalCount) {
+    const counts: Record<DifficultyLevel, number> = {
+      basic: 0,
+      standard: 0,
+      comprehensive: 0,
+      advanced: 0,
+    };
+    for (const item of nextItems) counts[item.difficulty] += 1;
+    return counts;
+  }
+  if (previousDifficulty === nextDifficulty) return blueprint.difficultyMix;
+  const current: Record<DifficultyLevel, number> = {
+    basic: blueprint.difficultyMix.basic ?? 0,
+    standard: blueprint.difficultyMix.standard ?? 0,
+    comprehensive: blueprint.difficultyMix.comprehensive ?? 0,
+    advanced: blueprint.difficultyMix.advanced ?? 0,
+  };
+  if (current[previousDifficulty] > 0) {
+    current[previousDifficulty] -= 1;
+    current[nextDifficulty] += 1;
+  }
+  return current;
+}
+
 export function withItemDifficulty(
   blueprint: FormBlueprint,
   index: number,
   difficulty: DifficultyLevel,
 ): FormBlueprint {
   if (!DIFFICULTY_LEVELS.includes(difficulty)) return blueprint;
-  return replaceItem(blueprint, index, (item) => ({ ...item, difficulty }));
+  const current = blueprint.items?.[index];
+  if (current === undefined) return blueprint;
+  const nextItems = (blueprint.items ?? []).map((item, at) =>
+    at === index ? { ...item, difficulty } : item,
+  );
+  const syncedMix = syncDifficultyMixFromItems(
+    blueprint,
+    nextItems,
+    current.difficulty,
+    difficulty,
+  );
+  return {
+    ...blueprint,
+    items: nextItems,
+    ...(syncedMix === undefined ? {} : { difficultyMix: syncedMix }),
+  };
 }
 
 /** 材料要求 / 常见错因 / 分步给分点：清空即删掉该键，蓝图里不留空串或悬空键。 */
