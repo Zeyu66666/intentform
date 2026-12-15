@@ -25,6 +25,7 @@ import {
   type FigureRecipeRecord,
   type FormDetailResponse,
   type FormItem,
+  type PatchFormRequest,
 } from "@intentform/schema";
 
 import { describeFailure, isUnauthorized, isVersionConflict } from "../api/failures";
@@ -220,7 +221,13 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
       ? "先保存当前改动，再发布"
       : null;
 
+  const unsaved = !plan.ok || plan.hasChanges;
   const handleReload = (): void => {
+    if (busy) return;
+    if (unsaved) {
+      setNotice({ tone:"error", text:"刷新会丢弃本页未保存的改动。请先保留需要的内容。", needsReload:true });
+      return;
+    }
     setReloadToken((token) => token + 1);
   };
 
@@ -251,11 +258,12 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
     finishSupplement();
   };
 
-  const handleSave = (): void => {
-    if (busy || !plan.ok || !plan.hasChanges) return;
+  // 手动编辑和采用建议共用一次提交，均使用教师看到的版本，禁止把旧建议套到新版本上。
+  const save = (request: PatchFormRequest, suggested: boolean): void => {
+    if (busy || request.baseVersionId !== edit.baseVersionId || (suggested && unsaved)) return;
     setBusy(true);
     setNotice(null);
-    void api.patchForm(formId, plan.request).then((outcome) => {
+    void api.patchForm(formId, request).then((outcome) => {
       if (!alive.current) return;
       setBusy(false);
       if (!outcome.ok) {
@@ -271,8 +279,17 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
         // 保存后停在同一题：连续打磨一道题时，回到第一题等于每保存一次就打断一次。
         edit: withSelection(initialEditState(outcome.data.schema, outcome.data.version.id), selected?.id ?? null),
       });
-      setNotice({ tone: "success", text: `已保存第 ${String(outcome.data.version.n)} 版`, needsReload: false });
+      setNotice({ tone: "success", text: `已${suggested ? "按建议" : ""}保存第 ${String(outcome.data.version.n)} 版`, needsReload: false });
     });
+  };
+
+  const handleSave = (): void => {
+    if (plan.ok && plan.hasChanges) save(plan.request, false);
+  };
+  const suggestionProps = {
+    survey: preview.meta.kind === "survey", formId, baseVersionId: edit.baseVersionId, saving: busy || !!notice?.needsReload, unsaved,
+    onAdopt: (request: PatchFormRequest) => save(request, true),
+    onReload: handleReload,
   };
 
   /**
@@ -317,7 +334,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
   };
 
   const handleUndo = (): void => {
-    if (busy) return;
+    if (busy || unsaved) return;
     setBusy(true);
     setNotice(null);
     void api.undoDraft(formId, { fromVersionId: edit.baseVersionId }).then((outcome) => {
@@ -348,7 +365,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
   };
 
   const handleRedo = (): void => {
-    if (busy || !redoAvailable) return;
+    if (busy || unsaved || !redoAvailable) return;
     setBusy(true);
     setNotice(null);
     void api.redoDraft(formId, { fromVersionId: edit.baseVersionId }).then((outcome) => {
@@ -444,7 +461,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
                 type="button"
                 data-testid="edit-undo"
                 className="min-h-[44px] border-r border-line px-2 text-sm text-ink transition-colors hover:bg-bg disabled:opacity-50"
-                disabled={busy}
+                disabled={busy || unsaved}
                 onClick={handleUndo}
               >
                 撤销<span className="hidden sm:inline">上一步</span>
@@ -453,7 +470,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
                 type="button"
                 data-testid="edit-redo"
                 className="min-h-[44px] px-2 text-sm text-ink transition-colors hover:bg-bg disabled:opacity-50"
-                disabled={busy || !redoAvailable}
+                disabled={busy || unsaved || !redoAvailable}
                 onClick={handleRedo}
               >
                 重做
@@ -461,33 +478,12 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
             </div>
           </div>
         </div>
-        {notice === null ? null : <NoticeLine notice={notice} busy={busy} onReload={handleReload} />}
+        {notice === null ? null : <NoticeLine notice={notice} busy={busy} unsaved={unsaved}
+          onReload={() => setReloadToken(token => token + 1)} />}
       </header>
 
       {/* 建议是"只读"的一步：它只回 ops 与差异，点采用之后才会走 PATCH。 */}
-      <SuggestBox
-        survey={preview.meta.kind === "survey"}
-        formId={formId}
-        baseVersionId={edit.baseVersionId}
-        onNotice={(text, tone, needsReload) => {
-          setNotice({ tone, text, needsReload });
-        }}
-        onApplied={(applied) => {
-          // 采用建议会生成新版本，旧撤销分支作废。
-          setRedoAvailable(false);
-          setLoad({
-            status: "ready",
-            detail: {
-              ...detail,
-              schema: applied.schema,
-              version: { ...detail.version, id: applied.versionId, n: applied.versionN },
-              form: { ...detail.form, draftVersionId: applied.versionId },
-            },
-            // 整表建议采用后也尽量停在原题：改同一题的连贯动作不该被打断。
-            edit: withSelection(initialEditState(applied.schema, applied.versionId), edit.selectedItemId),
-          });
-        }}
-      />
+      <SuggestBox key={edit.baseVersionId} {...suggestionProps} />
 
       <MissingFigureBatchPanel
         formId={formId}
@@ -501,6 +497,8 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
       />
 
       <main
+        ref={element => { if (element) element.inert = busy; }}
+        aria-busy={busy}
         className={`${PAGE} grid flex-1 grid-cols-1 content-start gap-[var(--layout-gap)] px-2 py-2 lg:min-h-0 lg:content-stretch lg:grid-cols-[18rem_minmax(0,1fr)] lg:overflow-hidden`}
       >
         <section
@@ -576,6 +574,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
         >
           {supplement === null ? null : (
             <SupplementBox
+              key={edit.baseVersionId}
               api={api}
               formId={formId}
               baseVersionId={edit.baseVersionId}
@@ -591,29 +590,10 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
           ) : (
             <>
               {selected.type === "section" ? null : <SuggestBox
-                survey={preview.meta.kind === "survey"}
-                key={`item-suggest-${selected.id}`}
-                formId={formId}
-                baseVersionId={edit.baseVersionId}
+                key={`${edit.baseVersionId}:${selected.id}`}
+                {...suggestionProps}
                 scopeItemId={selected.id}
                 scopeLabel={selectedLabel}
-                onNotice={(text, tone, needsReload) => {
-                  setNotice({ tone, text, needsReload });
-                }}
-                onApplied={(applied) => {
-                  setRedoAvailable(false);
-                  setLoad({
-                    status: "ready",
-                    detail: {
-                      ...detail,
-                      schema: applied.schema,
-                      version: { ...detail.version, id: applied.versionId, n: applied.versionN },
-                      form: { ...detail.form, draftVersionId: applied.versionId },
-                    },
-                    // 采用后停在同一题：连续打磨一道题是常见动作。
-                    edit: withSelection(initialEditState(applied.schema, applied.versionId), selected.id),
-                  });
-                }}
               />}
               {review && <SubjectFacts item={selected} />}
               <QuizReview issues={review?.get(selected.id)} itemId={selected.id} />
@@ -712,12 +692,15 @@ function Shell({ children }: { readonly children: ReactNode }): JSX.Element {
 function NoticeLine({
   notice,
   busy,
+  unsaved,
   onReload,
 }: {
   readonly notice: Notice;
+  readonly unsaved: boolean;
   readonly busy: boolean;
   readonly onReload: () => void;
 }): JSX.Element {
+  const [confirm, setConfirm] = useState(false);
   const toneClass = ((): string => {
     switch (notice.tone) {
       case "success":
@@ -736,17 +719,21 @@ function NoticeLine({
       className={`${PAGE} flex flex-wrap items-center gap-2 border-l-4 px-2 py-2 text-sm ${toneClass}`}
     >
       <span className="min-w-0 flex-1">{notice.text}</span>
-      {notice.needsReload ? (
-        <button
-          type="button"
-          data-testid="edit-reload"
+      {notice.needsReload && (unsaved && confirm ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <span>刷新会丢弃本页未保存的改动。</span>
+          <button type="button" data-testid="edit-discard-reload" className="min-h-[44px] text-danger underline"
+            disabled={busy} onClick={onReload}>放弃改动并刷新</button>
+          <button type="button" data-testid="edit-cancel-reload" className="min-h-[44px] text-ink"
+            onClick={() => setConfirm(false)}>取消</button>
+        </div>
+      ) : (
+        <button type="button" data-testid="edit-reload"
           className="min-h-[44px] rounded-sm border border-accent px-2 text-sm text-accent disabled:opacity-50"
-          disabled={busy}
-          onClick={onReload}
-        >
+          disabled={busy} onClick={() => unsaved ? setConfirm(true) : onReload()}>
           刷新
         </button>
-      ) : null}
+      ))}
     </div>
   );
 }

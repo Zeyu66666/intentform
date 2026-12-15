@@ -3880,6 +3880,67 @@ async function main() {
       return { blankCount: 2, focusBlank: 2, score: 6, originalAnswersExported: true };
     });
 
+    const draftConflict = await step("教师保存手动改题、拦截过期建议并加载另一处保存的新版本", async () => {
+      const title = "计算练习";
+      const schema = {
+        meta: { title, version: 1, kind: "quiz", totalScore: 5, objectives: [] },
+        items: [{type:"fill", id:"sum", title:"3 加 2 等于多少？", required:true, score:5, answer:["5"]}],
+      };
+      const created = await request("POST", "/api/forms", {cookie, json:{ title, kind:"quiz", schema }});
+      must(created.status === 201, "无法创建编辑测试卷");
+      const route = "/forms/" + created.json.form.id;
+      const read = () => request("GET", "/api" + route, {cookie});
+      const propose = async prefix => {
+        const typed = await page.evaluate(`return setValue('[data-testid="${prefix}-input"]','写清楚填空要求');`);
+        must(typed.ok && (await page.tap('[data-testid="' + prefix + '-run"]')).ok, "未发出修改建议请求");
+        await waitFor(() => page.evaluate(`return byTestId("${prefix}-adopt") !== null`), "出现可采用的改动");
+      };
+      await page.goto(webBase + route + "/edit");
+      await waitFor(() => page.evaluate("return byTestId('edit-stem') !== null"), "编辑页打开填空题");
+      await propose("edit-suggest");
+      await propose("edit-item-suggest");
+      const manual = "写出 3 与 2 的和。";
+      await page.evaluate(`return setValue('[data-testid=edit-stem]', ${JSON.stringify(manual)});`);
+      await waitFor(() => page.evaluate("return !byTestId('edit-save').disabled"), "手动编辑生效");
+      must(await page.evaluate(`return ["edit-suggest-adopt","edit-item-suggest-adopt","edit-undo","edit-redo"]
+        .every(id => byTestId(id) === null || byTestId(id).disabled);`), "存在未保存改动时仍能用旧建议或旧版本覆盖");
+      must((await page.tap('[data-testid="edit-save"]')).ok, "手动改动无法保存");
+      await waitFor(async () => (await draftVersionOf(page)) === 2, "保存为新版本");
+      must(await page.evaluate("return !byTestId('edit-suggest-proposal') && !byTestId('edit-item-suggest-proposal')"),
+        "手动改动保存后仍可使用旧建议");
+      const current = await read();
+      must(current.json.schema.items[0].title === manual, "手动改动未正确保存");
+      await propose("edit-suggest");
+      const newer = "计算 3 + 2，写出结果。";
+      const concurrent = await request("PATCH", "/api" + route, {cookie, json:{
+        baseVersionId: current.json.version.id, ops:[{op:"setStem", itemId:"sum", title:newer}],
+      }});
+      must(concurrent.status === 200, "另一处编辑未保存");
+      must((await page.tap('[data-testid="edit-suggest-adopt"]')).ok, "未能触发过期建议检查");
+      await waitFor(() => page.evaluate("return byTestId('edit-reload') !== null"), "显示版本冲突和刷新按钮");
+      must((await read()).json.version.id === concurrent.json.version.id, "旧建议覆盖了新版");
+      must((await page.tap('[data-testid="edit-reload"]')).ok, "无法加载最新保存的版本");
+      await waitFor(() => page.evaluate(`return byTestId("edit-stem")?.value === ${JSON.stringify(newer)}`),
+        "刷新后仍未显示最新题干");
+      // 手工保存时也可能发生冲突。取消刷新必须保留本地题干，明确放弃后才能加载新版。
+      await page.evaluate("return setValue('[data-testid=edit-stem]','求和，写清计算过程。');");
+      const finalTitle = "求和 3 + 2。";
+      const another = await request("PATCH", "/api" + route, {cookie, json:{
+        baseVersionId: concurrent.json.version.id, ops:[{op:"setStem", itemId:"sum", title:finalTitle}],
+      }});
+      must(another.status === 200, "第二次并发保存失败");
+      await page.tap('[data-testid="edit-save"]');
+      await waitFor(() => page.evaluate("return !!byTestId('edit-reload')"), "保存冲突提示");
+      await page.tap('[data-testid="edit-reload"]');
+      must((await page.tap('[data-testid="edit-cancel-reload"]')).ok, "刷新时应能取消放弃改动");
+      must(await page.evaluate("return byTestId('edit-stem').value === '求和，写清计算过程。'"), "取消刷新丢失了手动改动");
+      await page.tap('[data-testid="edit-reload"]');
+      await page.tap('[data-testid="edit-discard-reload"]');
+      await waitFor(() => page.evaluate(`return byTestId("edit-stem")?.value === ${JSON.stringify(finalTitle)}`),
+        "确认刷新后未看到新版");
+      return { manualRetained: true, staleSuggestionsRemoved: true, latestVersionLoaded: true, cancelPreservesEdits: true };
+    });
+
     const replayFigure = await step("零 Key 实录回放：求顶点题出图、发布、手机交卷与双格式导出", async () => {
       const modeChange = await request("POST", "/api/settings/llm", {
         cookie,
@@ -3991,6 +4052,7 @@ async function main() {
       aiFigure: aiFigureStep,
       itemBlueprint: itemBlueprintStep,
       replayFigure,
+      draftConflict,
       multipleBlanks,
       dashboard,
       graded,

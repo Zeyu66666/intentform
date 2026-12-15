@@ -5,12 +5,12 @@
  * 1. **先给差异，再给按钮**：模型给的 ops 不直接落库，先把 `changes` 摆出来，
  *    人点「采用并保存」才走 `patchForm`。这样"模型理解错了"最多是一次无效建议，
  *    而不是一次真实的版本增量。
- * 2. **来源必须可见**：`source` 是 mock 时按钮上方要写明「mock 脚本」，否则演示时
+ * 2. **来源必须可见**：离线模式下在按钮上方说明建议来自固定示例，否则演示时
  *    很容易被当成"模型真的听懂了这句中文"——那是两件完全不同的事。
  */
 
 import { useState } from "react";
-import type { FormSchema, PatchChange, PatchIssue, SuggestPatchResponse } from "@intentform/schema";
+import type { PatchFormRequest, PatchChange, PatchIssue, SuggestPatchResponse } from "@intentform/schema";
 
 import { describeFailure, isUnauthorized, isVersionConflict } from "../api/failures";
 import { createHttpClient } from "../api/http";
@@ -44,13 +44,10 @@ export interface SuggestBoxProps {
   readonly scopeItemId?: string;
   /** 单题模式的题号文案，例：`第 2 题`。仅用于卡片标题。 */
   readonly scopeLabel?: string;
-  /**
-   * 采用后的回调：给的是新一版的三件事（schema / 版本 id / 版本号），
-   * 而不是整份 `FormDetailResponse`——`PATCH` 返回的本来就没有 `form` 之外的字段，
-   * 让组件顺手拼一个假的详情，会掩盖"少发了一次请求"这件事。
-   */
-  readonly onApplied: (applied: { readonly schema: FormSchema; readonly versionId: string; readonly versionN: number }) => void;
-  readonly onNotice: (text: string, tone: "success" | "info" | "error", needsReload: boolean) => void;
+  readonly saving: boolean;
+  readonly unsaved: boolean;
+  readonly onReload: () => void;
+  readonly onAdopt: (request: PatchFormRequest) => void;
 }
 
 export function SuggestBox({
@@ -59,13 +56,16 @@ export function SuggestBox({
   baseVersionId,
   scopeItemId,
   scopeLabel,
-  onApplied,
-  onNotice,
+  saving,
+  unsaved,
+  onReload,
+  onAdopt,
 }: SuggestBoxProps): JSX.Element {
   const api = createTeacherApi(createHttpClient());
   const [instruction, setInstruction] = useState("");
   const [phase, setPhase] = useState<Phase>({ status: "idle" });
-  const busy = phase.status === "loading";
+  const busy = saving || phase.status === "loading";
+  const blocked = busy || unsaved;
   const scoped = scopeItemId !== undefined;
   // 同一页会有两条输入条（整表一条、单题一条）：测试 id 必须能分开，
   // 否则浏览器里 `querySelector` 永远只拿到页头那条。
@@ -73,15 +73,13 @@ export function SuggestBox({
 
   const request = (): void => {
     const trimmed = instruction.trim();
-    if (trimmed === "" || busy) return;
+    if (trimmed === "" || blocked) return;
     setPhase({ status: "loading" });
-    void api
-      .suggestPatch(formId, {
-        baseVersionId,
-        instruction: trimmed,
-        ...(scopeItemId === undefined ? {} : { targetItemId: scopeItemId }),
-      })
-      .then((outcome) => {
+    void api.suggestPatch(formId, {
+      baseVersionId,
+      instruction: trimmed,
+      ...(scopeItemId === undefined ? {} : { targetItemId: scopeItemId }),
+    }).then((outcome) => {
       if (!outcome.ok) {
         setPhase({
           status: "error",
@@ -106,29 +104,8 @@ export function SuggestBox({
   };
 
   const adopt = (suggestion: SuggestPatchResponse): void => {
-    if (busy || suggestion.ops.length === 0) return;
-    setPhase({ status: "loading" });
-    void api
-      // `ops` 是 readonly：`PatchFormRequest` 要可变数组，这里拷一份。
-      .patchForm(formId, { baseVersionId, ops: [...suggestion.ops] })
-      .then((outcome) => {
-        if (!outcome.ok) {
-          setPhase({
-            status: "error",
-            text: isVersionConflict(outcome.failure) ? CONFLICT_TEXT : describeFailure(outcome.failure, { notFound: "这份表单不存在，或已被删除" }),
-            needsReload: isVersionConflict(outcome.failure) || isUnauthorized(outcome.failure),
-          });
-          return;
-        }
-        setPhase({ status: "idle" });
-        setInstruction("");
-        onApplied({
-          schema: outcome.data.schema,
-          versionId: outcome.data.version.id,
-          versionN: outcome.data.version.n,
-        });
-        onNotice(`已按建议保存第 ${String(outcome.data.version.n)} 版`, "success", false);
-      });
+    if (blocked || suggestion.ops.length === 0) return;
+    onAdopt({ baseVersionId, ops: [...suggestion.ops] });
   };
 
   return (
@@ -149,11 +126,11 @@ export function SuggestBox({
             type="text"
             data-testid={`${prefix}-input`}
             className="min-h-[44px] w-full rounded-sm border border-line bg-surface px-2 text-sm text-ink"
-            placeholder={survey ? scoped ? "例如，把问题改得更简短" : "例如，把最后一题改为选答"
+            placeholder={unsaved ? "保存改动后可生成建议" : survey ? scoped ? "例如，把问题改得更简短" : "例如，把最后一题改为选答"
               : scoped ? "例如，把这道题改成 5 分" : PLACEHOLDER}
             maxLength={MAX_INSTRUCTION}
             value={instruction}
-            disabled={busy}
+            disabled={blocked}
             onChange={(event) => {
               setInstruction(event.target.value);
               if (phase.status === "proposed" || phase.status === "error") setPhase({ status: "idle" });
@@ -170,14 +147,17 @@ export function SuggestBox({
           type="button"
           data-testid={`${prefix}-run`}
           className="min-h-[44px] rounded-sm border border-accent px-3 text-sm text-accent disabled:opacity-50"
-          disabled={busy || instruction.trim() === ""}
+          disabled={blocked || instruction.trim() === ""}
           onClick={request}
         >
-          {busy ? "生成中…" : "生成改动建议"}
+          {phase.status === "loading" ? "生成中…" : "生成改动建议"}
         </button>
       </div>
 
-      {phase.status === "proposed" ? (
+      {unsaved && (instruction.trim() !== "" || phase.status === "proposed") && (
+        <p className="m-0 px-1 pb-1 text-sm text-muted">请先保存手动改动，再重新生成建议。</p>
+      )}
+      {phase.status === "proposed" && !unsaved ? (
         <ProposalCard
           suggestion={phase.suggestion}
           busy={busy}
@@ -190,6 +170,10 @@ export function SuggestBox({
       {phase.status === "error" ? (
         <p className="m-0 px-1 pb-1 text-sm text-danger" role="alert" data-testid={`${prefix}-error`}>
           {phase.text}
+          {phase.needsReload && (
+            <button className="ml-2 min-h-[44px] text-accent underline" type="button" disabled={busy}
+              data-testid={`${prefix}-reload`} onClick={onReload}>刷新</button>
+          )}
         </p>
       ) : null}
     </section>
