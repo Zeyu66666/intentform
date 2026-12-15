@@ -84,8 +84,8 @@ export function renderP06(spec: Readonly<P06FigureSpec>): FigureRenderOutput {
   const botH = BOX_BOTTOM - INTERFACE_Y;
 
   // 1. 两种介质填充与光密介质斜线纹（黑白打印亦可清晰区分）
-  const medium1Denser = spec.n1 > spec.n2 + 1e-6;
-  const medium2Denser = spec.n2 > spec.n1 + 1e-6;
+  const medium1Denser = !spec.hideIndices && spec.n1 > spec.n2 + 1e-6;
+  const medium2Denser = !spec.hideIndices && spec.n2 > spec.n1 + 1e-6;
 
   body.push(
     `<rect x="${fmt(BOX_LEFT)}" y="${fmt(BOX_TOP)}" width="${fmt(boxW)}" height="${fmt(topH)}" fill="${medium1Denser ? FIGURE_COLORS.accentFill : FIGURE_COLORS.white}"/>`,
@@ -99,7 +99,7 @@ export function renderP06(spec: Readonly<P06FigureSpec>): FigureRenderOutput {
   body.push(
     `<rect x="${fmt(BOX_LEFT)}" y="${fmt(INTERFACE_Y)}" width="${fmt(boxW)}" height="${fmt(botH)}" fill="${medium2Denser ? FIGURE_COLORS.accentFill : FIGURE_COLORS.surface}"/>`,
   );
-  if (medium2Denser || !medium1Denser) {
+  if (!spec.hideIndices && (medium2Denser || !medium1Denser)) {
     body.push(
       `<rect x="${fmt(BOX_LEFT)}" y="${fmt(INTERFACE_Y)}" width="${fmt(boxW)}" height="${fmt(botH)}" fill="url(#p06-dense-hatch)" opacity="${medium2Denser ? "0.6" : "0.3"}"/>`,
     );
@@ -115,7 +115,7 @@ export function renderP06(spec: Readonly<P06FigureSpec>): FigureRenderOutput {
   const m1Name = mediumName(spec.medium1Label, "介质 1");
   const m2Name = mediumName(spec.medium2Label, "介质 2");
   body.push(
-    svgText(BOX_LEFT + 12, BOX_TOP + 18, `${m1Name} (n1=${fmtNum(spec.n1)})`, {
+    svgText(BOX_LEFT + 12, BOX_TOP + 18, spec.hideIndices ? m1Name : `${m1Name} (n1=${fmtNum(spec.n1)})`, {
       fontSize: 12,
       fontWeight: "600",
       fill: FIGURE_COLORS.ink,
@@ -124,7 +124,7 @@ export function renderP06(spec: Readonly<P06FigureSpec>): FigureRenderOutput {
     }),
   );
   body.push(
-    svgText(BOX_LEFT + 12, BOX_BOTTOM - 16, `${m2Name} (n2=${fmtNum(spec.n2)})`, {
+    svgText(BOX_LEFT + 12, BOX_BOTTOM - 16, spec.hideIndices ? m2Name : `${m2Name} (n2=${fmtNum(spec.n2)})`, {
       fontSize: 12,
       fontWeight: "600",
       fill: FIGURE_COLORS.ink,
@@ -157,7 +157,7 @@ export function renderP06(spec: Readonly<P06FigureSpec>): FigureRenderOutput {
   body.push(midRayChevron(incStart, hit, FIGURE_COLORS.accent));
 
   // 4. 反射光线（reflection 或 both）
-  const drawReflection = spec.phenomenon === "reflection" || spec.phenomenon === "both";
+  const drawReflection = !spec.incidentOnly && (spec.phenomenon === "reflection" || spec.phenomenon === "both");
   if (drawReflection) {
     const refDir: Point2D = { x: Math.sin(theta1Rad), y: -Math.cos(theta1Rad) };
     const refLen = fitRayLength(hit, refDir, 152);
@@ -167,7 +167,7 @@ export function renderP06(spec: Readonly<P06FigureSpec>): FigureRenderOutput {
   }
 
   // 5. 折射光线（refraction 或 both，含全反射边界处理）
-  const wantRefraction = spec.phenomenon === "refraction" || spec.phenomenon === "both";
+  const wantRefraction = !spec.incidentOnly && (spec.phenomenon === "refraction" || spec.phenomenon === "both");
   const refractedAngleDeg = wantRefraction ? refractionAngle(spec) : undefined;
 
   if (wantRefraction) {

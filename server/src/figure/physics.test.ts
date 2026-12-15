@@ -12,7 +12,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { validateFigureSpec } from "@intentform/schema";
+import { protectFigureAnswer, validateFigureSpec } from "@intentform/schema";
 import type {
   P01FigureSpec,
   P02FigureSpec,
@@ -240,6 +240,35 @@ describe("物理新增 7 类确定性 SVG 渲染器（P01 / P02 / P04 / P06 / P0
       expect(svg).toContain("玻璃 (n2=1.5)");
       expect(renderP06({...spec,medium1Label:"A",medium2Label:"B"}).svg).toContain("B (n2=1.5)");
     });
+    it.each(["判断是否发生全反射。", "求折射角。", "请画出反射光线和折射光线。",
+      "求临界角。", "折射角是多少？", "光会不会射入空气？"])("学生需要推断出射情况时图上只给入射条件 %s", task => {
+      const stem = "从玻璃射向空气，入射角 60°。" + task;
+      const spec = {templateId:"P06",phenomenon:"both",incidentAngleDeg:60,n1:1.5,n2:1,
+        medium1Label:"玻璃",medium2Label:"空气",showAngles:true} as const;
+      const protectedFigure = protectFigureAnswer(stem,spec);
+      expect(protectedFigure).toMatchObject({legend:[],annotations:[],spec:{incidentOnly:true}});
+      if (protectedFigure?.spec.templateId !== "P06") throw new Error("缺少受保护的入射图");
+      const safe = renderP06(protectedFigure.spec);
+      expect(safe.svg).toContain("θ1=60°");
+      expect(safe.svg + protectedFigure.alt).not.toMatch(/全反射|临界角|θ2=|θ1&#39;/u);
+      expect(safe.warnings).toHaveLength(0);
+      expect(protectFigureAnswer(stem,protectedFigure.spec)).toEqual(protectedFigure);
+    });
+    it("求折射率时保留给定光路，隐藏结果数字和暗示光密介质的阴影", () => {
+      const spec = {templateId:"P06",phenomenon:"both",incidentAngleDeg:30,n1:1.5,n2:1} as const;
+      const safe = protectFigureAnswer("如图，光从介质 A 射入空气，请计算介质 A 的折射率。",spec);
+      if (safe?.spec.templateId !== "P06") throw new Error("没有保护折射率");
+      const output = renderP06(safe.spec);
+      expect(output.svg).not.toMatch(/n1=|n2=|fill="url\(#p06-dense/u);
+      expect(output.svg).toContain("θ2=");
+      expect(protectFigureAnswer("画出光线从玻璃进入空气的完整反射与折射光路图。",spec)).toBeUndefined();
+    });
+
+    it.each(["凸透镜成什么像？","判断是实像还是虚像。","像距是多少？"])("透镜题不直接画出待求的像 %s", stem => {
+      const spec = {templateId:"P05",lensType:"convex",focalLength:3,objectDistance:9,objectHeight:1} as const;
+      expect(protectFigureAnswer(stem,spec)).toMatchObject({spec:{showImage:false,showRays:false},annotations:[]});
+    });
+
     it("P06-1 空气入玻璃反射+折射（both，验证斯涅尔折射角）", () => {
       const spec: P06FigureSpec = {
         templateId: "P06",

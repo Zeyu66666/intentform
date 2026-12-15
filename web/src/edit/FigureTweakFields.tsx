@@ -706,7 +706,7 @@ export function FigureTweakFields({ spec, stem = "", disabled, onChange }: Figur
             value={spec.phenomenon}
             options={P06_PHENOMENA}
             testId="figure-param-phenomenon"
-            disabled={disabled}
+            disabled={disabled || spec.incidentOnly === true}
             onChange={(phenomenon) => onChange({ ...spec, phenomenon })}
           />
           <NumberParamInput

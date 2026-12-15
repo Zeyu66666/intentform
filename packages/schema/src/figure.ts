@@ -510,6 +510,9 @@ export const p06FigureSpecSchema = z.object({
   medium2Label: z.string().trim().min(1).max(16).optional(),
   showNormal: z.boolean().optional(),
   showAngles: z.boolean().optional(),
+  /** 作图、求角度或判断是否全反射时只提供入射条件。旧图省略时保持原样。 */
+  incidentOnly: z.boolean().optional(),
+  hideIndices: z.boolean().optional(),
 });
 
 /** P07：运动图像（x-t / v-t）。 */
@@ -953,7 +956,18 @@ export function protectFigureAnswer(stem: string, spec: Readonly<FigureSpec>): P
   if (spec.templateId === "P01" && /电流.{0,8}方向|判断电流|标出电流/u.test(stem) && question) {
     return hide({ ...spec, showCurrentArrow: false }, "电路连接示意图");
   }
-  if (spec.templateId === "P05" && /求.{0,12}像距|像距.{0,6}[?？_＿]|判断.{0,8}(?:成像|像的性质)/u.test(stem)) {
+  if (spec.templateId === "P06") {
+    const asksIndex = /(?:计算|求|判断|确定|比较)[^，。；]{0,20}(?:折射率|光密|光疏)|折射率(?:是|为|等于|比)?(?:多少|几|哪|[?？_＿（(])/u.test(stem);
+    const predicts = /(?:求|计算|确定|判断|画出|作出|补画|比较|说明)[^，。；]{0,20}(?:反射角|折射角|临界角|全反射|反射光线|折射光线|出射光线)|(?:是否|会不会|能否|有没有)[^，。；]{0,12}(?:射入|射出|全反射|发生折射|折射光)|(?:反射角|折射角|临界角|全反射)(?:是|为|等于|有)?(?:多少|几|哪|[?？_＿（(])/u.test(stem);
+    const asksIncident = /(?:求|计算|确定)[^，。；]{0,10}入射角|入射角(?:是|为)?(?:多少|几|[?？_＿])/u.test(stem);
+    if (predicts || asksIndex || asksIncident) return hide({
+      ...spec,
+      ...(predicts && {incidentOnly:true}),
+      ...(asksIndex && {hideIndices:true}),
+      ...(asksIncident && {showAngles:false}),
+    }, predicts ? "光线射向两种介质的分界面" : "光线在两种介质分界面处的光路图");
+  }
+  if (spec.templateId === "P05" && /求.{0,12}像距|像距.{0,6}(?:多少|[?？_＿])|判断.{0,8}(?:成像|像的性质|实像|虚像)|成(?:什么|怎样的|何种)像|成(?:的)?是实像还是虚像/u.test(stem)) {
     return hide({ ...spec, showImage: false, showRays: false }, "物体与透镜位置示意图");
   }
   if (spec.templateId === "P08" && question && /磁[场感].{0,8}方向|判断磁极/u.test(stem)) {
