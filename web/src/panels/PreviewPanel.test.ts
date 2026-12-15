@@ -743,3 +743,23 @@ describe("PreviewPanel", () => {
     expect(streamingEdit).not.toContain('data-testid="preview-regenerate-q_verify_demo"');
   });
 });
+
+it("教师清单按非分节题号列出复算差异，学生预览、问卷、生成中不输出计算结果", () => {
+  const node: FormItem = {
+    type: "fill", id: "fun", title: "函数 $y=x^2$ 在区间[1,3]的最大值为____",
+    required: true, score: 5, answer: ["8"], fillModes: ["decimal"], explanation: "示例",
+  };
+  const fields: FieldEntry[] = [
+    { seq: 1, index: 0, node: { type:"section",id:"sec",title:"函数" }, tMs: 0 },
+    { seq: 2, index: 1, node, tMs: 1 },
+  ];
+  const html = render({fields, status:"done"});
+  expect(html).toContain("subject-facts-fun");
+  expect(html).toContain("review-jump-fun");
+  expect(html).toContain("第 1 题");
+  expect(html).toContain("最大值 9");
+  for (const overrides of [{ mode:"fill" },{kind:"survey"},{status:"streaming"}] as const) {
+    const safe = render({fields, ...overrides});
+    for (const flag of ["subject-facts","review-index","最大值 9","计算得 9"]) expect(safe).not.toContain(flag);
+  }
+});

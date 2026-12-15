@@ -32,7 +32,7 @@ import {
   summarizeBlueprintDiff,
   type PreviewMaterialNotice,
 } from "./blueprint-compare";
-import { QuizReview, reviewNext, revisionInstruction } from "./QuizReview";
+import { QuizReview, ReviewIndex, SubjectFacts, revealIssue, revisionInstruction } from "./QuizReview";
 import { GeneratedItemEditor } from "./GeneratedItemEditor";
 import {
   extractDisputes,
@@ -207,10 +207,10 @@ export function PreviewPanel({
           <button
             type="button"
             data-testid="quiz-review-next"
-            onClick={() => reviewNext(scrollRef.current)}
+            onClick={() => revealIssue(scrollRef.current)}
             className="min-h-[40px] rounded-sm px-1 text-sm font-medium text-accent underline underline-offset-4 hover:bg-bg"
           >
-            审题提示（{review.size} 题）
+            下一处提示
           </button>
         )}
 
@@ -240,6 +240,10 @@ export function PreviewPanel({
         </div>
       </header>
 
+      {review && review.size > 0 && (
+        <ReviewIndex items={fields.map(entry => entry.node)} review={review}
+          onPick={id => revealIssue(scrollRef.current, id)} />
+      )}
       {blueprintDiff === null ? null : (
         <section
           data-testid="blueprint-compare"
@@ -351,6 +355,7 @@ export function PreviewPanel({
                   tabIndex={issues ? -1 : undefined}
                   data-needs-review={issues ? entry.node.id : undefined}
                 >
+                  {review && <SubjectFacts item={entry.node} />}
                   <QuizReview issues={issues} itemId={entry.node.id} separateFigureNotice={materialNotice !== null} />
                   {itemMismatch === undefined ? null : (
                     <p

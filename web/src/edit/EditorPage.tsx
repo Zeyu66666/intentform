@@ -31,7 +31,7 @@ import { createHttpClient, type ApiFailure } from "../api/http";
 import { createTeacherApi } from "../api/teacher";
 import { findMissingFigureItems, type BatchItemResult } from "../figure/batch";
 import { Link } from "../Link";
-import { QuizReview } from "../panels/QuizReview";
+import { QuizReview, ReviewIndex, SubjectFacts } from "../panels/QuizReview";
 import { ItemEditor } from "./ItemEditor";
 import { MissingFigureBatchPanel } from "./MissingFigureBatchPanel";
 import { SuggestBox } from "./SuggestBox";
@@ -114,6 +114,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
    * 卸载时已经没有 cleanup 可挂。用一个 ref 标记挂载状态，避免卸载后 setState。
    */
   const alive = useRef(true);
+  const editorPanel = useRef<HTMLElement>(null);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -499,6 +500,15 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
               加题
             </button>
           </div>
+          {review && <ReviewIndex items={preview.items} review={review} onPick={id => {
+            update(state => withSelection(state, id));
+            const panel = editorPanel.current;
+            if (panel) {
+              panel.scrollTop = 0;
+              panel.focus({ preventScroll: true });
+              panel.scrollIntoView({ block: "nearest" });
+            }
+          }} />}
           <ol className="m-0 flex list-none flex-col gap-1 p-0">
             {preview.items.map((item, index) => {
               const isCurrent = selected !== null && item.id === selected.id;
@@ -546,6 +556,8 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
 
         <section
           aria-label="编辑面板"
+          tabIndex={-1}
+          ref={editorPanel}
           className="flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto rounded-md border border-line bg-surface p-2"
         >
           {supplement === null ? null : (
@@ -593,6 +605,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
                   });
                 }}
               />
+              {review && <SubjectFacts item={selected} />}
               <QuizReview issues={review?.get(selected.id)} itemId={selected.id} />
               <ItemEditor
                 key={selected.id}
