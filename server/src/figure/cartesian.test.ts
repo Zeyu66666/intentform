@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  m01FigureSpecSchema, m02FigureSpecSchema, protectFigureAnswer, validateFigureSpec,
+  m01FigureSpecSchema, m02FigureSpecSchema, piecewisePlot, protectFigureAnswer, validateFigureSpec,
 } from "@intentform/schema";
 import { renderM01 } from "./render-m01.ts";
 import { renderM02 } from "./render-m02.ts";
@@ -58,4 +58,9 @@ describe("函数图的最终输出", () => {
     expect(validateFigureSpec(make(0)).ok).toBe(true);
     expect(renderM02(make(0, true)).svg.match(/<circle /gu)).toHaveLength(3);
   });
+});
+
+it("半直线的视口边界不绘制实心端点", () => {
+  const spec = piecewisePlot("分段函数在 x<0 时 y=3x+5，在 x≥0 时 y=2x-1。")!;
+  expect(renderM02({ ...spec,xMin:-50,xMax:50 }).svg.match(/<circle /gu)).toHaveLength(2);
 });

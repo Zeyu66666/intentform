@@ -2772,8 +2772,8 @@ function mockFigurePlan(input: FigurePromptInput): FigurePlanResult {
       (segments && conflictingPlots(input.stem, input.intent))) {
     return {
       ok:true, status:"clarify", source:"mock", promptVersion:FIGURE_PROMPT_VERSION,
-      question:"请确认各段的一次函数表达式、有限区间与端点开闭。",
-      hints:["每段给出两个端点，空心点与实心点不能和取值范围冲突"],
+      question:"请确认各段的一次函数表达式、定义域与端点开闭。",
+      hints:["可写成 x≤1 时 y=x+1，x>1 时 y=−x+3"],
     };
   }
 

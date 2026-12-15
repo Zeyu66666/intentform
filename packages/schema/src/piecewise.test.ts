@@ -46,3 +46,26 @@ it("拆分区间不重复定义中点，原数据不变，保留两端开闭", (
   expect(validateFigureSpec(split).ok).toBe(true);
   expect(splitLinearPiece(splitLinearPiece(split,0)!,0)).toBeUndefined();
 });
+
+it("文字与 cases 的两条半直线同义，视口不是定义域", () => {
+  const text = "已知分段函数在 x <= 1 时满足 y = x + 1，在 x > 1 时满足 y = -0.5x + 3，求函数值。";
+  const plot = piecewisePlot(text)!;
+  expect(plot.segments).toMatchObject([
+    { k:1, b:1, extendsLeft:true, xEnd:1, endOpen:false },
+    { k:-0.5, b:3, xStart:1, startOpen:true, extendsRight:true },
+  ]);
+  expect(piecewisePlot("f(x)=\\begin{cases}x+1,&x\\le1\\\\-0.5x+3,&x>1\\end{cases}")).toEqual(plot);
+  expect(plotMismatch(text,plot)).toBeUndefined();
+  expect(plotMismatch(text,{...plot,xMin:2})).toBeDefined();
+  expect(plotMismatch(text.replace("-0.5x","-2x"),plot)).toBeDefined();
+  expect(piecewisePlot(text.replace("x > 1","x ≥ 1"))).toBeUndefined();
+  expect(piecewisePlot(text.replace("x > 1","x > 2"))).toBeUndefined();
+  expect(piecewisePlot(text.replace("x + 1","x + a"))).toBeUndefined();
+  expect(validateFigureSpec({...plot,segments:plot.segments.map(s=>({...s,xStart:-6}))}).ok).toBe(false);
+});
+it("按原直线拆分不改变图文匹配，挖掉中点则应报错", () => {
+  const plot = piecewisePlot(stem)!;
+  const split = splitLinearPiece(plot,0)!;
+  expect(plotMismatch(stem,split)).toBeUndefined();
+  expect(plotMismatch(stem,{ ...split, segments:split.segments.map((s,i)=>i===1 ? {...s,startOpen:true} : s) })).toBeDefined();
+});

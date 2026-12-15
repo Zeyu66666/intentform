@@ -3,6 +3,7 @@ import {
   type FigureSpec, type M01FigureSpec, type P07FigureSpec,
 } from "./figure.ts";
 
+import { LIMITS } from "./constants.ts";
 import { piecewisePlot, samePieces } from "./piecewise.ts";
 
 export interface Quadratic {
@@ -222,8 +223,8 @@ export function quadraticPlot(stem: string, intent: string): M01FigureSpec | und
   const text = stem + " " + intent;
   const parsed = m01FigureSpecSchema.safeParse({
     templateId: "M01", a, b, c,
-    xMin: Math.max(-50, Math.floor(vx - span - pad)),
-    xMax: Math.min(50, Math.ceil(vx + span + pad)),
+    xMin: Math.max(-LIMITS.plotXMax, Math.floor(vx - span - pad)),
+    xMax: Math.min(LIMITS.plotXMax, Math.ceil(vx + span + pad)),
     showAxisOfSymmetry: /对称轴/u.test(text),
     showVertex: /顶点/u.test(text),
     showRoots: /交点|实根|零点/u.test(text),
@@ -272,10 +273,13 @@ export function plotMismatch(stem: string, spec: Readonly<FigureSpec>): PlotMism
   if (spec.templateId === "M02") {
     const plot = piecewisePlot(stem);
     if (plot && !samePieces(plot.segments, spec.segments)) {
-      return mismatch("spec.segments", "逐段核对斜率、截距、定义域和空心或实心端点");
+      const rays = plot.segments.some(s => s.extendsLeft || s.extendsRight)
+        ? `。左右无界端分别设置 extendsLeft=true、xStart=-${LIMITS.plotXMax} 和 extendsRight=true、xEnd=${LIMITS.plotXMax}，无界端不标空心` : "";
+      return mismatch("spec.segments", "逐段核对斜率、截距、定义域和空心或实心端点" + rays);
     }
-    if (plot && spec.segments.some(seg => seg.xStart < spec.xMin || seg.xEnd > spec.xMax ||
-        [seg.xStart,seg.xEnd].some(x => {
+    if (plot && spec.segments.some(seg =>
+        (!seg.extendsLeft && seg.xStart < spec.xMin) || (!seg.extendsRight && seg.xEnd > spec.xMax) ||
+        [seg.extendsLeft ? spec.xMin : seg.xStart, seg.extendsRight ? spec.xMax : seg.xEnd].some(x => {
           const y = seg.k*x+seg.b;
           return (spec.yMin !== undefined && y < spec.yMin) || (spec.yMax !== undefined && y > spec.yMax);
         }))) {

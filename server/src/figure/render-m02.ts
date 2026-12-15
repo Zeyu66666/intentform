@@ -129,10 +129,10 @@ export function renderM02(spec: Readonly<M02FigureSpec>): FigureRenderOutput {
       warnings.push(`分段 ${String(idx + 1)} 位于当前视口范围外`);
     }
 
-    if (inBox(seg.xStart, yStart)) {
+    if (!seg.extendsLeft && inBox(seg.xStart, yStart)) {
       endpoints.push({ x: seg.xStart, y: yStart, open: seg.startOpen === true });
     }
-    if (inBox(seg.xEnd, yEnd)) {
+    if (!seg.extendsRight && inBox(seg.xEnd, yEnd)) {
       endpoints.push({ x: seg.xEnd, y: yEnd, open: seg.endOpen === true });
     }
   }

@@ -178,6 +178,9 @@ export const m02FigureSpecSchema = z.object({
         b: z.number().finite().min(-LIMITS.plotXMax).max(LIMITS.plotXMax),
         xStart: z.number().finite().min(-LIMITS.plotXMax).max(LIMITS.plotXMax),
         xEnd: z.number().finite().min(-LIMITS.plotXMax).max(LIMITS.plotXMax),
+        // 无界端用绘图区最大范围参与裁剪，不将视口边缘画成函数端点。
+        extendsLeft: z.boolean().optional(),
+        extendsRight: z.boolean().optional(),
         startOpen: z.boolean().optional(),
         endOpen: z.boolean().optional(),
       }),
@@ -1328,6 +1331,15 @@ export function validateFigureSpec(spec: Readonly<FigureSpec>): FigureValidation
       for (let index = 0; index < spec.segments.length; index += 1) {
         const seg = spec.segments[index];
         if (seg === undefined) continue;
+        if ((seg.extendsLeft && (seg.xStart !== -LIMITS.plotXMax || seg.startOpen)) ||
+          (seg.extendsRight && (seg.xEnd !== LIMITS.plotXMax || seg.endOpen))) {
+          errors.push({
+            code: "E_FIG_SEGMENT_INVALID",
+            path: `segments[${String(index)}]`,
+            message: "无界方向不应再指定有限端点",
+            repair: "延伸到坐标上限并关闭该端点的空心标记，或改为有限线段",
+          });
+        }
         if (seg.xStart >= seg.xEnd) {
           errors.push({
             code: "E_FIG_SEGMENT_INVALID",

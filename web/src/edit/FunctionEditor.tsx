@@ -17,7 +17,8 @@ const fmt = (v: number): string => String(Number(v.toPrecision(8)));
 function Viewport({ spec, disabled, onChange }: Props): JSX.Element {
   const manual = spec.yMin !== undefined || spec.yMax !== undefined;
   const y = spec.templateId === "M02"
-    ? spec.segments.flatMap(s => [s.k*s.xStart + s.b, s.k*s.xEnd + s.b])
+    ? spec.segments.flatMap(s => [s.k*(s.extendsLeft ? spec.xMin : s.xStart) + s.b,
+      s.k*(s.extendsRight ? spec.xMax : s.xEnd) + s.b])
     : [spec.xMin,spec.xMax,-spec.b/(2*spec.a)].filter(x => x >= spec.xMin && x <= spec.xMax)
       .map(x => (spec.a*x + spec.b)*x + spec.c);
   const limit = LIMITS.plotYMax;
@@ -92,10 +93,11 @@ function Segments({ spec, disabled, onChange }: Props & { readonly spec: M02Figu
           <fieldset key={`${id}-${spec.segments.length}`}
             data-testid={id} className="m-0 grid min-w-0 gap-2 rounded-sm border border-line px-2 pb-2">
             <legend className="px-1 text-xs font-medium tabular-nums text-ink">
-              第 {i+1} 段　{s.startOpen ? "(" : "["}{s.xStart}, {s.xEnd}{s.endOpen ? ")" : "]"}
+              第 {i+1} 段　{s.extendsLeft ? "(−∞" : (s.startOpen ? "(" : "[") + s.xStart}, {s.extendsRight ? "+∞)" : s.xEnd + (s.endOpen ? ")" : "]")}
             </legend>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {parameters.map(([key,label]) => {
+                if ((s.extendsLeft && key === "xStart") || (s.extendsRight && key === "xEnd")) return null;
                 const limit = key === "k" ? LIMITS.linearSlopeMax : LIMITS.plotXMax;
                 return <NumberParamInput key={key} label={label} value={s[key]}
                   min={-limit} max={limit} step={0.5} testId={id+"-"+key} disabled={disabled}
@@ -103,10 +105,10 @@ function Segments({ spec, disabled, onChange }: Props & { readonly spec: M02Figu
               })}
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <CheckboxParamInput label={`左端空心 · y = ${fmt(left)}`} checked={!!s.startOpen} disabled={disabled}
-                testId={id+"-start-open"} onChange={startOpen => update(i,{startOpen})} />
-              <CheckboxParamInput label={`右端空心 · y = ${fmt(right)}`} checked={!!s.endOpen} disabled={disabled}
-                testId={id+"-end-open"} onChange={endOpen => update(i,{endOpen})} />
+              {!s.extendsLeft && <CheckboxParamInput label={`左端空心 · y = ${fmt(left)}`} checked={!!s.startOpen} disabled={disabled}
+                testId={id+"-start-open"} onChange={startOpen => update(i,{startOpen})} />}
+              {!s.extendsRight && <CheckboxParamInput label={`右端空心 · y = ${fmt(right)}`} checked={!!s.endOpen} disabled={disabled}
+                testId={id+"-end-open"} onChange={endOpen => update(i,{endOpen})} />}
               <div className="ml-auto flex gap-1">
                 <button type="button" className={ACTION} disabled={disabled || !split}
                   data-testid={id+"-split"} onClick={() => { if (split) onChange(split); }}>拆分</button>

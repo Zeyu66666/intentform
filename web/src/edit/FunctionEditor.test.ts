@@ -26,3 +26,13 @@ it("求顶点题不允许手动打开坐标，教师能看验算值", () => {
   expect(html).toMatch(/figure-param-showCoordinates[^>]*disabled/u);
   expect(html).toContain("顶点 (2, -1)");
 });
+
+it("半直线只编辑有定义的那端", () => {
+  const stem = "分段函数在 x<0 时 y=3x+5，在 x≥0 时 y=2x-1。";
+  const spec = piecewisePlot(stem)!;
+  const html = renderToStaticMarkup(createElement(FunctionEditor,{ stem,spec,disabled:false,onChange:()=>undefined }));
+  expect(html).toContain("−∞");
+  expect(html).toContain("+∞");
+  expect(html).not.toContain("figure-param-seg-xStart");
+  expect(html).not.toContain("figure-param-seg-2-end-open");
+});
