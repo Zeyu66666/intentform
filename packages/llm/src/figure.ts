@@ -31,7 +31,6 @@ import {
   figureAnnotationSchema,
   figureLegendItemSchema,
   figureSpecSchema,
-  m01FigureSpecSchema,
   m02FigureSpecSchema,
   m03FigureSpecSchema,
   m04FigureSpecSchema,
@@ -45,10 +44,9 @@ import {
   p04FigureSpecSchema,
   p05FigureSpecSchema,
   p06FigureSpecSchema,
-  p07FigureSpecSchema,
   p08FigureSpecSchema,
   p09FigureSpecSchema,
-  protectQuadraticVertex,
+  protectFigureAnswer,
   validateFigureSpec,
   type C01FigureSpec,
   type C02FigureSpec,
@@ -63,7 +61,6 @@ import {
   type FigureLegendItem,
   type FigureSource,
   type FigureSpec,
-  type M01FigureSpec,
   type M02FigureSpec,
   type M03FigureSpec,
   type M04FigureSpec,
@@ -77,7 +74,6 @@ import {
   type P04FigureSpec,
   type P05FigureSpec,
   type P06FigureSpec,
-  type P07FigureSpec,
   type P08FigureSpec,
   type P09FigureSpec,
 } from "@intentform/schema";
@@ -87,6 +83,7 @@ import { LlmError } from "./errors.ts";
 import { asRecord, readArray, readString, tryParseJson } from "./json.ts";
 import { silentLogger, type LlmLogger } from "./logger.ts";
 import type { ChatMessage, FetchLike } from "./provider.ts";
+import { checkRequestedPlot, conflictingPlots, motionPlot, MOTION_GRAPH_PATTERN, quadraticPlot } from "./plot-data.ts";
 import { isStrictSubset } from "./validate-line.ts";
 import {
   createLiveSource,
@@ -620,7 +617,7 @@ const P01_PATTERN =
 const P09_PATTERN = /液体压强|液柱压强|浮力|漂浮|悬浮|沉底|阿基米德|浸没/u;
 const P04_PATTERN = /杠杆|力臂|支点|定滑轮|动滑轮|滑轮/u;
 const P08_PATTERN = /磁场|磁感线|条形磁铁|通电直导线|通电导线|螺线管|小磁针|右手螺旋|安培定则/u;
-const P07_PATTERN = /运动图像|\bx\s*-\s*t\b|\bv\s*-\s*t\b|\bs\s*-\s*t\b|位移[-—–]时间|速度[-—–]时间/iu;
+const P07_PATTERN = MOTION_GRAPH_PATTERN;
 const P05_PRIMARY_PATTERN = /凸透镜|凹透镜|薄透镜/u;
 const P06_PATTERN =
   /光的?反射|光的?折射|反射与折射|反射定律|折射定律|入射角|折射角|折射率|全反射|平面镜反射/u;
@@ -634,7 +631,7 @@ const M07_PATTERN = /圆与切线|切线|切点|圆心角|圆周角|弦长|⊙\s
 const M04_PATTERN = /正弦|余弦|三角函数|\bsin\b|\bcos\b/iu;
 const M03_PATTERN =
   /指数函数|对数函数|\blog(?:_|\s*\d|\s*\()|\bln\b|(?:(?<![A-Za-z])[ae]|\d+|\(1\/2\))\s*\^\s*x/iu;
-const M01_PATTERN = /二次函数|抛物线|x\s*\^\s*2|x²/iu;
+const M01_PATTERN = /二次函数|抛物线|(?:x|\))\s*(?:\^\s*(?:2|\{2\})|²)/iu;
 const M02_PATTERN =
   /分段函数|一次函数|正比例函数|绝对值函数|y\s*=\s*[+-]?\s*\d*(?:\.\d+)?\s*x(?:\s*[+-]\s*\d+(?:\.\d+)?)?(?![\s*^²])/iu;
 const M06_PATTERN =
@@ -689,135 +686,6 @@ function isM05ConicText(raw: string): boolean {
   if (/x\s*\^\s*2\s*=\s*[+-]?\s*\d*(?:\.\d+)?\s*y(?![\s*^])/iu.test(normalized)) return true;
   if (/抛物线/u.test(raw) && /焦点|准线|通径|p\s*=/iu.test(raw) && !/二次函数/u.test(raw)) return true;
   return false;
-}
-
-function parseQuadraticCoefficients(text: string): { readonly a: number; readonly b: number; readonly c: number } {
-  const fallback = { a: 1, b: -2, c: -3 } as const;
-  const normalized = normalizeMathText(text);
-
-  // 先尝试顶点式：y = a(x - h)^2 + k
-  const vertexMatch =
-    /(?:y|f\s*\(\s*x\s*\))\s*=\s*([+-]?\s*\d*(?:\.\d+)?)?\s*\(\s*x\s*([+-]\s*\d+(?:\.\d+)?)\s*\)\s*\^\s*2(?:\s*([+-]\s*\d+(?:\.\d+)?))?/iu.exec(
-      normalized,
-    );
-  if (vertexMatch !== null) {
-    const a = parseLeadingCoeff(vertexMatch[1]);
-    const d = Number((vertexMatch[2] ?? "0").replace(/\s+/gu, ""));
-    const k = vertexMatch[3] === undefined ? 0 : Number(vertexMatch[3].replace(/\s+/gu, ""));
-    const b = roundTo(2 * a * d, 3);
-    const c = roundTo(a * d * d + k, 3);
-    if (
-      Number.isFinite(a) &&
-      Math.abs(a) >= 0.05 &&
-      Math.abs(a) <= 10 &&
-      Math.abs(b) <= 20 &&
-      Math.abs(c) <= 20
-    ) {
-      return { a: roundTo(a, 3), b, c };
-    }
-  }
-
-  // 再尝试标准式：y = ax^2 + bx + c 或独立多项式 ax^2 + bx + c
-  const exprMatch =
-    /(?:(?:y|f\s*\(\s*x\s*\))\s*=\s*)?([+-]?\s*\d*(?:\.\d+)?\s*\*?\s*x\s*\^\s*2(?:\s*[+-]\s*\d*(?:\.\d+)?\s*\*?\s*x)?(?:\s*[+-]\s*\d+(?:\.\d+)?)?)/iu.exec(
-      normalized,
-    );
-  if (exprMatch === null || exprMatch[1] === undefined) return fallback;
-
-  const compact = exprMatch[1].replace(/[\s*]+/gu, "").toLowerCase();
-  const aMatch = /^([+-]?\d*(?:\.\d+)?)x\^2/u.exec(compact);
-  if (aMatch === null) return fallback;
-  const a = parseLeadingCoeff(aMatch[1]);
-  let rest = compact.slice(aMatch[0].length);
-
-  let b = 0;
-  const bMatch = /^([+-]\d*(?:\.\d+)?)x/u.exec(rest);
-  if (bMatch !== null) {
-    b = parseLeadingCoeff(bMatch[1]);
-    rest = rest.slice(bMatch[0].length);
-  }
-
-  let c = 0;
-  const cMatch = /^([+-]\d+(?:\.\d+)?)/u.exec(rest);
-  if (cMatch !== null && cMatch[1] !== undefined) {
-    const parsedC = Number(cMatch[1]);
-    if (Number.isFinite(parsedC)) c = parsedC;
-  }
-
-  if (
-    !Number.isFinite(a) ||
-    Math.abs(a) < 0.05 ||
-    Math.abs(a) > 10 ||
-    Math.abs(b) > 20 ||
-    Math.abs(c) > 20
-  ) {
-    return fallback;
-  }
-  return { a: roundTo(a, 3), b: roundTo(b, 3), c: roundTo(c, 3) };
-}
-
-function formatQuadraticFormula(a: number, b: number, c: number): string {
-  const aTerm = a === 1 ? "x^2" : a === -1 ? "-x^2" : `${String(a)}x^2`;
-  const bTerm =
-    b === 0
-      ? ""
-      : b === 1
-        ? " + x"
-        : b === -1
-          ? " - x"
-          : b > 0
-            ? ` + ${String(b)}x`
-            : ` - ${String(Math.abs(b))}x`;
-  const cTerm = c === 0 ? "" : c > 0 ? ` + ${String(c)}` : ` - ${String(Math.abs(c))}`;
-  return `y = ${aTerm}${bTerm}${cTerm}`;
-}
-
-function buildMockM01(text: string): ReadyFigurePlanResult {
-  const { a, b, c } = parseQuadraticCoefficients(text);
-  const vertexX = -b / (2 * a);
-  const disc = b * b - 4 * a * c;
-
-  let left = vertexX - 2;
-  let right = vertexX + 2;
-  if (disc >= 0) {
-    const sqrtDisc = Math.sqrt(disc);
-    const r1 = (-b - sqrtDisc) / (2 * a);
-    const r2 = (-b + sqrtDisc) / (2 * a);
-    left = Math.min(vertexX, r1, r2);
-    right = Math.max(vertexX, r1, r2);
-  }
-
-  const baseSpan = Math.max(4, right - left);
-  const pad = Math.max(1.5, baseSpan * 0.35);
-  let xMin = clamp(Math.floor(left - pad), -50, 48);
-  let xMax = clamp(Math.ceil(right + pad), -48, 50);
-  if (xMax - xMin < 2) {
-    xMin = clamp(Math.floor(vertexX - 3), -50, 46);
-    xMax = clamp(xMin + 6, -44, 50);
-  }
-
-  const spec: M01FigureSpec = m01FigureSpecSchema.parse({
-    templateId: "M01",
-    a,
-    b,
-    c,
-    xMin,
-    xMax,
-    showAxisOfSymmetry: /对称轴/u.test(text),
-    showVertex: /顶点/u.test(text),
-    showRoots: /交点|实根|零点/u.test(text),
-    showYIntercept: /截距|y\s*轴/iu.test(text),
-  });
-
-  return {
-    ok: true,
-    status: "ready",
-    spec,
-    alt: `二次函数 ${formatQuadraticFormula(a, b, c)} 的图像`,
-    legend: [],
-    source: "mock",
-    promptVersion: FIGURE_PROMPT_VERSION,
-  };
 }
 
 function buildMockM02(text: string): ReadyFigurePlanResult {
@@ -1754,48 +1622,6 @@ function buildMockP06(text: string): ReadyFigurePlanResult {
     status: "ready",
     spec,
     alt: `光线以 ${String(incidentAngleDeg)}° 入射角在两种介质界面发生${phenoName}的光路示意图`,
-    legend: [],
-    source: "mock",
-    promptVersion: FIGURE_PROMPT_VERSION,
-  };
-}
-
-function buildMockP07(text: string): ReadyFigurePlanResult {
-  const isXt =
-    /(?:\bx\s*-\s*t\b|\bs\s*-\s*t\b|位移[-—–]?时间|路程[-—–]?时间)/iu.test(text) &&
-    !/(?:\bv\s*-\s*t\b|速度[-—–]?时间)/iu.test(text);
-  const graphType: "x-t" | "v-t" = isXt ? "x-t" : "v-t";
-
-  const points: [number, number][] = isXt
-    ? [
-        [0, 0],
-        [2, 4],
-        [5, 4],
-        [7, 0],
-      ]
-    : [
-        [0, 0],
-        [2, 6],
-        [5, 6],
-        [7, 0],
-      ];
-
-  const spec: P07FigureSpec = p07FigureSpecSchema.parse({
-    templateId: "P07",
-    graphType,
-    timeUnit: "s",
-    valueUnit: isXt ? "m" : "m/s",
-    points,
-    seriesLabel: isXt ? "x(t)" : "v(t)",
-    showArea: !isXt && /面积|位移/u.test(text),
-    annotateSegments: true,
-  });
-
-  return {
-    ok: true,
-    status: "ready",
-    spec,
-    alt: isXt ? "质点直线运动的 x-t 位移时间图像" : "质点直线运动的 v-t 速度时间图像",
     legend: [],
     source: "mock",
     promptVersion: FIGURE_PROMPT_VERSION,
@@ -2819,10 +2645,8 @@ function buildMockCustom(text: string): ReadyFigurePlanResult {
   }
 }
 
-function buildMockByTemplateId(templateId: FigureAnyTemplateId, fullText: string): ReadyFigurePlanResult {
+function buildMockByTemplateId(templateId: Exclude<FigureAnyTemplateId, "M01" | "P07">, fullText: string): ReadyFigurePlanResult {
   switch (templateId) {
-    case "M01":
-      return buildMockM01(fullText);
     case "M02":
       return buildMockM02(fullText);
     case "M03":
@@ -2849,8 +2673,6 @@ function buildMockByTemplateId(templateId: FigureAnyTemplateId, fullText: string
       return buildMockP05(fullText);
     case "P06":
       return buildMockP06(fullText);
-    case "P07":
-      return buildMockP07(fullText);
     case "P08":
       return buildMockP08(fullText);
     case "P09":
@@ -2937,6 +2759,26 @@ function mockFigurePlan(input: FigurePromptInput): FigurePlanResult {
   }
 
   const templateId = detectMockTemplateId(primaryText);
+  if (templateId === "M01" || templateId === "P07") {
+    const spec = templateId === "M01"
+      ? quadraticPlot(input.stem, input.intent ?? "")
+      : motionPlot(input.stem, input.intent ?? "");
+    if (!spec) {
+      return {
+        ok: true, status: "clarify", source: "mock", promptVersion: FIGURE_PROMPT_VERSION,
+        question: templateId === "M01"
+          ? "请补充完整的二次函数解析式，含参数的题请指定作图用的参数值。"
+          : "请按时间递增给出至少两个折点坐标和坐标轴单位。",
+        hints: templateId === "M01" ? ["例如 y=(x-2)^2+3"] : ["例如 v-t 图 (0,0)、(2,4)、(6,-2)，单位 s 和 m/s"],
+      };
+    }
+    return {
+      ok: true, status: "ready", source: "mock", promptVersion: FIGURE_PROMPT_VERSION, spec,
+      alt: spec.templateId === "M01" ? "二次函数在坐标系中的图像" :
+        spec.graphType === "x-t" ? "直线运动的位置时间图像" : "直线运动的速度时间图像",
+      legend: [],
+    };
+  }
   if (templateId !== null) {
     const result = buildMockByTemplateId(templateId, fullText);
     assertValidMockSpec(result.spec);
@@ -3066,12 +2908,19 @@ export async function generateFigurePlan(
   if (options.deltaSource === undefined && options.config.mode === "mock") {
     const plan = mockFigurePlan(options.input);
     return plan.status === "ready"
-      ? { ...plan, ...protectQuadraticVertex(options.input.stem, plan.spec) }
+      ? { ...plan, ...protectFigureAnswer(options.input.stem, plan.spec) }
       : plan;
   }
 
   const source =
     options.deltaSource ?? resolveFigureSource(options.config, options.fetchImpl, clock);
+  if (source.label !== "replay" && conflictingPlots(options.input.stem, options.input.intent)) {
+    return {
+      ok: true, status: "clarify", source: source.label, promptVersion: FIGURE_PROMPT_VERSION,
+      question: "题干与配图要求的数据不一致，请确认函数、折点和坐标轴单位。",
+      hints: ["保留与题干相符的条件后再生成"],
+    };
+  }
   const requirement = figureReplayRequirement(options.input);
   const baseMessages = buildFigureMessages(options.input, FIGURE_PROMPT_VERSION);
 
@@ -3081,11 +2930,17 @@ export async function generateFigurePlan(
 
   for (let round = 0; round <= maxRepairRounds; round += 1) {
     const rawText = await collectDeltaText(source, requirement, messages, clock, options.signal);
-    const parsed = parseFigureModelPayload(rawText);
+    const modelResult = parseFigureModelPayload(rawText);
+    const mismatch = modelResult.ok && modelResult.payload.status === "ready"
+      ? checkRequestedPlot(options.input, modelResult.payload.spec)
+      : undefined;
+    const parsed: ParseFigurePayloadResult = mismatch
+      ? { ok: false, issues: [mismatch] }
+      : modelResult;
     if (parsed.ok) {
       const plan = toFigurePlanResult(parsed.payload, source.label);
       return plan.status === "ready"
-        ? { ...plan, ...protectQuadraticVertex(options.input.stem, plan.spec) }
+        ? { ...plan, ...protectFigureAnswer(options.input.stem, plan.spec) }
         : plan;
     }
 

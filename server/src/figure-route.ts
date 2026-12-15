@@ -26,6 +26,7 @@ import {
   formSchema,
   previewFigureRequestSchema,
   protectFigureAnswer,
+  plotMismatch,
   validateFigureSpec,
   VERSION_CONFLICT_MESSAGE,
   type FigureAnnotation,
@@ -194,6 +195,7 @@ async function renderDeterministicSpec(
       ? options.alt
       : defaultAltFor(options.spec);
 
+  const mismatch = plotMismatch(options.stem, options.spec);
   const response: FigureGenerateResponse = {
     ok: true,
     status: "ready",
@@ -206,7 +208,7 @@ async function renderDeterministicSpec(
     legend: options.legend ?? defaultLegendFor(options.spec),
     ...(options.annotations === undefined ? {} : { annotations: options.annotations }),
     engineVersion: FIGURE_ENGINE_VERSION,
-    warnings: rendered.warnings,
+    warnings: mismatch ? [mismatch.message + '，' + mismatch.repair, ...rendered.warnings] : rendered.warnings,
     cached: rendered.cached,
     source: options.source,
     promptVersion: options.promptVersion,

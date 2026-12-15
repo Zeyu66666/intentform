@@ -1,0 +1,34 @@
+/** 题面与教师意图中的明确作图条件都应核对，绝不从选择题的干扰项补值。 */
+import {
+  explicitMotionType, parseQuadratic, parseMotion, plotMismatch, samePoints,
+  type FigureSpec, type PlotMismatch,
+} from "@intentform/schema";
+
+export { motionPlot, MOTION_GRAPH_PATTERN, quadraticPlot } from "@intentform/schema";
+
+export function conflictingPlots(stem: string, intent?: string): boolean {
+  if (!intent) return false;
+  const a = parseQuadratic(stem);
+  const b = parseQuadratic(intent);
+  if (a && b && (["a", "b", "c"] as const).some(k => Math.abs(a[k]-b[k]) > 1e-8)) return true;
+  const t1 = explicitMotionType(stem);
+  const t2 = explicitMotionType(intent);
+  if (t1 && t2 && t1 !== t2) return true;
+  const type = t1 ?? t2;
+  if (!type) return false;
+  const s = parseMotion(stem, type);
+  const t = parseMotion(intent, type);
+  return !!s && !!t && (
+    Boolean(s.valueUnit && t.valueUnit && s.valueUnit !== t.valueUnit) ||
+    Boolean(s.timeUnit && t.timeUnit && s.timeUnit !== t.timeUnit) ||
+    (s.points.length > 0 && t.points.length > 0 && !samePoints(s.points, t.points))
+  );
+}
+
+export function checkRequestedPlot(
+  input: { readonly stem: string; readonly intent?: string | undefined },
+  spec: Readonly<FigureSpec>,
+): PlotMismatch | undefined {
+  return plotMismatch(input.stem, spec) ??
+    (input.intent ? plotMismatch(input.intent, spec) : undefined);
+}

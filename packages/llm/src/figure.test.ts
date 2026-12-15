@@ -344,19 +344,23 @@ describe("mock 既有四类模板细节、clarify 与 unsupported", () => {
     expect(result.annotations).toEqual([]);
   });
 
-  it("M01：未给出显式解析式时回退默认 a=1, b=-2, c=-3", async () => {
+  it("补充意图与题面冲突时先澄清，不输出错误图形", async () => {
+    const { conflictingPlots } = await import("./plot-data.ts");
+    expect(conflictingPlots("y=x²+2x+1", "改画 y=x²-2x+1")).toBe(true);
+    expect(conflictingPlots("v-t 图 (0,0)、(2,2)", "再标出 (0,0)、(2,4)")).toBe(true);
+    const result = await generateFigurePlan({
+      config: mockConfig, input: { stem: "画出速度时间图 (0,0),(2,2)", intent: "x-t 图" },
+    });
+    expect(result.status).toBe("clarify");
+  });
+
+  it("M01：未给出解析式时要求补充条件，不能伪造一条抛物线", async () => {
     const result = await generateFigurePlan({
       config: mockConfig,
       input: { stem: "根据二次函数抛物线图像，判断对称轴位置。" },
     });
-    expect(result.status).toBe("ready");
-    if (result.status !== "ready" || result.spec.templateId !== "M01") {
-      throw new Error("expected M01");
-    }
-    expect(result.spec.a).toBe(1);
-    expect(result.spec.b).toBe(-2);
-    expect(result.spec.c).toBe(-3);
-    expect(validateFigureSpec(result.spec).ok).toBe(true);
+    expect(result.status).toBe("clarify");
+    if (result.status === "clarify") expect(result.question).toContain("解析式");
   });
 
   it("M06：解析三角形与高线/中线/角平分线/垂足标签", async () => {
