@@ -205,6 +205,7 @@ describe("MasteryCard & DerivedFromCard SSR", () => {
       blooms: BLOOM_LEVELS,
       rows: [
         makeRow("kp_root", "求根公式", 0.45, {
+          analyze: { itemCount: 1, pendingCount: 2 },
           apply: {
             itemCount: 2,
             earnedScore: 4,
@@ -241,6 +242,8 @@ describe("MasteryCard & DerivedFromCard SSR", () => {
     expect(markup).toContain('data-testid="mastery-cell-kp_root-apply"');
     expect(markup).toContain("求根公式");
     expect(markup).toContain("40%");
+    expect(markup).toContain("待批简答暂不计入");
+    expect(markup).toContain("2 处待批");
     expect(markup).toContain("漏掉正负号");
     expect(markup).toContain("border-danger text-danger");
     expect(markup).not.toContain("dark:");
@@ -275,6 +278,13 @@ describe("MasteryCard & DerivedFromCard SSR", () => {
     expect(markup).toContain("提高 40 个百分点");
     const render = (options: Partial<DerivedFromComparison>) => renderToStaticMarkup(
       createElement(DerivedFromCard, { comparison: { ...comparison, ...options } }));
+    const missing = (beforeRate: number | null, afterRate: number | null) => render({ comparisons: [
+      { objectiveId: "kp_a", objectiveName: "求根公式", beforeRate, afterRate, delta: null },
+    ] });
+    expect(render({ hasPendingGrades: true })).toContain("本次只对比已评分的题目");
+    expect(missing(0, null)).toContain("原测验 0%，巩固练习暂无成绩");
+    expect(missing(null, 1)).toContain("原测验暂无可比成绩，巩固练习 100%");
+    expect(missing(null, null)).toContain("两次测验均暂无可比成绩");
     expect(render({ sourceVersionUnspecified: true })).toContain("没有保存当时的版本");
     expect(render({ sourceRepublished: true })).toContain("本次对比使用原测验第 2 版");
   });

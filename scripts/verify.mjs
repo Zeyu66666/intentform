@@ -1926,6 +1926,8 @@ async function vc21RemedialLoop(request, ctx) {
     `VC21 masteryMatrix 中 kp-root 掌握率应低于 kp-vertex：${JSON.stringify(matrixRows)}`,
   );
 
+  must(kpRootRow.cells.analyze.pendingCount === 3 && kpRootRow.cells.analyze.rate === null &&
+    kpRootRow.overallRate === 0.3333, "VC21 未批改的三份简答不应拉低客观题得分率");
   // Step D: 生成巩固蓝图并校验配额与隐私隔离
   const remedial = await request("POST", `/api/forms/${sourceFormId}/remedial-blueprint`, {
     cookie: ctx.cookie,
@@ -2097,7 +2099,7 @@ async function vc21RemedialLoop(request, ctx) {
   const kpRootDelta = (derived.comparisons ?? []).find((entry) => entry.objectiveId === "kp-root");
   must(
     kpRootDelta !== undefined &&
-      typeof kpRootDelta.beforeRate === "number" &&
+      derived.hasPendingGrades === true && kpRootDelta.beforeRate === 0.3333 &&
       kpRootDelta.afterRate === 1 &&
       typeof kpRootDelta.delta === "number" &&
       kpRootDelta.delta > 0,

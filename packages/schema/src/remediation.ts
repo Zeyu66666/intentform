@@ -55,7 +55,10 @@ export interface MasteryCell {
   readonly bloom: BloomLevel;
   readonly itemCount: number;
   readonly earnedScore: number;
+  /** 已有成绩的题目满分之和。待批简答暂不计入，已判零分仍计入。 */
   readonly possibleScore: number;
+  /** 本格尚待批改的作答数，每份答卷中的每道简答各计一次。 */
+  readonly pendingCount?: number;
   readonly rate: number | null;
   readonly topDistractor?: MasteryDistractorRef;
 }
@@ -93,6 +96,7 @@ export interface DerivedFromComparison {
   /** 没有原版记录的早期巩固卷仅能与当前发布版本比较。 */
   readonly sourceVersionUnspecified?: boolean;
   readonly sourceRepublished?: boolean;
+  readonly hasPendingGrades?: boolean;
   readonly sourceSubmissionCount: number;
   readonly currentSubmissionCount: number;
   readonly comparisons: readonly KnowledgePointDelta[];

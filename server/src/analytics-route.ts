@@ -315,10 +315,6 @@ export function masteryMatrixOf(
 
   const itemStats = precomputedItemStats ?? itemStatsOf(schema, rows);
   const statByItemId = new Map<string, ItemStat>(itemStats.map((stat) => [stat.itemId, stat]));
-  const parsedSubmissions = rows.map((row) => ({
-    id: row.id,
-    answers: parseAnswers(row.answers_json),
-  }));
 
   const matrixRows: MasteryMatrixRow[] = objectives.map((obj, index) => {
     let rowEarned = 0;
@@ -326,28 +322,29 @@ export function masteryMatrixOf(
 
     const cells = buildMasteryCells((bloom) => {
       const cellItems = itemsByCell.get(`${obj.id}\u0000${bloom}`) ?? [];
-      const cellMaxPerSubmission = cellItems.reduce((sum, item) => sum + (item.score ?? 0), 0);
-      const possibleScore = rows.length * cellMaxPerSubmission;
+      let possibleScore = 0;
       let earnedScore = 0;
-
-      if (rows.length > 0 && cellItems.length > 0) {
-        for (const submission of parsedSubmissions) {
-          const manualGrades = gradesBySubmission.get(submission.id);
-          for (const item of cellItems) {
-            const fullScore = item.score ?? 0;
-            if (fullScore <= 0) continue;
-            if (item.type === "short") {
-              const given = manualGrades?.[item.id];
-              if (given !== undefined) {
-                earnedScore += Math.max(0, Math.min(Math.trunc(given), fullScore));
-              }
-            } else {
-              const raw = submission.answers[item.id];
-              if (raw !== undefined && judgeItem(item, raw)) {
-                earnedScore += fullScore;
-              }
-            }
+      let pendingCount = 0;
+      for (const item of cellItems) {
+        const full = item.score ?? 0;
+        if (full <= 0) continue;
+        if (item.type !== "short") {
+          // 复用逐题判定结果，避免在每个看板再次解析答卷、计算等值答案。
+          const stat = statByItemId.get(item.id);
+          if (stat) {
+            possibleScore += stat.total * full;
+            earnedScore += stat.correct * full;
           }
+          continue;
+        }
+        for (const submission of rows) {
+          const given = gradesBySubmission.get(submission.id)?.[item.id];
+          if (given === undefined) {
+            pendingCount++;
+            continue;
+          }
+          possibleScore += full;
+          earnedScore += Math.max(0, Math.min(Math.trunc(given), full));
         }
       }
 
@@ -378,6 +375,7 @@ export function masteryMatrixOf(
         earnedScore,
         possibleScore,
         rate: possibleScore === 0 ? null : round4(earnedScore / possibleScore),
+        ...(pendingCount > 0 && { pendingCount }),
         ...(topDistractor === undefined ? {} : { topDistractor }),
       };
     });
@@ -431,6 +429,9 @@ function resolveDerivedFromComparison(
     sourceVersionN: sourceVersion.n,
     ...(source.source_version_id === null && { sourceVersionUnspecified: true }),
     ...(sourceVersion.id !== sourceForm.published_version_id && { sourceRepublished: true }),
+    ...([sourceMatrix, currentMatrix].some(matrix =>
+      matrix.rows.some(row => matrix.blooms.some(level => row.cells[level].pendingCount))
+    ) && { hasPendingGrades: true }),
     sourceSubmissionCount: sourceRows.length,
     currentSubmissionCount,
     comparisons: compareMasteryMatrices(sourceMatrix, currentMatrix),

@@ -106,6 +106,7 @@ export function MasteryCard({
   }, [formId, matrix]);
 
   const distractorNotes = useMemo(() => collectDistractorNotes(matrix), [matrix]);
+  const pending = matrix.rows.some(row => matrix.blooms.some(level => row.cells[level].pendingCount));
 
   if (matrix.rows.length === 0) return null;
 
@@ -146,7 +147,7 @@ export function MasteryCard({
   return (
     <section className="rounded-md border border-line bg-surface" data-testid="dash-mastery">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2">
-        <h2 className="m-0 text-base font-semibold text-ink">知识点掌握</h2>
+        <h2 className="m-0 text-base font-semibold text-ink">知识点得分率</h2>
         <button
           type="button"
           data-testid="generate-remedial"
@@ -161,6 +162,7 @@ export function MasteryCard({
         </button>
       </div>
 
+      {pending && <p className="m-0 px-3 pt-2 text-xs text-muted">得分率只统计已评分的题目，待批简答暂不计入。</p>}
       {error === null ? null : (
         <p
           role="alert"
@@ -204,7 +206,7 @@ export function MasteryCard({
                     type="button"
                     data-testid={`mastery-cell-${row.objectiveId}-${bloom}`}
                     aria-pressed={selected}
-                    aria-label={`${row.objectiveName}，${BLOOM_LABELS[bloom]}，${cell.itemCount} 题，${cell.rate === null ? "暂无成绩" : "得分率 " + ratePercentText(cell.rate)}`}
+                    aria-label={`${row.objectiveName}，${BLOOM_LABELS[bloom]}，${cell.itemCount} 题，${cell.rate === null ? "暂无成绩" : "得分率 " + ratePercentText(cell.rate)}${cell.pendingCount ? `，${cell.pendingCount} 处待批` : ""}`}
                     disabled={cell.itemCount === 0 || generating}
                     onClick={() => {
                       if (!selected && selectedTargets.length >= LIMITS.remedialTargetsMax) {
@@ -219,10 +221,10 @@ export function MasteryCard({
                     className={`flex min-h-[44px] flex-col items-center justify-center rounded-sm border px-1 py-1 text-xs transition-colors disabled:cursor-default disabled:opacity-70 ${baseSurface} ${tone} ${selectedRing}`}
                   >
                     <span className="font-semibold tabular-nums">
-                      {ratePercentText(cell.rate)}
+                      {cell.pendingCount && cell.rate === null ? "待批改" : ratePercentText(cell.rate)}
                     </span>
                     <span className="text-xs tabular-nums text-muted">
-                      {`${String(cell.itemCount)} 题`}
+                      {cell.pendingCount && cell.rate !== null ? `另有 ${cell.pendingCount} 处待批` : `${String(cell.itemCount)} 题`}
                     </span>
                   </button>
                 );
@@ -276,11 +278,14 @@ export function DerivedFromCard({
               : `${comparison.sourceFormTitle} · 第 ${String(comparison.sourceVersionN)} 版`}
           </Link>
           <span className="tabular-nums">
-            {`原 ${String(comparison.sourceSubmissionCount)} 份 → 现 ${String(comparison.currentSubmissionCount)} 份`}
+            {`原测验 ${comparison.sourceSubmissionCount} 份，巩固练习 ${comparison.currentSubmissionCount} 份`}
           </span>
         </div>
       </div>
 
+      {comparison.hasPendingGrades && (
+        <p className="m-0 px-3 pt-2 text-xs text-muted">仍有简答题待批改，本次只对比已评分的题目。</p>
+      )}
       {comparison.comparisons.length === 0 ? (
         <p className="m-0 px-3 py-2 text-sm text-muted">暂无可对照的知识点</p>
       ) : (
@@ -301,13 +306,16 @@ export function DerivedFromCard({
                 className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"
               >
                 <span className="font-medium text-ink">{kp.objectiveName}</span>
-                <div className="flex items-center gap-3 tabular-nums">
+                <div className="flex flex-wrap items-center gap-2 tabular-nums">
                   <span className="text-ink">
-                    {`${ratePercentText(kp.beforeRate)} → ${ratePercentText(kp.afterRate)}`}
+                    {kp.beforeRate === null
+                      ? kp.afterRate === null ? "两次测验均暂无可比成绩" : `原测验暂无可比成绩，巩固练习 ${ratePercentText(kp.afterRate)}`
+                      : kp.afterRate === null ? `原测验 ${ratePercentText(kp.beforeRate)}，巩固练习暂无成绩`
+                        : `${ratePercentText(kp.beforeRate)} → ${ratePercentText(kp.afterRate)}`}
                   </span>
-                  <span className={`font-semibold ${deltaTone}`}>
+                  {kp.delta !== null && <span className={`font-semibold ${deltaTone}`}>
                     {formatRateDelta(kp.delta)}
-                  </span>
+                  </span>}
                 </div>
               </li>
             );

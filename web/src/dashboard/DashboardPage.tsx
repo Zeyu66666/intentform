@@ -868,7 +868,7 @@ function StatsGrid({
     <section aria-label="提交概览" className="grid grid-cols-2 gap-2 md:grid-cols-4">
       <StatCard label="提交数" value={String(stats.count)} />
       <StatCard
-        label="平均分"
+        label={pendingRows > 0 ? "当前平均分" : "平均分"}
         value={stats.averageText}
         muted={stats.averageIsUnknown}
       />
@@ -1142,7 +1142,7 @@ function RecordsCard({
   return (
     <section className="rounded-md border border-line bg-surface">
       <SectionHeader
-        title={isSurvey ? "回收记录" : "提交记录"}
+        title={`${isSurvey ? "回收记录" : "提交记录"} · ${stats.versionLabel}`}
         action={
           <div className="flex flex-wrap items-center gap-2">
             {showRosterCol && <label className="flex min-h-[36px] cursor-pointer items-center gap-1.5 text-xs text-muted">

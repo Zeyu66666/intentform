@@ -546,7 +546,12 @@ describe("GET /api/forms/:id/submissions · 掌握率矩阵与前后测对比（
       "q-short": "简答二",
     });
 
-    // 给第一份简答打 4/5 分，第二份暂不打分（按 0 计入 earnedScore，满分 10 计入 possibleScore）
+    const dashboardPath = `/api/forms/${quiz.formId}/submissions`;
+    const before = await call<SubmissionsResponse>(app, "GET", dashboardPath, { cookie });
+    expect(before.json.masteryMatrix?.rows[0]?.cells.analyze).toMatchObject({
+      itemCount: 1, possibleScore: 0, rate: null, pendingCount: 2,
+    });
+    // 先批一份，待批分值不拉低能力得分率。
     const graded = await call(
       app,
       "POST",
@@ -554,7 +559,6 @@ describe("GET /api/forms/:id/submissions · 掌握率矩阵与前后测对比（
       { body: { itemId: "q-short", score: 4 }, cookie },
     );
     expect(graded.status).toBe(200);
-    void sub2;
 
     const response = await call<SubmissionsResponse>(
       app,
@@ -616,18 +620,30 @@ describe("GET /api/forms/:id/submissions · 掌握率矩阵与前后测对比（
       possibleScore: 20,
       rate: 0.75,
     });
-    // analyze: q-short(5分，sub1 得 4 分，sub2 未批得 0 分) => earned 4 / possible 10 = 0.4
+    // analyze 目前只批了第一份，4/5。
     expect(row?.cells.analyze).toEqual({
       objectiveId: "kp-a",
       bloom: "analyze",
       itemCount: 1,
       earnedScore: 4,
-      possibleScore: 10,
-      rate: 0.4,
+      possibleScore: 5,
+      rate: 0.8,
+      pendingCount: 1,
     });
     expect(row?.cells.evaluate.rate).toBeNull();
-    // 全行：earned = 0 + 5 + 15 + 4 = 24, possible = 10 + 10 + 20 + 10 = 50 => 0.48
-    expect(row?.overallRate).toBe(0.48);
+    expect(row?.overallRate).toBe(0.5333); // 24 / 45
+    const practice = await call<{ requirement: string }>(app, "POST", `/api/forms/${quiz.formId}/remedial-blueprint`, {
+      cookie, body: { targets: [{objectiveId:"kp-a", bloom:"analyze"}] },
+    });
+    expect(practice.json.requirement).toContain("80%");
+    // 第二份明确给 0 分后，分母才是两份简答的满分。
+    const zero = await call(app, "POST", dashboardPath + "/" + sub2.submissionId + "/grades", {
+      body: { itemId: "q-short", score: 0 }, cookie,
+    });
+    expect(zero.status).toBe(200);
+    const complete = await call<SubmissionsResponse>(app, "GET", dashboardPath, { cookie });
+    expect(complete.json.masteryMatrix?.rows[0]?.cells.analyze).toMatchObject({ possibleScore: 10, rate: 0.4 });
+    expect(complete.json.masteryMatrix?.rows[0]?.overallRate).toBe(0.48);
 
     // survey 返回空矩阵
     const survey = await createPublishedQuiz(app, cookie, "survey");

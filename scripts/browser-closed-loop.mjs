@@ -4072,7 +4072,7 @@ async function main() {
         !/derivedFrom|reviewPlan|检查练习用文字|练习同学/.test(publicView.text), "学生卷不应包含巩固练习来源或教师计划");
       await page.goto(webBase + "/dashboard/" + practiceForm.formId);
       await waitFor(() => page.evaluate(`return byTestId("dash-derived-from")?.innerText.includes("本次对比使用原测验第 1 版") &&
-        byTestId("dash-derived-from").innerText.includes("原 1 份") && byTestId("derived-kp-kp_basic")?.innerText.includes("0%");`),
+        byTestId("dash-derived-from").innerText.includes("原测验 1 份") && byTestId("derived-kp-kp_basic")?.innerText.includes("原测验 0%，巩固练习暂无成绩");`),
         "巩固练习仍与第一版的一份有效答卷对比");
       const response = await request("POST", "/api/submissions", {json:{
         slug:practiceForm.slug, formVersionId:publicView.json.versionId, submitToken:publicView.json.submitToken,
