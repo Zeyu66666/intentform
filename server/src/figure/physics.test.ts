@@ -222,6 +222,9 @@ describe("物理新增 7 类确定性 SVG 渲染器（P01 / P02 / P04 / P06 / P0
       const crit = Math.asin(1/1.5)*180/Math.PI;
       const spec = {templateId:"P06",phenomenon:"refraction",incidentAngleDeg:angle,n1:1.5,n2:1} as const;
       expect(validateFigureSpec(spec).ok).toBe(angle <= crit);
+      // 仅绘制入射条件时，跨过临界角也不要求教师手动改变已禁用的光学现象选项。
+      expect(validateFigureSpec({...spec,incidentOnly:true}).ok).toBe(true);
+      expect(renderP06({...spec,incidentOnly:true}).svg).not.toMatch(/θ2=|全反射/u);
       const result = renderP06({...spec,phenomenon:"both"});
       assertValidPhysicsSvg(result);
       if (angle > crit) {

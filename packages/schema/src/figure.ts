@@ -1743,7 +1743,7 @@ export function validateFigureSpec(spec: Readonly<FigureSpec>): FigureValidation
     }
 
     case "P06": {
-      if (spec.phenomenon === "refraction" && refractionAngle(spec) === undefined) {
+      if (!spec.incidentOnly && spec.phenomenon === "refraction" && refractionAngle(spec) === undefined) {
         errors.push({
           code: "E_FIG_TOTAL_INTERNAL_REFLECTION",
           path: "incidentAngleDeg",
