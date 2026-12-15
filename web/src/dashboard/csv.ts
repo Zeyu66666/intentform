@@ -11,7 +11,7 @@ import { API_PATHS, CSV_BASE_COLUMNS } from "@intentform/schema";
 
 /** 下载地址。`API_PATHS.submissionsCsv` 已做 `encodeURIComponent`，不再二次编码。 */
 export function csvHref(formId: string, redact = false): string {
-  return API_PATHS.submissionsCsv(formId, redact ? { redact: true } : undefined);
+  return API_PATHS.submissionsCsv(formId, { redact, readable: true });
 }
 
 /**

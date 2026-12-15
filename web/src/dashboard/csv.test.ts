@@ -6,17 +6,17 @@ import { CSV_HEADER_BASE, containsAnswerColumn, csvFileName, csvHref } from "./c
 
 describe("csvHref", () => {
   it("与契约 API_PATHS.submissionsCsv 完全一致（不手拼路径）", () => {
-    expect(csvHref("form-1")).toBe(API_PATHS.submissionsCsv("form-1"));
-    expect(csvHref("form-1")).toBe("/api/forms/form-1/submissions.csv");
+    expect(csvHref("form-1")).toBe(API_PATHS.submissionsCsv("form-1", { readable: true }));
+    expect(csvHref("form-1")).toBe("/api/forms/form-1/submissions.csv?format=teacher");
   });
 
   it("formId 里的特殊字符只编码一次", () => {
-    expect(csvHref("a/b")).toBe("/api/forms/a%2Fb/submissions.csv");
+    expect(csvHref("a/b")).toBe("/api/forms/a%2Fb/submissions.csv?format=teacher");
   });
 
   it("开启脱敏时追加 redact=1 查询参数", () => {
-    expect(csvHref("form-1", true)).toBe(API_PATHS.submissionsCsv("form-1", { redact: true }));
-    expect(csvHref("form-1", true)).toBe("/api/forms/form-1/submissions.csv?redact=1");
+    expect(csvHref("form-1", true)).toBe(API_PATHS.submissionsCsv("form-1", { redact: true, readable: true }));
+    expect(csvHref("form-1", true)).toBe("/api/forms/form-1/submissions.csv?redact=1&format=teacher");
   });
 });
 

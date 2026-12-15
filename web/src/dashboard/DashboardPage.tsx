@@ -1131,7 +1131,7 @@ function RecordsCard({
         title={isSurvey ? "回收记录" : "提交记录"}
         action={
           <div className="flex flex-wrap items-center gap-2">
-            <label className="flex min-h-[36px] cursor-pointer items-center gap-1.5 text-xs text-muted">
+            {showRosterCol && <label className="flex min-h-[36px] cursor-pointer items-center gap-1.5 text-xs text-muted">
               <input
                 type="checkbox"
                 data-testid="dash-csv-redact"
@@ -1141,8 +1141,8 @@ function RecordsCard({
                   setRedactCsv(event.target.checked);
                 }}
               />
-              <span>隐藏名单中的完整姓名或学号</span>
-            </label>
+              <span>用代号替换姓名或学号</span>
+            </label>}
             <a
               href={csvHref(formId, redactCsv)}
               download={csvFileName(formId, redactCsv)}

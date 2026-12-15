@@ -200,6 +200,24 @@ describe("GET /api/forms/:id/submissions", () => {
 });
 
 describe("GET /api/forms/:id/submissions.csv", () => {
+  it("教师下载使用中文列名与实际作答，题号跳过分节，保留原始导出", async () => {
+    const { app, cookie, quiz } = await boot();
+    await submit(app, quiz, { ...ANSWERS, "q-single": "op2", "q-short": "=1+2" });
+    const url = `/api/forms/${quiz.formId}/submissions.csv`;
+    const readable = await call(app, "GET", `${url}?format=teacher`, { cookie });
+    expect(readable.status).toBe(200);
+    const [header, row] = readable.text.split("\r\n");
+    expect(header).toContain("序号,提交时间（北京时间）,已得分,满分,待批改分值,第 1 题 · 单选");
+    expect(row).toMatch(/^1,\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},15,20,0,B\. 选项二,/u);
+    expect(row).toContain("A. 选项一、C. 选项三");
+    expect(row).toContain("'=1+2");
+    expect(readable.text).not.toMatch(/q-single|op1|因为 A|submission_id|第一大题/u);
+    const raw = await call(app, "GET", url, { cookie });
+    expect(raw.text).toContain("q-single");
+    expect(raw.text).toContain("op2");
+  });
+
+
   it("表头是四列固定 + 字段 id，且没有 answer 列", async () => {
     const { app, cookie, quiz } = await boot();
     await submit(app, quiz, ANSWERS);
@@ -933,5 +951,11 @@ describe("P47 轻量名单看板、重交取最新口径与脱敏 CSV 导出", (
     expect(redactedCsv.text).not.toContain("张三");
     expect(redactedCsv.text).not.toContain("李四");
     expect(redactedCsv.text).not.toContain("王五");
+    const table = await call(app, "GET", `/api/forms/${quiz.formId}/submissions.csv?redact=1&format=teacher`, { cookie });
+    expect(table.text.trim().split("\r\n")).toHaveLength(3);
+    expect(table.text).toContain("学生代号");
+    expect(table.text).toContain("学生#01");
+    expect(table.text).toContain("学生#02");
+    expect(table.text).not.toMatch(/张三|李四|王五|student_label|q-single/u);
   });
 });

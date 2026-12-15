@@ -706,6 +706,32 @@ function cellOf(value: AnswerValue | readonly string[] | undefined): string {
   return typeof value === "string" ? value : value.join("|");
 }
 
+/** 从学生实际填写的内容生成表格，不读取标准答案或解析。 */
+function teacherCell(item: FormItem, value: AnswerValue | undefined): string {
+  if (value === undefined) return "";
+  const values = typeof value === "string" ? [value] : value;
+  if (item.type === "single" || item.type === "multi") {
+    return values.map(id => {
+      const index = item.options.findIndex(option => option.id === id);
+      const option = item.options[index];
+      return option ? `${String.fromCharCode(65 + index)}. ${option.text}` : "选项已不存在";
+    }).join("、");
+  }
+  return values.join(" ／ ");
+}
+
+/** 保留负数成绩和小数。公式形式的文本由表格软件按文字打开。 */
+function teacherCsvEscape(cell: string): string {
+  const literal = /^\s*[=+@-]/u.test(cell) && !/^[+-]?\d+(?:\.\d+)?$/u.test(cell);
+  return csvEscape(literal ? `'${cell}` : cell);
+}
+
+function beijingTime(iso: string): string {
+  const epoch = Date.parse(iso);
+  if (!Number.isFinite(epoch)) return "";
+  return new Date(epoch + 8 * 3600_000).toISOString().slice(0, 19).replace("T", " ");
+}
+
 export async function handleSubmissionsCsv(ctx: RouteContext): Promise<void> {
   const formId = ctx.params["id"];
   if (formId === undefined) {
@@ -729,33 +755,28 @@ export async function handleSubmissionsCsv(ctx: RouteContext): Promise<void> {
   const gradesBySubmission = loadGradesBySubmission(ctx.db, exportRows);
 
   const fieldIds = answerableFieldIds(resolved.schema);
-  // 唯一允许「拼」SQL/文本的地方就是这里：表头是固定字面量 + 字段 id，
-  // 而字段 id 已经过 schema 的 `^[a-z0-9_-]{3,32}$` 约束，不含分隔符与引号。
-  //
-  // **不加 UTF-8 BOM，这是有意识的取舍**：
-  // - 为什么：契约把表头的头四列钉成了 `CSV_BASE_COLUMNS`，BOM 会变成第一列
-  //   `submission_id` 的字节前缀，任何「按字节比对表头」的校验（含 `scripts/verify.mjs`
-  //   与契约测试）都要为它写特例；而 BOM 只在「Excel 双击打开」这一条路径上救人。
-  // - 代价：Excel 双击打开时中文会乱码（它按系统 ANSI 猜编码）。
-  // - 给用户的话术：「用 Excel 的『数据 → 从文本/CSV 导入』并选 UTF-8」，
-  //   或者用 Numbers / LibreOffice / `import pandas` 打开。这条已记入 P04 的已知缺口。
-  const headerColumns = hasRosterContext
-    ? [...CSV_BASE_COLUMNS, "student_label", ...fieldIds]
-    : [...CSV_BASE_COLUMNS, ...fieldIds];
-  const header = headerColumns.map(csvEscape).join(",");
-  const lines: string[] = [header];
+  // 旧下载地址保留不带 BOM 的固定协议，网页下载使用中文表头和 Excel 能识别的 UTF-8。
+  const readable = ctx.url.searchParams.get("format") === "teacher";
+  const isQuiz = resolved.schema.meta.kind === "quiz";
+  const questions = resolved.schema.items.filter(item => item.type !== "section");
+  const headerColumns = readable ? [
+    "序号", "提交时间（北京时间）",
+    ...(isQuiz ? ["已得分", "满分", "待批改分值"] : []),
+    ...(hasRosterContext ? [redact ? "学生代号" : "姓名或学号"] : []),
+    ...questions.map((item, index) => `第 ${index + 1} 题 · ${item.title.replace(/\s+/gu, " ")}`),
+  ] : [...CSV_BASE_COLUMNS, ...(hasRosterContext ? ["student_label"] : []), ...fieldIds];
+  const escape = readable ? teacherCsvEscape : csvEscape;
+  const lines: string[] = [headerColumns.map(escape).join(",")];
 
   const redactIndexByEntryId = new Map<string, number>(
     rosterEntries.map((entry, index) => [entry.id, index]),
   );
   let nextFallbackIndex = rosterEntries.length;
 
-  for (const row of exportRows) {
+  for (const [index, row] of exportRows.entries()) {
     const answers = parseAnswers(row.answers_json);
-    const merged = row.score + applyManualGrades(
-      resolved.schema,
-      gradesBySubmission.get(row.id) ?? {},
-    ).manualScore;
+    const manual = applyManualGrades(resolved.schema, gradesBySubmission.get(row.id) ?? {});
+    const merged = row.score + manual.manualScore;
 
     let studentLabelCell: string | undefined;
     if (hasRosterContext) {
@@ -775,31 +796,27 @@ export async function handleSubmissionsCsv(ctx: RouteContext): Promise<void> {
       }
     }
 
-    const cells = hasRosterContext
-      ? [
-          row.id,
-          row.created_at,
-          String(merged),
-          String(row.max_score),
-          studentLabelCell ?? "",
-          ...fieldIds.map((fieldId) => cellOf(answers[fieldId])),
-        ]
-      : [
-          row.id,
-          row.created_at,
-          String(merged),
-          String(row.max_score),
-          ...fieldIds.map((fieldId) => cellOf(answers[fieldId])),
-        ];
-    lines.push(cells.map(csvEscape).join(","));
+    const cells = readable ? [
+      String(index + 1), beijingTime(row.created_at),
+      ...(isQuiz ? [String(merged), String(row.max_score), String(manual.pendingScore)] : []),
+      ...(hasRosterContext ? [studentLabelCell ?? ""] : []),
+      ...questions.map(item => teacherCell(item, answers[item.id])),
+    ] : [
+      row.id, row.created_at, String(merged), String(row.max_score),
+      ...(hasRosterContext ? [studentLabelCell ?? ""] : []),
+      ...fieldIds.map(fieldId => cellOf(answers[fieldId])),
+    ];
+    lines.push(cells.map(escape).join(","));
   }
-  const csv = `${lines.join("\r\n")}\r\n`;
+  const csv = `${readable ? "\uFEFF" : ""}${lines.join("\r\n")}\r\n`;
   ctx.res.statusCode = 200;
   ctx.res.setHeader("content-type", CSV_CONTENT_TYPE);
   ctx.res.setHeader("cache-control", "no-store");
   ctx.res.setHeader(
     "content-disposition",
-    `attachment; filename="submissions-${resolved.versionId}.csv"`,
+    readable
+      ? `attachment; filename="responses.csv"; filename*=UTF-8''${encodeURIComponent(`${isQuiz ? "测验作答" : "问卷回收"}-第${resolved.versionN}版${redact && hasRosterContext ? "-已隐藏姓名" : ""}.csv`)}`
+      : `attachment; filename="submissions-${resolved.versionId}.csv"`,
   );
   ctx.res.end(csv);
 }
