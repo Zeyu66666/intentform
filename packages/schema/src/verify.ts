@@ -10,6 +10,7 @@
 
 import { z } from "zod";
 
+import { compareExplicitFill, withinDecimalTolerance, type FillMode } from "./fill-comparison.ts";
 import { LIMITS } from "./constants.ts";
 import type { DeepReadonly } from "./types.ts";
 
@@ -343,7 +344,8 @@ export function canonicalizeFillMath(value: string): string {
     .replace(/\\(?:emptyset|varnothing)(?![a-z])/gu, "∅")
     .replace(/\\notin(?![a-z])/gu, "∉")
     .replace(/\\in(?![a-z])/gu, "∈")
-    .replace(/\\(?:subseteq|subset)(?![a-z])/gu, "⊆")
+    .replace(/\\subseteq(?![a-z])/gu, "⊆")
+    .replace(/\\subset(?![a-z])/gu, "⊂")
     .replace(/\\times(?![a-z])/gu, "×")
     .replace(/\\cdot(?![a-z])/gu, "·")
     .replace(/\\div(?![a-z])/gu, "÷")
@@ -383,6 +385,8 @@ export function canonicalizeFillMath(value: string): string {
  */
 export function splitFillInput(text: string, blanks: number): readonly string[] {
   if (blanks <= 1) return [text];
+  const fullWidth = text.split("／");
+  if (fullWidth.length === blanks) return fullWidth;
   return text.split(/[／/]/);
 }
 
@@ -421,13 +425,16 @@ export function compareMultiAnswer(
 export function compareFillAnswer(
   expected: readonly string[],
   candidate: string | readonly string[],
+  modes?: readonly FillMode[],
 ): boolean {
-  if (expected.length === 0) return false;
+  if (expected.length === 0 || (modes && modes.length !== expected.length)) return false;
   const raw = typeof candidate === "string" ? splitFillInput(candidate, expected.length) : candidate;
   if (raw.length !== expected.length) return false;
   return raw.every((entry, index) => {
     const wanted = expected[index];
-    if (wanted === undefined) return false;
+    if (wanted === undefined || wanted.trim() === "") return false;
+    const mode = modes?.[index] ?? "text";
+    if (mode !== "text") return compareExplicitFill(wanted, entry, mode);
     if (normalizeFillText(entry) === normalizeFillText(wanted)) return true;
     const mathEntry = canonicalizeFillMath(entry);
     const mathWanted = canonicalizeFillMath(wanted);
@@ -448,21 +455,10 @@ export function compareNumberAnswer(
     return false;
   }
 
-  let parsed: number;
-  if (typeof candidate === "number") {
-    parsed = candidate;
-  } else {
-    const segments = toSegments(candidate);
-    if (segments.length !== 1) return false;
-    const given = segments[0];
-    if (given === undefined) return false;
-    const text = given.trim();
-    if (text === "") return false;
-    parsed = Number(text);
-  }
-
-  if (!Number.isFinite(parsed)) return false;
-  return Math.abs(parsed - expected.value) <= expected.tolerance;
+  const segments = typeof candidate === "number" ? [String(candidate)] : toSegments(candidate);
+  const text = segments[0];
+  if (segments.length !== 1 || text === undefined || !Number.isFinite(Number(text.trim().replace(/−/gu, "-")))) return false;
+  return withinDecimalTolerance(expected.value, text, expected.tolerance);
 }
 
 const disputeBaseSchema = z.object({

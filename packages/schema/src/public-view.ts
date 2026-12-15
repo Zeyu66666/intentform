@@ -37,7 +37,7 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
  */
 type StripTeacherMeta<T> = DistributiveOmit<
   T,
-  "answer" | "explanation" | "bloom" | "knowledgePoint"
+  "answer" | "explanation" | "bloom" | "knowledgePoint" | "fillModes"
 >;
 
 export type PublicSingleField = StripTeacherMeta<SingleField>;

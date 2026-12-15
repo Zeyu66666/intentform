@@ -21,6 +21,7 @@
  */
 
 import { z } from "zod";
+import { FILL_MODES, FILL_MODE_LABELS, type FillMode } from "./fill-comparison.ts";
 
 import { BLOOM_LEVELS, LIMITS } from "./constants.ts";
 import {
@@ -48,7 +49,11 @@ const nonNegativeInt = z.number().int().min(0);
 export const answerPayloadSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("single"), answer: z.string().min(1) }),
   z.object({ type: z.literal("multi"), answer: z.array(z.string().min(1)).min(1) }),
-  z.object({ type: z.literal("fill"), answer: z.array(z.string().min(1)).min(1) }),
+  z.object({
+    type: z.literal("fill"),
+    answer: z.array(z.string().min(1)).min(1),
+    fillModes: z.array(z.enum(FILL_MODES)).min(1).optional(),
+  }),
   z.object({
     type: z.literal("number"),
     answer: z.object({ value: z.number().finite(), tolerance: z.number().min(0) }),
@@ -263,6 +268,13 @@ function optionTextOf(item: FormItem, optionId: string): string {
 }
 
 /** 答案载荷的人话版本：**一律用选项文字**，显示 id 对教师没有意义。 */
+function fillSummary(answer: readonly string[], modes?: readonly FillMode[]): string {
+  return answer.map((text, i) => {
+    const mode = modes?.[i] ?? "text";
+    return mode === "text" ? text : text + "（" + FILL_MODE_LABELS[mode] + "）";
+  }).join("／");
+}
+
 function answerPayloadText(item: FormItem, payload: AnswerPayload): string {
   switch (payload.type) {
     case "single":
@@ -270,7 +282,7 @@ function answerPayloadText(item: FormItem, payload: AnswerPayload): string {
     case "multi":
       return payload.answer.map((id) => optionTextOf(item, id)).join("、");
     case "fill":
-      return payload.answer.join("／");
+      return fillSummary(payload.answer, payload.fillModes ?? (item.type === "fill" ? item.fillModes : undefined));
     case "number": {
       const { value, tolerance } = payload.answer;
       return tolerance === 0 ? String(value) : `${String(value)} ± ${String(tolerance)}`;
@@ -286,7 +298,7 @@ function currentAnswerText(item: FormItem): string {
     case "multi":
       return item.answer === undefined ? "（未设）" : item.answer.map((id) => optionTextOf(item, id)).join("、");
     case "fill":
-      return item.answer === undefined ? "（未设）" : item.answer.join("／");
+      return item.answer === undefined ? "（未设）" : fillSummary(item.answer, item.fillModes);
     case "number":
       return item.answer === undefined
         ? "（未设）"
@@ -314,7 +326,8 @@ function answerEquals(item: FormItem, payload: AnswerPayload): boolean {
         item.type === "fill" &&
         item.answer !== undefined &&
         item.answer.length === payload.answer.length &&
-        item.answer.every((blank, index) => blank === payload.answer[index])
+        item.answer.every((blank, index) => blank === payload.answer[index]) &&
+        (payload.fillModes === undefined || payload.fillModes.every((mode, i) => mode === (item.fillModes?.[i] ?? "text")) && payload.fillModes.length === item.answer.length)
       );
     case "number":
       return (
@@ -371,7 +384,10 @@ function withAnswer(item: FormItem, payload: AnswerPayload): FormItem | null {
     case "multi":
       return item.type === "multi" ? { ...item, answer: payload.answer } : null;
     case "fill":
-      return item.type === "fill" ? { ...item, answer: payload.answer } : null;
+      return item.type === "fill" ? {
+        ...item, answer: payload.answer,
+        ...(payload.fillModes === undefined ? {} : { fillModes: payload.fillModes }),
+      } : null;
     case "number":
       return item.type === "number" ? { ...item, answer: payload.answer } : null;
   }

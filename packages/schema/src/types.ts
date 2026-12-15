@@ -9,6 +9,7 @@
  */
 
 import { z } from "zod";
+import { compareExplicitFill, FILL_MODES, FILL_MODE_LABELS } from "./fill-comparison.ts";
 
 import { BLOOM_LEVELS, FORM_KINDS, LIMITS, SCHEMA_VERSION } from "./constants.ts";
 
@@ -134,6 +135,7 @@ export const multiFieldSchema = scoredFieldSchema.extend({
 
 export const fillFieldSchema = scoredFieldSchema.extend({
   type: z.literal("fill"),
+  fillModes: z.array(z.enum(FILL_MODES)).min(1).optional(),
   answer: z.array(z.string().min(1)).min(1).optional(),
 });
 
@@ -197,7 +199,23 @@ export const formItemSchema = z.discriminatedUnion("type", [
   shortFieldSchema,
   scaleFieldSchema,
   sectionFieldSchema,
-]);
+]).superRefine((item, ctx) => {
+  if (item.type !== "fill" || !item.fillModes) return;
+  const { answer, fillModes } = item;
+  if (!answer || answer.length !== fillModes.length) {
+    ctx.addIssue({ code: "custom", path: ["fillModes"], message: "判分方式必须与填空答案逐空对应" });
+    return;
+  }
+  fillModes.forEach((mode, i) => {
+    const value = answer[i] ?? "";
+    if (mode !== "text" && !compareExplicitFill(value, value, mode)) {
+      ctx.addIssue({
+        code: "custom", path: ["answer", i],
+        message: "第 " + String(i + 1) + " 空答案不符合判分方式「" + FILL_MODE_LABELS[mode] + "」",
+      });
+    }
+  });
+});
 
 export const formMetaSchema = z.object({
   version: z.literal(SCHEMA_VERSION),

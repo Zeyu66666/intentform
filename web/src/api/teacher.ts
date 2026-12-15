@@ -83,9 +83,10 @@ function toWireRewriteItem(item: FormItem): RewriteExplanationRequest["item"] {
       };
     }
     case "fill": {
-      const { answer, ...rest } = item;
+      const { answer, fillModes, ...rest } = item;
       return {
         ...rest,
+        ...(fillModes === undefined ? {} : { fillModes: [...fillModes] }),
         ...(answer === undefined ? {} : { answer: [...answer] }),
       };
     }
