@@ -10,6 +10,7 @@
 
 import type { LlmReasoningEffort } from "@intentform/schema";
 
+import { DEFAULT_IDLE_TIMEOUT_MS } from "./config.ts";
 import { LlmError, redactSecrets, truncate } from "./errors.ts";
 import { asRecord, readArray, readNumber, readString, tryParseJson } from "./json.ts";
 import { LineSplitter } from "./line-splitter.ts";
@@ -43,8 +44,10 @@ export interface ProviderConfig {
   readonly baseUrl: string;
   readonly apiKey: string;
   readonly model: string;
-  /** 整条流的最长存活时间（含首包）。 */
+  /** 整条流的最长总存活时间（含首包）。 */
   readonly timeoutMs: number;
+  /** 相邻两次收到上游数据块之间的最大静默时长；缺省取 `Math.min(DEFAULT_IDLE_TIMEOUT_MS, timeoutMs)`。 */
+  readonly idleTimeoutMs?: number;
   readonly maxTokens: number;
   /** 推理强度；`default` 或省略时请求体不带 `reasoning_effort`。 */
   readonly reasoningEffort?: LlmReasoningEffort;
@@ -182,7 +185,7 @@ export async function listUpstreamModels(
   };
   external?.addEventListener("abort", onExternalAbort, { once: true });
   const timer = setTimeout(() => {
-    state.timedOut = true;
+    state.timedOut = "total";
     controller.abort();
   }, timeoutMs);
 
@@ -206,7 +209,7 @@ export async function listUpstreamModels(
     });
   } catch (error) {
     cleanup();
-    if (state.timedOut) {
+    if (state.timedOut !== false) {
       throw new LlmError("llm_timeout", "拉取模型列表超时，请稍后重试或手动输入模型名", {
         detail: `models timeout after ${String(timeoutMs)}ms`,
         cause: error,
@@ -396,7 +399,7 @@ class SseFrameCollector {
 }
 
 interface AbortState {
-  timedOut: boolean;
+  timedOut: false | "idle" | "total";
   cancelled: boolean;
 }
 
@@ -417,19 +420,55 @@ export async function* streamChatCompletion(
 
   const controller = new AbortController();
   const state: AbortState = { timedOut: false, cancelled: false };
+  const markTimeout = (reason: "idle" | "total"): void => {
+    if (state.timedOut !== false || state.cancelled) return;
+    state.timedOut = reason;
+    controller.abort();
+  };
   const onExternalAbort = (): void => {
+    if (state.timedOut !== false || state.cancelled) return;
     state.cancelled = true;
     controller.abort();
   };
   external?.addEventListener("abort", onExternalAbort, { once: true });
-  const timer = setTimeout(() => {
-    state.timedOut = true;
-    controller.abort();
+
+  const effectiveIdleTimeoutMs = Math.min(
+    config.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS,
+    config.timeoutMs,
+  );
+  const useIdleTimer = effectiveIdleTimeoutMs < config.timeoutMs;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  const armIdleTimer = (): void => {
+    if (!useIdleTimer || state.timedOut !== false || state.cancelled) return;
+    if (idleTimer !== undefined) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      markTimeout("idle");
+    }, effectiveIdleTimeoutMs);
+  };
+  const totalTimer = setTimeout(() => {
+    markTimeout("total");
   }, config.timeoutMs);
+  armIdleTimer();
 
   const cleanup = (): void => {
-    clearTimeout(timer);
+    clearTimeout(totalTimer);
+    if (idleTimer !== undefined) {
+      clearTimeout(idleTimer);
+      idleTimer = undefined;
+    }
     external?.removeEventListener("abort", onExternalAbort);
+  };
+
+  const throwIfAborted = (): void => {
+    if (state.timedOut !== false || state.cancelled) {
+      throw toUpstreamError(
+        new Error("stream aborted"),
+        state,
+        config.timeoutMs,
+        effectiveIdleTimeoutMs,
+        config.apiKey,
+      );
+    }
   };
 
   const sendChatRequest = (requestConfig: ProviderConfig): Promise<Response> =>
@@ -444,87 +483,102 @@ export async function* streamChatCompletion(
       signal: controller.signal,
     });
 
-  let response: Response;
   try {
-    response = await sendChatRequest(config);
-  } catch (error) {
-    cleanup();
-    throw toUpstreamError(error, state, config.timeoutMs, config.apiKey);
-  }
+    let response: Response;
+    try {
+      response = await sendChatRequest(config);
+      armIdleTimer();
+    } catch (error) {
+      throw toUpstreamError(error, state, config.timeoutMs, effectiveIdleTimeoutMs, config.apiKey);
+    }
 
-  if (!response.ok) {
-    const snippet = await readSnippet(response);
-    // 兼容不支持 `reasoning_effort` 的传统上游：仅在 HTTP 400 明确提及该参数时自动省略并重试一次。
-    if (
-      config.reasoningEffort !== undefined &&
-      config.reasoningEffort !== "default" &&
-      isUnsupportedReasoningEffortResponse(response.status, snippet)
-    ) {
-      try {
-        response = await sendChatRequest({ ...config, reasoningEffort: "default" });
-      } catch (error) {
-        cleanup();
-        throw toUpstreamError(error, state, config.timeoutMs, config.apiKey);
-      }
-      if (!response.ok) {
-        const retrySnippet = await readSnippet(response);
-        cleanup();
+    if (!response.ok) {
+      const snippet = await readSnippet(response);
+      throwIfAborted();
+      // 兼容不支持 `reasoning_effort` 的传统上游：仅在 HTTP 400 明确提及该参数时自动省略并重试一次。
+      if (
+        config.reasoningEffort !== undefined &&
+        config.reasoningEffort !== "default" &&
+        isUnsupportedReasoningEffortResponse(response.status, snippet)
+      ) {
+        try {
+          armIdleTimer();
+          response = await sendChatRequest({ ...config, reasoningEffort: "default" });
+          armIdleTimer();
+        } catch (error) {
+          throw toUpstreamError(error, state, config.timeoutMs, effectiveIdleTimeoutMs, config.apiKey);
+        }
+        if (!response.ok) {
+          const retrySnippet = await readSnippet(response);
+          throwIfAborted();
+          throw new LlmError("llm_upstream", `上游模型返回 HTTP ${String(response.status)}，请稍后重试`, {
+            detail: `status=${String(response.status)} body=${redactSecrets(retrySnippet, [config.apiKey])}`,
+          });
+        }
+      } else {
         throw new LlmError("llm_upstream", `上游模型返回 HTTP ${String(response.status)}，请稍后重试`, {
-          detail: `status=${String(response.status)} body=${redactSecrets(retrySnippet, [config.apiKey])}`,
+          detail: `status=${String(response.status)} body=${redactSecrets(snippet, [config.apiKey])}`,
         });
       }
-    } else {
-      cleanup();
-      throw new LlmError("llm_upstream", `上游模型返回 HTTP ${String(response.status)}，请稍后重试`, {
-        detail: `status=${String(response.status)} body=${redactSecrets(snippet, [config.apiKey])}`,
-      });
     }
-  }
 
-  const body = response.body;
-  if (body === null) {
-    cleanup();
-    throw new LlmError("llm_upstream", "上游响应没有响应体", { detail: "empty body" });
-  }
-
-  const reader = body.getReader();
-  const splitter = new LineSplitter({ keepEmptyLines: true });
-  const pending: UpstreamEvent[] = [];
-  let sawDone = false;
-  const collector = new SseFrameCollector((payload: string) => {
-    const frame = parseUpstreamFrame(payload);
-    if (frame.kind === "done") {
-      sawDone = true;
-      return;
+    const body = response.body;
+    if (body === null) {
+      throw new LlmError("llm_upstream", "上游响应没有响应体", { detail: "empty body" });
     }
-    if (frame.kind === "events") {
-      for (const event of frame.events) pending.push(event);
-    }
-  });
 
-  try {
-    for (;;) {
-      const step = await reader.read();
-      if (step.done) {
-        for (const line of splitter.flush()) collector.push(line);
-        collector.dispatch();
-      } else if (step.value !== undefined) {
-        for (const line of splitter.push(step.value)) collector.push(line);
+    const reader = body.getReader();
+    const splitter = new LineSplitter({ keepEmptyLines: true });
+    const pending: UpstreamEvent[] = [];
+    let sawDone = false;
+    let pendingFrameError: LlmError | undefined;
+    const collector = new SseFrameCollector((payload: string) => {
+      if (pendingFrameError !== undefined) return;
+      try {
+        const frame = parseUpstreamFrame(payload);
+        if (frame.kind === "done") {
+          sawDone = true;
+          return;
+        }
+        if (frame.kind === "events") {
+          for (const event of frame.events) pending.push(event);
+        }
+      } catch (error) {
+        if (error instanceof LlmError) {
+          pendingFrameError = error;
+          return;
+        }
+        throw error;
       }
-      for (const event of pending) yield event;
-      pending.length = 0;
-      if (step.done) break;
-      if (sawDone) break;
+    });
+
+    try {
+      for (;;) {
+        const step = await reader.read();
+        if (step.done) {
+          for (const line of splitter.flush()) collector.push(line);
+          collector.dispatch();
+        } else if (step.value !== undefined) {
+          if (step.value.byteLength > 0) armIdleTimer();
+          for (const line of splitter.push(step.value)) collector.push(line);
+        }
+        for (const event of pending) yield event;
+        pending.length = 0;
+        if (pendingFrameError !== undefined) throw pendingFrameError;
+        if (step.done) break;
+        if (sawDone) break;
+      }
+    } catch (error) {
+      throw toUpstreamError(error, state, config.timeoutMs, effectiveIdleTimeoutMs, config.apiKey);
+    } finally {
+      try {
+        await reader.cancel();
+      } catch {
+        // 上游已经关闭，取消失败不影响结果。
+      }
     }
-  } catch (error) {
-    throw toUpstreamError(error, state, config.timeoutMs, config.apiKey);
   } finally {
     cleanup();
-    try {
-      await reader.cancel();
-    } catch {
-      // 上游已经关闭，取消失败不影响结果。
-    }
   }
 }
 
@@ -540,14 +594,22 @@ function toUpstreamError(
   error: unknown,
   state: AbortState,
   timeoutMs: number,
+  idleTimeoutMs: number,
   apiKey: string,
 ): LlmError {
   if (error instanceof LlmError) return error;
-  if (state.timedOut) {
+  if (state.timedOut === "idle") {
+    return new LlmError(
+      "llm_timeout",
+      `上游模型连续 ${String(idleTimeoutMs)} 毫秒未返回新内容，已中止流式请求，请重试`,
+      { detail: `idle timeout after ${String(idleTimeoutMs)}ms`, cause: error },
+    );
+  }
+  if (state.timedOut === "total") {
     return new LlmError(
       "llm_timeout",
       `上游模型在 ${String(timeoutMs)} 毫秒内没有返回完整结果，请重试`,
-      { detail: `timeout after ${String(timeoutMs)}ms`, cause: error },
+      { detail: `total timeout after ${String(timeoutMs)}ms`, cause: error },
     );
   }
   if (state.cancelled) {

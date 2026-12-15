@@ -27,10 +27,16 @@ export const DEFAULT_LLM_BASE_URL = "https://api.deepseek.com/v1";
 export const DEFAULT_CHAT_MODEL = "deepseek-chat";
 
 /**
- * 整条流的最长存活时间。长卷在 16K 输出上限下可能跑一分多钟（实测约 270 token/s），
- * 60 秒会误杀正常生成；给到 3 分钟，仍能兜住真正卡死的上游。
+ * 整条流的最长总存活上限。默认 6 分钟，避免开启推理强度的长卷在接近尾声时被总时长硬掐断；
+ * 真正卡死的上游由 `DEFAULT_IDLE_TIMEOUT_MS`（相邻两块最大静默时长）提前熔断。
  */
-export const DEFAULT_TIMEOUT_MS = 180_000;
+export const DEFAULT_TIMEOUT_MS = 360_000;
+
+/**
+ * 流式空闲超时：相邻两次收到上游数据块（含 reasoning / content / 心跳）之间的最大等待时间。
+ * 每次收到新字节即重置，既能兜住首段思考耗时，又能在上游真正断流/卡死时 2 分钟内及时中止。
+ */
+export const DEFAULT_IDLE_TIMEOUT_MS = 120_000;
 
 /**
  * 单次输出上限。4096 对「19 题、150 分、每题带解析」的高三卷不够：2026-11-04 有一份
@@ -99,6 +105,8 @@ export interface LlmRuntimeConfig {
   readonly apiKey: string | null;
   readonly model: string;
   readonly timeoutMs: number;
+  /** 流式相邻两块最大静默时长（毫秒），收到新字节即重置。 */
+  readonly idleTimeoutMs: number;
   readonly maxTokens: number;
   /** 推理强度；`default` 表示请求上游时省略 `reasoning_effort`。 */
   readonly reasoningEffort: LlmReasoningEffort;
@@ -240,6 +248,7 @@ export function resolveLlmRuntimeConfig(
     apiKey,
     model,
     timeoutMs: readInteger(env, "LLM_TIMEOUT_MS", DEFAULT_TIMEOUT_MS, 1, 600_000),
+    idleTimeoutMs: readInteger(env, "LLM_IDLE_TIMEOUT_MS", DEFAULT_IDLE_TIMEOUT_MS, 1, 600_000),
     maxTokens: readInteger(env, "LLM_MAX_TOKENS", DEFAULT_MAX_TOKENS, 1, 65_536),
     reasoningEffort: readReasoningEffort(env),
     seed,

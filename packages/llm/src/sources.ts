@@ -113,6 +113,7 @@ function providerConfigOf(config: LlmRuntimeConfig, fetchImpl: FetchLike | undef
     apiKey: config.apiKey,
     model: config.model,
     timeoutMs: config.timeoutMs,
+    idleTimeoutMs: config.idleTimeoutMs,
     maxTokens: config.maxTokens,
     reasoningEffort: config.reasoningEffort,
     seed: config.seed,

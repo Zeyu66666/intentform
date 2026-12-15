@@ -218,6 +218,67 @@ describe("streamChatCompletion", () => {
     expect((error as LlmError).retryable).toBe(true);
   });
 
+  it("流式空闲超时按收块重置：持续输出超过 idleTimeoutMs 仍可完成，中途静默超过 idleTimeoutMs 及时中止", async () => {
+    const aliveStub = await startStub((res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const parts = ["a", "b", "c", "d", "e"];
+      let index = 0;
+      const interval = setInterval(() => {
+        if (index < parts.length) {
+          res.write(contentDelta(parts[index] ?? ""));
+          index += 1;
+          return;
+        }
+        clearInterval(interval);
+        res.write("data: [DONE]\n\n");
+        res.end();
+      }, 45);
+      res.on("close", () => clearInterval(interval));
+    });
+
+    // 总时长 ~270ms > idleTimeoutMs(140ms)，但每 45ms 持续出块，必须顺利跑完。
+    const events = await collect(configFor(aliveStub, { idleTimeoutMs: 140, timeoutMs: 1_000 }));
+    const content = events
+      .filter((event): event is Extract<UpstreamEvent, { kind: "content" }> => event.kind === "content")
+      .map((event) => event.delta)
+      .join("");
+    expect(content).toBe("abcde");
+
+    const stalledStub = await startStub((res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(contentDelta("partial"));
+      // 发完首块后彻底静默，不应等到总超时 timeoutMs(1000ms)
+    });
+
+    const startedAt = Date.now();
+    const error = await collect(configFor(stalledStub, { idleTimeoutMs: 110, timeoutMs: 1_500 })).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    const elapsed = Date.now() - startedAt;
+    expect(error).toBeInstanceOf(LlmError);
+    expect((error as LlmError).code).toBe("llm_timeout");
+    expect((error as LlmError).retryable).toBe(true);
+    expect((error as LlmError).detail).toContain("idle timeout");
+    expect(elapsed).toBeLessThan(900);
+  });
+
+  it("非 2xx 错误响应正文卡死被空闲计时器中止时，准确报 llm_timeout 而非误报 llm_upstream", async () => {
+    const stalledErrStub = await startStub((res) => {
+      res.writeHead(502, { "content-type": "application/json" });
+      res.write('{"error":');
+      // 故意不 end，模拟非 2xx 错误体读取中途卡死
+    });
+
+    const error = await collect(configFor(stalledErrStub, { idleTimeoutMs: 110, timeoutMs: 1_500 })).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(LlmError);
+    expect((error as LlmError).code).toBe("llm_timeout");
+    expect((error as LlmError).detail).toContain("idle timeout");
+  });
+
   it("外部 AbortSignal 取消 → llm_cancelled，不可重试", async () => {
     const stub = await startStub((res) => {
       res.writeHead(200, { "content-type": "text/event-stream" });

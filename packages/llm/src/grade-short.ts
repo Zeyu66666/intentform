@@ -124,6 +124,7 @@ export async function aiGradeShort(input: AiGradeInput): Promise<AiGradeResult> 
       apiKey: input.config.apiKey ?? "",
       model: input.config.model,
       timeoutMs: input.config.timeoutMs,
+      idleTimeoutMs: input.config.idleTimeoutMs,
       maxTokens: input.config.maxTokens,
       reasoningEffort: input.config.reasoningEffort,
       seed: input.config.seed,
