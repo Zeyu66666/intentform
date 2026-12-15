@@ -66,6 +66,16 @@ export const BLOOM_LEVELS = [
 
 export type BloomLevel = (typeof BLOOM_LEVELS)[number];
 
+/** 题目预览、编辑差异和统计表共用同一组教学用语。 */
+export const BLOOM_LABELS: Readonly<Record<BloomLevel, string>> = {
+  remember: "背诵",
+  understand: "解释",
+  apply: "套用",
+  analyze: "拆解",
+  evaluate: "判断",
+  create: "设计",
+};
+
 /** 表单种类：`quiz` 判分出看板；`survey` 只收集，禁止出现 `answer` / `score`。 */
 export const FORM_KINDS = ["quiz", "survey"] as const;
 
@@ -86,11 +96,31 @@ export const LIMITS = {
   titleMax: 500,
   formTitleMax: 200,
   optionTextMax: 200,
+  /** 精确数值运算的单个输入上限，避免无界大整数。 */
+  numericInputMax: 500,
+  /** 最简根式只对有界正整数做平方因子检查，超出范围不猜测。 */
+  simplifiedRadicandMax: 1_000_000,
+  linearSegmentsMax: 4,
+  linearSlopeMax: 20,
+  plotXMax: 50,
+  plotYMax: 200,
+  parabolaAMax: 10,
+  parabolaTermMax: 20,
+  motionPointsMin: 2,
+  motionPointsMax: 8,
+  motionTimeMax: 1000,
+  motionValueMax: 1000,
+  fillInputMax: 200,
+  regenerateInstructionMax: 300,
   explanationMax: 1000,
   shortDefaultMaxLength: 500,
   shortMaxLengthCap: 2000,
   scoreMax: 100,
   fieldsMax: 100,
+  remedialTargetsMax: 12,
+  remedialQuestionsMin: 3,
+  remedialQuestionsDefault: 6,
+  remedialQuestionsMax: 20,
   /** 选项数量（R4）。 */
   optionsMin: 2,
   optionsMax: 8,

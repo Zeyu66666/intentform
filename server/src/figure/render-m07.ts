@@ -132,12 +132,12 @@ export function renderM07(spec: Readonly<M07FigureSpec>): FigureRenderOutput {
   const radiusSvg = R * scale;
   const body: string[] = [];
 
-  // 3. 主圆
+  // 3. 主圆（纯黑白印刷线稿，无灰底填充）
   body.push(
     svgCircle(centerSvg.x, centerSvg.y, radiusSvg, {
-      fill: FIGURE_COLORS.surface,
+      fill: "none",
       stroke: FIGURE_COLORS.ink,
-      strokeWidth: 2.2,
+      strokeWidth: 1.8,
     }),
   );
 
@@ -154,15 +154,15 @@ export function renderM07(spec: Readonly<M07FigureSpec>): FigureRenderOutput {
       const s2 = toSvg(p2.world);
       body.push(
         svgLine(centerSvg.x, centerSvg.y, s1.x, s1.y, {
-          stroke: FIGURE_COLORS.muted,
-          strokeWidth: 1.5,
+          stroke: FIGURE_COLORS.ink,
+          strokeWidth: 1.3,
           dashArray: "5 4",
         }),
       );
       body.push(
         svgLine(centerSvg.x, centerSvg.y, s2.x, s2.y, {
-          stroke: FIGURE_COLORS.muted,
-          strokeWidth: 1.5,
+          stroke: FIGURE_COLORS.ink,
+          strokeWidth: 1.3,
           dashArray: "5 4",
         }),
       );
@@ -176,9 +176,9 @@ export function renderM07(spec: Readonly<M07FigureSpec>): FigureRenderOutput {
       const arcRadius = clamp(radiusSvg * 0.25, 16, 30);
 
       if (Math.abs(angleDeg - 90) < 0.5) {
-        body.push(svgRightAngleMark(centerSvg, d1, d2, 11, FIGURE_COLORS.accent));
+        body.push(svgRightAngleMark(centerSvg, d1, d2, 11, FIGURE_COLORS.ink));
       } else if (angleDeg > 1 && angleDeg < 179) {
-        body.push(drawArcBetweenDirs(centerSvg, d1, d2, arcRadius, FIGURE_COLORS.accent));
+        body.push(drawArcBetweenDirs(centerSvg, d1, d2, arcRadius, FIGURE_COLORS.ink));
       }
 
       const bisectorRaw = vecAdd(d1, d2);
@@ -194,7 +194,7 @@ export function renderM07(spec: Readonly<M07FigureSpec>): FigureRenderOutput {
           {
             fontSize: 11.5,
             fontWeight: "600",
-            fill: FIGURE_COLORS.accent,
+            fill: FIGURE_COLORS.ink,
             halo: true,
           },
         ),
@@ -213,7 +213,7 @@ export function renderM07(spec: Readonly<M07FigureSpec>): FigureRenderOutput {
       }
       const s1 = toSvg(p1.world);
       const s2 = toSvg(p2.world);
-      body.push(svgLine(s1.x, s1.y, s2.x, s2.y, { stroke: FIGURE_COLORS.ink, strokeWidth: 1.9 }));
+      body.push(svgLine(s1.x, s1.y, s2.x, s2.y, { stroke: FIGURE_COLORS.ink, strokeWidth: 1.7 }));
     }
   }
 
@@ -227,8 +227,8 @@ export function renderM07(spec: Readonly<M07FigureSpec>): FigureRenderOutput {
       if (!drawnRadii.has(tan.at.label)) {
         body.push(
           svgLine(centerSvg.x, centerSvg.y, atSvg.x, atSvg.y, {
-            stroke: FIGURE_COLORS.muted,
-            strokeWidth: 1.5,
+            stroke: FIGURE_COLORS.ink,
+            strokeWidth: 1.3,
             dashArray: "5 4",
           }),
         );
@@ -236,20 +236,20 @@ export function renderM07(spec: Readonly<M07FigureSpec>): FigureRenderOutput {
       }
       const dirToCenter = vecUnit(vecSub(centerSvg, atSvg));
       const dirAlongTan = vecUnit(vecSub(p2Svg, atSvg));
-      body.push(svgRightAngleMark(atSvg, dirToCenter, dirAlongTan, 10, FIGURE_COLORS.accent));
+      body.push(svgRightAngleMark(atSvg, dirToCenter, dirAlongTan, 10, FIGURE_COLORS.ink));
     }
 
     body.push(
       svgLine(p1Svg.x, p1Svg.y, p2Svg.x, p2Svg.y, {
-        stroke: FIGURE_COLORS.accent,
-        strokeWidth: 2.1,
+        stroke: FIGURE_COLORS.ink,
+        strokeWidth: 1.7,
       }),
     );
   }
 
-  // 7. 圆心点与圆心标签
+  // 7. 圆心极细标记与圆心标签
   if (spec.showCenter !== false) {
-    body.push(svgCircle(centerSvg.x, centerSvg.y, 3.2, { fill: FIGURE_COLORS.ink }));
+    body.push(svgCircle(centerSvg.x, centerSvg.y, 1.8, { fill: FIGURE_COLORS.ink }));
     const centerLabel = spec.centerLabel ?? "O";
     body.push(
       svgText(
@@ -257,9 +257,9 @@ export function renderM07(spec: Readonly<M07FigureSpec>): FigureRenderOutput {
         clamp(centerSvg.y + 13, 16, FIGURE_HEIGHT - 16),
         centerLabel,
         {
-          fontSize: 13.5,
+          fontSize: 14,
           fontStyle: "italic",
-          fontWeight: "700",
+          fontWeight: "600",
           fill: FIGURE_COLORS.ink,
           halo: true,
         },
@@ -267,26 +267,20 @@ export function renderM07(spec: Readonly<M07FigureSpec>): FigureRenderOutput {
     );
   }
 
-  // 8. 圆周点与径向外推标签
+  // 8. 圆周点径向外推字母（斜体清晰字形，不画大圆点）
   for (const pt of orderedPoints) {
     const ptSvg = toSvg(pt.world);
     const outwardSvg: Point2D = { x: pt.radialWorld.x, y: -pt.radialWorld.y };
-    const labelPos = vecAdd(ptSvg, vecScale(outwardSvg, 18));
-    body.push(
-      svgCircle(ptSvg.x, ptSvg.y, 3.6, {
-        fill: FIGURE_COLORS.ink,
-        stroke: FIGURE_COLORS.white,
-        strokeWidth: 1.3,
-      }),
-    );
+    const labelPos = vecAdd(ptSvg, vecScale(outwardSvg, 16));
     body.push(
       svgText(
         clamp(labelPos.x, 16, FIGURE_WIDTH - 16),
         clamp(labelPos.y, 16, FIGURE_HEIGHT - 16),
         pt.label,
         {
-          fontSize: 13.5,
-          fontWeight: "700",
+          fontSize: 14,
+          fontStyle: "italic",
+          fontWeight: "600",
           fill: FIGURE_COLORS.ink,
           halo: true,
         },

@@ -41,6 +41,17 @@ function input(config: SupplementInput["config"], extra: Partial<SupplementInput
 const mockConfig = resolveLlmRuntimeConfig("mock", {}, {});
 
 describe("mockSupplementItem", () => {
+  it("历史基础练习补一道运算题，题干和解析不带内部编号", () => {
+    const form = schema();
+    form.meta.objectives = [{ id: "kp_basic", name: "kp_basic" }];
+    const item = mockSupplementItem(input(mockConfig, { schema: form, knowledgePoint: "kp_basic" }));
+    expect(item.title).toContain("18-3\\times4");
+    expect(item).toMatchObject({ type: "single", answer: "b", knowledgePoint: "kp_basic" });
+    if (item.type !== "single") throw new Error("应为选择题");
+    expect(item.explanation).toContain("18-12=6");
+    expect([item.title, item.explanation].join(" ")).not.toContain("kp_basic");
+  });
+
   it("产出一道合法单选题，知识点与层级钉在请求上", () => {
     const item = mockSupplementItem(input(mockConfig));
     expect(item.type).toBe("single");
@@ -124,7 +135,7 @@ describe("parseSupplementItem", () => {
 describe("supplementItem", () => {
   it("replay 没有录像时明确报错，不回落 mock", async () => {
     const replay = resolveLlmRuntimeConfig("replay", {}, {});
-    await expect(supplementItem(input(replay))).rejects.toThrowError(/还没有回放录像/);
+    await expect(supplementItem(input(replay))).rejects.toThrowError(/没有可回放的补题记录。请切换到在线生成或离线演示/);
   });
 
   it("live 走假 fetch：抠 JSON 后仍做结构校验", async () => {

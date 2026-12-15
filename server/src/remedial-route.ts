@@ -11,6 +11,8 @@
 
 import {
   buildRemedialPlan,
+  demoTitleForDisplay,
+  formForDisplay,
   formSchema,
   remedialBlueprintRequestSchema,
   type ItemStat,
@@ -20,7 +22,7 @@ import {
 } from "@intentform/schema";
 import { itemStatsOf, loadGradesBySubmission, masteryMatrixOf } from "./analytics-route.ts";
 import { findVersion } from "./db/forms.ts";
-import { listSubmissionsByVersion } from "./db/submissions.ts";
+import { submissionsForAnalysis } from "./submission-selection.ts";
 import { requireOwnedForm } from "./forms-route.ts";
 import {
   describeZodError,
@@ -95,21 +97,26 @@ export async function handleRemedialBlueprint(ctx: RouteContext): Promise<void> 
     sendApiError(ctx.res, "internal", "版本快照损坏");
     return;
   }
-  const schema = schemaResult.data;
+  const schema = formForDisplay(schemaResult.data);
   if (schema.meta.kind !== "quiz") {
     sendApiError(ctx.res, "unprocessable", "问卷类表单不支持生成薄弱点巩固卷");
     return;
   }
 
   // 严格只聚合目标版本的提交，禁止跨版本合并。
-  const rows = listSubmissionsByVersion(ctx.db, form.id, version.id);
+  const { effectiveRows: rows } = submissionsForAnalysis(ctx.db, form.id, version.id);
   const gradesBySubmission = loadGradesBySubmission(ctx.db, rows);
   const itemStats = itemStatsOf(schema, rows);
   const masteryMatrix = masteryMatrixOf(schema, rows, gradesBySubmission, itemStats);
+  const points = new Set(masteryMatrix.rows.map(row => row.objectiveId));
+  if (parsed.data.targets.some(target => !points.has(target.objectiveId))) {
+    sendApiError(ctx.res, "unprocessable", "这版测验中找不到所选知识点，请刷新看板后重新选择。");
+    return;
+  }
   const distractorStems = distractorStemsOf(itemStats);
 
   const planInput: RemedialAggregateInput = {
-    sourceTitle: form.title,
+    sourceTitle: demoTitleForDisplay(form.title, schemaResult.data),
     objectives: schema.meta.objectives.map((obj) => ({ id: obj.id, name: obj.name })),
     masteryMatrix,
     targets: parsed.data.targets,

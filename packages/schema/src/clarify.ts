@@ -67,13 +67,13 @@ export function inferFormKind(requirement: string): FormKind {
  * 题量：「N 题」「N 道」「十道题」。
  * 用前置字符排除「第 N 题」——那是题号，不是题量。
  */
-const COUNT_RE = /(?:^|[^第])\s*(?:\d+|[一二两三四五六七八九十]+)\s*(?:道|题)/;
+const COUNT_RE = /(?<![第0-9零一二两三四五六七八九十百])(?:\d+|[零一二两三四五六七八九十百]+)(?:道|题)|题量[:为=][0-9零一二两三四五六七八九十百]+/u;
 
 /** 分值：「每题 5 分」「共 100 分」「满分 50 分」。`30 分钟` 不算。 */
-const SCORE_RE = /(?:\d+|[一二两三四五六七八九十]+)\s*分(?!钟)/;
+const SCORE_RE = /(?:\d+|[零一二两三四五六七八九十百]+)分(?!钟|之|米|贝|秒|子|母)|(?:总分|满分)[:为=][0-9零一二两三四五六七八九十百]+/u;
 
 /** 题型：出现任意一种就认为需求对题型有话说。 */
-const TYPES_RE = /单选|多选|填空|简答|判断|问答|论述|量表|连线|计算题/;
+const TYPES_RE = /单选|多选|选择题|单项选择|多项选择|填空|简答|解答题|判断|问答|论述|量表|连线|计算题|数值题/u;
 
 /**
  * 知识点：显式提到知识点/考点/章节/单元/大纲/课本，或「Unit 3」「第三章」，
@@ -103,8 +103,9 @@ export function detectMissingSlots(
 ): readonly ClarifySlotId[] {
   const missing: ClarifySlotId[] = [];
   if (!QUIZ_WORDS.test(requirement) && !SURVEY_WORDS.test(requirement)) missing.push("scene");
-  if (!COUNT_RE.test(requirement)) missing.push("count");
-  if (kind === "quiz" && !SCORE_RE.test(requirement)) missing.push("score");
+  const compact = requirement.normalize("NFKC").replace(/\s+/gu, "");
+  if (!COUNT_RE.test(compact)) missing.push("count");
+  if (kind === "quiz" && !SCORE_RE.test(compact)) missing.push("score");
   if (!TYPES_RE.test(requirement)) missing.push("types");
   if (kind === "quiz" && !KNOWLEDGE_RE.test(requirement) && !SUBJECT_RE.test(requirement)) {
     missing.push("knowledge");

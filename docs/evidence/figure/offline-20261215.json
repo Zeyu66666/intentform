@@ -1,0 +1,17 @@
+{
+  "mode": "mock",
+  "promptVersion": "figure.v4",
+  "engineVersion": "svg-engine.v6",
+  "finishedAt": "2026-12-15T15:28:31.134Z",
+  "benchmarkSha256": "54bb06d531b8a0183b29fc7edb6c83262c7b49fb2a43170960505481e427268c",
+  "total": 36,
+  "templateMatchCount": 36,
+  "firstRoundPassCount": 36,
+  "passAfterRepairCount": 36,
+  "svgOkCount": 36,
+  "deterministicOkCount": 36,
+  "antiSpoilerTotal": 5,
+  "antiSpoilerPassCount": 5,
+  "probeCount": 4,
+  "probesPassed": 4
+}

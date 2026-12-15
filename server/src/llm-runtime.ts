@@ -8,18 +8,37 @@
  * Key 只进不出：`publicSettings()` 只回 `hasApiKey`，任何响应/日志都不含 Key。
  */
 
+import type { LlmReasoningEffort } from "@intentform/schema";
 import {
   LlmError,
+  listUpstreamModels,
   resolveLlmRuntimeConfig,
   type LlmMode,
   type LlmRuntimeConfig,
+  type ModelsFetchLike,
 } from "@intentform/llm";
 import { isProductionEnvironment } from "./security.ts";
+
+/** 默认联网参考搜索端点：DeepSeek 官方搜索工具 API（需显式配置搜索 Key 且仅 live 勾选时才外呼）。 */
+export const DEFAULT_SEARCH_BASE_URL = "https://api.deepseek.com/v1/tools/search";
+
+export interface LlmModelsQueryInput {
+  readonly mode?: LlmMode;
+  readonly baseUrl?: string;
+  readonly apiKey?: string;
+}
+
+export interface LlmModelsQueryResult {
+  readonly models: readonly string[];
+  readonly source: "upstream" | "offline";
+}
 
 export interface LlmSettingsInput {
   readonly mode: LlmMode;
   readonly baseUrl: string;
   readonly model: string;
+  /** 推理强度；省略 = 保持当前值。 */
+  readonly reasoningEffort?: LlmReasoningEffort;
   /** 省略 = 保持原 Key；空串 = 清空。 */
   readonly apiKey?: string;
   /** 联网参考搜索端点；省略 = 保持，空串 = 不配置。 */
@@ -32,6 +51,7 @@ export interface LlmPublicSettings {
   readonly mode: LlmMode;
   readonly baseUrl: string;
   readonly model: string;
+  readonly reasoningEffort: LlmReasoningEffort;
   readonly hasApiKey: boolean;
   readonly searchBaseUrl: string;
   readonly hasSearchKey: boolean;
@@ -48,6 +68,28 @@ export interface LlmRuntime {
   readonly publicSettings: () => LlmPublicSettings;
   readonly searchSettings: () => LlmSearchSettings;
   readonly update: (input: LlmSettingsInput) => LlmPublicSettings;
+  readonly listModels: (
+    input?: LlmModelsQueryInput,
+    options?: { readonly fetchImpl?: ModelsFetchLike },
+  ) => Promise<LlmModelsQueryResult>;
+}
+
+function normalizeModelBaseUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new LlmError("llm_config", "API 端点不是合法 URL", {
+      detail: `received ${JSON.stringify(raw)}`,
+    });
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new LlmError("llm_config", "API 端点只支持 http/https", {
+      detail: `protocol ${parsed.protocol}`,
+    });
+  }
+  return trimmed;
 }
 
 /**
@@ -81,7 +123,9 @@ export function createLlmRuntime(initial: LlmRuntimeConfig, rawEnv: NodeJS.Proce
   let apiKey: string | null = initial.apiKey;
   // 搜索配置与模型配置分开存：它不参与 `resolveLlmRuntimeConfig`（那是上游模型的配置），
   // 但同样只活在进程内存里，重启后回到环境变量。
-  let searchBaseUrl = normalizeSearchBaseUrl(rawEnv["SEARCH_BASE_URL"] ?? "");
+  let searchBaseUrl = normalizeSearchBaseUrl(
+    rawEnv["SEARCH_BASE_URL"] === undefined ? DEFAULT_SEARCH_BASE_URL : rawEnv["SEARCH_BASE_URL"],
+  );
   const deployedSearchBaseUrl = searchBaseUrl;
   let searchApiKey = (rawEnv["SEARCH_API_KEY"] ?? "").trim();
 
@@ -89,6 +133,7 @@ export function createLlmRuntime(initial: LlmRuntimeConfig, rawEnv: NodeJS.Proce
     mode: LlmMode,
     nextBaseUrl: string,
     nextModel: string,
+    nextReasoningEffort: LlmReasoningEffort,
     nextKey: string | null,
   ): LlmRuntimeConfig => {
     const env: NodeJS.ProcessEnv = {
@@ -96,6 +141,7 @@ export function createLlmRuntime(initial: LlmRuntimeConfig, rawEnv: NodeJS.Proce
       LLM_MODE: mode,
       LLM_BASE_URL: nextBaseUrl,
       LLM_CHAT_MODEL: nextModel,
+      LLM_REASONING_EFFORT: nextReasoningEffort,
       LLM_API_KEY: nextKey ?? "",
     };
     return resolveLlmRuntimeConfig(mode, env, {});
@@ -109,6 +155,7 @@ export function createLlmRuntime(initial: LlmRuntimeConfig, rawEnv: NodeJS.Proce
       mode: current.mode,
       baseUrl: current.baseUrl,
       model: current.model,
+      reasoningEffort: current.reasoningEffort,
       hasApiKey: apiKey !== null && apiKey !== "",
       searchBaseUrl,
       hasSearchKey: searchApiKey !== "",
@@ -131,9 +178,10 @@ export function createLlmRuntime(initial: LlmRuntimeConfig, rawEnv: NodeJS.Proce
         input.searchApiKey === undefined
           ? (nextSearchBaseUrl === searchBaseUrl ? searchApiKey : "")
           : input.searchApiKey.trim();
+      const nextReasoningEffort = input.reasoningEffort ?? current.reasoningEffort;
       // 先解析成功再赋值：非法端点/缺 Key 时连「下一次重试要用的端点」也不能被改脏，
       // 否则教师改回合法值时会带着上一笔坏输入一起失败。
-      const next = rebuild(input.mode, input.baseUrl, input.model, nextKey);
+      const next = rebuild(input.mode, input.baseUrl, input.model, nextReasoningEffort, nextKey);
       if (isProductionEnvironment(rawEnv) &&
           (next.baseUrl !== initial.baseUrl || nextSearchBaseUrl !== deployedSearchBaseUrl)) {
         throw new LlmError("llm_config", "生产环境请在部署配置中修改模型和搜索端点");
@@ -146,10 +194,38 @@ export function createLlmRuntime(initial: LlmRuntimeConfig, rawEnv: NodeJS.Proce
         mode: next.mode,
         baseUrl: next.baseUrl,
         model: next.model,
+        reasoningEffort: next.reasoningEffort,
         hasApiKey: nextKey !== null && nextKey !== "",
         searchBaseUrl: nextSearchBaseUrl,
         hasSearchKey: nextSearchKey !== "",
       };
+    },
+    listModels: async (input = {}, options = {}) => {
+      const mode = input.mode ?? current.mode;
+      const targetBaseUrl =
+        input.baseUrl === undefined || input.baseUrl.trim() === ""
+          ? current.baseUrl
+          : normalizeModelBaseUrl(input.baseUrl);
+      if (isProductionEnvironment(rawEnv) && targetBaseUrl !== initial.baseUrl) {
+        throw new LlmError("llm_config", "生产环境仅允许查询部署配置的模型端点");
+      }
+      if (mode === "mock" || mode === "replay") {
+        const offline = new Set<string>([current.model, "deepseek-chat", "deepseek-reasoner"]);
+        return {
+          source: "offline",
+          models: [...offline].filter((entry) => entry.trim() !== ""),
+        };
+      }
+      // 更换端点时绝不沿用旧端点的 Key，防止凭据泄漏到第三方主机。
+      const sameEndpoint = targetBaseUrl === current.baseUrl;
+      const providedKey = input.apiKey?.trim() ?? "";
+      const resolvedKey = providedKey !== "" ? providedKey : sameEndpoint ? apiKey : null;
+      const models = await listUpstreamModels({
+        baseUrl: targetBaseUrl,
+        apiKey: resolvedKey,
+        ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
+      });
+      return { source: "upstream", models };
     },
   };
 }

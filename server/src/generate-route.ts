@@ -39,8 +39,8 @@ import {
   type FormKind,
 } from "@intentform/schema";
 
-/** 请求体上限：4000 字需求 + JSON 包装，64KiB 足够，也挡住无脑大包。 */
-export const MAX_REQUEST_BYTES = 64 * 1024;
+/** 请求体上限：4000 字需求 + 40 题满配中文逐题蓝图序列化（实测 ~83–140 KiB），256 KiB 足以容纳合法请求且拦住恶意大包。 */
+export const MAX_REQUEST_BYTES = 256 * 1024;
 
 export const GENERATE_PATH = "/api/generate";
 
@@ -201,6 +201,14 @@ export function parseGenerateBody(text: string): RequirementParseResult {
     }
     blueprint = parsedBlueprint.blueprint;
   }
+  if (blueprint !== undefined && kindResult.data !== undefined && kindResult.data !== blueprint.kind) {
+    return {
+      ok: false,
+      status: 400,
+      error: "blueprint_kind_mismatch",
+      message: `请求品类（${kindResult.data}）与蓝图品类（${blueprint.kind}）不一致，请重新规划或切换回对应品类`,
+    };
+  }
   const rawVerifyAnswers = (parsed as Record<string, unknown>)["verifyAnswers"];
   if (rawVerifyAnswers !== undefined && typeof rawVerifyAnswers !== "boolean") {
     return {
@@ -211,6 +219,8 @@ export function parseGenerateBody(text: string): RequirementParseResult {
     };
   }
 
+  const effectiveKind = kindResult.data ?? blueprint?.kind;
+
   return {
     ok: true,
     request: {
@@ -218,7 +228,7 @@ export function parseGenerateBody(text: string): RequirementParseResult {
       composedRequirement,
       clarifyNote: describeClarifications(clarifications),
       ...(blueprint === undefined ? {} : { blueprint }),
-      ...(kindResult.data === undefined ? {} : { kind: kindResult.data }),
+      ...(effectiveKind === undefined ? {} : { kind: effectiveKind }),
       ...(rawVerifyAnswers === undefined ? {} : { verifyAnswers: rawVerifyAnswers }),
     },
   };

@@ -9,7 +9,7 @@
  * - 标注入射角、反射角与折射角圆弧及角度值
  */
 
-import type { P06FigureSpec } from "@intentform/schema";
+import { refractionAngle, type P06FigureSpec } from "@intentform/schema";
 
 import {
   clamp,
@@ -39,6 +39,39 @@ const BOX_TOP = 24;
 const BOX_BOTTOM = 316;
 const INTERFACE_Y = 170;
 const HIT_X = 280;
+
+function mediumName(label: string | undefined, fallback: string, protectedLabel: boolean): string {
+  const name = label?.trim();
+  if (!name) return fallback;
+  if (protectedLabel) {
+    // 历史图可能把数值或结论直接写在名称中。只保留常见介质或简短的题设代号。
+    const known = /^(空气|玻璃|真空|水|air|glass|water|vacuum)(?=$|[ （(，,])/iu.exec(name)?.[1];
+    if (known) return mediumName(known, fallback, false);
+    return /^(?:介质)?(?:[A-Za-z甲乙丙丁]|[12])$/u.test(name) ? name : fallback;
+  }
+  switch (name.toLowerCase()) {
+    case "air": return "空气";
+    case "water": return "水";
+    case "glass": return "玻璃";
+    case "vacuum": return "真空";
+    default: return name;
+  }
+}
+
+function indexText(value: number): string {
+  if (value === 4/3) return "=4/3";
+  if (value === Math.SQRT2) return "=√2";
+  if (value === Math.sqrt(3)) return "=√3";
+  const rounded = Number(value.toFixed(5));
+  return (rounded === value ? "=" : "≈") + String(rounded);
+}
+
+/** 小角度时把字放在光线外侧，大角度时移至法线一侧，给光线中段的箭头留白。 */
+function angleOffset(radians: number): Point2D {
+  return radians >= Math.PI / 3
+    ? {x:22,y:90}
+    : {x:Math.max(32, 90 * Math.sin(radians) + 24), y:72 * Math.cos(radians)};
+}
 
 function midRayChevron(from: Point2D, to: Point2D, color: string): string {
   const mid = vecAdd(from, vecScale(vecSub(to, from), 0.52));
@@ -75,8 +108,9 @@ export function renderP06(spec: Readonly<P06FigureSpec>): FigureRenderOutput {
   const botH = BOX_BOTTOM - INTERFACE_Y;
 
   // 1. 两种介质填充与光密介质斜线纹（黑白打印亦可清晰区分）
-  const medium1Denser = spec.n1 > spec.n2 + 1e-6;
-  const medium2Denser = spec.n2 > spec.n1 + 1e-6;
+  const hideIndices = spec.hideIndices || spec.schematicRefraction;
+  const medium1Denser = !hideIndices && spec.n1 > spec.n2 + 1e-6;
+  const medium2Denser = !hideIndices && spec.n2 > spec.n1 + 1e-6;
 
   body.push(
     `<rect x="${fmt(BOX_LEFT)}" y="${fmt(BOX_TOP)}" width="${fmt(boxW)}" height="${fmt(topH)}" fill="${medium1Denser ? FIGURE_COLORS.accentFill : FIGURE_COLORS.white}"/>`,
@@ -90,7 +124,7 @@ export function renderP06(spec: Readonly<P06FigureSpec>): FigureRenderOutput {
   body.push(
     `<rect x="${fmt(BOX_LEFT)}" y="${fmt(INTERFACE_Y)}" width="${fmt(boxW)}" height="${fmt(botH)}" fill="${medium2Denser ? FIGURE_COLORS.accentFill : FIGURE_COLORS.surface}"/>`,
   );
-  if (medium2Denser || !medium1Denser) {
+  if (!hideIndices && (medium2Denser || !medium1Denser)) {
     body.push(
       `<rect x="${fmt(BOX_LEFT)}" y="${fmt(INTERFACE_Y)}" width="${fmt(boxW)}" height="${fmt(botH)}" fill="url(#p06-dense-hatch)" opacity="${medium2Denser ? "0.6" : "0.3"}"/>`,
     );
@@ -103,10 +137,11 @@ export function renderP06(spec: Readonly<P06FigureSpec>): FigureRenderOutput {
   body.push(svgLine(BOX_LEFT, INTERFACE_Y, BOX_RIGHT, INTERFACE_Y, { stroke: FIGURE_COLORS.ink, strokeWidth: 2.2 }));
 
   // 介质标签
-  const m1Name = spec.medium1Label ?? "介质 1";
-  const m2Name = spec.medium2Label ?? "介质 2";
+  const protectedLabel = !!spec.incidentOnly || !!hideIndices || spec.showAngles === false;
+  const m1Name = mediumName(spec.medium1Label, "介质 1",protectedLabel);
+  const m2Name = mediumName(spec.medium2Label, "介质 2",protectedLabel);
   body.push(
-    svgText(BOX_LEFT + 12, BOX_TOP + 18, `${m1Name} (n1=${fmtNum(spec.n1)})`, {
+    svgText(BOX_LEFT + 12, BOX_TOP + 18, hideIndices ? m1Name : `${m1Name} (n1${indexText(spec.n1)})`, {
       fontSize: 12,
       fontWeight: "600",
       fill: FIGURE_COLORS.ink,
@@ -115,7 +150,7 @@ export function renderP06(spec: Readonly<P06FigureSpec>): FigureRenderOutput {
     }),
   );
   body.push(
-    svgText(BOX_LEFT + 12, BOX_BOTTOM - 16, `${m2Name} (n2=${fmtNum(spec.n2)})`, {
+    svgText(BOX_LEFT + 12, BOX_BOTTOM - 16, hideIndices ? m2Name : `${m2Name} (n2${indexText(spec.n2)})`, {
       fontSize: 12,
       fontWeight: "600",
       fill: FIGURE_COLORS.ink,
@@ -148,7 +183,7 @@ export function renderP06(spec: Readonly<P06FigureSpec>): FigureRenderOutput {
   body.push(midRayChevron(incStart, hit, FIGURE_COLORS.accent));
 
   // 4. 反射光线（reflection 或 both）
-  const drawReflection = spec.phenomenon === "reflection" || spec.phenomenon === "both";
+  const drawReflection = !spec.incidentOnly && (spec.phenomenon === "reflection" || spec.phenomenon === "both");
   if (drawReflection) {
     const refDir: Point2D = { x: Math.sin(theta1Rad), y: -Math.cos(theta1Rad) };
     const refLen = fitRayLength(hit, refDir, 152);
@@ -158,17 +193,19 @@ export function renderP06(spec: Readonly<P06FigureSpec>): FigureRenderOutput {
   }
 
   // 5. 折射光线（refraction 或 both，含全反射边界处理）
-  const wantRefraction = spec.phenomenon === "refraction" || spec.phenomenon === "both";
-  let refractedAngleDeg: number | null = null;
-  let totalInternalReflection = false;
+  const wantRefraction = !spec.incidentOnly && (spec.phenomenon === "refraction" || spec.phenomenon === "both");
+  const refractedAngleDeg = wantRefraction ? refractionAngle(spec) : undefined;
 
-  if (wantRefraction) {
-    const sinTheta2 = (spec.n1 / spec.n2) * Math.sin(theta1Rad);
-    if (sinTheta2 >= 0.999) {
-      totalInternalReflection = true;
+  if (wantRefraction && spec.schematicRefraction && refractedAngleDeg !== undefined) {
+    body.push(svgText(BOX_RIGHT - 12, BOX_BOTTOM - 16, "折射方向示意", {
+      fontSize:12, fontWeight:"600", fill:FIGURE_COLORS.muted, anchor:"end", halo:true,
+    }));
+  }
+  if (wantRefraction && (!spec.schematicRefraction || refractedAngleDeg !== undefined)) {
+    if (refractedAngleDeg === undefined) {
       const criticalDeg = (Math.asin(clamp(spec.n2 / spec.n1, 0, 1)) * 180) / Math.PI;
       warnings.push(
-        `发生全反射（入射角 ${fmtNum(spec.incidentAngleDeg)}° ≥ 临界角 ${fmtNum(criticalDeg)}°），无折射出射光线`,
+        `入射角大于临界角（约 ${fmtNum(criticalDeg)}°），发生全反射，没有折射光线。`,
       );
       // 沿分界面虚线提示无折射出射
       body.push(
@@ -179,7 +216,7 @@ export function renderP06(spec: Readonly<P06FigureSpec>): FigureRenderOutput {
         }),
       );
       body.push(
-        svgText(HIT_X + 120, INTERFACE_Y + 28, `全反射（无折射出射，θc≈${fmtNum(criticalDeg)}°）`, {
+        svgText(HIT_X + 120, INTERFACE_Y + 28, spec.hideIndices ? "全反射" : `全反射（无折射出射，θc≈${fmtNum(criticalDeg)}°）`, {
           fontSize: 11,
           fontWeight: "600",
           fill: FIGURE_COLORS.muted,
@@ -195,13 +232,17 @@ export function renderP06(spec: Readonly<P06FigureSpec>): FigureRenderOutput {
         body.push(midRayChevron(hit, tirEnd, FIGURE_COLORS.ink));
       }
     } else {
-      const theta2Rad = Math.asin(clamp(sinTheta2, 0, 1));
-      refractedAngleDeg = (theta2Rad * 180) / Math.PI;
+      const theta2Rad = refractedAngleDeg * Math.PI / 180;
       const refractDir: Point2D = { x: Math.sin(theta2Rad), y: Math.cos(theta2Rad) };
       const refractLen = fitRayLength(hit, refractDir, 152);
       const refractEnd = vecAdd(hit, vecScale(refractDir, refractLen));
-      body.push(svgLine(hit.x, hit.y, refractEnd.x, refractEnd.y, { stroke: FIGURE_COLORS.ink, strokeWidth: 2.2 }));
-      body.push(midRayChevron(hit, refractEnd, FIGURE_COLORS.ink));
+      const grazing = refractedAngleDeg >= 86;
+      const rayColor = grazing ? FIGURE_COLORS.accent : FIGURE_COLORS.ink;
+      if (grazing) {
+        body.push(svgLine(hit.x, hit.y, refractEnd.x, refractEnd.y, { stroke: FIGURE_COLORS.white, strokeWidth: 5 }));
+      }
+      body.push(svgLine(hit.x, hit.y, refractEnd.x, refractEnd.y, { stroke: rayColor, strokeWidth: 2.2 }));
+      body.push(midRayChevron(hit, refractEnd, rayColor));
     }
   }
 
@@ -223,12 +264,12 @@ export function renderP06(spec: Readonly<P06FigureSpec>): FigureRenderOutput {
         { stroke: FIGURE_COLORS.accent, strokeWidth: 1.4 },
       ),
     );
-    const incHalf = theta1Rad / 2;
+    const offset = angleOffset(theta1Rad);
+    const incidentText = Number(spec.incidentAngleDeg.toFixed(6));
+    const angleText = (incidentText === spec.incidentAngleDeg ? "=" : "≈") + String(incidentText) + "°";
     body.push(
       svgText(
-        clamp(HIT_X - (rInc + 22) * Math.sin(incHalf), BOX_LEFT + 28, HIT_X - 18),
-        clamp(INTERFACE_Y - (rInc + 20) * Math.cos(incHalf), BOX_TOP + 24, INTERFACE_Y - 14),
-        `θ1=${fmtNum(spec.incidentAngleDeg)}°`,
+        HIT_X - offset.x, INTERFACE_Y - offset.y, "θ1" + angleText,
         { fontSize: 11, fontWeight: "600", fill: FIGURE_COLORS.accent, anchor: "end", halo: true },
       ),
     );
@@ -249,16 +290,14 @@ export function renderP06(spec: Readonly<P06FigureSpec>): FigureRenderOutput {
       );
       body.push(
         svgText(
-          clamp(HIT_X + (rRef + 22) * Math.sin(incHalf), HIT_X + 18, BOX_RIGHT - 28),
-          clamp(INTERFACE_Y - (rRef + 20) * Math.cos(incHalf), BOX_TOP + 24, INTERFACE_Y - 14),
-          `θ1'=${fmtNum(spec.incidentAngleDeg)}°`,
+          HIT_X + offset.x, INTERFACE_Y - offset.y, "θ1'" + angleText,
           { fontSize: 11, fontWeight: "600", fill: FIGURE_COLORS.accent, anchor: "start", halo: true },
         ),
       );
     }
 
     // 折射角 θ2（右下象限，下法线到折射光线逆时针）
-    if (refractedAngleDeg !== null && !totalInternalReflection) {
+    if (refractedAngleDeg !== undefined && !spec.schematicRefraction) {
       const theta2Rad = (refractedAngleDeg * Math.PI) / 180;
       const rRefr = 42;
       const refrArcStart: Point2D = { x: HIT_X, y: INTERFACE_Y + rRefr };
@@ -272,11 +311,10 @@ export function renderP06(spec: Readonly<P06FigureSpec>): FigureRenderOutput {
           { stroke: FIGURE_COLORS.ink, strokeWidth: 1.4 },
         ),
       );
-      const half2 = theta2Rad / 2;
+      const refracted = angleOffset(theta2Rad);
       body.push(
         svgText(
-          clamp(HIT_X + (rRefr + 22) * Math.sin(half2), HIT_X + 20, BOX_RIGHT - 28),
-          clamp(INTERFACE_Y + (rRefr + 20) * Math.cos(half2), INTERFACE_Y + 20, BOX_BOTTOM - 16),
+          HIT_X + refracted.x, INTERFACE_Y + refracted.y,
           `θ2=${fmtNum(refractedAngleDeg)}°`,
           { fontSize: 11, fontWeight: "600", fill: FIGURE_COLORS.ink, anchor: "start", halo: true },
         ),

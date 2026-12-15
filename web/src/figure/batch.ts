@@ -5,14 +5,17 @@
 import {
   LIMITS,
   assertNever,
+  assessItemFigureEligibility,
   type ChoiceOption,
   type FigureGenerateRequest,
   type FigureGenerateResponse,
   type FormItem,
+  type ItemImage,
 } from "@intentform/schema";
 
 import { describeFailure } from "../api/failures";
 import type { ApiResult } from "../api/http";
+import { figureInputIssue } from "./figure-input";
 import type { ReadyFigureCandidate } from "./figure-state";
 
 export const MAX_FIGURE_BATCH = 5 as const;
@@ -23,6 +26,9 @@ export interface MissingFigureItem {
   readonly ordinal: number;
   readonly stem: string;
   readonly options?: readonly ChoiceOption[];
+  /** 是否经 `assessItemFigureEligibility` 判定为建议自动配图题（#5）。 */
+  readonly recommended: boolean;
+  readonly eligibilityReason: string;
 }
 
 export type BatchItemResult =
@@ -45,6 +51,27 @@ export type BatchItemResult =
       readonly message: string;
     };
 
+export type BoundBatchResult = BatchItemResult & { readonly binding: string };
+export type BatchResults = Readonly<Record<string, BoundBatchResult>>;
+
+/** 题号、分数变化不影响图形。题干、选项、所属试卷和版本必须与请求一致。 */
+export function figureBinding(formId: string, version: string, item: MissingFigureItem): string {
+  return JSON.stringify([formId, version, item.itemId, item.stem, item.options?.map(o => [o.id, o.text])]);
+}
+
+export function validBatchResults(
+  results: BatchResults, formId: string, version: string, items: readonly MissingFigureItem[],
+): BatchResults {
+  const entries = Object.entries(results);
+  if (!entries.length) return results;
+  const current = new Map(items.map(item => [item.itemId, item]));
+  const valid = entries.filter(([id, result]) => {
+    const item = current.get(id);
+    return item !== undefined && result.binding === figureBinding(formId, version, item);
+  });
+  return valid.length === entries.length ? results : Object.fromEntries(valid);
+}
+
 export interface BatchProgressUpdate {
   readonly itemId: string;
   readonly state: "running" | "done";
@@ -58,9 +85,11 @@ export interface RunFigureBatchOptions {
   readonly generateFigure: (
     formId: string,
     request: FigureGenerateRequest,
+    signal?: AbortSignal,
   ) => Promise<ApiResult<FigureGenerateResponse>>;
   readonly signal?: AbortSignal;
   readonly concurrency?: number;
+  readonly revisionOf?: (itemId: string) => number;
   readonly onProgress?: (update: BatchProgressUpdate) => void;
 }
 
@@ -70,26 +99,52 @@ export interface RunFigureBatchSummary {
 }
 
 /**
- * 统计当前草稿中 `type !== "section"` 且 `image === undefined` 的缺图题目，保留真实题号顺序。
+ * 统计当前草稿中 `type !== "section"` 且 未附图片 的缺图题目，保留真实题号顺序。
  */
-export function findMissingFigureItems(items: readonly FormItem[]): readonly MissingFigureItem[] {
+export function findMissingFigureItems(
+  items: readonly FormItem[],
+  drafts: Readonly<Record<string, {
+    readonly stem?: string;
+    readonly options?: readonly ChoiceOption[];
+    readonly image?: ItemImage | null;
+  }>> = {},
+): readonly MissingFigureItem[] {
   const missing: MissingFigureItem[] = [];
   let ordinal = 0;
 
   for (const item of items) {
     if (item.type === "section") continue;
     ordinal += 1;
-    if (item.image !== undefined) continue;
-
+    const draft = drafts[item.id];
+    if (draft?.image !== undefined ? draft.image : item.image) continue;
+    // 即使其他题未填完导致整表暂不能保存，也按当前编辑框的内容判断。
+    const stem = draft?.stem ?? item.title;
+    const current = item.type === "single" || item.type === "multi"
+      ? { ...item, title: stem, options: draft?.options ?? item.options }
+      : { ...item, title: stem };
+    if (figureInputIssue(stem, "options" in current ? current.options : undefined)) continue;
+    const eligibility = assessItemFigureEligibility(current);
     missing.push({
       itemId: item.id,
       ordinal,
-      stem: item.title,
-      ...("options" in item ? { options: item.options } : {}),
+      stem,
+      ...("options" in current ? { options: current.options } : {}),
+      recommended: eligibility.eligible,
+      eligibilityReason: eligibility.reason,
     });
   }
 
   return missing;
+}
+
+/** 默认仅勾选建议配图题（跳过纯计算题，仍允许教师手动勾选），最多 `MAX_FIGURE_BATCH` 题。 */
+export function defaultSelectedMissingFigureIds(
+  missingItems: readonly MissingFigureItem[],
+): readonly string[] {
+  return missingItems
+    .filter((item) => item.recommended)
+    .slice(0, MAX_FIGURE_BATCH)
+    .map((item) => item.itemId);
 }
 
 function buildBatchRequest(
@@ -139,6 +194,8 @@ export async function runFigureBatch(
   options: RunFigureBatchOptions,
 ): Promise<RunFigureBatchSummary> {
   const queue = options.items.slice(0, MAX_FIGURE_BATCH);
+  const revisions = new Map(queue.map(item => [item.itemId, options.revisionOf?.(item.itemId)]));
+  const current = (id: string): boolean => options.revisionOf?.(id) === revisions.get(id);
   const results: Record<string, BatchItemResult> = {};
   if (queue.length === 0 || options.signal?.aborted === true) {
     return { cancelled: options.signal?.aborted === true, results };
@@ -170,6 +227,7 @@ export async function runFigureBatch(
         return;
       }
 
+      if (!current(item.itemId) || figureInputIssue(item.stem, item.options)) continue;
       options.onProgress?.({ itemId: item.itemId, state: "running" });
 
       let result: BatchItemResult;
@@ -177,21 +235,26 @@ export async function runFigureBatch(
         const outcome = await options.generateFigure(
           options.formId,
           buildBatchRequest(options.baseVersionId, item),
+          options.signal,
         );
         if (isAborted()) {
           return;
         }
         result = mapOutcomeToBatchResult(outcome);
-      } catch (err: unknown) {
+      } catch {
         if (isAborted()) {
           return;
         }
         result = {
           status: "error",
-          message: err instanceof Error ? err.message : "生成配图失败",
+          message: "配图生成失败，请稍后重试",
         };
       }
 
+      if (!current(item.itemId)) {
+        options.onProgress?.({ itemId: item.itemId, state: "done" });
+        continue;
+      }
       results[item.itemId] = result;
       options.onProgress?.({ itemId: item.itemId, state: "done", result });
     }

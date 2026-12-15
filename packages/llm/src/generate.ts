@@ -14,17 +14,34 @@ import {
   FIELD_TYPE_LABELS,
   LIMITS,
   SCHEMA_VERSION,
+  assertNever,
   compareWithBlueprint,
+  formItemSchema,
+  suggestLegacyFillModes,
+  fillInstructionsByBlank,
+  fillModeCorrection,
+  suggestFillModes,
   formatVerifySummary,
   inferFormKind,
   serializeDisputePayload,
   summarizeBlueprint,
+  type BlueprintItemSpec,
   type FormBlueprint,
 } from "@intentform/schema";
 import type { ErrorCode, FormKind, SseEventBody } from "@intentform/schema";
 
 import type { LlmRuntimeConfig } from "./config.ts";
 import { LlmError, toErrorEventBody } from "./errors.ts";
+import {
+  AsyncEventQueue,
+  buildBatchMessages,
+  planBlueprintBatches,
+  resolveBatchLineTarget,
+  shouldUseParallelBatches,
+  type BlueprintBatchPlan,
+  type GenerationBatch,
+  type PlannedBatchItem,
+} from "./generate-batches.ts";
 import { silentLogger } from "./logger.ts";
 import type { LlmLogger } from "./logger.ts";
 import { LineSplitter } from "./line-splitter.ts";
@@ -35,6 +52,7 @@ import {
   noopRepairHook,
 } from "./repair.ts";
 import type { FailedLine, RepairHook } from "./repair.ts";
+import { promptMajor } from "./prompt.ts";
 import { replayKey } from "./replay-key.ts";
 import {
   createLiveSource,
@@ -48,6 +66,10 @@ import { runPublishGate } from "./publish-gate.ts";
 import { isStrictSubset, normalizeCodes, validateLine } from "./validate-line.ts";
 import type { GeneratedNode } from "./validate-line.ts";
 import {
+  checkFillSelfConsistency,
+  checkMultiSelfConsistency,
+  checkNumberSelfConsistency,
+  checkSingleSelfConsistency,
   createDefaultVerifier,
   stripAnswersForVerify,
   toDisputePayload,
@@ -134,6 +156,127 @@ export interface GenerationSummary {
   readonly ms: number;
 }
 
+export type GeneratedConsistencyOutcome =
+  | { readonly status: "consistent"; readonly node: GeneratedNode }
+  | { readonly status: "corrected"; readonly node: GeneratedNode; readonly note: string }
+  | { readonly status: "conflict"; readonly note: string };
+
+/**
+ * 出题阶段高置信自洽检查（#2）：
+ * 当测验客观题的 `explanation` 末尾有明确选项或数值结论、却与 `answer` 冲突时，
+ * 优先按高置信推导结论纠偏，无法安全纠偏时拦截交由修复环处理。
+ */
+export function reconcileGeneratedItemConsistency(
+  node: GeneratedNode,
+  kind: FormKind,
+  version: string,
+): GeneratedConsistencyOutcome {
+  const result = checkGeneratedAnswer(node, kind);
+  if (kind !== "quiz" || result.status === "conflict" || result.node.type !== "fill") return result;
+  const item = result.node;
+  // 纠偏后的答案也必须满足本题原有判分约束，不能把缺正号的答案放进带符号模式。
+  if (result.status === "corrected" && item.fillModes && !formItemSchema.safeParse(item).success) {
+    return { status: "conflict", note: "推导结论与逐空判分方式不符，请同时复查答案与格式" };
+  }
+  const major = promptMajor(version);
+  if (major < 10 || !item.answer) return result;
+  if (item.fillModes) {
+    if (major < 11) return result;
+    // 只校正新题，不扩大已有模式。显式 text 以及历史录像保持原样。
+    const answers = item.answer;
+    const instructions = fillInstructionsByBlank(item.title, answers.length);
+    const fillModes = item.fillModes.map((mode, i) =>
+      fillModeCorrection(instructions[i] ?? item.title, answers[i] ?? "", mode)?.mode ?? mode);
+    if (fillModes.every((mode,i) => mode === item.fillModes?.[i])) return result;
+    return { ...result, node:{ ...item, fillModes } };
+  }
+  const suggest = major >= 11 ? suggestFillModes : suggestLegacyFillModes;
+  const fillModes = suggest(item.title, item.answer);
+  if (fillModes.every(mode => mode === "text")) return result;
+  return { ...result, node: { ...item, fillModes } };
+}
+
+function checkGeneratedAnswer(node: GeneratedNode, kind: FormKind): GeneratedConsistencyOutcome {
+  if (kind !== "quiz") return { status: "consistent", node };
+  switch (node.type) {
+    case "single": {
+      if (node.answer === undefined || node.explanation === undefined) {
+        return { status: "consistent", node };
+      }
+      const checked = checkSingleSelfConsistency(node.options, node.answer, node.explanation, "generate");
+      if (checked.status === "consistent") return { status: "consistent", node };
+      if (checked.status === "corrected") {
+        return {
+          status: "corrected",
+          node: { ...node, answer: checked.corrected },
+          note: checked.note,
+        };
+      }
+      return { status: "conflict", note: checked.note };
+    }
+    case "multi": {
+      if (node.answer === undefined || node.explanation === undefined) {
+        return { status: "consistent", node };
+      }
+      const checked = checkMultiSelfConsistency(node.options, node.answer, node.explanation, "generate");
+      if (checked.status === "consistent") return { status: "consistent", node };
+      if (checked.status === "corrected") {
+        return {
+          status: "corrected",
+          node: { ...node, answer: [...checked.corrected] },
+          note: checked.note,
+        };
+      }
+      return { status: "conflict", note: checked.note };
+    }
+    case "fill": {
+      if (node.answer === undefined || node.explanation === undefined) {
+        return { status: "consistent", node };
+      }
+      const checked = checkFillSelfConsistency(node.answer, node.explanation, "generate");
+      if (checked.status === "consistent") return { status: "consistent", node };
+      if (checked.status === "corrected") {
+        return {
+          status: "corrected",
+          node: { ...node, answer: [...checked.corrected] },
+          note: checked.note,
+        };
+      }
+      return { status: "conflict", note: checked.note };
+    }
+    case "number": {
+      if (node.answer === undefined || node.explanation === undefined) {
+        return { status: "consistent", node };
+      }
+      const checked = checkNumberSelfConsistency(
+        node.answer.value,
+        node.answer.tolerance,
+        node.explanation,
+        "generate",
+        node.title,
+      );
+      if (checked.status === "consistent") return { status: "consistent", node };
+      if (checked.status === "corrected") {
+        return {
+          status: "corrected",
+          node: {
+            ...node,
+            answer: { value: checked.corrected, tolerance: node.answer.tolerance },
+          },
+          note: checked.note,
+        };
+      }
+      return { status: "conflict", note: checked.note };
+    }
+    case "short":
+    case "scale":
+    case "section":
+      return { status: "consistent", node };
+    default:
+      return assertNever(node);
+  }
+}
+
 /**
  * 核心编排。产出 `SseEventBody`，**最后一个**一定是 `done` 或 `error`。
  *
@@ -146,7 +289,7 @@ export async function* generateForm(
 ): AsyncGenerator<SseEventBody, void, undefined> {
   const logger = deps.logger ?? silentLogger;
   const requirement = options.requirement;
-  const kind = options.kind ?? inferFormKind(requirement);
+  const kind = options.kind ?? options.blueprint?.kind ?? inferFormKind(requirement);
   const wallClock = deps.clock ?? Date.now;
   // Replay is a recorded artifact, not a live stopwatch. Keep its absolute and
   // aggregate timing fields deterministic so a reviewer can diff two runs
@@ -154,21 +297,21 @@ export async function* generateForm(
   const source = deps.source ?? resolveSource(deps.config, wallClock);
   const clock = source.label === "replay" ? (): number => 0 : wallClock;
   const startedAt = clock();
-  const repair = deps.repair ?? defaultRepairFor(deps.config);
+  let effectiveVersion = deps.config.promptVersion;
 
   const streamInput: {
     readonly requirement: string;
     readonly startedAt: number;
     readonly signal?: AbortSignal;
     readonly blueprint?: FormBlueprint;
-    readonly kind?: FormKind;
+    readonly kind: FormKind;
     readonly verifyAnswers?: boolean;
   } = {
     requirement,
     startedAt,
     ...(options.signal === undefined ? {} : { signal: options.signal }),
     ...(options.blueprint === undefined ? {} : { blueprint: options.blueprint }),
-    ...(options.kind === undefined ? {} : { kind: options.kind }),
+    kind,
     ...(options.verifyAnswers === true ? { verifyAnswers: true } : {}),
   };
 
@@ -201,12 +344,13 @@ export async function* generateForm(
   let slot = 0;
   let repairs = 0;
 
-  const acceptLine = (raw: string): LineOutcome => {
+  const acceptLine = (raw: string, explicitSlot?: number): LineOutcome => {
+    const targetIndex = explicitSlot ?? slot;
     if (fields.length >= LIMITS.fieldsMax) {
       return {
         kind: "rejected",
         failure: {
-          index: slot,
+          index: targetIndex,
           id: "",
           raw: raw.slice(0, LIMITS.rawLineMax),
           codes: normalizeCodes(["E_SCHEMA_SHAPE"]),
@@ -216,52 +360,435 @@ export async function* generateForm(
     }
     const outcome = validateLine(raw, { seenIds, kind });
     if (outcome.ok) {
+      // live / record / replay / mock 四模式执行完全一致的自洽规则，杜绝 record 与 replay 结果分叉（#3）。
+      const reconciled = reconcileGeneratedItemConsistency(outcome.node, kind, effectiveVersion);
+      if (reconciled.status === "corrected") {
+        logger("info", "reconciled generated answer with explanation", `${outcome.id}: ${reconciled.note}`);
+      } else if (reconciled.status === "conflict") {
+        logger("warn", "rejected self-contradictory generated item", `${outcome.id}: ${reconciled.note}`);
+        const failure: FailedLine = {
+          index: targetIndex,
+          id: outcome.id,
+          raw: raw.slice(0, LIMITS.rawLineMax),
+          codes: normalizeCodes(["E_ANSWER_NOT_IN_OPTIONS"]),
+          detail: reconciled.note,
+        };
+        failures.push(failure);
+        if (explicitSlot === undefined) slot += 1;
+        return { kind: "rejected", failure };
+      }
       seenIds.add(outcome.id);
-      const field: AcceptedField = { index: fields.length, node: outcome.node };
+      const field: AcceptedField = { index: targetIndex, node: reconciled.node };
       fields.push(field);
-      slot += 1;
+      if (explicitSlot === undefined) slot += 1;
       return { kind: "accepted", field };
     }
     const failure: FailedLine = {
-      index: slot,
+      index: targetIndex,
       id: outcome.id,
       raw: outcome.raw,
       codes: outcome.codes,
       detail: outcome.detail,
     };
     failures.push(failure);
-    slot += 1;
+    if (explicitSlot === undefined) slot += 1;
     return { kind: "rejected", failure };
   };
 
-  try {
-    for await (const delta of source.stream(streamInput)) {
-      if (delta.kind === "usage") {
-        usage = delta.usage;
-        continue;
+  const parallelPlan: BlueprintBatchPlan | null = shouldUseParallelBatches(
+    source.label,
+    kind,
+    options.blueprint,
+  )
+    ? planBlueprintBatches(options.blueprint)
+    : null;
+
+  const parallelBatchFailures: { readonly batchIndex: number; readonly error: unknown }[] = [];
+  let parallelAllEntries: readonly PlannedBatchItem[] = [];
+  let parallelEntryBySlot = new Map<number, PlannedBatchItem>();
+
+  const checkBatchSpecCompliance = (
+    node: GeneratedNode,
+    spec: BlueprintItemSpec,
+  ): { readonly codes: readonly ErrorCode[]; readonly details: readonly string[] } => {
+    const codes: ErrorCode[] = [];
+    const details: string[] = [];
+    if (node.type !== spec.type) {
+      codes.push("E_SCHEMA_SHAPE");
+      details.push(`题型应为 ${spec.type}，实际返回 ${node.type}`);
+    }
+    if (node.type !== "section" && node.type !== "scale") {
+      if (node.score !== spec.score) {
+        codes.push("E_SCORE_SUM");
+        details.push(`分值应为 ${String(spec.score)}，实际返回 ${String(node.score ?? 0)}`);
       }
-      for (const line of splitter.push(delta.delta)) {
+      if (node.knowledgePoint !== spec.knowledgePoint) {
+        codes.push("E_KP_UNKNOWN");
+        details.push(
+          `主考点 knowledgePoint 应为 "${spec.knowledgePoint}"，实际返回 "${node.knowledgePoint ?? "(空)"}"`,
+        );
+      }
+    }
+    return { codes: normalizeCodes(codes), details };
+  };
+
+  try {
+    if (parallelPlan !== null) {
+      // B1：live 模式下长卷按蓝图拆成 2–4 批并行生成；分节头由编排器按蓝图确定性落位，
+      // 各批次题目按服务端指定的唯一目标 ID 精确回槽，严格共享最多 2 次尝试预算。
+      yield {
+        type: "thinking",
+        kind: "summary",
+        delta: `蓝图共 ${String(parallelPlan.blueprint.totalCount)} 题，已按 ${String(parallelPlan.batches.length)} 批并行生成以缩短耗时`,
+      };
+      for (const section of parallelPlan.sections) {
+        seenIds.add(section.node.id);
+        fields.push({ index: section.slotIndex, node: section.node });
+        yield {
+          type: "field",
+          index: section.slotIndex,
+          node: section.node,
+          tMs: Math.max(0, clock() - startedAt),
+        };
+      }
+      slot = parallelPlan.totalSlots;
+
+      const allEntries = parallelPlan.batches.flatMap((batch) => batch.entries);
+      parallelAllEntries = allEntries;
+      parallelEntryBySlot = new Map(allEntries.map((entry) => [entry.slotIndex, entry] as const));
+      const allReservedIds = new Set(allEntries.map((entry) => entry.recommendedId));
+      const queue = new AsyncEventQueue<SseEventBody>();
+      let totalPromptTokens = 0;
+      let totalCompletionTokens = 0;
+      let sawUsage = false;
+
+      const batchController = new AbortController();
+      const onOuterAbort = (): void => {
+        batchController.abort();
+      };
+      if (options.signal?.aborted === true) {
+        batchController.abort();
+      } else {
+        options.signal?.addEventListener("abort", onOuterAbort, { once: true });
+      }
+
+      const validateBatchTargetLine = (
+        raw: string,
+        entry: PlannedBatchItem,
+      ):
+        | { readonly kind: "accepted"; readonly field: AcceptedField }
+        | { readonly kind: "rejected"; readonly failure: FailedLine } => {
+        if (fields.length >= LIMITS.fieldsMax) {
+          return {
+            kind: "rejected",
+            failure: {
+              index: entry.slotIndex,
+              id: entry.recommendedId,
+              raw: raw.slice(0, LIMITS.rawLineMax),
+              codes: normalizeCodes(["E_SCHEMA_SHAPE"]),
+              detail: `超过单表单节点上限 ${String(LIMITS.fieldsMax)}`,
+            },
+          };
+        }
+        const outcome = validateLine(raw, { seenIds, kind });
+        if (!outcome.ok) {
+          return {
+            kind: "rejected",
+            failure: {
+              index: entry.slotIndex,
+              id: entry.recommendedId,
+              raw: outcome.raw,
+              codes: outcome.codes,
+              detail: outcome.detail,
+            },
+          };
+        }
+        const specCompliance = checkBatchSpecCompliance(outcome.node, entry.spec);
+        if (specCompliance.codes.length > 0) {
+          return {
+            kind: "rejected",
+            failure: {
+              index: entry.slotIndex,
+              id: entry.recommendedId,
+              raw: raw.slice(0, LIMITS.rawLineMax),
+              codes: specCompliance.codes,
+              detail: specCompliance.details.join("；"),
+            },
+          };
+        }
+        const reconciled = reconcileGeneratedItemConsistency(outcome.node, kind, effectiveVersion);
+        if (reconciled.status === "conflict") {
+          logger("warn", "rejected self-contradictory generated item", `${outcome.id}: ${reconciled.note}`);
+          return {
+            kind: "rejected",
+            failure: {
+              index: entry.slotIndex,
+              id: entry.recommendedId,
+              raw: raw.slice(0, LIMITS.rawLineMax),
+              codes: normalizeCodes(["E_ANSWER_NOT_IN_OPTIONS"]),
+              detail: reconciled.note,
+            },
+          };
+        }
+        if (reconciled.status === "corrected") {
+          logger("info", "reconciled generated answer with explanation", `${outcome.id}: ${reconciled.note}`);
+        }
+        seenIds.add(reconciled.node.id);
+        const field: AcceptedField = { index: entry.slotIndex, node: reconciled.node };
+        fields.push(field);
+        return { kind: "accepted", field };
+      };
+
+      const runSingleBatch = async (batch: GenerationBatch): Promise<void> => {
+        const batchEntryById = new Map<string, PlannedBatchItem>(
+          batch.entries.map((entry) => [entry.recommendedId, entry] as const),
+        );
+        const filledSlots = new Set<number>();
+        const lastFailureBySlot = new Map<number, FailedLine>();
+        const producedTitles: string[] = [];
+        let retryFeedback: string | undefined;
+
+        for (const attempt of [1, 2] as const) {
+          const remaining = batch.entries.filter((entry) => !filledSlots.has(entry.slotIndex));
+          if (remaining.length === 0) break;
+          if (batchController.signal.aborted) break;
+
+          const batchMessages = buildBatchMessages({
+            requirement,
+            blueprint: parallelPlan.blueprint,
+            entries: remaining,
+            batchIndex: batch.batchIndex,
+            totalBatches: parallelPlan.batches.length,
+            allEntries,
+            promptVersion: deps.config.promptVersion,
+            ...(producedTitles.length === 0 ? {} : { existingTitles: producedTitles }),
+            ...(retryFeedback === undefined ? {} : { retryFeedback }),
+          });
+          const batchSplitter = new LineSplitter();
+          const attemptIssues: string[] = [];
+
+          const handleRawLine = (rawLine: string, tMs: number): void => {
+            if (rawLine.trim() === "") return;
+            const currentRemaining = batch.entries.filter(
+              (entry) => !filledSlots.has(entry.slotIndex),
+            );
+            if (currentRemaining.length === 0) return;
+
+            const routed = resolveBatchLineTarget(rawLine, {
+              remainingEntries: currentRemaining,
+              batchEntryById,
+              filledSlots,
+              allReservedIds,
+            });
+            if (routed.kind === "skip_section") return;
+            if (routed.kind === "rejected") {
+              attemptIssues.push(routed.reason);
+              if (routed.entry !== undefined) {
+                lastFailureBySlot.set(routed.entry.slotIndex, {
+                  index: routed.entry.slotIndex,
+                  id: routed.entry.recommendedId,
+                  raw: rawLine.slice(0, LIMITS.rawLineMax),
+                  codes: normalizeCodes(["E_SCHEMA_SHAPE"]),
+                  detail: routed.reason,
+                });
+              }
+              return;
+            }
+
+            const outcome = validateBatchTargetLine(routed.raw, routed.entry);
+            if (outcome.kind === "accepted") {
+              filledSlots.add(routed.entry.slotIndex);
+              lastFailureBySlot.delete(routed.entry.slotIndex);
+              producedTitles.push(outcome.field.node.title.slice(0, 80));
+              queue.push({
+                type: "field",
+                index: outcome.field.index,
+                node: outcome.field.node,
+                tMs,
+              });
+            } else {
+              lastFailureBySlot.set(routed.entry.slotIndex, outcome.failure);
+              attemptIssues.push(`${routed.entry.recommendedId}: ${outcome.failure.detail}`);
+            }
+          };
+
+          let attemptError: unknown;
+          try {
+            for await (const delta of source.stream({
+              ...streamInput,
+              messages: batchMessages,
+              signal: batchController.signal,
+            })) {
+              if (delta.kind === "meta") continue;
+              if (delta.kind === "usage") {
+                sawUsage = true;
+                totalPromptTokens += delta.usage.promptTokens;
+                totalCompletionTokens += delta.usage.completionTokens;
+                continue;
+              }
+              for (const line of batchSplitter.push(delta.delta)) {
+                handleRawLine(line, delta.tMs);
+              }
+            }
+            for (const line of batchSplitter.flush()) {
+              handleRawLine(line, Math.max(0, clock() - startedAt));
+            }
+          } catch (error) {
+            attemptError = error;
+          }
+
+          if (attemptError !== undefined) {
+            if (
+              options.signal?.aborted === true ||
+              (attemptError instanceof LlmError &&
+                (attemptError.code === "llm_cancelled" || attemptError.code === "llm_config"))
+            ) {
+              parallelBatchFailures.push({ batchIndex: batch.batchIndex, error: attemptError });
+              batchController.abort();
+              return;
+            }
+            // 流可能在完整 JSON 的末尾、下一次换行前断开。只处理已闭合的对象，
+            // 半行不可送入修复环，更不能在槽位上盖过已接收的题。
+            for (const tail of batchSplitter.flush()) {
+              if (tail.trimEnd().endsWith("}") && validateLine(tail, { kind }).ok) {
+                handleRawLine(tail, Math.max(0, clock() - startedAt));
+              }
+            }
+            const stillMissing = batch.entries.filter((entry) => !filledSlots.has(entry.slotIndex));
+            if (attempt === 1 && stillMissing.length > 0 && !batchController.signal.aborted) {
+              const lengthLimited = attemptError instanceof LlmError && attemptError.detail?.includes("finish_reason=length");
+              const reason = lengthLimited ? "模型达到长度上限，请缩短推导，保留关键检验与完整评分点" : "请求中断";
+              retryFeedback = `上一轮请求中断（${reason}），请仅补齐：${stillMissing.map((entry) => `第 ${String(entry.spec.number)} 题→${entry.recommendedId}`).join("、")}`;
+              queue.push({
+                type: "thinking",
+                kind: "summary",
+                delta: `第 ${String(batch.batchIndex + 1)} 批${lengthLimited ? "输出被截断" : "请求波动"}，正在单独重试剩余 ${String(stillMissing.length)} 题…`,
+              });
+              continue;
+            }
+            parallelBatchFailures.push({ batchIndex: batch.batchIndex, error: attemptError });
+            break;
+          }
+
+          const stillMissing = batch.entries.filter((entry) => !filledSlots.has(entry.slotIndex));
+          if (stillMissing.length === 0) break;
+
+          if (attempt === 1 && !batchController.signal.aborted) {
+            retryFeedback =
+              attemptIssues.length > 0
+                ? `${attemptIssues.slice(0, 4).join("；")}；请仅补齐：${stillMissing.map((entry) => `第 ${String(entry.spec.number)} 题→${entry.recommendedId}`).join("、")}`
+                : `仍有 ${String(stillMissing.length)} 题未产出，请严格按指定 id 补齐：${stillMissing.map((entry) => `第 ${String(entry.spec.number)} 题→${entry.recommendedId}`).join("、")}`;
+            queue.push({
+              type: "thinking",
+              kind: "summary",
+              delta: `第 ${String(batch.batchIndex + 1)} 批尚有 ${String(stillMissing.length)} 题未落位，正在单独补齐该批剩余题目…`,
+            });
+            continue;
+          }
+          break;
+        }
+
+        // 两轮尝试结束后，把仍未落位但有明确坏行记录的目标交给公共 repair 阶段做最后修复。
+        for (const entry of batch.entries) {
+          if (filledSlots.has(entry.slotIndex)) continue;
+          const failure = lastFailureBySlot.get(entry.slotIndex);
+          if (failure !== undefined) {
+            failures.push(failure);
+            queue.push(fieldErrorEvent(failure));
+          }
+        }
+      };
+
+      const workersDone = Promise.all(
+        parallelPlan.batches.map((batch) => runSingleBatch(batch)),
+      ).finally(() => {
+        options.signal?.removeEventListener("abort", onOuterAbort);
+        queue.close();
+      });
+
+      try {
+        for await (const event of queue) {
+          yield event;
+        }
+      } finally {
+        batchController.abort();
+        queue.close();
+        await workersDone;
+      }
+
+      if (sawUsage) {
+        usage = { promptTokens: totalPromptTokens, completionTokens: totalCompletionTokens };
+      }
+
+      if (options.signal?.aborted === true) {
+        throw new LlmError("llm_cancelled", "生成已被取消");
+      }
+      const fatalFailure = parallelBatchFailures.find(
+        (entry) =>
+          entry.error instanceof LlmError &&
+          (entry.error.code === "llm_cancelled" || entry.error.code === "llm_config"),
+      );
+      if (fatalFailure !== undefined) {
+        throw fatalFailure.error;
+      }
+      const generatedQuestionsBeforeRepair = fields.filter(
+        (field) => field.node.type !== "section",
+      ).length;
+      if (
+        parallelBatchFailures.length > 0 &&
+        generatedQuestionsBeforeRepair === 0 &&
+        failures.length === 0
+      ) {
+        throw parallelBatchFailures[0]?.error;
+      }
+    } else {
+      for await (const delta of source.stream(streamInput)) {
+        if (delta.kind === "meta") {
+          effectiveVersion = delta.promptVersion;
+          // 旧版本录像被兼容读取时如实说明：这次是旧提示词的输出，不含新能力。
+          if (delta.promptVersion !== deps.config.promptVersion) {
+            logger(
+              "warn",
+              "replay hit a legacy prompt version",
+              `${delta.promptVersion} -> ${deps.config.promptVersion}`,
+            );
+            const scopeNote =
+              delta.legacyUnblueprinted === true ? "（未绑定蓝图指纹）" : "";
+            yield {
+              type: "thinking",
+              kind: "summary",
+              delta: `回放说明：本机录制的是 ${delta.promptVersion}${scopeNote}，当前提示词是 ${deps.config.promptVersion}；本次按旧录像原样回放，不含新提示词的能力`,
+            };
+          }
+          continue;
+        }
+        if (delta.kind === "usage") {
+          usage = delta.usage;
+          continue;
+        }
+        for (const line of splitter.push(delta.delta)) {
+          if (line.trim() === "") continue;
+          const outcome = acceptLine(line);
+          if (outcome.kind === "accepted") {
+            yield {
+              type: "field",
+              index: outcome.field.index,
+              node: outcome.field.node,
+              tMs: delta.tMs,
+            };
+          } else {
+            yield fieldErrorEvent(outcome.failure);
+          }
+        }
+      }
+      for (const line of splitter.flush()) {
         if (line.trim() === "") continue;
         const outcome = acceptLine(line);
         if (outcome.kind === "accepted") {
-          yield {
-            type: "field",
-            index: outcome.field.index,
-            node: outcome.field.node,
-            tMs: delta.tMs,
-          };
+          yield { type: "field", index: outcome.field.index, node: outcome.field.node, tMs: clock() - startedAt };
         } else {
           yield fieldErrorEvent(outcome.failure);
         }
-      }
-    }
-    for (const line of splitter.flush()) {
-      if (line.trim() === "") continue;
-      const outcome = acceptLine(line);
-      if (outcome.kind === "accepted") {
-        yield { type: "field", index: outcome.field.index, node: outcome.field.node, tMs: clock() - startedAt };
-      } else {
-        yield fieldErrorEvent(outcome.failure);
       }
     }
 
@@ -274,40 +801,81 @@ export async function* generateForm(
 
     if (failures.length > 0) {
       yield { type: "phase", phase: "repair", ts: clock() };
+      const repair = deps.repair ?? defaultRepairFor({ ...deps.config, promptVersion: effectiveVersion });
+      let pending = failures.slice();
       for (const round of [1, 2] as const) {
-        const pending = failures.slice();
         if (pending.length === 0) break;
         let replacements: readonly string[];
         try {
-          replacements = await repair({ requirement, round, lines: pending });
+          options.signal?.throwIfAborted();
+          replacements = await repair({
+            requirement, round, lines: pending,
+            ...(options.signal === undefined ? {} : { signal: options.signal }),
+          });
+          options.signal?.throwIfAborted();
         } catch (error) {
+          if (options.signal?.aborted || (error instanceof LlmError && error.code === "llm_cancelled")) {
+            throw new LlmError("llm_cancelled", "生成已被取消");
+          }
           logger("warn", "repair hook failed", error instanceof Error ? error.message : String(error));
           break;
         }
         if (replacements.length === 0) break;
 
-        let progressed = false;
+        // 只重试本轮错误集合严格收缩的行。按原槽位记账，不用重复或空 id 删除其他行。
+        const retry: FailedLine[] = [];
+        const candidates = new Map<string, string>();
+        for (const line of replacements) {
+          const { id } = validateLine(line);
+          if (id && !candidates.has(id)) candidates.set(id, line);
+        }
         for (const failure of pending) {
-          const replacement = replacements.find((line) => validateLine(line).id === failure.id);
+          const replacement = fields.length < LIMITS.fieldsMax ? candidates.get(failure.id) : undefined;
+          candidates.delete(failure.id);
+          const replacementOutcome =
+            replacement === undefined ? undefined : validateLine(replacement, { seenIds, kind });
+          const replacementReconciled =
+            replacementOutcome !== undefined && replacementOutcome.ok
+              ? reconcileGeneratedItemConsistency(replacementOutcome.node, kind, effectiveVersion)
+              : undefined;
+          const parallelTarget = parallelEntryBySlot.get(failure.index);
+          const replacementSpecCompliance =
+            parallelTarget !== undefined &&
+            replacementOutcome !== undefined &&
+            replacementOutcome.ok &&
+            replacementReconciled !== undefined &&
+            replacementReconciled.status !== "conflict"
+              ? checkBatchSpecCompliance(replacementReconciled.node, parallelTarget.spec)
+              : undefined;
           const afterCodes: readonly ErrorCode[] =
-            replacement === undefined
+            replacementOutcome === undefined
               ? failure.codes
-              : (() => {
-                  const outcome = validateLine(replacement, { seenIds, kind });
-                  return outcome.ok ? [] : outcome.codes;
-                })();
-          const fixed = replacement !== undefined && isStrictSubset(afterCodes, failure.codes);
-          if (fixed && replacement !== undefined) {
-            const outcome = validateLine(replacement, { seenIds, kind });
-            if (outcome.ok) {
-              seenIds.add(outcome.id);
-              const field: AcceptedField = { index: fields.length, node: outcome.node };
-              fields.push(field);
-              repairs += 1;
-              progressed = true;
-              yield { type: "field", index: field.index, node: field.node, tMs: clock() - startedAt };
-            }
-            removeFailure(failures, failure.id);
+              : !replacementOutcome.ok
+                ? replacementOutcome.codes
+                : replacementReconciled?.status === "conflict"
+                  ? normalizeCodes(["E_ANSWER_NOT_IN_OPTIONS"])
+                  : replacementSpecCompliance !== undefined && replacementSpecCompliance.codes.length > 0
+                    ? replacementSpecCompliance.codes
+                    : [];
+          const reduced = isStrictSubset(afterCodes, failure.codes);
+          const fixed = reduced && afterCodes.length === 0;
+          const slotIndex = failures.indexOf(failure);
+          if (fixed && replacementOutcome?.ok && replacementReconciled && replacementReconciled.status !== "conflict") {
+            seenIds.add(replacementOutcome.id);
+            const field: AcceptedField = { index: failure.index, node: replacementReconciled.node };
+            fields.push(field);
+            repairs += 1;
+            failures.splice(slotIndex, 1);
+            yield { type: "field", index: field.index, node: field.node, tMs: clock() - startedAt };
+          } else if (reduced && replacement && replacementOutcome) {
+            const partial: FailedLine = {
+              ...failure, codes: normalizeCodes(afterCodes), raw: replacement.slice(0, LIMITS.rawLineMax),
+              detail: !replacementOutcome.ok ? replacementOutcome.detail
+                : replacementReconciled?.status === "conflict" ? replacementReconciled.note
+                : (replacementSpecCompliance?.details ?? []).join("；"),
+            };
+            failures[slotIndex] = partial;
+            retry.push(partial);
           }
           yield {
             type: "repair",
@@ -318,7 +886,40 @@ export async function* generateForm(
             status: fixed ? "fixed" : "failed",
           };
         }
-        if (!progressed) break;
+        pending = retry;
+      }
+    }
+
+    // 恢复原始槽位顺序：修复环补回的题必须回到失败前的原位，绝不追加到卷尾导致同考点题目互换规格。
+    fields.sort((left, right) => left.index - right.index);
+
+    // B1 完整性门禁（P1-1）：并发拆批在公共修复环结束后，必须核对所有预分配槽位全部落位；
+    // 仍有缺失槽位或批次失败时绝不发 done，而是明确报错并保留已流出的全部题目供一键补齐。
+    if (parallelPlan !== null) {
+      const filledSlotIndices = new Set(fields.map((field) => field.index));
+      const missingEntries = parallelAllEntries.filter(
+        (entry) => !filledSlotIndices.has(entry.slotIndex),
+      );
+      if (missingEntries.length > 0 || parallelBatchFailures.length > 0) {
+        const generatedQuestions = fields.filter((field) => field.node.type !== "section").length;
+        const firstFailure = parallelBatchFailures[0]?.error;
+        if (generatedQuestions === 0 && firstFailure !== undefined) {
+          throw firstFailure;
+        }
+        const missingLabel =
+          missingEntries.length > 0
+            ? `缺失第 ${missingEntries.map((entry) => String(entry.spec.number)).join("、")} 题`
+            : "部分批次返回异常";
+        const reasonSuffix =
+          firstFailure instanceof Error ? `：${firstFailure.message}` : "";
+        throw new LlmError(
+          firstFailure instanceof LlmError ? firstFailure.code : "llm_invalid_output",
+          `部分批次未完全生成（已保留 ${String(generatedQuestions)}/${String(parallelPlan.blueprint.totalCount)} 题，${missingLabel}，可点击「补齐缺题」单独补全）${reasonSuffix}`,
+          {
+            detail: `missing=[${missingEntries.map((entry) => entry.recommendedId).join(",")}] failedBatches=[${parallelBatchFailures.map((entry) => String(entry.batchIndex + 1)).join(",")}]`,
+            ...(firstFailure === undefined ? {} : { cause: firstFailure }),
+          },
+        );
       }
     }
 
@@ -392,6 +993,18 @@ export async function* generateForm(
                 `${item.knowledgePoint} · ${FIELD_TYPE_LABELS[item.type]} 计划 ${String(item.planned)} 道、实际 ${String(item.actual)} 道`,
             )
             .join("；")}`,
+        );
+      }
+      // 逐题规格：按题号 + 字段 id 点名，教师据此直接改那一题，而不是通读整卷。
+      if (deviation.itemMismatches.length > 0) {
+        notes.push(
+          `逐题：${deviation.itemMismatches
+            .slice(0, 4)
+            .map(
+              (item) =>
+                `第 ${String(item.number)} 题${item.missing ? "（缺）" : `（${item.itemId}）`}${item.reasons.join("、")}`,
+            )
+            .join("；")}${deviation.itemMismatches.length > 4 ? ` 等 ${String(deviation.itemMismatches.length)} 题` : ""}`,
         );
       }
       yield {
@@ -507,11 +1120,6 @@ function fieldErrorEvent(failure: FailedLine): SseEventBody {
     codes: [...failure.codes],
     raw: failure.raw.slice(0, LIMITS.rawLineMax),
   };
-}
-
-function removeFailure(failures: FailedLine[], id: string): void {
-  const index = failures.findIndex((failure) => failure.id === id);
-  if (index !== -1) failures.splice(index, 1);
 }
 
 /** 上游没给 usage 时的粗略估算：中文约 2 字符/token。只用于看板，不参与计费。 */

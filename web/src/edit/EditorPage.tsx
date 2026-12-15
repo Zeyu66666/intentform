@@ -15,26 +15,31 @@
  * 撤销用 `fromVersionId` 而不是「第几版」：版本号是给人看的，指针才是真的身份。
  */
 
+import { objectiveLabel } from "@intentform/schema";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import {
   LIMITS,
+  reviewQuizSchema,
   type FigureRecipeRecord,
   type FormDetailResponse,
   type FormItem,
+  type PatchFormRequest,
 } from "@intentform/schema";
 
 import { describeFailure, isUnauthorized, isVersionConflict } from "../api/failures";
 import { createHttpClient, type ApiFailure } from "../api/http";
 import { createTeacherApi } from "../api/teacher";
-import { findMissingFigureItems, type BatchItemResult } from "../figure/batch";
+import { findMissingFigureItems, validBatchResults, type BatchResults } from "../figure/batch";
 import { Link } from "../Link";
+import { QuizReview, ReviewIndex, SubjectFacts } from "../panels/QuizReview";
 import { ItemEditor } from "./ItemEditor";
 import { MissingFigureBatchPanel } from "./MissingFigureBatchPanel";
 import { SuggestBox } from "./SuggestBox";
 import { SupplementBox } from "./SupplementBox";
 import { parseAddQuery, type AddPrefill } from "./supplement-query";
+import { MathText } from "../render/Latex";
 import { TYPE_LABELS } from "../render/FieldRegistry";
 import { formatStudentUrl, toPublishedForm } from "../publish/publish-flow";
 import { DASHBOARD_PATH, LOGIN_PATH, routeToPath } from "../router";
@@ -105,13 +110,15 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
   /** 跨会话持久化的单题配图配方（P51），失败时静默降级空表。 */
   const [recipesByItemId, setRecipesByItemId] = useState<Readonly<Record<string, FigureRecipeRecord>>>({});
   /** 批量生成的候选题图（全部留在教师端，采用后清除）。 */
-  const [batchResults, setBatchResults] = useState<Readonly<Record<string, BatchItemResult>>>({});
+  const manualFigureRevisions = useRef(new Map<string, number>());
+  const [batchResults, setBatchResults] = useState<BatchResults>({});
 
   /**
    * 手动发起的请求（保存/撤销）没有 `cancelled` 闭包可用：它们在事件回调里启动，
    * 卸载时已经没有 cleanup 可挂。用一个 ref 标记挂载状态，避免卸载后 setState。
    */
   const alive = useRef(true);
+  const editorPanel = useRef<HTMLElement>(null);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -183,6 +190,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
   // 预览用哪份 Schema：`applyPatch()` 成功时用它的输出（已补默认值），
   // 失败时回落到原始 Schema——不能让一次非法输入把整个列表清空。
   const preview = plan.ok ? plan.preview : edit.schema;
+  const review = preview.meta.kind === "quiz" ? reviewQuizSchema(preview) : undefined;
   const selected = resolveSelection(preview, edit.selectedItemId);
   // 上移/下移的落点在这里算一次，面板只负责按 null 禁用按钮。
   const targets = selected === null ? { up: null, down: null } : moveTargets(preview.items, selected.id);
@@ -208,12 +216,18 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
         );
   const publishedCurrent = detail.form.publishedVersionId === edit.baseVersionId;
   const publishBlockedReason = !plan.ok
-    ? "改动预览有错误，先修正再发布"
+    ? "请先修正下方问题，再发布"
     : plan.hasChanges
       ? "先保存当前改动，再发布"
       : null;
 
+  const unsaved = !plan.ok || plan.hasChanges;
   const handleReload = (): void => {
+    if (busy) return;
+    if (unsaved) {
+      setNotice({ tone:"error", text:"刷新会丢弃本页未保存的改动。请先保留需要的内容。", needsReload:true });
+      return;
+    }
     setReloadToken((token) => token + 1);
   };
 
@@ -244,11 +258,12 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
     finishSupplement();
   };
 
-  const handleSave = (): void => {
-    if (busy || !plan.ok || !plan.hasChanges) return;
+  // 手动编辑和采用建议共用一次提交，均使用教师看到的版本，禁止把旧建议套到新版本上。
+  const save = (request: PatchFormRequest, suggested: boolean): void => {
+    if (busy || request.baseVersionId !== edit.baseVersionId || (suggested && unsaved)) return;
     setBusy(true);
     setNotice(null);
-    void api.patchForm(formId, plan.request).then((outcome) => {
+    void api.patchForm(formId, request).then((outcome) => {
       if (!alive.current) return;
       setBusy(false);
       if (!outcome.ok) {
@@ -264,8 +279,17 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
         // 保存后停在同一题：连续打磨一道题时，回到第一题等于每保存一次就打断一次。
         edit: withSelection(initialEditState(outcome.data.schema, outcome.data.version.id), selected?.id ?? null),
       });
-      setNotice({ tone: "success", text: `已生成 v${String(outcome.data.version.n)}`, needsReload: false });
+      setNotice({ tone: "success", text: `已${suggested ? "按建议" : ""}保存第 ${String(outcome.data.version.n)} 版`, needsReload: false });
     });
+  };
+
+  const handleSave = (): void => {
+    if (plan.ok && plan.hasChanges) save(plan.request, false);
+  };
+  const suggestionProps = {
+    survey: preview.meta.kind === "survey", formId, baseVersionId: edit.baseVersionId, saving: busy || !!notice?.needsReload, unsaved,
+    onAdopt: (request: PatchFormRequest) => save(request, true),
+    onReload: handleReload,
   };
 
   /**
@@ -303,14 +327,14 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
       );
       setNotice({
         tone: "success",
-        text: `已发布 v${String(detail.version.n)}，学生可以开始填写`,
+        text: `已发布第 ${String(detail.version.n)} 版，学生可以开始填写`,
         needsReload: false,
       });
     });
   };
 
   const handleUndo = (): void => {
-    if (busy) return;
+    if (busy || unsaved) return;
     setBusy(true);
     setNotice(null);
     void api.undoDraft(formId, { fromVersionId: edit.baseVersionId }).then((outcome) => {
@@ -334,14 +358,14 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
       });
       setNotice({
         tone: "success",
-        text: `已撤销，当前草稿 v${String(outcome.data.version.n)}`,
+        text: `已撤销，当前是第 ${String(outcome.data.version.n)} 版`,
         needsReload: false,
       });
     });
   };
 
   const handleRedo = (): void => {
-    if (busy || !redoAvailable) return;
+    if (busy || unsaved || !redoAvailable) return;
     setBusy(true);
     setNotice(null);
     void api.redoDraft(formId, { fromVersionId: edit.baseVersionId }).then((outcome) => {
@@ -363,47 +387,70 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
       });
       setNotice({
         tone: "success",
-        text: `已重做，当前草稿 v${String(outcome.data.version.n)}`,
+        text: `已重做，当前是第 ${String(outcome.data.version.n)} 版`,
         needsReload: false,
       });
     });
   };
 
+  const objectiveIndex = detail.schema.meta.objectives.findIndex(point => point.id === supplement?.knowledgePoint);
+  const supplementPoint = detail.schema.meta.objectives[objectiveIndex];
   const questionCount = preview.items.filter((item) => item.type !== "section").length;
-  const missingFigureItems = findMissingFigureItems(preview.items);
-  const selectedBatchResult = selected === null ? undefined : batchResults[selected.id];
+  const missingFigureItems = findMissingFigureItems(preview.items, edit.drafts);
+  const activeResults = validBatchResults(batchResults, formId, edit.baseVersionId, missingFigureItems);
+  const selectedBatchResult = selected === null ? undefined : activeResults[selected.id];
+  const revisionOf = (id: string): number => manualFigureRevisions.current.get(id) ?? 0;
+  const dropBatchResult = (id: string): void => {
+    manualFigureRevisions.current.set(id, revisionOf(id) + 1);
+    setBatchResults(prev => {
+      if (!Object.hasOwn(prev, id)) return prev;
+      const rest = { ...prev };
+      delete rest[id];
+      return rest;
+    });
+  };
   const selectedBatchCandidate =
     selectedBatchResult?.status === "ready" ? selectedBatchResult.candidate : null;
 
+  const selectAndReveal = (id: string): void => {
+    update(state => withSelection(state, id));
+    const panel = editorPanel.current;
+    if (!panel) return;
+    panel.scrollTop = 0;
+    panel.focus({ preventScroll: true });
+    if (window.matchMedia("(max-width: 1023px)").matches) panel.scrollIntoView({block:"start"});
+  };
+  let ordinal = 0;
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col lg:h-full">
       <header className="no-print border-b border-line bg-surface">
-        <div className={`${PAGE} flex flex-wrap items-center gap-2 px-2 py-3`}>
-          <div className="min-w-0">
+        <div className={`${PAGE} flex flex-wrap items-center gap-1 px-2 py-1.5 sm:gap-2`}>
+          <div className="min-w-0 flex-1">
             <Link
               href={routeToPath({ name: "dashboard", formId })}
               className="text-sm text-muted transition-colors hover:text-accent"
             >
               ← 返回看板
             </Link>
-            <div className="mt-1 flex flex-wrap items-baseline gap-2">
-              <h1 className="m-0 text-lg font-semibold text-ink">编辑表单</h1>
-              <p className="m-0 truncate text-sm text-muted" data-testid="edit-form-meta">
-                {`${detail.form.title} · 当前草稿 v${String(detail.version.n)} · ${String(questionCount)} 题`}
+            <div className="flex min-w-0 items-baseline gap-1 sm:gap-2">
+              <h1 className="m-0 shrink-0 text-base font-semibold text-ink">编辑表单</h1>
+              <p className="m-0 truncate text-sm text-muted" title={detail.form.title} data-testid="edit-form-meta" data-version={detail.version.n}>
+                {`${detail.form.title} · 草稿第 ${String(detail.version.n)} 版 · ${String(questionCount)} 题`}
               </p>
             </div>
             {studentView === null ? null : (
-              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
-                <span className="text-muted">学生链接</span>
+              <div className="flex flex-wrap items-center gap-1 text-xs">
+                <span className="hidden text-muted sm:inline">学生链接</span>
                 <Link
                   href={studentView.path}
                   data-testid="edit-student-link"
                   className="break-all text-accent underline"
                 >
-                  {formatStudentUrl(studentView.path, window.location.origin)}
+                  <span className="sm:hidden">学生链接</span>
+                  <span className="hidden sm:inline">{formatStudentUrl(studentView.path, window.location.origin)}</span>
                 </Link>
                 <span className="text-muted">
-                  {publishedCurrent ? "已发布当前草稿" : "当前草稿未发布"}
+                  {publishedCurrent ? "当前版本已发布" : "学生仍看到已发布版本"}
                 </span>
               </div>
             )}
@@ -413,17 +460,17 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
               <button
                 type="button"
                 data-testid="edit-undo"
-                className="min-h-[44px] border-r border-line px-3 text-sm text-ink transition-colors hover:bg-bg disabled:opacity-50"
-                disabled={busy}
+                className="min-h-[44px] border-r border-line px-2 text-sm text-ink transition-colors hover:bg-bg disabled:opacity-50"
+                disabled={busy || unsaved}
                 onClick={handleUndo}
               >
-                撤销上一步
+                撤销<span className="hidden sm:inline">上一步</span>
               </button>
               <button
                 type="button"
                 data-testid="edit-redo"
-                className="min-h-[44px] px-3 text-sm text-ink transition-colors hover:bg-bg disabled:opacity-50"
-                disabled={busy || !redoAvailable}
+                className="min-h-[44px] px-2 text-sm text-ink transition-colors hover:bg-bg disabled:opacity-50"
+                disabled={busy || unsaved || !redoAvailable}
                 onClick={handleRedo}
               >
                 重做
@@ -431,51 +478,32 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
             </div>
           </div>
         </div>
-        {notice === null ? null : <NoticeLine notice={notice} busy={busy} onReload={handleReload} />}
+        {notice === null ? null : <NoticeLine notice={notice} busy={busy} unsaved={unsaved}
+          onReload={() => setReloadToken(token => token + 1)} />}
       </header>
 
       {/* 建议是"只读"的一步：它只回 ops 与差异，点采用之后才会走 PATCH。 */}
-      <SuggestBox
-        formId={formId}
-        baseVersionId={edit.baseVersionId}
-        onNotice={(text, tone, needsReload) => {
-          setNotice({ tone, text, needsReload });
-        }}
-        onApplied={(applied) => {
-          // 采用建议会生成新版本，旧撤销分支作废。
-          setRedoAvailable(false);
-          setLoad({
-            status: "ready",
-            detail: {
-              ...detail,
-              schema: applied.schema,
-              version: { ...detail.version, id: applied.versionId, n: applied.versionN },
-              form: { ...detail.form, draftVersionId: applied.versionId },
-            },
-            // 整表建议采用后也尽量停在原题：改同一题的连贯动作不该被打断。
-            edit: withSelection(initialEditState(applied.schema, applied.versionId), edit.selectedItemId),
-          });
-        }}
-      />
+      <SuggestBox key={edit.baseVersionId} {...suggestionProps} />
 
       <MissingFigureBatchPanel
         formId={formId}
         baseVersionId={edit.baseVersionId}
         missingItems={missingFigureItems}
         api={api}
-        results={batchResults}
+        results={activeResults}
+        revisionOf={revisionOf}
         onResultsChange={setBatchResults}
-        onSelectItem={(itemId) => {
-          update((state) => withSelection(state, itemId));
-        }}
+        onSelectItem={selectAndReveal}
       />
 
       <main
-        className={`${PAGE} grid min-h-0 flex-1 grid-cols-1 gap-[var(--layout-gap)] overflow-y-auto px-2 py-2 lg:grid-cols-[18rem_minmax(0,1fr)] lg:overflow-hidden`}
+        ref={element => { if (element) element.inert = busy; }}
+        aria-busy={busy}
+        className={`${PAGE} grid flex-1 grid-cols-1 content-start gap-[var(--layout-gap)] px-2 py-2 lg:min-h-0 lg:content-stretch lg:grid-cols-[18rem_minmax(0,1fr)] lg:overflow-hidden`}
       >
         <section
           aria-label="题目列表"
-          className="flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto rounded-md border border-line bg-surface p-2"
+          className="flex min-w-0 flex-col gap-2 rounded-md border border-line bg-surface p-2 lg:min-h-0 lg:overflow-y-auto"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-baseline gap-2">
@@ -496,15 +524,14 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
               加题
             </button>
           </div>
-          <ol className="m-0 flex list-none flex-col gap-1 p-0">
-            {preview.items.map((item, index) => {
+          {review && <ReviewIndex items={preview.items} review={review} onPick={selectAndReveal} />}
+          <ol className="m-0 flex list-none gap-1 overflow-x-auto p-0 lg:flex-col lg:overflow-visible" data-testid="edit-item-strip">
+            {preview.items.map((item) => {
               const isCurrent = selected !== null && item.id === selected.id;
               const score = "score" in item ? item.score : undefined;
-              const ordinal = preview.items
-                .slice(0, index + 1)
-                .filter((node) => node.type !== "section").length;
+              if (item.type !== "section") ordinal++;
               return (
-                <li key={item.id}>
+                <li key={item.id} className="w-48 shrink-0 lg:w-full">
                   <button
                     type="button"
                     data-testid={`edit-item-${item.id}`}
@@ -514,9 +541,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
                         ? "border-line border-l-4 border-l-accent bg-bg"
                         : "border-line bg-surface hover:border-accent"
                     }`}
-                    onClick={() => {
-                      update((state) => withSelection(state, item.id));
-                    }}
+                    onClick={() => selectAndReveal(item.id)}
                   >
                     <span className="flex items-center gap-1 text-xs text-muted">
                       {item.type === "section" ? (
@@ -528,11 +553,12 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
                           <span>{TYPE_LABELS[item.type]}</span>
                         </>
                       )}
+                      {review?.has(item.id) && <span className="text-accent">待复核</span>}
                       {score === undefined ? null : (
                         <span className="ml-auto tabular-nums text-muted">{`${String(score)} 分`}</span>
                       )}
                     </span>
-                    <span className="mt-1 block truncate text-sm text-ink">{item.title}</span>
+                    <span className="mt-1 block max-h-12 truncate text-sm text-ink"><MathText text={item.title} /></span>
                   </button>
                 </li>
               );
@@ -542,56 +568,40 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
 
         <section
           aria-label="编辑面板"
-          className="flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto rounded-md border border-line bg-surface p-2"
+          tabIndex={-1}
+          ref={editorPanel}
+          className="flex min-w-0 flex-col gap-2 rounded-md border border-line bg-surface p-2 lg:min-h-0 lg:overflow-y-auto"
         >
           {supplement === null ? null : (
             <SupplementBox
+              key={edit.baseVersionId}
               api={api}
               formId={formId}
               baseVersionId={edit.baseVersionId}
               knowledgePoint={supplement.knowledgePoint}
-              objectiveName={
-                detail.schema.meta.objectives.find(
-                  (objective) => objective.id === supplement.knowledgePoint,
-                )?.name ?? supplement.knowledgePoint
-              }
+              objectiveName={supplementPoint ? objectiveLabel(supplementPoint, objectiveIndex) : "所选知识点"}
               bloom={supplement.bloom}
               onManual={handleManualSupplement}
               onGenerated={handleGeneratedSupplement}
             />
           )}
           {selected === null ? (
-            <p className="m-0 text-sm text-muted">这份表单还没有题目，点左侧「加题」开始。</p>
+            <p className="m-0 text-sm text-muted">这份表单还没有题目，点「加题」开始。</p>
           ) : (
             <>
-              {/* 单题建议条属于"正在编辑的这题"：它在面板顶部，作用域写着这题的 id。 */}
-              <SuggestBox
-                key={`item-suggest-${selected.id}`}
-                formId={formId}
-                baseVersionId={edit.baseVersionId}
+              {selected.type === "section" ? null : <SuggestBox
+                key={`${edit.baseVersionId}:${selected.id}`}
+                {...suggestionProps}
                 scopeItemId={selected.id}
                 scopeLabel={selectedLabel}
-                onNotice={(text, tone, needsReload) => {
-                  setNotice({ tone, text, needsReload });
-                }}
-                onApplied={(applied) => {
-                  setRedoAvailable(false);
-                  setLoad({
-                    status: "ready",
-                    detail: {
-                      ...detail,
-                      schema: applied.schema,
-                      version: { ...detail.version, id: applied.versionId, n: applied.versionN },
-                      form: { ...detail.form, draftVersionId: applied.versionId },
-                    },
-                    // 采用后停在同一题：连续打磨一道题是常见动作。
-                    edit: withSelection(initialEditState(applied.schema, applied.versionId), selected.id),
-                  });
-                }}
-              />
+              />}
+              {review && <SubjectFacts item={selected} />}
+              <QuizReview issues={review?.get(selected.id)} itemId={selected.id} />
               <ItemEditor
                 key={selected.id}
+                survey={preview.meta.kind === "survey"}
                 item={selected}
+                savedItem={edit.schema.items.find((entry) => entry.id === selected.id) ?? null}
                 draft={draftOf(edit, selected)}
                 hasDraft={edit.drafts[selected.id] !== undefined}
                 index={selectedOrdinal < 1 ? 0 : selectedOrdinal - 1}
@@ -628,15 +638,9 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
                 }}
                 onImage={(image) => {
                   update((state) => withImage(state, selected.id, image));
-                  if (image !== null) {
-                    setBatchResults((prev) => {
-                      if (prev[selected.id] === undefined) return prev;
-                      const rest = { ...prev };
-                      delete rest[selected.id];
-                      return rest;
-                    });
-                  }
+                  dropBatchResult(selected.id);
                 }}
+                onDiscardBatch={() => { dropBatchResult(selected.id); }}
                 savedRecipe={recipesByItemId[selected.id] ?? null}
                 onRecipeSaved={(recipe) => {
                   setRecipesByItemId((prev) => ({ ...prev, [recipe.itemId]: recipe }));
@@ -664,7 +668,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
         onSave={handleSave}
         onPublish={handlePublish}
         publishBlockedReason={publishBlockedReason}
-        alreadyPublished={publishedCurrent}
+        alreadyPublished={publishedCurrent && publishBlockedReason === null}
       />
     </div>
   );
@@ -688,12 +692,15 @@ function Shell({ children }: { readonly children: ReactNode }): JSX.Element {
 function NoticeLine({
   notice,
   busy,
+  unsaved,
   onReload,
 }: {
   readonly notice: Notice;
+  readonly unsaved: boolean;
   readonly busy: boolean;
   readonly onReload: () => void;
 }): JSX.Element {
+  const [confirm, setConfirm] = useState(false);
   const toneClass = ((): string => {
     switch (notice.tone) {
       case "success":
@@ -712,17 +719,21 @@ function NoticeLine({
       className={`${PAGE} flex flex-wrap items-center gap-2 border-l-4 px-2 py-2 text-sm ${toneClass}`}
     >
       <span className="min-w-0 flex-1">{notice.text}</span>
-      {notice.needsReload ? (
-        <button
-          type="button"
-          data-testid="edit-reload"
+      {notice.needsReload && (unsaved && confirm ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <span>刷新会丢弃本页未保存的改动。</span>
+          <button type="button" data-testid="edit-discard-reload" className="min-h-[44px] text-danger underline"
+            disabled={busy} onClick={onReload}>放弃改动并刷新</button>
+          <button type="button" data-testid="edit-cancel-reload" className="min-h-[44px] text-ink"
+            onClick={() => setConfirm(false)}>取消</button>
+        </div>
+      ) : (
+        <button type="button" data-testid="edit-reload"
           className="min-h-[44px] rounded-sm border border-accent px-2 text-sm text-accent disabled:opacity-50"
-          disabled={busy}
-          onClick={onReload}
-        >
+          disabled={busy} onClick={() => unsaved ? setConfirm(true) : onReload()}>
           刷新
         </button>
-      ) : null}
+      ))}
     </div>
   );
 }
@@ -767,21 +778,22 @@ function DiffBar({
   readonly publishBlockedReason: string | null;
   readonly alreadyPublished: boolean;
 }): JSX.Element {
+  const [expanded,setExpanded] = useState(false);
+  const count = plan.ok ? plan.changes.length : 0;
   return (
-    <footer className="no-print shrink-0 border-t border-line bg-surface">
-      <div className={`${PAGE} flex max-h-48 flex-col gap-1 overflow-y-auto px-2 py-2`} data-testid="edit-diff">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="m-0 text-sm font-semibold text-ink">改动预览</h2>
-          {plan.ok ? (
-            <span className="rounded-sm bg-bg px-1 text-xs tabular-nums text-muted">
-              {`${String(plan.changes.length)} 条`}
-            </span>
-          ) : null}
-          <div className="ml-auto flex flex-wrap items-center gap-2">
+    <footer className="no-print sticky bottom-0 z-10 shrink-0 border-t border-line bg-surface lg:static">
+      <div className={`${PAGE} flex flex-col gap-1 px-2 py-1`} data-testid="edit-diff">
+        <div className="flex flex-wrap items-center gap-1">
+          <button type="button" data-testid="edit-toggle-changes" aria-expanded={expanded}
+            disabled={!count} onClick={() => setExpanded(open => !open)}
+            className="min-h-[44px] text-sm font-medium text-accent disabled:text-muted">
+            {count ? `${expanded ? "收起" : "查看"} ${count} 项改动` : "暂无改动"}
+          </button>
+          <div className="ml-auto flex flex-wrap items-center gap-1">
             <button
               type="button"
               data-testid="edit-publish"
-              className="min-h-[44px] rounded-sm border border-accent px-3 text-sm text-accent transition-colors hover:bg-accent hover:text-white disabled:opacity-50"
+              className="min-h-[44px] rounded-sm border border-accent px-2 text-sm text-accent transition-colors hover:bg-accent hover:text-white disabled:opacity-50"
               disabled={busy || publishBlockedReason !== null || alreadyPublished}
               onClick={onPublish}
             >
@@ -790,7 +802,7 @@ function DiffBar({
             <button
               type="button"
               data-testid="edit-save"
-              className="min-h-[44px] rounded-sm bg-accent px-3 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+              className="min-h-[44px] rounded-sm bg-accent px-2 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
               disabled={busy || !plan.ok || !plan.hasChanges}
               onClick={onSave}
             >
@@ -806,12 +818,9 @@ function DiffBar({
         )}
 
         {plan.ok ? (
-          plan.changes.length === 0 ? (
-            <p className="m-0 text-sm text-muted">
-              还没有改动。改一处题干、选项或分值，这里会实时列出差异。
-            </p>
-          ) : (
-            <ul className="m-0 flex list-none flex-col gap-1 p-0" data-testid="edit-changes">
+          plan.changes.length === 0 ? null : (
+            <ul className={`m-0 max-h-[24dvh] list-none flex-col gap-1 overflow-y-auto p-0 [overflow-wrap:anywhere] ${expanded ? "flex" : "hidden"}`}
+              data-testid="edit-changes">
               {plan.changes.map((change, index) => (
                 // `changes` 没有稳定 id（同一条 op 可能对同一题出现两次：先改分值再改回去），
                 // 用下标当 key 在这里是安全的——列表只增不减地整体重渲染。
@@ -820,11 +829,11 @@ function DiffBar({
                   className="flex flex-wrap items-baseline gap-1 rounded-sm border border-line bg-bg px-2 py-1 text-sm"
                 >
                   <span className="text-muted">{change.where}</span>
-                  <span className="tabular-nums text-muted">{change.before}</span>
+                  <span className="min-w-0 tabular-nums text-muted"><MathText text={change.before} /></span>
                   <span aria-hidden="true" className="text-accent">
                     →
                   </span>
-                  <span className="tabular-nums font-medium text-ink">{change.after}</span>
+                  <span className="min-w-0 tabular-nums font-medium text-ink"><MathText text={change.after} /></span>
                 </li>
               ))}
             </ul>

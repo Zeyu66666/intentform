@@ -15,7 +15,8 @@
 
 import { z } from "zod";
 
-import { assertNever } from "./constants.ts";
+import { assertNever, LIMITS } from "./constants.ts";
+import { knownOpticalIndices, opticalConditions } from "./optical-conditions.ts";
 
 /* --------------------------------- 模板清单与元信息 --------------------------------- */
 
@@ -57,7 +58,7 @@ export const FIGURE_ALL_TEMPLATE_IDS = [
 
 export type FigureAnyTemplateId = (typeof FIGURE_ALL_TEMPLATE_IDS)[number];
 
-export const FIGURE_ENGINE_VERSION = "svg-engine.v2" as const;
+export const FIGURE_ENGINE_VERSION = "svg-engine.v6" as const;
 
 export const FIGURE_SUBJECTS = ["math", "physics", "chemistry"] as const;
 
@@ -143,23 +144,25 @@ export type FigureAnnotation = z.infer<typeof figureAnnotationSchema>;
 /** M01：二次函数图像 `y = a x^2 + b x + c`。 */
 export const m01FigureSpecSchema = z.object({
   templateId: z.literal("M01"),
-  a: z.number().finite().min(-10).max(10),
-  b: z.number().finite().min(-20).max(20),
-  c: z.number().finite().min(-20).max(20),
-  xMin: z.number().finite().min(-50).max(50),
-  xMax: z.number().finite().min(-50).max(50),
-  yMin: z.number().finite().min(-200).max(200).optional(),
-  yMax: z.number().finite().min(-200).max(200).optional(),
+  a: z.number().finite().min(-LIMITS.parabolaAMax).max(LIMITS.parabolaAMax),
+  b: z.number().finite().min(-LIMITS.parabolaTermMax).max(LIMITS.parabolaTermMax),
+  c: z.number().finite().min(-LIMITS.parabolaTermMax).max(LIMITS.parabolaTermMax),
+  xMin: z.number().finite().min(-LIMITS.plotXMax).max(LIMITS.plotXMax),
+  xMax: z.number().finite().min(-LIMITS.plotXMax).max(LIMITS.plotXMax),
+  yMin: z.number().finite().min(-LIMITS.plotYMax).max(LIMITS.plotYMax).optional(),
+  yMax: z.number().finite().min(-LIMITS.plotYMax).max(LIMITS.plotYMax).optional(),
   showAxisOfSymmetry: z.boolean().default(true),
   showVertex: z.boolean().default(true),
   showRoots: z.boolean().default(true),
   showYIntercept: z.boolean().default(false),
+  /** 保留点与虚线，但不在图上直接写出待判断的坐标。 */
+  showCoordinates: z.boolean().optional(),
   highlightPoints: z
     .array(
       z.object({
         label: z.string().trim().min(1).max(16),
-        x: z.number().finite().min(-50).max(50),
-        y: z.number().finite().min(-200).max(200),
+        x: z.number().finite().min(-LIMITS.plotXMax).max(LIMITS.plotXMax),
+        y: z.number().finite().min(-LIMITS.plotYMax).max(LIMITS.plotYMax),
       }),
     )
     .max(6)
@@ -172,26 +175,29 @@ export const m02FigureSpecSchema = z.object({
   segments: z
     .array(
       z.object({
-        k: z.number().finite().min(-20).max(20),
-        b: z.number().finite().min(-50).max(50),
-        xStart: z.number().finite().min(-50).max(50),
-        xEnd: z.number().finite().min(-50).max(50),
+        k: z.number().finite().min(-LIMITS.linearSlopeMax).max(LIMITS.linearSlopeMax),
+        b: z.number().finite().min(-LIMITS.plotXMax).max(LIMITS.plotXMax),
+        xStart: z.number().finite().min(-LIMITS.plotXMax).max(LIMITS.plotXMax),
+        xEnd: z.number().finite().min(-LIMITS.plotXMax).max(LIMITS.plotXMax),
+        // 无界端用绘图区最大范围参与裁剪，不将视口边缘画成函数端点。
+        extendsLeft: z.boolean().optional(),
+        extendsRight: z.boolean().optional(),
         startOpen: z.boolean().optional(),
         endOpen: z.boolean().optional(),
       }),
     )
     .min(1)
-    .max(4),
-  xMin: z.number().finite().min(-50).max(50),
-  xMax: z.number().finite().min(-50).max(50),
-  yMin: z.number().finite().min(-200).max(200).optional(),
-  yMax: z.number().finite().min(-200).max(200).optional(),
+    .max(LIMITS.linearSegmentsMax),
+  xMin: z.number().finite().min(-LIMITS.plotXMax).max(LIMITS.plotXMax),
+  xMax: z.number().finite().min(-LIMITS.plotXMax).max(LIMITS.plotXMax),
+  yMin: z.number().finite().min(-LIMITS.plotYMax).max(LIMITS.plotYMax).optional(),
+  yMax: z.number().finite().min(-LIMITS.plotYMax).max(LIMITS.plotYMax).optional(),
   highlightPoints: z
     .array(
       z.object({
         label: z.string().trim().min(1).max(16),
-        x: z.number().finite().min(-50).max(50),
-        y: z.number().finite().min(-200).max(200),
+        x: z.number().finite().min(-LIMITS.plotXMax).max(LIMITS.plotXMax),
+        y: z.number().finite().min(-LIMITS.plotYMax).max(LIMITS.plotYMax),
       }),
     )
     .max(6)
@@ -505,6 +511,17 @@ export const p06FigureSpecSchema = z.object({
   medium2Label: z.string().trim().min(1).max(16).optional(),
   showNormal: z.boolean().optional(),
   showAngles: z.boolean().optional(),
+  /** 作图、求角度或判断是否全反射时只提供入射条件。旧图省略时保持原样。 */
+  incidentOnly: z.boolean().optional(),
+  hideIndices: z.boolean().optional(),
+  /** 介质已知但缺少定量条件时，只示意折射方向。 */
+  schematicRefraction: z.boolean().optional(),
+  /** 只记教师补充条件对应的定量光路，不保存补充要求原文。修改任一参数后重新判断。 */
+  suppliedRay: z.object({
+    incidentAngleDeg:z.number().finite().min(5).max(85),
+    n1:z.number().finite().min(1).max(2.5),
+    n2:z.number().finite().min(1).max(2.5),
+  }).optional(),
 });
 
 /** P07：运动图像（x-t / v-t）。 */
@@ -514,9 +531,10 @@ export const p07FigureSpecSchema = z.object({
   timeUnit: z.string().trim().min(1).max(8).optional(),
   valueUnit: z.string().trim().min(1).max(10).optional(),
   points: z
-    .array(z.tuple([z.number().finite().min(0).max(1000), z.number().finite().min(-1000).max(1000)]))
-    .min(2)
-    .max(8),
+    .array(z.tuple([z.number().finite().min(0).max(LIMITS.motionTimeMax),
+      z.number().finite().min(-LIMITS.motionValueMax).max(LIMITS.motionValueMax)]))
+    .min(LIMITS.motionPointsMin)
+    .max(LIMITS.motionPointsMax),
   seriesLabel: z.string().trim().min(1).max(16).optional(),
   showArea: z.boolean().optional(),
   annotateSegments: z.boolean().optional(),
@@ -867,6 +885,18 @@ export type P03FigureSpec = z.infer<typeof p03FigureSpecSchema>;
 export type P04FigureSpec = z.infer<typeof p04FigureSpecSchema>;
 export type P05FigureSpec = z.infer<typeof p05FigureSpecSchema>;
 export type P06FigureSpec = z.infer<typeof p06FigureSpecSchema>;
+
+/** 斯涅尔定律。临界时折射角为 90°，超过临界角才没有折射光线。 */
+export function refractionAngle(
+  conditions: Readonly<Pick<P06FigureSpec,"incidentAngleDeg"|"n1"|"n2">>,
+): number | undefined {
+  const sine = conditions.n1 * Math.sin(conditions.incidentAngleDeg * Math.PI / 180) / conditions.n2;
+  // 只容纳浮点运算的末位误差，不能把接近临界角的实际折射当成全反射。
+  const epsilon = Number.EPSILON * 8;
+  if (sine > 1 + epsilon) return undefined;
+  return sine >= 1 - epsilon ? 90 : Math.asin(sine) * 180 / Math.PI;
+}
+
 export type P07FigureSpec = z.infer<typeof p07FigureSpecSchema>;
 export type P08FigureSpec = z.infer<typeof p08FigureSpecSchema>;
 export type P09FigureSpec = z.infer<typeof p09FigureSpecSchema>;
@@ -888,13 +918,103 @@ export function protectQuadraticVertex(stem: string, spec: Readonly<FigureSpec>)
   const asksForVertex =
     /(?:求|写出|确定|找出)(?:该|这个|此|其|二次函数|抛物线|函数|图像|图象|的|\s){0,12}顶点/u.test(stem) ||
     /顶点(?:的?[横纵]?坐标)?\s*(?:是|为)?\s*(?:[？?（(_＿]|$)/u.test(stem.trim());
-  if (!asksForVertex) return undefined;
+  const asksForFeature =
+    /(?:求|判断|写出|确定|计算|找出|回答|试问|给出|选择|填出)[^。；！？]{0,48}(?:对称轴|顶点|最[大小]值|最值|零点|[实方]根|交点|截距|开口方向|公共点)/u.test(stem) ||
+    /(?:对称轴|顶点|最[大小]值|最值|零点|实根|交点|截距|开口方向|公共点)(?:的?(?:坐标|个数|方程|横坐标|纵坐标))?\s*(?:是|为|有|等于|在|经过|是多少|是什么)?\s*(?:[？?（(_＿]|$)/u.test(stem.trim());
+  if (!asksForVertex && !asksForFeature) return undefined;
   return {
-    spec: { ...spec, showVertex: false, showAxisOfSymmetry: false, showRoots: false, showYIntercept: false, highlightPoints: [] },
+    spec: { ...spec, showCoordinates: false, showVertex: false, showAxisOfSymmetry: false, showRoots: false, showYIntercept: false, highlightPoints: [] },
     alt: "二次函数在坐标系中的图像",
     legend: [],
     annotations: [],
   };
+}
+
+interface ProtectedFigure {
+  readonly spec: FigureSpec;
+  readonly alt: string;
+  readonly legend: readonly [];
+  readonly annotations: readonly [];
+}
+
+export function asksRefractiveIndex(stem: string): boolean {
+  const text = stem.normalize("NFKC").replace(/[\s$]/gu,"");
+  return /(?:计算|求|判断|确定|比较|推断|写出|估算)[^，。；]{0,20}(?:折射率|光密|光疏)|折射率(?:之?比)?(?:是|为|等于)?(?:多少|几|哪|[?？_(])|(?:求|计算)(?:出)?n_?\{?[12]\}?($|[。？?,，])/u.test(text);
+}
+
+/** 提取、重绘、读取配方和采用共用。图例与替代文字也仅描述已知条件。 */
+export function protectFigureAnswer(stem: string, spec: Readonly<FigureSpec>, intent?: string): ProtectedFigure | undefined {
+  const quadratic = protectQuadraticVertex(stem, spec);
+  if (quadratic) return quadratic;
+  const question = /下列|正确的是|错误的是|判断|求出|求其|求(?:值域|定义域|零点|交点|函数值|最[大小]值|斜率|截距|参数|[a-zA-Z])|计算|说明|分析|多少|哪[个项]|[?？_＿]|填空|[（(]\s*[）)]/u.test(stem);
+  const hide = (safe: FigureSpec, alt: string): ProtectedFigure => ({
+    spec: safe, alt, legend: [], annotations: [],
+  });
+  if (spec.templateId === "M02" && question) {
+    return hide({ ...spec, highlightPoints: [] }, spec.segments.length === 1 ? "一次函数图像" : "分段函数图像");
+  }
+  if (spec.templateId === "M01" && question) {
+    return hide({ ...spec, showCoordinates: false, highlightPoints: [],
+      showVertex: spec.showVertex && /标[出记示明].{0,10}顶点|顶点.{0,6}标记/u.test(stem),
+      showAxisOfSymmetry: spec.showAxisOfSymmetry && /虚线.{0,12}对称轴|标[出示明].{0,10}对称轴/u.test(stem),
+      showRoots: spec.showRoots && /标[出示明][^，。；]{0,26}(?:零点|实根|[xX]\s*\$?\s*轴的?交点)/u.test(stem),
+      showYIntercept: Boolean(spec.showYIntercept) &&
+        /标[出示明][^，。；]{0,30}(?:纵截距|[yY]\s*\$?\s*轴的?交点)/u.test(stem),
+    }, "二次函数在坐标系中的图像");
+  }
+  if (spec.templateId === "P07" && (question || /求|加速度|路程|运动性质/u.test(stem))) {
+    return hide({ ...spec, showArea: false, annotateSegments: false,
+      seriesLabel: spec.graphType === "v-t" ? "v(t)" : "x(t)" },
+      spec.graphType === "v-t" ? "直线运动的速度时间图像" : "直线运动的位置时间图像");
+  }
+  if (spec.templateId === "P01" && /电流.{0,8}方向|判断电流|标出电流/u.test(stem) && question) {
+    return hide({ ...spec, showCurrentArrow: false }, "电路连接示意图");
+  }
+  if (spec.templateId === "P06") {
+    const asksIndex = asksRefractiveIndex(stem);
+    const task = stem.normalize("NFKC").replace(/[\s$]/gu,"");
+    const predicts = /(?:求|计算|确定|判断|写出|画出|作出|补画|比较|说明)[^,。;]{0,20}(?:反射角|折射角|临界角|全反射|反射光线|折射光线|出射光线)|(?:是否|会不会|能否|有没有)[^,。;]{0,12}(?:射入|射出|全反射|发生折射|折射光)|(?:反射角|折射角|临界角|全反射)(?:是|为|等于|有)?(?:多少|几|哪|[?？_＿（(])|全反射(?:吗|么|与否)|发生(?:什么|哪种|何种)(?:光学)?现象|(?:补全|补画|完成)(?:下图中的?|图中的?)?光路|若有(?:反射|折射)光线.{0,6}画出/u.test(task);
+    const asksIncident = /(?:求|计算|确定)[^,。;]{0,10}入射角|入射角(?:是|为)?(?:多少|几|[?_(])/u.test(task);
+    const data = opticalConditions(stem);
+    const unknown = !knownOpticalIndices(data);
+    // 题面只给出介质名称时，不把用于示意方向的参考值当作学生已知条件。
+    const supplied = intent ? opticalConditions(stem,intent) : undefined;
+    const { suppliedRay: previous, ...base } = spec;
+    const incomplete = unknown && (data.incidentAngleDeg !== undefined || supplied?.incidentAngleDeg !== undefined ||
+      previous !== undefined || spec.schematicRefraction === true);
+    // 第一次生成时仅从已核对的绘图要求确认条件。重绘时对照上次的数值，不能只信一个开关。
+    const exact = intent !== undefined
+      ? supplied && !supplied.conflict && supplied.incidentAngleDeg !== undefined &&
+        (knownOpticalIndices(supplied) || supplied.refractedAngleDeg !== undefined)
+      : previous && previous.incidentAngleDeg === spec.incidentAngleDeg && previous.n1 === spec.n1 && previous.n2 === spec.n2;
+    const illustrative = incomplete && !exact && data.refractedAngleDeg === undefined &&
+      spec.phenomenon !== "reflection" && !asksIndex && !asksIncident;
+    // 从玻璃或水射向空气，未说明是否有折射光时，不用参考值判断临界角的哪一侧。
+    const uncertain = /^(?:玻璃|水)$/u.test(data.medium1Label ?? "") &&
+      /^(?:空气|真空)$/u.test(data.medium2Label ?? "") && !/折射(?!率)/u.test(task);
+    const incidentOnly = predicts || spec.incidentOnly ||
+      (illustrative && (uncertain || (refractionAngle(spec) ?? 90) >= 90));
+    const schematic = illustrative && !incidentOnly;
+    const hideIndices = asksIndex || incomplete || ((incidentOnly || asksIncident) && unknown);
+    if (incidentOnly || hideIndices || asksIncident) return hide({
+      ...base,
+      ...(exact && incomplete && !incidentOnly && !asksIncident && !asksIndex && {
+        suppliedRay:{incidentAngleDeg:spec.incidentAngleDeg,n1:spec.n1,n2:spec.n2},
+      }),
+      ...(incidentOnly && {incidentOnly:true}),
+      ...(hideIndices && {hideIndices:true}),
+      ...(schematic && {schematicRefraction:true}),
+      ...(asksIncident && {showAngles:false}),
+    }, incidentOnly ? "光线射向两种介质的分界面" :
+      schematic ? "光线在两种介质分界面处的折射方向示意图" : "光线在两种介质分界面处的光路图");
+  }
+  if (spec.templateId === "P05" && /求.{0,12}像距|像距.{0,6}(?:多少|[?？_＿])|判断.{0,8}(?:成像|像的性质|实像|虚像)|成(?:什么|怎样的|何种)像|成(?:的)?是实像还是虚像/u.test(stem)) {
+    return hide({ ...spec, showImage: false, showRays: false }, "物体与透镜位置示意图");
+  }
+  if (spec.templateId === "P08" && question && /磁[场感].{0,8}方向|判断磁极/u.test(stem)) {
+    return hide({ ...spec, hideFieldDirection: true, showCompass: false }, "磁场示意图");
+  }
+  return undefined;
 }
 
 /** 统一读取任意模板（24 类标准模板或 CUSTOM）的元信息。 */
@@ -907,7 +1027,7 @@ export function figureTemplateMetaOf(
       return {
         id: FIGURE_CUSTOM_TEMPLATE_ID,
         subject: fallbackSubject,
-        name: "受约束长尾组合图",
+        name: "自定义组合图",
       };
     }
     return FIGURE_TEMPLATE_META[specOrId];
@@ -916,7 +1036,7 @@ export function figureTemplateMetaOf(
     return {
       id: FIGURE_CUSTOM_TEMPLATE_ID,
       subject: specOrId.subject,
-      name: "受约束长尾组合图",
+      name: "自定义组合图",
     };
   }
   return FIGURE_TEMPLATE_META[specOrId.templateId];
@@ -1278,6 +1398,15 @@ export function validateFigureSpec(spec: Readonly<FigureSpec>): FigureValidation
       for (let index = 0; index < spec.segments.length; index += 1) {
         const seg = spec.segments[index];
         if (seg === undefined) continue;
+        if ((seg.extendsLeft && (seg.xStart !== -LIMITS.plotXMax || seg.startOpen)) ||
+          (seg.extendsRight && (seg.xEnd !== LIMITS.plotXMax || seg.endOpen))) {
+          errors.push({
+            code: "E_FIG_SEGMENT_INVALID",
+            path: `segments[${String(index)}]`,
+            message: "无界方向不应再指定有限端点",
+            repair: "延伸到坐标上限并关闭该端点的空心标记，或改为有限线段",
+          });
+        }
         if (seg.xStart >= seg.xEnd) {
           errors.push({
             code: "E_FIG_SEGMENT_INVALID",
@@ -1294,7 +1423,19 @@ export function validateFigureSpec(spec: Readonly<FigureSpec>): FigureValidation
       for (let i = 1; i < validSegments.length; i += 1) {
         const prev = validSegments[i - 1];
         const cur = validSegments[i];
-        if (prev !== undefined && cur !== undefined && prev.xEnd > cur.xStart + 1e-6) {
+        if (!prev || !cur) continue;
+        const left = spec.segments[prev.index];
+        const right = spec.segments[cur.index];
+        if (left && right && prev.xEnd === cur.xStart && !left.endOpen && !right.startOpen &&
+            Math.abs((left.k - right.k) * cur.xStart + (left.b - right.b)) > 1e-9) {
+          errors.push({
+            code: "E_FIG_SEGMENT_INVALID",
+            path: `segments[${String(cur.index)}].startOpen`,
+            message: "同一个自变量对应两个不同的函数值，分段端点不能同时闭合",
+            repair: "根据题干将左段右端点或右段左端点改为空心，或校对端点的函数值",
+          });
+        }
+        if (prev.xEnd > cur.xStart) {
           errors.push({
             code: "E_FIG_SEGMENT_INVALID",
             path: `segments[${String(cur.index)}]`,
@@ -1643,14 +1784,12 @@ export function validateFigureSpec(spec: Readonly<FigureSpec>): FigureValidation
     }
 
     case "P06": {
-      const sinRefracted =
-        (spec.n1 / spec.n2) * Math.sin((spec.incidentAngleDeg * Math.PI) / 180);
-      if (spec.phenomenon === "refraction" && sinRefracted >= 0.999) {
+      if (!spec.incidentOnly && spec.phenomenon === "refraction" && refractionAngle(spec) === undefined) {
         errors.push({
           code: "E_FIG_TOTAL_INTERNAL_REFLECTION",
           path: "incidentAngleDeg",
           message: `入射角 ${String(spec.incidentAngleDeg)}° 在 n1=${String(spec.n1)} -> n2=${String(spec.n2)} 条件下已发生全反射，不存在折射光线`,
-          repair: "减小入射角、调整折射率使 (n1/n2)*sin(θ) < 0.999，或将 phenomenon 改为 reflection/both",
+          repair: "保持入射角和两侧折射率不变，改用 phenomenon=both 表示全反射。若题目明确要求折射光线则请教师核对条件",
         });
       }
       break;

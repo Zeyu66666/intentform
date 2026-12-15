@@ -132,6 +132,7 @@ export const MIGRATION_STATEMENTS: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS form_derivations (
      form_id         TEXT PRIMARY KEY REFERENCES forms(id) ON DELETE CASCADE,
      derived_from_id TEXT NOT NULL REFERENCES forms(id) ON DELETE CASCADE,
+     source_version_id TEXT REFERENCES form_versions(id),
      created_at      TEXT NOT NULL
    )`,
 

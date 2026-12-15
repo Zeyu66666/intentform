@@ -37,6 +37,11 @@ export function migrate(db: Db): void {
     db.exec(statement);
   }
   ensureFormSettingsColumns(db);
+  // 不根据今天的发布版本猜测历史练习建立时用的是哪一版。
+  const derivationColumns = db.prepare<[], { name: string }>("PRAGMA table_info(form_derivations)").all();
+  if (!derivationColumns.some(column => column.name === "source_version_id")) {
+    db.exec("ALTER TABLE form_derivations ADD COLUMN source_version_id TEXT REFERENCES form_versions(id)");
+  }
 }
 
 /**

@@ -60,7 +60,7 @@ export function listSubmissionsByVersion(
     .prepare<[string, string], SubmissionRow>(
       `SELECT * FROM submissions
         WHERE form_id = ? AND form_version_id = ?
-        ORDER BY created_at ASC, id ASC`,
+        ORDER BY created_at ASC, rowid ASC`,
     )
     .all(formId, formVersionId);
 }

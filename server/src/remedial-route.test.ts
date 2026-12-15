@@ -13,9 +13,14 @@ import {
   API_PATHS,
   blueprintSchema,
   type CreateFormResponse,
+  type FillViewResponse,
+  type FormRosterResponse,
+  type SubmissionsResponse,
   type RemedialBlueprintResponse,
   type SubmitResponse,
 } from "@intentform/schema";
+import { insertSubmission } from "./db/submissions.ts";
+import { insertSubmissionIdentity } from "./db/classroom.ts";
 import { appendVersion, publishVersion } from "./db/forms.ts";
 import { createFormBody, quizSchema } from "./testing/fixtures.ts";
 import {
@@ -89,6 +94,79 @@ describe("POST /api/forms/:id/remedial-blueprint", () => {
     expect(response.json.blueprint.styleNotes).toContain("选项二");
     expect(response.json.requirement).toContain("选项二");
     expect(response.json.weakSummary).toContain("知识点 A");
+  });
+
+  it("旧演示卷的需求、改写标记不进入巩固练习", async () => {
+    const { app, cookie } = await boot();
+    const original = quizSchema();
+    const title = "模拟表单：教师出题要求节选";
+    const quiz = await createPublishedQuiz(app, cookie, "quiz", {
+      meta: { ...original.meta, title },
+      items: original.items.map(item => {
+        if (item.type === "section") return { ...item, id: "sec_main", title, description: "mock 模式输出，仅用于联调" };
+        if (item.type === "single") return { ...item, id: "q_single", title: "示例单选题：选出正确答案（mock 改写）" };
+        return item;
+      }),
+    });
+    await submit(app, quiz, { q_single: "op2" });
+    const plan = await call<RemedialBlueprintResponse>(app, "POST", API_PATHS.remedialBlueprint(quiz.formId), {
+      cookie, body: { targets: [{ objectiveId: "kp-a", bloom: "remember" }] },
+    });
+    expect(plan.status).toBe(200);
+    expect(plan.json.requirement).toContain("选出正确答案");
+    expect(plan.text).not.toMatch(/mock|教师出题要求|示例单选题/u);
+  });
+
+  it("名单重交只取最后一次，巩固练习不再引用已经改正的错选", async () => {
+    const { app, cookie, quiz } = await boot();
+    const base = `/api/forms/${quiz.formId}`;
+    const roster = await call<FormRosterResponse>(app, "POST", base + "/roster", {
+      cookie, body: { text: "示例成员" },
+    });
+    await call(app, "POST", base + "/settings", {
+      cookie, body: { showAnswersAfterSubmit: false, rosterAllowResubmit: true },
+    });
+    for (const choice of ["op2", "op1"]) {
+      const page = await call<FillViewResponse>(app, "GET", `/f/${quiz.slug}`);
+      const submitted = await call(app, "POST", "/api/submissions", { body: {
+        slug: quiz.slug, formVersionId: quiz.versionId, answers: { "q-single": choice },
+        rosterSubmitCode: roster.json.entries[0]?.submitCode, submitToken: page.json.submitToken,
+      } });
+      expect(submitted.status).toBe(201);
+    }
+    const dash = await call<SubmissionsResponse>(app, "GET", base + "/submissions", { cookie });
+    expect(dash.json.rows).toHaveLength(2);
+    expect(dash.json.summary.count).toBe(1);
+    expect(dash.json.masteryMatrix?.rows[0]?.cells.remember.rate).toBe(1);
+    const plan = await call<RemedialBlueprintResponse>(app, "POST", API_PATHS.remedialBlueprint(quiz.formId), {
+      cookie, body: { targets: [{ objectiveId: "kp-a", bloom: "remember" }] },
+    });
+    expect(plan.status).toBe(200);
+    expect(plan.json.blueprint.styleNotes).toContain("100%");
+    expect(plan.text).not.toMatch(/选项二|示例成员/u);
+  });
+
+  it("时间相同的两份答卷按写入顺序计算最新成绩，匿名答卷单独保留", async () => {
+    const { app, cookie, quiz } = await boot();
+    await submit(app, quiz, { "q-single": "op1" });
+    const base = `/api/forms/${quiz.formId}`;
+    const roster = await call<FormRosterResponse>(app, "POST", base + "/roster", {
+      cookie, body: { text: "示例成员" },
+    });
+    const entry = roster.json.entries[0];
+    if (!entry) throw Error("缺少测试成员");
+    const at = { formId: quiz.formId, formVersionId: quiz.versionId, createdAt: new Date().toISOString() };
+    for (const [id, choice, score] of [["z_first", "op2", 0], ["a_second", "op1", 5]] as const) {
+      insertSubmission(app.db, { ...at, id, answersJson: JSON.stringify({ "q-single": choice }),
+        ipHash: "test", score, maxScore: 20 });
+      insertSubmissionIdentity(app.db, { ...at, submissionId: id, rosterEntryId: entry.id, labelSnapshot: entry.label });
+    }
+    const dash = await call<SubmissionsResponse>(app, "GET", base + "/submissions", { cookie });
+    expect(dash.json.summary).toMatchObject({ count: 2, avgScore: 5 });
+    expect(dash.json.rosterStatus?.entries[0]?.latestSubmissionId).toBe("a_second");
+    const csv = await call(app, "GET", base + "/submissions.csv", { cookie });
+    expect(csv.text).toContain("a_second");
+    expect(csv.text).not.toContain("z_first");
   });
 
   it("金丝雀隐私测试：学生简答与填空原文 CANARY_STUDENT_SECRET_991 绝不泄露到蓝图响应", async () => {
@@ -178,6 +256,16 @@ describe("POST /api/forms/:id/remedial-blueprint", () => {
     expect(v1Res.status).toBe(200);
     expect(v1Res.json.versionId).toBe(quiz.versionId);
     expect(v1Res.json.blueprint.styleNotes).toContain("选项二");
+  });
+
+  it("目标不在当前测验中时请教师刷新，避免把内部编号写进标题", async () => {
+    const { app, cookie, quiz } = await boot();
+    const plan = await call(app, "POST", API_PATHS.remedialBlueprint(quiz.formId), {
+      cookie, body: { targets: [{ objectiveId: "kp_removed" }] },
+    });
+    expect(plan.status).toBe(422);
+    expect(plan.text).toContain("刷新");
+    expect(plan.text).not.toContain("kp_removed");
   });
 
   it("未登录 401、越权 403、缺 CSRF 403、参数非法 400", async () => {

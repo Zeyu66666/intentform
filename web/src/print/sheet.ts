@@ -9,6 +9,7 @@
  * 选项字母用 A、B、C…（超过 26 个用 A1、B1 兜底）：印刷体里题号+字母比 `op1` 好认。
  */
 
+import { optionLetter } from "../render/choice";
 import type { FormItem, FormSchema, ItemImage } from "@intentform/schema";
 
 export interface PrintOption {
@@ -40,18 +41,14 @@ export interface PrintQuestionRow {
 
 export type PrintRow = PrintSectionRow | PrintQuestionRow;
 
-/** 0 → A，25 → Z，26 → A1（超过 26 个选项时兜底，不抛错也不重复）。 */
-export function optionLetter(index: number): string {
-  const base = String.fromCharCode(65 + (index % 26));
-  return index < 26 ? base : `${base}${String(Math.floor(index / 26))}`;
-}
+export { optionLetter } from "../render/choice";
 
 function optionTextOf(
   item: Extract<FormItem, { type: "single" | "multi" }>,
   ids: readonly string[],
 ): string {
   return ids
-    .map((id) => item.options.find((option) => option.id === id)?.text ?? id)
+    .map((id) => item.options.find((option) => option.id === id)?.text ?? "选项已不存在")
     .join("、");
 }
 

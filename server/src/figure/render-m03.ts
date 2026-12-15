@@ -17,7 +17,6 @@ import {
   FIGURE_WIDTH,
   fmt,
   fmtNum,
-  niceStep,
   svgArrow,
   svgCircle,
   svgDocument,
@@ -45,9 +44,9 @@ interface CurveStyle {
 }
 
 const CURVE_STYLES: readonly CurveStyle[] = [
-  { stroke: FIGURE_COLORS.accent, strokeWidth: 2.4 },
-  { stroke: FIGURE_COLORS.ink, strokeWidth: 2.1, dashArray: "7 4" },
-  { stroke: FIGURE_COLORS.muted, strokeWidth: 2.0, dashArray: "3 3" },
+  { stroke: FIGURE_COLORS.ink, strokeWidth: 1.9 },
+  { stroke: FIGURE_COLORS.ink, strokeWidth: 1.7, dashArray: "7 4" },
+  { stroke: FIGURE_COLORS.muted, strokeWidth: 1.6, dashArray: "3 3" },
 ];
 
 function evalCurve(curve: Readonly<M03Curve>, x: number): number | null {
@@ -114,20 +113,6 @@ function clipSegment(
     { x: p1.x + t0 * dx, y: p1.y + t0 * dy },
     { x: p1.x + t1 * dx, y: p1.y + t1 * dy },
   ];
-}
-
-function generateTicks(min: number, max: number, step: number): readonly number[] {
-  const ticks: number[] = [];
-  const start = Math.ceil(min / step) * step;
-  const maxCount = 24;
-  for (let i = 0; i < maxCount; i += 1) {
-    const val = start + i * step;
-    if (val > max + step * 1e-6) break;
-    if (val >= min - step * 1e-6) {
-      ticks.push(Math.abs(val) < step * 1e-6 ? 0 : val);
-    }
-  }
-  return ticks;
 }
 
 function sampleCurveXs(curve: Readonly<M03Curve>, xMin: number, xMax: number): readonly number[] {
@@ -289,25 +274,7 @@ export function renderM03(spec: Readonly<M03FigureSpec>): FigureRenderOutput {
   ];
   const body: string[] = [];
 
-  // 1. 网格线与边框
-  const xStep = niceStep(xSpan, 8);
-  const yStep = niceStep(ySpan, 6);
-  const xTicks = generateTicks(xMin, xMax, xStep);
-  const yTicks = generateTicks(yMin, yMax, yStep);
-
-  for (const x of xTicks) {
-    const sx = toSvgX(x);
-    body.push(svgLine(sx, PLOT_TOP, sx, PLOT_BOTTOM, { stroke: FIGURE_COLORS.grid, strokeWidth: 0.9 }));
-  }
-  for (const y of yTicks) {
-    const sy = toSvgY(y);
-    body.push(svgLine(PLOT_LEFT, sy, PLOT_RIGHT, sy, { stroke: FIGURE_COLORS.grid, strokeWidth: 0.9 }));
-  }
-  body.push(
-    `<rect x="${fmt(PLOT_LEFT)}" y="${fmt(PLOT_TOP)}" width="${fmt(PLOT_WIDTH)}" height="${fmt(PLOT_HEIGHT)}" fill="none" stroke="${FIGURE_COLORS.grid}" stroke-width="1"/>`,
-  );
-
-  // 2. 坐标轴与刻度
+  // 1. 纯黑带箭头坐标轴与原点 O（无网格、无外框、无冗余数字刻度）
   const hasOriginX = xMin <= 0 && xMax >= 0;
   const hasOriginY = yMin <= 0 && yMax >= 0;
   const xAxisY = hasOriginY ? toSvgY(0) : PLOT_BOTTOM;
@@ -317,7 +284,7 @@ export function renderM03(spec: Readonly<M03FigureSpec>): FigureRenderOutput {
     ...svgArrow(
       { x: PLOT_LEFT - 6, y: xAxisY },
       { x: PLOT_RIGHT + 16, y: xAxisY },
-      { stroke: FIGURE_COLORS.ink, strokeWidth: 1.6, headLength: 8, headHalfWidth: 3.5 },
+      { stroke: FIGURE_COLORS.ink, strokeWidth: 1.5, headLength: 8, headHalfWidth: 3.5 },
     ),
   );
   body.push(
@@ -333,7 +300,7 @@ export function renderM03(spec: Readonly<M03FigureSpec>): FigureRenderOutput {
     ...svgArrow(
       { x: yAxisX, y: PLOT_BOTTOM + 6 },
       { x: yAxisX, y: PLOT_TOP - 14 },
-      { stroke: FIGURE_COLORS.ink, strokeWidth: 1.6, headLength: 8, headHalfWidth: 3.5 },
+      { stroke: FIGURE_COLORS.ink, strokeWidth: 1.5, headLength: 8, headHalfWidth: 3.5 },
     ),
   );
   body.push(
@@ -346,38 +313,10 @@ export function renderM03(spec: Readonly<M03FigureSpec>): FigureRenderOutput {
   );
 
   const originShown = hasOriginX && hasOriginY;
-  for (const x of xTicks) {
-    const sx = toSvgX(x);
-    if (originShown && Math.abs(x) < 1e-9) continue;
-    body.push(svgLine(sx, xAxisY - 3, sx, xAxisY + 3, { stroke: FIGURE_COLORS.ink, strokeWidth: 1.2 }));
-    const labelY = xAxisY + 15 > FIGURE_HEIGHT - 8 ? xAxisY - 13 : xAxisY + 15;
-    body.push(
-      svgText(sx, labelY, fmtNum(x), {
-        fontSize: 11,
-        fill: FIGURE_COLORS.muted,
-        halo: true,
-      }),
-    );
-  }
-  for (const y of yTicks) {
-    const sy = toSvgY(y);
-    if (originShown && Math.abs(y) < 1e-9) continue;
-    body.push(svgLine(yAxisX - 3, sy, yAxisX + 3, sy, { stroke: FIGURE_COLORS.ink, strokeWidth: 1.2 }));
-    const labelX = yAxisX - 10 < 22 ? yAxisX + 12 : yAxisX - 10;
-    const anchor = yAxisX - 10 < 22 ? "start" : "end";
-    body.push(
-      svgText(labelX, sy, fmtNum(y), {
-        fontSize: 11,
-        fill: FIGURE_COLORS.muted,
-        anchor,
-        halo: true,
-      }),
-    );
-  }
   if (originShown) {
     body.push(
       svgText(yAxisX - 10, xAxisY + 14, "O", {
-        fontSize: 12,
+        fontSize: 12.5,
         fontStyle: "italic",
         fill: FIGURE_COLORS.ink,
         anchor: "end",
@@ -386,8 +325,8 @@ export function renderM03(spec: Readonly<M03FigureSpec>): FigureRenderOutput {
     );
   }
 
-  // 3. 可选水平/垂直虚线渐近线
-  if (spec.showAsymptote !== false) {
+  // 2. 可选水平/垂直虚线渐近线（仅显式 showAsymptote === true 时绘制）
+  if (spec.showAsymptote === true) {
     const drawnHorizontal = new Set<string>();
     const drawnVertical = new Set<string>();
     for (const curve of spec.curves) {
@@ -399,8 +338,8 @@ export function renderM03(spec: Readonly<M03FigureSpec>): FigureRenderOutput {
           const sy = toSvgY(ay);
           body.push(
             svgLine(PLOT_LEFT, sy, PLOT_RIGHT, sy, {
-              stroke: FIGURE_COLORS.muted,
-              strokeWidth: 1.3,
+              stroke: FIGURE_COLORS.ink,
+              strokeWidth: 1.2,
               dashArray: "5 4",
               clipPath: "m03-clip",
             }),
@@ -409,7 +348,7 @@ export function renderM03(spec: Readonly<M03FigureSpec>): FigureRenderOutput {
             body.push(
               svgText(PLOT_RIGHT - 8, clamp(sy - 10, PLOT_TOP + 12, PLOT_BOTTOM - 10), `y = ${key}`, {
                 fontSize: 11,
-                fill: FIGURE_COLORS.muted,
+                fill: FIGURE_COLORS.ink,
                 anchor: "end",
                 halo: true,
               }),
@@ -424,8 +363,8 @@ export function renderM03(spec: Readonly<M03FigureSpec>): FigureRenderOutput {
           const sx = toSvgX(ax);
           body.push(
             svgLine(sx, PLOT_TOP, sx, PLOT_BOTTOM, {
-              stroke: FIGURE_COLORS.muted,
-              strokeWidth: 1.3,
+              stroke: FIGURE_COLORS.ink,
+              strokeWidth: 1.2,
               dashArray: "5 4",
               clipPath: "m03-clip",
             }),
@@ -435,7 +374,7 @@ export function renderM03(spec: Readonly<M03FigureSpec>): FigureRenderOutput {
             body.push(
               svgText(sx + (anchor === "end" ? -6 : 6), PLOT_TOP + 12, `x = ${key}`, {
                 fontSize: 11,
-                fill: FIGURE_COLORS.muted,
+                fill: FIGURE_COLORS.ink,
                 anchor,
                 halo: true,
               }),
@@ -502,10 +441,8 @@ export function renderM03(spec: Readonly<M03FigureSpec>): FigureRenderOutput {
         const kx = toSvgX(keyPt.x);
         const ky = toSvgY(keyPt.y);
         body.push(
-          svgCircle(kx, ky, 3.8, {
+          svgCircle(kx, ky, 2.6, {
             fill: style.stroke,
-            stroke: FIGURE_COLORS.white,
-            strokeWidth: 1.4,
           }),
         );
         const dx = curve.kind === "exp" ? 10 : 8;
@@ -568,10 +505,10 @@ export function renderM03(spec: Readonly<M03FigureSpec>): FigureRenderOutput {
       const px = toSvgX(pt.x);
       const py = toSvgY(pt.y);
       body.push(
-        svgCircle(px, py, 4, {
+        svgCircle(px, py, 2.8, {
           fill: FIGURE_COLORS.white,
-          stroke: FIGURE_COLORS.accent,
-          strokeWidth: 2,
+          stroke: FIGURE_COLORS.ink,
+          strokeWidth: 1.6,
         }),
       );
       body.push(
@@ -582,7 +519,7 @@ export function renderM03(spec: Readonly<M03FigureSpec>): FigureRenderOutput {
           {
             fontSize: 12,
             fontWeight: "600",
-            fill: FIGURE_COLORS.accent,
+            fill: FIGURE_COLORS.ink,
             anchor: "start",
             halo: true,
           },

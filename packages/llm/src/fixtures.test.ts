@@ -7,9 +7,9 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { GENERATE_PRESETS, SCHEMA_VERSION } from "@intentform/schema";
 
-import { DEFAULT_CHAT_MODEL, DEFAULT_PROMPT_VERSION } from "./config.ts";
+import { DEFAULT_CHAT_MODEL, DEFAULT_PROMPT_VERSION, replayPromptVersions } from "./config.ts";
 import { LlmError } from "./errors.ts";
-import { createFixtureMeta, readFixture, writeFixture } from "./fixtures.ts";
+import { createFixtureMeta, readFixture, tryReadFixture, writeFixture } from "./fixtures.ts";
 import { inferFormKind } from "./generate.ts";
 import { normalizeRequirement, replayKey } from "./replay-key.ts";
 import { validateLine } from "./validate-line.ts";
@@ -124,19 +124,34 @@ describe("仓库里已录制的 3 条 fixture", () => {
   it("每条都能按 replayKey(需求原文) 命中，meta 自洽，内容逐行合法", async () => {
     expect(GENERATE_PRESETS.length).toBe(3);
 
+    const allowedVersions = replayPromptVersions(DEFAULT_PROMPT_VERSION);
     for (const preset of GENERATE_PRESETS) {
-      const hash = replayKey({
-        requirement: preset.requirement,
-        model: DEFAULT_CHAT_MODEL,
-        promptVersion: DEFAULT_PROMPT_VERSION,
-        schemaVersion: SCHEMA_VERSION,
-      });
-      const fixture = await readFixture(FIXTURE_DIR, hash);
+      let matchedHash: string | undefined;
+      let matchedVersion: string | undefined;
+      let fixture: Awaited<ReturnType<typeof readFixture>> | null = null;
+      for (const promptVersion of allowedVersions) {
+        const hash = replayKey({
+          requirement: preset.requirement,
+          model: DEFAULT_CHAT_MODEL,
+          promptVersion,
+          schemaVersion: SCHEMA_VERSION,
+        });
+        const candidate = await tryReadFixture(FIXTURE_DIR, hash);
+        if (candidate !== null) {
+          matchedHash = hash;
+          matchedVersion = promptVersion;
+          fixture = candidate;
+          break;
+        }
+      }
+      expect(fixture, `${preset.id} 应按版本兼容链命中已录制 fixture`).not.toBeNull();
+      if (fixture === null || matchedHash === undefined || matchedVersion === undefined) continue;
 
-      expect(fixture.meta.requirementHash).toBe(hash);
+      expect(fixture.meta.requirementHash).toBe(matchedHash);
       expect(fixture.meta.mode).toBe("record");
       expect(fixture.meta.model).toBe(DEFAULT_CHAT_MODEL);
-      expect(fixture.meta.promptVersion).toBe(DEFAULT_PROMPT_VERSION);
+      expect(allowedVersions).toContain(fixture.meta.promptVersion);
+      expect(fixture.meta.promptVersion).toBe(matchedVersion);
       expect(fixture.meta.schemaVersion).toBe(SCHEMA_VERSION);
       expect(fixture.meta.requirementPreview).toBe(normalizeRequirement(preset.requirement).slice(0, 80));
       // 只要求「如实标注」：本地 stub 录的写 local-stub:…，真上游录的写 openai-compatible:<host>。

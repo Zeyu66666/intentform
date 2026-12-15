@@ -1668,7 +1668,7 @@ describe("P51 受约束长尾原语（CUSTOM）与辅助元信息", () => {
     expect(FIGURE_CUSTOM_TEMPLATE_ID).toBe("CUSTOM");
     expect(FIGURE_ALL_TEMPLATE_IDS).toHaveLength(25);
     expect(FIGURE_ALL_TEMPLATE_IDS[24]).toBe("CUSTOM");
-    expect(FIGURE_ENGINE_VERSION).toBe("svg-engine.v2");
+    expect(FIGURE_ENGINE_VERSION).toBe("svg-engine.v6");
     expect(FIGURE_SUBJECTS).toEqual(["math", "physics", "chemistry"]);
     expect(CUSTOM_COMPONENT_PARTS).toHaveLength(18);
 
@@ -1686,12 +1686,12 @@ describe("P51 受约束长尾原语（CUSTOM）与辅助元信息", () => {
     expect(figureTemplateMetaOf("CUSTOM")).toEqual({
       id: "CUSTOM",
       subject: "math",
-      name: "受约束长尾组合图",
+      name: "自定义组合图",
     });
     expect(figureTemplateMetaOf("CUSTOM", "physics")).toEqual({
       id: "CUSTOM",
       subject: "physics",
-      name: "受约束长尾组合图",
+      name: "自定义组合图",
     });
 
     const chemCustom = customFigureSpecSchema.parse({
@@ -1705,7 +1705,7 @@ describe("P51 受约束长尾原语（CUSTOM）与辅助元信息", () => {
     expect(figureTemplateMetaOf(chemCustom)).toEqual({
       id: "CUSTOM",
       subject: "chemistry",
-      name: "受约束长尾组合图",
+      name: "自定义组合图",
     });
   });
 
@@ -2153,7 +2153,7 @@ describe("P51 图内标注、独立重渲染与配方持久化 HTTP 契约", () 
     expect(saveResp.recipe.templateId).toBe("CUSTOM");
     expect(readyResp.status).toBe("ready");
     if (readyResp.status === "ready") {
-      expect(readyResp.engineVersion).toBe("svg-engine.v2");
+      expect(readyResp.engineVersion).toBe(FIGURE_ENGINE_VERSION);
       expect(readyResp.annotations).toHaveLength(1);
     }
   });

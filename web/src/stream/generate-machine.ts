@@ -19,7 +19,7 @@
  *    并在 `anomalies` 里留一条 `gap-skipped`——**丢帧也是要能被看见的**。
  */
 
-import { assertNever, type ErrorCode, type FormItem, type PhaseName } from "@intentform/schema";
+import { assertNever, itemForDisplay, type ErrorCode, type FormItem, type PhaseName } from "@intentform/schema";
 import type { SseDoneEvent, SseErrorCode, SseEvent } from "@intentform/schema";
 
 /** 外部 `tick` 的派发间隔（hook 侧用 `setInterval`，测试里手工喂 `now`）。 */
@@ -181,7 +181,7 @@ function applyEvent(state: GenerateState, event: SseEvent): GenerateState {
     case "field":
       return {
         ...state,
-        fields: [...state.fields, { seq: event.seq, index: event.index, node: event.node, tMs: event.tMs }],
+        fields: [...state.fields, { seq: event.seq, index: event.index, node: itemForDisplay(event.node), tMs: event.tMs }],
         // 同 index 的校验失败被这一行补齐了：标成已解决，时间线才能画出"红 → 绿"。
         fieldErrors: state.fieldErrors.map((entry) =>
           entry.index === event.index && entry.resolvedBySeq === null
@@ -419,7 +419,7 @@ export function generateReducer(state: GenerateState, action: GenerateAction): G
         terminal: {
           kind: "cancelled",
           seq: state.lastSeq + 1,
-          message: "已取消本次生成（上游请求已中断）",
+          message: "已取消本次生成。",
         },
       };
     }

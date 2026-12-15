@@ -431,3 +431,33 @@ describe("planPatch", () => {
     expect(cleared.preview).toBe(QUIZ_SCHEMA);
   });
 });
+
+describe("填空判分方式", () => {
+  const quiz: FormSchema = {
+    ...QUIZ_SCHEMA, items: [{ type: "fill", id: "num", title: "计算位移与路程", required: true, score: 5,
+      answer: ["+7 m", "11 m"], fillModes: ["text","text"] }],
+  };
+  const base = () => initialEditState(quiz, BASE_VERSION_ID);
+  it("只改规则也产生可预览的差异，旧版答案和规则保持不变", () => {
+    const plan = expectOk(planPatch(withAnswer(base(), "num", {
+      type: "fill", answer: ["+7 m","11 m"], fillModes: ["signedDecimal","decimal"],
+    })));
+    expect(plan.hasChanges).toBe(true);
+    expect(plan.changes[0]?.after).toContain("必须带正负号");
+    expect(plan.preview.items[0]).toMatchObject({ fillModes: ["signedDecimal","decimal"] });
+    expect(quiz.items[0]).toMatchObject({ fillModes: ["text","text"] });
+  });
+  it("保存前提示无法解析的具体空与规则", () => {
+    expect(planPatch(withAnswer(base(), "num", {
+      type: "fill", answer: ["+7 m","11 m"], fillModes: ["signedDecimal","ratio"],
+    }))).toMatchObject({ ok: false, kind: "invalid-input", message: expect.stringContaining("第 2 空") });
+  });
+});
+
+it("首项是分节时默认选中第一道题，也可以明确选择分节", () => {
+  const section = itemById(QUIZ_SCHEMA, "sec-mid");
+  const schema = { ...QUIZ_SCHEMA, items: [section, itemById(QUIZ_SCHEMA, "q-single")] };
+  expect(resolveSelection(schema, null)?.id).toBe("q-single");
+  expect(resolveSelection(schema, "sec-mid")).toBe(section);
+  expect(resolveSelection({ ...schema, items: [section] }, null)).toBe(section);
+});

@@ -33,7 +33,7 @@ export function MathSpan({ tex, displayMode = false }: MathSpanProps): JSX.Eleme
 
   return (
     <span
-      className="inline-block max-w-full align-middle"
+      className="relative inline-block max-w-full align-middle"
       // eslint-disable-next-line -- 全局唯一例外：KaTeX 输出，trust:false 且 trust 已在 katex.ts 固定
       dangerouslySetInnerHTML={{ __html: html }}
     />

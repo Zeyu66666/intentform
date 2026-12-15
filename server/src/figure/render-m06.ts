@@ -17,7 +17,6 @@ import {
   FIGURE_HEIGHT,
   FIGURE_WIDTH,
   fmt,
-  svgCircle,
   svgDocument,
   svgLine,
   svgPath,
@@ -67,7 +66,7 @@ function drawEqualTicks(a: Point2D, b: Point2D, count = 1): readonly string[] {
     const center = vecAdd(mid, vecScale(dir, offset));
     const p1 = vecAdd(center, vecScale(normal, halfLen));
     const p2 = vecSub(center, vecScale(normal, halfLen));
-    out.push(svgLine(p1.x, p1.y, p2.x, p2.y, { stroke: FIGURE_COLORS.muted, strokeWidth: 1.3 }));
+    out.push(svgLine(p1.x, p1.y, p2.x, p2.y, { stroke: FIGURE_COLORS.ink, strokeWidth: 1.2 }));
   }
   return out;
 }
@@ -77,7 +76,7 @@ function drawAngleArc(
   dir1: Point2D,
   dir2: Point2D,
   radius: number,
-  stroke: string = FIGURE_COLORS.muted,
+  stroke: string = FIGURE_COLORS.ink,
 ): string {
   const u1 = vecUnit(dir1);
   const u2 = vecUnit(dir2);
@@ -87,7 +86,7 @@ function drawAngleArc(
   const sweepFlag = cross >= 0 ? 1 : 0;
   return svgPath(
     `M ${fmt(start.x)} ${fmt(start.y)} A ${fmt(radius)} ${fmt(radius)} 0 0 ${String(sweepFlag)} ${fmt(end.x)} ${fmt(end.y)}`,
-    { stroke, strokeWidth: 1.3 },
+    { stroke, strokeWidth: 1.2 },
   );
 }
 
@@ -145,12 +144,12 @@ export function renderM06(spec: Readonly<M06FigureSpec>): FigureRenderOutput {
 
   const body: string[] = [];
 
-  // 1. 三角形主体
+  // 1. 三角形主体（纯黑白印刷线稿，无灰底填充）
   body.push(
     svgPolygon([pts.A, pts.B, pts.C], {
-      fill: FIGURE_COLORS.surface,
+      fill: "none",
       stroke: FIGURE_COLORS.ink,
-      strokeWidth: 2.2,
+      strokeWidth: 1.8,
     }),
   );
 
@@ -171,14 +170,14 @@ export function renderM06(spec: Readonly<M06FigureSpec>): FigureRenderOutput {
           const { foot, t } = projectOntoLine(vPt, p1, p2);
           // 垂足落在线段延长线上时，补画虚延长线
           if (t < 0) {
-            body.push(svgLine(p1.x, p1.y, foot.x, foot.y, { stroke: FIGURE_COLORS.muted, strokeWidth: 1.3, dashArray: "4 4" }));
+            body.push(svgLine(p1.x, p1.y, foot.x, foot.y, { stroke: FIGURE_COLORS.ink, strokeWidth: 1.2, dashArray: "4 4" }));
           } else if (t > 1) {
-            body.push(svgLine(p2.x, p2.y, foot.x, foot.y, { stroke: FIGURE_COLORS.muted, strokeWidth: 1.3, dashArray: "4 4" }));
+            body.push(svgLine(p2.x, p2.y, foot.x, foot.y, { stroke: FIGURE_COLORS.ink, strokeWidth: 1.2, dashArray: "4 4" }));
           }
           body.push(
             svgLine(vPt.x, vPt.y, foot.x, foot.y, {
-              stroke: FIGURE_COLORS.accent,
-              strokeWidth: 1.8,
+              stroke: FIGURE_COLORS.ink,
+              strokeWidth: 1.4,
               ...(dashArray === undefined ? {} : { dashArray }),
             }),
           );
@@ -186,15 +185,15 @@ export function renderM06(spec: Readonly<M06FigureSpec>): FigureRenderOutput {
           const dirAlongSide = vecLen(vecSub(p2, foot)) >= vecLen(vecSub(p1, foot))
             ? vecUnit(vecSub(p2, foot))
             : vecUnit(vecSub(p1, foot));
-          body.push(svgRightAngleMark(foot, dirToV, dirAlongSide, 10, FIGURE_COLORS.accent));
-          body.push(svgCircle(foot.x, foot.y, 2.8, { fill: FIGURE_COLORS.accent }));
+          body.push(svgRightAngleMark(foot, dirToV, dirAlongSide, 10, FIGURE_COLORS.ink));
           if (aux.footLabel !== undefined) {
             const labelPos = vecAdd(foot, vecScale(dirToV, -16));
             body.push(
               svgText(clamp(labelPos.x, 18, FIGURE_WIDTH - 18), clamp(labelPos.y, 18, FIGURE_HEIGHT - 16), aux.footLabel, {
-                fontSize: 13,
+                fontSize: 13.5,
+                fontStyle: "italic",
                 fontWeight: "600",
-                fill: FIGURE_COLORS.accent,
+                fill: FIGURE_COLORS.ink,
                 halo: true,
               }),
             );
@@ -206,22 +205,22 @@ export function renderM06(spec: Readonly<M06FigureSpec>): FigureRenderOutput {
           const mid = vecScale(vecAdd(p1, p2), 0.5);
           body.push(
             svgLine(vPt.x, vPt.y, mid.x, mid.y, {
-              stroke: FIGURE_COLORS.accent,
-              strokeWidth: 1.8,
+              stroke: FIGURE_COLORS.ink,
+              strokeWidth: 1.4,
               ...(dashArray === undefined ? {} : { dashArray }),
             }),
           );
           body.push(...drawEqualTicks(p1, mid, 1));
           body.push(...drawEqualTicks(mid, p2, 1));
-          body.push(svgCircle(mid.x, mid.y, 2.8, { fill: FIGURE_COLORS.accent }));
           if (aux.footLabel !== undefined) {
             const away = vecUnit(vecSub(mid, vPt));
             const labelPos = vecAdd(mid, vecScale(away, 16));
             body.push(
               svgText(clamp(labelPos.x, 18, FIGURE_WIDTH - 18), clamp(labelPos.y, 18, FIGURE_HEIGHT - 16), aux.footLabel, {
-                fontSize: 13,
+                fontSize: 13.5,
+                fontStyle: "italic",
                 fontWeight: "600",
-                fill: FIGURE_COLORS.accent,
+                fill: FIGURE_COLORS.ink,
                 halo: true,
               }),
             );
@@ -236,25 +235,25 @@ export function renderM06(spec: Readonly<M06FigureSpec>): FigureRenderOutput {
           const foot = vecAdd(p1, vecScale(vecSub(p2, p1), ratio));
           body.push(
             svgLine(vPt.x, vPt.y, foot.x, foot.y, {
-              stroke: FIGURE_COLORS.accent,
-              strokeWidth: 1.8,
+              stroke: FIGURE_COLORS.ink,
+              strokeWidth: 1.4,
               ...(dashArray === undefined ? {} : { dashArray }),
             }),
           );
           const u1 = vecUnit(vecSub(p1, vPt));
           const u2 = vecUnit(vecSub(p2, vPt));
           const uMid = vecUnit(vecSub(foot, vPt));
-          body.push(drawAngleArc(vPt, u1, uMid, 20, FIGURE_COLORS.accent));
-          body.push(drawAngleArc(vPt, uMid, u2, 24, FIGURE_COLORS.accent));
-          body.push(svgCircle(foot.x, foot.y, 2.8, { fill: FIGURE_COLORS.accent }));
+          body.push(drawAngleArc(vPt, u1, uMid, 20, FIGURE_COLORS.ink));
+          body.push(drawAngleArc(vPt, uMid, u2, 24, FIGURE_COLORS.ink));
           if (aux.footLabel !== undefined) {
             const away = vecUnit(vecSub(foot, vPt));
             const labelPos = vecAdd(foot, vecScale(away, 16));
             body.push(
               svgText(clamp(labelPos.x, 18, FIGURE_WIDTH - 18), clamp(labelPos.y, 18, FIGURE_HEIGHT - 16), aux.footLabel, {
-                fontSize: 13,
+                fontSize: 13.5,
+                fontStyle: "italic",
                 fontWeight: "600",
-                fill: FIGURE_COLORS.accent,
+                fill: FIGURE_COLORS.ink,
                 halo: true,
               }),
             );
@@ -279,23 +278,23 @@ export function renderM06(spec: Readonly<M06FigureSpec>): FigureRenderOutput {
               clamp(end.x, 16, FIGURE_WIDTH - 16),
               clamp(end.y, 16, FIGURE_HEIGHT - 16),
               {
-                stroke: FIGURE_COLORS.accent,
-                strokeWidth: 1.8,
+                stroke: FIGURE_COLORS.ink,
+                strokeWidth: 1.4,
                 ...(dashArray === undefined ? {} : { dashArray }),
               },
             ),
           );
-          body.push(svgRightAngleMark(mid, normal, sideDir, 10, FIGURE_COLORS.accent));
+          body.push(svgRightAngleMark(mid, normal, sideDir, 10, FIGURE_COLORS.ink));
           body.push(...drawEqualTicks(p1, mid, 2));
           body.push(...drawEqualTicks(mid, p2, 2));
-          body.push(svgCircle(mid.x, mid.y, 2.8, { fill: FIGURE_COLORS.accent }));
           if (aux.footLabel !== undefined) {
             const labelPos = vecSub(mid, vecScale(normal, 16));
             body.push(
               svgText(clamp(labelPos.x, 18, FIGURE_WIDTH - 18), clamp(labelPos.y, 18, FIGURE_HEIGHT - 16), aux.footLabel, {
-                fontSize: 13,
+                fontSize: 13.5,
+                fontStyle: "italic",
                 fontWeight: "600",
-                fill: FIGURE_COLORS.accent,
+                fill: FIGURE_COLORS.ink,
                 halo: true,
               }),
             );
@@ -307,20 +306,20 @@ export function renderM06(spec: Readonly<M06FigureSpec>): FigureRenderOutput {
           const mid = vecScale(vecAdd(p1, p2), 0.5);
           body.push(
             svgLine(vPt.x, vPt.y, mid.x, mid.y, {
-              stroke: FIGURE_COLORS.accent,
-              strokeWidth: 1.8,
+              stroke: FIGURE_COLORS.ink,
+              strokeWidth: 1.4,
               ...(dashArray === undefined ? {} : { dashArray }),
             }),
           );
-          body.push(svgCircle(mid.x, mid.y, 2.8, { fill: FIGURE_COLORS.accent }));
           if (aux.footLabel !== undefined) {
             const away = vecUnit(vecSub(mid, vPt));
             const labelPos = vecAdd(mid, vecScale(away, 16));
             body.push(
               svgText(clamp(labelPos.x, 18, FIGURE_WIDTH - 18), clamp(labelPos.y, 18, FIGURE_HEIGHT - 16), aux.footLabel, {
-                fontSize: 13,
+                fontSize: 13.5,
+                fontStyle: "italic",
                 fontWeight: "600",
-                fill: FIGURE_COLORS.accent,
+                fill: FIGURE_COLORS.ink,
                 halo: true,
               }),
             );
@@ -369,8 +368,8 @@ export function renderM06(spec: Readonly<M06FigureSpec>): FigureRenderOutput {
       const pos = vecAdd(mid, vecScale(normal, 16));
       body.push(
         svgText(clamp(pos.x, 20, FIGURE_WIDTH - 20), clamp(pos.y, 16, FIGURE_HEIGHT - 16), text, {
-          fontSize: 12,
-          fill: FIGURE_COLORS.muted,
+          fontSize: 12.5,
+          fill: FIGURE_COLORS.ink,
           halo: true,
         }),
       );
@@ -384,7 +383,7 @@ export function renderM06(spec: Readonly<M06FigureSpec>): FigureRenderOutput {
       const [k1, k2] = oppositeOf(ang.vertex);
       const u1 = vecUnit(vecSub(pts[k1], vPt));
       const u2 = vecUnit(vecSub(pts[k2], vPt));
-      body.push(drawAngleArc(vPt, u1, u2, 22, FIGURE_COLORS.muted));
+      body.push(drawAngleArc(vPt, u1, u2, 22, FIGURE_COLORS.ink));
       const bisector = vecUnit(vecAdd(u1, u2));
       const pos = vecAdd(vPt, vecScale(bisector, 35));
       body.push(
@@ -397,7 +396,7 @@ export function renderM06(spec: Readonly<M06FigureSpec>): FigureRenderOutput {
     }
   }
 
-  // 6. 顶点圆点与外角平分线方向标签
+  // 6. 外角平分线方向顶点字母（斜体清晰字形，不画粗黑圆点）
   const vertexLabels: Readonly<Record<VertexKey, string>> = {
     A: spec.labels?.A ?? "A",
     B: spec.labels?.B ?? "B",
@@ -411,12 +410,12 @@ export function renderM06(spec: Readonly<M06FigureSpec>): FigureRenderOutput {
     const u2 = vecUnit(vecSub(pts[k2], vPt));
     const internal = vecAdd(u1, u2);
     const outward = vecLen(internal) < 1e-6 ? vecPerp(u1) : vecScale(vecUnit(internal), -1);
-    const pos = vecAdd(vPt, vecScale(outward, 18));
-    body.push(svgCircle(vPt.x, vPt.y, 3, { fill: FIGURE_COLORS.ink }));
+    const pos = vecAdd(vPt, vecScale(outward, 16));
     body.push(
       svgText(clamp(pos.x, 16, FIGURE_WIDTH - 16), clamp(pos.y, 16, FIGURE_HEIGHT - 16), vertexLabels[key], {
         fontSize: 14,
-        fontWeight: "700",
+        fontStyle: "italic",
+        fontWeight: "600",
         fill: FIGURE_COLORS.ink,
         halo: true,
       }),

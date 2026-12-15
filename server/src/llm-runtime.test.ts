@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 
 import { resolveLlmRuntimeConfig } from "@intentform/llm";
 
-import { createLlmRuntime } from "./llm-runtime.ts";
+import { DEFAULT_SEARCH_BASE_URL, createLlmRuntime } from "./llm-runtime.ts";
 
 const TEST_KEY = "runtime-test-key-not-real";
 
@@ -72,8 +72,10 @@ describe("createLlmRuntime", () => {
       "hasSearchKey",
       "mode",
       "model",
+      "reasoningEffort",
       "searchBaseUrl",
     ]);
+    expect(settings.reasoningEffort).toBe("medium");
     expect(JSON.stringify(settings)).not.toContain(TEST_KEY);
   });
 
@@ -169,5 +171,98 @@ describe("createLlmRuntime", () => {
     expect(() =>
       runtime.update({ mode: "live", baseUrl: "https://api.example.com/v1", model: "m" }),
     ).toThrow();
+  });
+
+  it("未配置 SEARCH_BASE_URL 时默认使用 DeepSeek 搜索端点，显式设空串则清空", () => {
+    const runtime = liveRuntime();
+    expect(runtime.publicSettings().searchBaseUrl).toBe(DEFAULT_SEARCH_BASE_URL);
+    expect(runtime.publicSettings().hasSearchKey).toBe(false);
+
+    const disabled = createLlmRuntime(resolveLlmRuntimeConfig("mock", {}, {}), {
+      SEARCH_BASE_URL: "",
+    });
+    expect(disabled.publicSettings().searchBaseUrl).toBe("");
+  });
+
+  it("listModels：离线模式零外呼；live 模式同端点复用已存 Key，换端点绝不泄漏旧 Key", async () => {
+    const mockRuntime = createLlmRuntime(resolveLlmRuntimeConfig("mock", {}, {}), {});
+    let calls = 0;
+    const offline = await mockRuntime.listModels(
+      { mode: "mock" },
+      {
+        fetchImpl: async () => {
+          calls += 1;
+          return new Response(JSON.stringify({ data: [] }), { status: 200 });
+        },
+      },
+    );
+    expect(calls).toBe(0);
+    expect(offline.source).toBe("offline");
+    expect(offline.models).toContain("deepseek-chat");
+
+    const live = liveRuntime();
+    const seenAuth: (string | undefined)[] = [];
+    const sameEndpoint = await live.listModels(
+      { mode: "live", baseUrl: "https://api.deepseek.com/v1/" },
+      {
+        fetchImpl: async (_url, init) => {
+          seenAuth.push(init.headers["authorization"]);
+          return new Response(
+            JSON.stringify({ data: [{ id: "deepseek-reasoner" }, { id: "deepseek-chat" }] }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        },
+      },
+    );
+    expect(sameEndpoint).toEqual({
+      source: "upstream",
+      models: ["deepseek-chat", "deepseek-reasoner"],
+    });
+    expect(seenAuth[0]).toBe(`Bearer ${TEST_KEY}`);
+
+    // 换新端点且未传新 apiKey：绝不把旧端点的 TEST_KEY 发给第三方主机。
+    await live.listModels(
+      { mode: "live", baseUrl: "https://other.example.test/v1" },
+      {
+        fetchImpl: async (_url, init) => {
+          seenAuth.push(init.headers["authorization"]);
+          return new Response(JSON.stringify({ data: [{ id: "other-model" }] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        },
+      },
+    );
+    expect(seenAuth[1]).toBeUndefined();
+  });
+
+  it("更新 reasoningEffort 立即生效，省略时保持原值", () => {
+    const runtime = liveRuntime();
+    expect(runtime.config.reasoningEffort).toBe("medium");
+    const high = runtime.update({
+      mode: "mock",
+      baseUrl: runtime.config.baseUrl,
+      model: runtime.config.model,
+      reasoningEffort: "high",
+    });
+    expect(high.reasoningEffort).toBe("high");
+    expect(runtime.config.reasoningEffort).toBe("high");
+
+    const kept = runtime.update({
+      mode: "mock",
+      baseUrl: runtime.config.baseUrl,
+      model: runtime.config.model,
+    });
+    expect(kept.reasoningEffort).toBe("high");
+  });
+
+  it("listModels 在生产环境禁止查询非部署配置的模型端点", async () => {
+    const prodRuntime = createLlmRuntime(
+      resolveLlmRuntimeConfig("live", { LLM_API_KEY: TEST_KEY }, {}),
+      { NODE_ENV: "production" },
+    );
+    await expect(
+      prodRuntime.listModels({ mode: "live", baseUrl: "https://evil.example.test/v1" }),
+    ).rejects.toThrow("生产环境仅允许查询部署配置的模型端点");
   });
 });

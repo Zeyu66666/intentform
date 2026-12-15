@@ -52,7 +52,7 @@ export const VALID_MODES = /** @type {const} */ (["mock", "live"]);
 
 const SOURCE_NOTE = {
   mock: "内置确定性规则（不联网、不调上游）：用于链路冒烟与判据验证，不代表真实模型质量",
-  live: "真实上游模型（figure.v3，最多 2 轮自动修复）：代表在线配图生成质量实测",
+  live: `在线模型（${FIGURE_PROMPT_VERSION}，最多 2 轮自动修复），用于本次配图实测`,
 };
 
 const SUBJECT_LABELS = {

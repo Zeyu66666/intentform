@@ -74,6 +74,8 @@ describe("M02 一次与分段函数渲染器", () => {
     expect(out.svg).toContain('fill="#111827"');
     expect(out.svg).toContain(">P(2,0)<");
     expect(out.svg).toContain('clip-path="url(#m02-clip)"');
+    expect(out.svg).not.toContain('stroke="#cbd5e1"');
+    expect(out.svg).not.toContain('stroke="#1d4ed8"');
   });
 
   it("M02-2 单段一次函数越界裁剪与显式纵轴范围", () => {
@@ -234,6 +236,33 @@ describe("M04 正弦与余弦渲染器", () => {
     expect(out.svg).not.toContain("π");
     expect(out.svg).not.toContain("<circle");
   });
+
+  it("M04-4 默认省略 piTicks 与 showExtrema 时不输出 π 刻度与极值数字，显式开启时正常渲染", () => {
+    const defaultSpec: M04FigureSpec = {
+      templateId: "M04",
+      waves: [{ kind: "sin", amplitude: 1, omega: 1 }],
+      xMin: -6,
+      xMax: 6,
+    };
+    expect(validateFigureSpec(defaultSpec)).toEqual({ ok: true });
+
+    const defaultOut = assertCleanDeterministicSvg(() => renderM04(defaultSpec));
+    expect(defaultOut.svg).not.toContain("π");
+    expect(defaultOut.svg).not.toContain("<circle");
+    expect(defaultOut.svg).not.toContain(">1<");
+    expect(defaultOut.svg).not.toContain(">-1<");
+
+    const explicitSpec: M04FigureSpec = {
+      ...defaultSpec,
+      piTicks: true,
+      showExtrema: true,
+    };
+    const explicitOut = assertCleanDeterministicSvg(() => renderM04(explicitSpec));
+    expect(explicitOut.svg).toContain(">π<");
+    expect(explicitOut.svg).toContain("<circle");
+    expect(explicitOut.svg).toContain(">1<");
+    expect(explicitOut.svg).toContain(">-1<");
+  });
 });
 
 describe("M05 圆锥曲线渲染器", () => {
@@ -363,6 +392,8 @@ describe("M07 圆与切线渲染器", () => {
     expect(out.svg).toContain(">P<");
     expect(out.svg).toContain("120°");
     expect(out.svg).toContain("<path");
+    expect(out.svg).not.toContain('stroke="#1d4ed8"');
+    expect(out.svg).not.toContain('fill="#f8fafc"');
   });
 
   it("M07-2 双切线（其一隐藏直角记号）与自定义圆心标签", () => {
@@ -434,7 +465,10 @@ describe("M08 立体几何线框渲染器", () => {
     expect(out.svg).toContain(">A<");
     expect(out.svg).toContain(">D1<");
     expect(out.svg).toContain('stroke-dasharray="5 4"');
-    expect(out.svg).toContain('stroke="#1d4ed8"');
+    expect(out.svg).toContain('stroke="#111827"');
+    expect(out.svg).not.toContain('stroke="#1d4ed8"');
+    expect(out.svg).not.toContain('fill="#f8fafc"');
+    expect(out.svg).not.toContain("<circle");
   });
 
   it("M08-2 三棱锥 triangular_pyramid 自定义顶点与虚线隐藏棱", () => {
@@ -489,5 +523,47 @@ describe("M08 立体几何线框渲染器", () => {
     expect(out.svg).toContain(">A1<");
     expect(out.svg).toContain(">C1<");
     expect(out.svg).not.toContain("stroke-dasharray");
+  });
+
+  it("M08-5 重合投影视角（4x3x3 长方体 az=0° el=45°）下 8 个顶点标签互不叠印且不裁切", () => {
+    const spec: M08FigureSpec = {
+      templateId: "M08",
+      solidType: "cuboid",
+      dimensions: { width: 4, depth: 3, height: 3 },
+      viewAzimuthDeg: 0,
+      viewElevationDeg: 45,
+      showHiddenDashed: true,
+    };
+    expect(validateFigureSpec(spec)).toEqual({ ok: true });
+
+    const out = assertCleanDeterministicSvg(() => renderM08(spec));
+    const coords = new Map<string, { readonly x: number; readonly y: number }>();
+    for (const match of out.svg.matchAll(/<text\b[^>]*\bx="([^"]+)"[^>]*\by="([^"]+)"[^>]*>([^<]+)<\/text>/gu)) {
+      const x = Number(match[1]);
+      const y = Number(match[2]);
+      const label = match[3] ?? "";
+      coords.set(label, { x, y });
+    }
+
+    const expectedLabels = ["A", "B", "C", "D", "A1", "B1", "C1", "D1"];
+    expect(coords.size).toBe(8);
+    for (const label of expectedLabels) {
+      const pos = coords.get(label);
+      expect(pos, `缺少顶点标签 ${label}`).toBeDefined();
+      expect(pos!.x).toBeGreaterThanOrEqual(18);
+      expect(pos!.x).toBeLessThanOrEqual(FIGURE_WIDTH - 18);
+      expect(pos!.y).toBeGreaterThanOrEqual(18);
+      expect(pos!.y).toBeLessThanOrEqual(FIGURE_HEIGHT - 18);
+    }
+
+    const entries = [...coords.entries()];
+    for (let i = 0; i < entries.length; i += 1) {
+      for (let j = i + 1; j < entries.length; j += 1) {
+        const [l1, p1] = entries[i]!;
+        const [l2, p2] = entries[j]!;
+        const dist = Math.hypot(p1.x - p2.x, p1.y - p2.y);
+        expect(dist, `顶点 ${l1} 与 ${l2} 标签距离过近 (${String(dist)})`).toBeGreaterThanOrEqual(14);
+      }
+    }
   });
 });

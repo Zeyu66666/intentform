@@ -334,7 +334,7 @@ describe("POST /api/generate · P45 答案独立核对", () => {
       itemType: "single",
       verdict: "disagree",
       suggestedAnswer: "a",
-      reason: "3×4=12，应选选项 a",
+      reason: "每袋有 3 个球，4 袋共有 3×4=12 个球。",
     });
 
     const summary = events.find(
@@ -372,5 +372,175 @@ describe("POST /api/generate · P45 答案独立核对", () => {
     const text = await response.text();
     expect(text).not.toContain('"phase":"verify"');
     expect(text).not.toContain(MOCK_DISPUTED_LINE_ID);
+  });
+
+  it("40 题中文满字段逐题蓝图超过 64KiB 仍能正常受理，不再误报 413", async () => {
+    const baseUrl = await startServer();
+    const longAction = "自己设计实验步骤".padEnd(120, "析");
+    const longMaterial = "给出分段数据对照".padEnd(200, "材");
+    const longPitfall = "忽略边界条件检验".padEnd(120, "错");
+    const longRubric = "列式给分关键步骤".padEnd(200, "分");
+    const blueprint = {
+      kind: "quiz" as const,
+      title: "物理综合压力测试",
+      sections: [{ title: "综合题", count: 40 }],
+      totalCount: 40,
+      typeMix: { single: 1, short: 39 },
+      totalScore: 200,
+      knowledgePoints: [{ id: "kp_em", name: "电磁感应" }],
+      items: Array.from({ length: 40 }, (_, index) => ({
+        number: index + 1,
+        section: 1,
+        score: 5,
+        type: (index === 0 ? "single" : "short") as "single" | "short",
+        knowledgePoint: "kp_em",
+        difficulty: "basic" as const,
+        action: longAction,
+        material: longMaterial,
+        pitfall: longPitfall,
+        rubric: longRubric,
+      })),
+    };
+    const body = JSON.stringify({ requirement: "出 40 道电磁感应简答题", blueprint });
+    expect(Buffer.byteLength(body, "utf8")).toBeGreaterThan(65_536);
+
+    const response = await fetch(`${baseUrl}${GENERATE_PATH}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body,
+    });
+    expect(response.status).toBe(200);
+    const events = parseFrames(await response.text());
+    expect(events.at(-1)?.type).toBe("done");
+  });
+
+  it("外层 kind 与 blueprint.kind 冲突（例如 kind=survey 带测验逐题蓝图）→ 400 blueprint_kind_mismatch", async () => {
+    const baseUrl = await startServer();
+    const conflictBody = JSON.stringify({
+      requirement: "出一份随堂小测",
+      kind: "survey",
+      blueprint: {
+        kind: "quiz",
+        title: "冲突蓝图",
+        sections: [{ title: "单选题", count: 1 }],
+        totalCount: 1,
+        typeMix: { single: 1 },
+        totalScore: 5,
+        knowledgePoints: [{ id: "kp_1", name: "基础概念" }],
+        items: [
+          {
+            number: 1,
+            section: 1,
+            score: 5,
+            type: "single",
+            knowledgePoint: "kp_1",
+            difficulty: "basic",
+            action: "判断概念正误",
+          },
+        ],
+      },
+    });
+    const parsed = parseGenerateBody(conflictBody);
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) {
+      expect(parsed.status).toBe(400);
+      expect(parsed.error).toBe("blueprint_kind_mismatch");
+    }
+
+    const response = await fetch(`${baseUrl}${GENERATE_PATH}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: conflictBody,
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ ok: false, error: "blueprint_kind_mismatch" });
+  });
+
+  it("省略外层 kind 且携带带 items 的 quiz 蓝图时，即使需求含「问卷」字样也按 blueprint.kind=quiz 生成到 done", async () => {
+    const baseUrl = await startServer();
+    const rawBody = JSON.stringify({
+      requirement: "做一份课堂学情调查问卷",
+      blueprint: {
+        kind: "quiz",
+        title: "课堂随堂测",
+        sections: [{ title: "单选题", count: 1 }],
+        totalCount: 1,
+        typeMix: { single: 1 },
+        totalScore: 5,
+        knowledgePoints: [{ id: "kp_1", name: "基础概念" }],
+        items: [
+          {
+            number: 1,
+            section: 1,
+            score: 5,
+            type: "single",
+            knowledgePoint: "kp_1",
+            difficulty: "basic",
+            action: "判断概念正误",
+          },
+        ],
+      },
+    });
+    const parsed = parseGenerateBody(rawBody);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect(parsed.request.kind).toBe("quiz");
+
+    const response = await fetch(`${baseUrl}${GENERATE_PATH}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: rawBody,
+    });
+    expect(response.status).toBe(200);
+    const events = parseFrames(await response.text());
+    expect(
+      events.some((event) => event.type === "thinking" && event.delta.includes("判定为 考卷")),
+    ).toBe(true);
+    expect(events.at(-1)?.type).toBe("done");
+  });
+
+  it("P1-5：仅含简答题的测验逐题蓝图直接被 POST /api/generate 返回 400 invalid_blueprint", async () => {
+    const baseUrl = await startServer();
+    const rawBody = JSON.stringify({
+      requirement: "出两道简答题小测",
+      kind: "quiz",
+      blueprint: {
+        kind: "quiz",
+        title: "纯简答测验",
+        sections: [{ title: "解答题", count: 2 }],
+        totalCount: 2,
+        typeMix: { short: 2 },
+        totalScore: 20,
+        knowledgePoints: [{ id: "kp_1", name: "基础概念" }],
+        items: [
+          {
+            number: 1,
+            section: 1,
+            score: 10,
+            type: "short",
+            knowledgePoint: "kp_1",
+            difficulty: "standard",
+            action: "阐述概念定义",
+          },
+          {
+            number: 2,
+            section: 1,
+            score: 10,
+            type: "short",
+            knowledgePoint: "kp_1",
+            difficulty: "standard",
+            action: "举出反例说明",
+          },
+        ],
+      },
+    });
+    const response = await fetch(`${baseUrl}${GENERATE_PATH}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: rawBody,
+    });
+    expect(response.status).toBe(400);
+    const json = (await response.json()) as { ok: boolean; error: string; message: string };
+    expect(json).toMatchObject({ ok: false, error: "invalid_blueprint" });
+    expect(json.message).toContain("可自动判分题");
   });
 });

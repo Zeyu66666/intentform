@@ -16,6 +16,9 @@ import {
   CSV_CONTENT_TYPE,
   compareMasteryMatrices,
   coverageMatrixOf,
+  objectiveLabel,
+  demoTitleForDisplay,
+  formForDisplay,
   formSchema,
   redactRosterLabel,
   type BloomLevel,
@@ -40,12 +43,11 @@ import {
 import {
   getCollectionControl,
   listRosterEntries,
-  listSubmissionIdentities,
-  type SubmissionIdentityRecord,
 } from "./db/classroom.ts";
-import { findForm, findFormDerivation, findVersion } from "./db/forms.ts";
+import { findForm, findPracticeSource, findVersion } from "./db/forms.ts";
 import type { Db } from "./db/index.ts";
-import { listManualGrades, listSubmissionsByVersion, type SubmissionRow } from "./db/submissions.ts";
+import { listManualGrades, type SubmissionRow } from "./db/submissions.ts";
+import { submissionsForAnalysis } from "./submission-selection.ts";
 import { requireOwnedForm } from "./forms-route.ts";
 import { parseAnswers } from "./grade-route.ts";
 import {
@@ -103,7 +105,7 @@ function resolveAnalyticsVersion(
     sendApiError(ctx.res, "internal", "版本快照损坏");
     return undefined;
   }
-  return { versionId: version.id, versionN: version.n, schema: schema.data };
+  return { versionId: version.id, versionN: version.n, schema: formForDisplay(schema.data) };
 }
 
 /**
@@ -313,39 +315,36 @@ export function masteryMatrixOf(
 
   const itemStats = precomputedItemStats ?? itemStatsOf(schema, rows);
   const statByItemId = new Map<string, ItemStat>(itemStats.map((stat) => [stat.itemId, stat]));
-  const parsedSubmissions = rows.map((row) => ({
-    id: row.id,
-    answers: parseAnswers(row.answers_json),
-  }));
 
-  const matrixRows: MasteryMatrixRow[] = objectives.map((obj) => {
+  const matrixRows: MasteryMatrixRow[] = objectives.map((obj, index) => {
     let rowEarned = 0;
     let rowPossible = 0;
 
     const cells = buildMasteryCells((bloom) => {
       const cellItems = itemsByCell.get(`${obj.id}\u0000${bloom}`) ?? [];
-      const cellMaxPerSubmission = cellItems.reduce((sum, item) => sum + (item.score ?? 0), 0);
-      const possibleScore = rows.length * cellMaxPerSubmission;
+      let possibleScore = 0;
       let earnedScore = 0;
-
-      if (rows.length > 0 && cellItems.length > 0) {
-        for (const submission of parsedSubmissions) {
-          const manualGrades = gradesBySubmission.get(submission.id);
-          for (const item of cellItems) {
-            const fullScore = item.score ?? 0;
-            if (fullScore <= 0) continue;
-            if (item.type === "short") {
-              const given = manualGrades?.[item.id];
-              if (given !== undefined) {
-                earnedScore += Math.max(0, Math.min(Math.trunc(given), fullScore));
-              }
-            } else {
-              const raw = submission.answers[item.id];
-              if (raw !== undefined && judgeItem(item, raw)) {
-                earnedScore += fullScore;
-              }
-            }
+      let pendingCount = 0;
+      for (const item of cellItems) {
+        const full = item.score ?? 0;
+        if (full <= 0) continue;
+        if (item.type !== "short") {
+          // 复用逐题判定结果，避免在每个看板再次解析答卷、计算等值答案。
+          const stat = statByItemId.get(item.id);
+          if (stat) {
+            possibleScore += stat.total * full;
+            earnedScore += stat.correct * full;
           }
+          continue;
+        }
+        for (const submission of rows) {
+          const given = gradesBySubmission.get(submission.id)?.[item.id];
+          if (given === undefined) {
+            pendingCount++;
+            continue;
+          }
+          possibleScore += full;
+          earnedScore += Math.max(0, Math.min(Math.trunc(given), full));
         }
       }
 
@@ -376,13 +375,14 @@ export function masteryMatrixOf(
         earnedScore,
         possibleScore,
         rate: possibleScore === 0 ? null : round4(earnedScore / possibleScore),
+        ...(pendingCount > 0 && { pendingCount }),
         ...(topDistractor === undefined ? {} : { topDistractor }),
       };
     });
 
     return {
       objectiveId: obj.id,
-      objectiveName: obj.name,
+      objectiveName: objectiveLabel(obj, index),
       overallRate: rowPossible === 0 ? null : round4(rowEarned / rowPossible),
       cells,
     };
@@ -396,7 +396,7 @@ export function masteryMatrixOf(
 
 /**
  * 若当前表单由某原测验派生，且原测验仍归当前教师所有、未删除且已发布，
- * 则按原测验当前发布版聚合掌握率矩阵并返回前后测对比摘要（P46）。
+ * 优先使用创建时记录的版本。历史记录缺少版本时明确标注使用当前发布版。
  */
 function resolveDerivedFromComparison(
   db: Db,
@@ -405,11 +405,12 @@ function resolveDerivedFromComparison(
   currentSubmissionCount: number,
   currentMatrix: MasteryMatrix,
 ): DerivedFromComparison | undefined {
-  const sourceFormId = findFormDerivation(db, formId);
-  if (sourceFormId === undefined) return undefined;
+  const source = findPracticeSource(db, formId);
+  if (!source) return undefined;
+  const sourceFormId = source.derived_from_id;
   const sourceForm = findForm(db, teacherId, sourceFormId);
   if (sourceForm === undefined || sourceForm.published_version_id === null) return undefined;
-  const sourceVersion = findVersion(db, sourceForm.id, sourceForm.published_version_id);
+  const sourceVersion = findVersion(db, sourceForm.id, source.source_version_id ?? sourceForm.published_version_id);
   if (sourceVersion === undefined) return undefined;
   let raw: unknown;
   try {
@@ -419,18 +420,18 @@ function resolveDerivedFromComparison(
   }
   const parsed = formSchema.safeParse(raw);
   if (!parsed.success) return undefined;
-  const rawSourceRows = listSubmissionsByVersion(db, sourceForm.id, sourceVersion.id);
-  const sourceIdentities = listSubmissionIdentities(db, sourceForm.id, sourceVersion.id);
-  const sourceRows =
-    sourceIdentities.length > 0
-      ? selectLatestRows(rawSourceRows, mapIdentitiesBySubmission(sourceIdentities))
-      : rawSourceRows;
+  const { effectiveRows: sourceRows } = submissionsForAnalysis(db, sourceForm.id, sourceVersion.id);
   const sourceGrades = loadGradesBySubmission(db, sourceRows);
   const sourceMatrix = masteryMatrixOf(parsed.data, sourceRows, sourceGrades);
   return {
     sourceFormId: sourceForm.id,
-    sourceFormTitle: sourceForm.title,
+    sourceFormTitle: demoTitleForDisplay(sourceForm.title, parsed.data),
     sourceVersionN: sourceVersion.n,
+    ...(source.source_version_id === null && { sourceVersionUnspecified: true }),
+    ...(sourceVersion.id !== sourceForm.published_version_id && { sourceRepublished: true }),
+    ...([sourceMatrix, currentMatrix].some(matrix =>
+      matrix.rows.some(row => matrix.blooms.some(level => row.cells[level].pendingCount))
+    ) && { hasPendingGrades: true }),
     sourceSubmissionCount: sourceRows.length,
     currentSubmissionCount,
     comparisons: compareMasteryMatrices(sourceMatrix, currentMatrix),
@@ -513,45 +514,6 @@ function collectionStatsOf(
   });
 }
 
-function mapIdentitiesBySubmission(
-  identities: readonly SubmissionIdentityRecord[],
-): ReadonlyMap<string, SubmissionIdentityRecord> {
-  return new Map(identities.map((item) => [item.submissionId, item]));
-}
-
-/**
- * `rows` 已按 `created_at ASC, id ASC` 排序，故同一名单成员最后出现的一条即为最新有效提交。
- */
-function latestSubmissionByRosterEntry(
-  rows: readonly SubmissionRow[],
-  identityBySubmission: ReadonlyMap<string, SubmissionIdentityRecord>,
-): ReadonlyMap<string, string> {
-  const latestByEntry = new Map<string, string>();
-  for (const row of rows) {
-    const identity = identityBySubmission.get(row.id);
-    if (identity !== undefined) {
-      latestByEntry.set(identity.rosterEntryId, row.id);
-    }
-  }
-  return latestByEntry;
-}
-
-function selectLatestRows(
-  rows: readonly SubmissionRow[],
-  identityBySubmission: ReadonlyMap<string, SubmissionIdentityRecord>,
-  latestByEntry: ReadonlyMap<string, string> = latestSubmissionByRosterEntry(
-    rows,
-    identityBySubmission,
-  ),
-): readonly SubmissionRow[] {
-  return rows.filter((row) => {
-    const identity = identityBySubmission.get(row.id);
-    return (
-      identity === undefined || latestByEntry.get(identity.rosterEntryId) === row.id
-    );
-  });
-}
-
 function buildRosterStatus(
   rosterEntries: readonly RosterEntry[],
   allowResubmit: boolean,
@@ -611,31 +573,25 @@ export async function handleSubmissions(ctx: RouteContext): Promise<void> {
   if (form === undefined) return;
   const resolved = resolveAnalyticsVersion(ctx, form.id, form.published_version_id);
   if (resolved === undefined) return;
-  const rows = listSubmissionsByVersion(ctx.db, form.id, resolved.versionId);
+  const { rows, effectiveRows, identityBySubmission, isLatest } =
+    submissionsForAnalysis(ctx.db, form.id, resolved.versionId);
   const gradesBySubmission = loadGradesBySubmission(ctx.db, rows);
   const rosterEntries = listRosterEntries(ctx.db, form.id);
   const control = getCollectionControl(ctx.db, form.id);
-  const identities = listSubmissionIdentities(ctx.db, form.id, resolved.versionId);
-  const hasRosterContext = rosterEntries.length > 0 || identities.length > 0;
+  const hasRosterContext = rosterEntries.length > 0 || identityBySubmission.size > 0;
 
   let dtos: readonly SubmissionRowDto[];
-  let effectiveRows: readonly SubmissionRow[];
   let effectiveDtos: readonly SubmissionRowDto[];
   let rosterStatus: RosterStatusSummary | undefined;
 
   if (!hasRosterContext) {
     // 纯匿名表单：严格维持既有 7 键与省略 rosterStatus 的向后兼容契约。
     dtos = rows.map((row) => toDto(row, gradesBySubmission.get(row.id) ?? {}, resolved.schema));
-    effectiveRows = rows;
     effectiveDtos = dtos;
   } else {
-    const identityBySubmission = mapIdentitiesBySubmission(identities);
-    const latestByEntry = latestSubmissionByRosterEntry(rows, identityBySubmission);
     dtos = rows.map((row) => {
       const base = toDto(row, gradesBySubmission.get(row.id) ?? {}, resolved.schema);
       const identity = identityBySubmission.get(row.id);
-      const isLatest =
-        identity === undefined || latestByEntry.get(identity.rosterEntryId) === row.id;
       return {
         ...base,
         ...(identity === undefined
@@ -644,10 +600,9 @@ export async function handleSubmissions(ctx: RouteContext): Promise<void> {
               rosterEntryId: identity.rosterEntryId,
               rosterLabel: identity.labelSnapshot,
             }),
-        isLatest,
+        isLatest: isLatest(row),
       };
     });
-    effectiveRows = selectLatestRows(rows, identityBySubmission, latestByEntry);
     effectiveDtos = dtos.filter((dto) => dto.isLatest !== false);
     rosterStatus = buildRosterStatus(rosterEntries, control.rosterAllowResubmit, dtos);
   }
@@ -704,6 +659,32 @@ function cellOf(value: AnswerValue | readonly string[] | undefined): string {
   return typeof value === "string" ? value : value.join("|");
 }
 
+/** 从学生实际填写的内容生成表格，不读取标准答案或解析。 */
+function teacherCell(item: FormItem, value: AnswerValue | undefined): string {
+  if (value === undefined) return "";
+  const values = typeof value === "string" ? [value] : value;
+  if (item.type === "single" || item.type === "multi") {
+    return values.map(id => {
+      const index = item.options.findIndex(option => option.id === id);
+      const option = item.options[index];
+      return option ? `${String.fromCharCode(65 + index)}. ${option.text}` : "选项已不存在";
+    }).join("、");
+  }
+  return values.join(" ／ ");
+}
+
+/** 保留负数成绩和小数。公式形式的文本由表格软件按文字打开。 */
+function teacherCsvEscape(cell: string): string {
+  const literal = /^\s*[=+@-]/u.test(cell) && !/^[+-]?\d+(?:\.\d+)?$/u.test(cell);
+  return csvEscape(literal ? `'${cell}` : cell);
+}
+
+function beijingTime(iso: string): string {
+  const epoch = Date.parse(iso);
+  if (!Number.isFinite(epoch)) return "";
+  return new Date(epoch + 8 * 3600_000).toISOString().slice(0, 19).replace("T", " ");
+}
+
 export async function handleSubmissionsCsv(ctx: RouteContext): Promise<void> {
   const formId = ctx.params["id"];
   if (formId === undefined) {
@@ -714,12 +695,10 @@ export async function handleSubmissionsCsv(ctx: RouteContext): Promise<void> {
   if (form === undefined) return;
   const resolved = resolveAnalyticsVersion(ctx, form.id, form.published_version_id);
   if (resolved === undefined) return;
-  const rows = listSubmissionsByVersion(ctx.db, form.id, resolved.versionId);
+  const { effectiveRows: exportRows, identityBySubmission } =
+    submissionsForAnalysis(ctx.db, form.id, resolved.versionId);
   const rosterEntries = listRosterEntries(ctx.db, form.id);
-  const identities = listSubmissionIdentities(ctx.db, form.id, resolved.versionId);
-  const hasRosterContext = rosterEntries.length > 0 || identities.length > 0;
-  const identityBySubmission = mapIdentitiesBySubmission(identities);
-  const exportRows = hasRosterContext ? selectLatestRows(rows, identityBySubmission) : rows;
+  const hasRosterContext = rosterEntries.length > 0 || identityBySubmission.size > 0;
   const redact = ctx.url.searchParams.get("redact") === "1";
 
   // CSV 的 score 列与看板同口径（自动分 + 人工分）：同一份数据两处不同数字，
@@ -727,33 +706,28 @@ export async function handleSubmissionsCsv(ctx: RouteContext): Promise<void> {
   const gradesBySubmission = loadGradesBySubmission(ctx.db, exportRows);
 
   const fieldIds = answerableFieldIds(resolved.schema);
-  // 唯一允许「拼」SQL/文本的地方就是这里：表头是固定字面量 + 字段 id，
-  // 而字段 id 已经过 schema 的 `^[a-z0-9_-]{3,32}$` 约束，不含分隔符与引号。
-  //
-  // **不加 UTF-8 BOM，这是有意识的取舍**：
-  // - 为什么：契约把表头的头四列钉成了 `CSV_BASE_COLUMNS`，BOM 会变成第一列
-  //   `submission_id` 的字节前缀，任何「按字节比对表头」的校验（含 `scripts/verify.mjs`
-  //   与契约测试）都要为它写特例；而 BOM 只在「Excel 双击打开」这一条路径上救人。
-  // - 代价：Excel 双击打开时中文会乱码（它按系统 ANSI 猜编码）。
-  // - 给用户的话术：「用 Excel 的『数据 → 从文本/CSV 导入』并选 UTF-8」，
-  //   或者用 Numbers / LibreOffice / `import pandas` 打开。这条已记入 P04 的已知缺口。
-  const headerColumns = hasRosterContext
-    ? [...CSV_BASE_COLUMNS, "student_label", ...fieldIds]
-    : [...CSV_BASE_COLUMNS, ...fieldIds];
-  const header = headerColumns.map(csvEscape).join(",");
-  const lines: string[] = [header];
+  // 旧下载地址保留不带 BOM 的固定协议，网页下载使用中文表头和 Excel 能识别的 UTF-8。
+  const readable = ctx.url.searchParams.get("format") === "teacher";
+  const isQuiz = resolved.schema.meta.kind === "quiz";
+  const questions = resolved.schema.items.filter(item => item.type !== "section");
+  const headerColumns = readable ? [
+    "序号", "提交时间（北京时间）",
+    ...(isQuiz ? ["已得分", "满分", "待批改分值"] : []),
+    ...(hasRosterContext ? [redact ? "学生代号" : "姓名或学号"] : []),
+    ...questions.map((item, index) => `第 ${index + 1} 题 · ${item.title.replace(/\s+/gu, " ")}`),
+  ] : [...CSV_BASE_COLUMNS, ...(hasRosterContext ? ["student_label"] : []), ...fieldIds];
+  const escape = readable ? teacherCsvEscape : csvEscape;
+  const lines: string[] = [headerColumns.map(escape).join(",")];
 
   const redactIndexByEntryId = new Map<string, number>(
     rosterEntries.map((entry, index) => [entry.id, index]),
   );
   let nextFallbackIndex = rosterEntries.length;
 
-  for (const row of exportRows) {
+  for (const [index, row] of exportRows.entries()) {
     const answers = parseAnswers(row.answers_json);
-    const merged = row.score + applyManualGrades(
-      resolved.schema,
-      gradesBySubmission.get(row.id) ?? {},
-    ).manualScore;
+    const manual = applyManualGrades(resolved.schema, gradesBySubmission.get(row.id) ?? {});
+    const merged = row.score + manual.manualScore;
 
     let studentLabelCell: string | undefined;
     if (hasRosterContext) {
@@ -773,31 +747,27 @@ export async function handleSubmissionsCsv(ctx: RouteContext): Promise<void> {
       }
     }
 
-    const cells = hasRosterContext
-      ? [
-          row.id,
-          row.created_at,
-          String(merged),
-          String(row.max_score),
-          studentLabelCell ?? "",
-          ...fieldIds.map((fieldId) => cellOf(answers[fieldId])),
-        ]
-      : [
-          row.id,
-          row.created_at,
-          String(merged),
-          String(row.max_score),
-          ...fieldIds.map((fieldId) => cellOf(answers[fieldId])),
-        ];
-    lines.push(cells.map(csvEscape).join(","));
+    const cells = readable ? [
+      String(index + 1), beijingTime(row.created_at),
+      ...(isQuiz ? [String(merged), String(row.max_score), String(manual.pendingScore)] : []),
+      ...(hasRosterContext ? [studentLabelCell ?? ""] : []),
+      ...questions.map(item => teacherCell(item, answers[item.id])),
+    ] : [
+      row.id, row.created_at, String(merged), String(row.max_score),
+      ...(hasRosterContext ? [studentLabelCell ?? ""] : []),
+      ...fieldIds.map(fieldId => cellOf(answers[fieldId])),
+    ];
+    lines.push(cells.map(escape).join(","));
   }
-  const csv = `${lines.join("\r\n")}\r\n`;
+  const csv = `${readable ? "\uFEFF" : ""}${lines.join("\r\n")}\r\n`;
   ctx.res.statusCode = 200;
   ctx.res.setHeader("content-type", CSV_CONTENT_TYPE);
   ctx.res.setHeader("cache-control", "no-store");
   ctx.res.setHeader(
     "content-disposition",
-    `attachment; filename="submissions-${resolved.versionId}.csv"`,
+    readable
+      ? `attachment; filename="responses.csv"; filename*=UTF-8''${encodeURIComponent(`${isQuiz ? "测验作答" : "问卷回收"}-第${resolved.versionN}版${redact && hasRosterContext ? "-已隐藏姓名" : ""}.csv`)}`
+      : `attachment; filename="submissions-${resolved.versionId}.csv"`,
   );
   ctx.res.end(csv);
 }

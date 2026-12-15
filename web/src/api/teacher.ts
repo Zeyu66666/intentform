@@ -7,6 +7,7 @@
 
 import {
   API_PATHS,
+  assertNever,
   type AiGradeRequest,
   type AiGradeResponse,
   type AssetUploadResponse,
@@ -17,7 +18,10 @@ import {
   type FigureGenerateResponse,
   type FigureRecipeUpsertRequest,
   type FigureRenderRequest,
+  type FormBlueprint,
   type FormDetailResponse,
+  type FormItem,
+  type FormKind,
   type FormRosterResponse,
   type FormSettingsRequest,
   type FormSettingsResponse,
@@ -25,6 +29,8 @@ import {
   type GradeResponse,
   type ListFigureRecipesResponse,
   type ListFormsResponse,
+  type LlmModelsRequest,
+  type LlmModelsResponse,
   type LlmSettingsRequest,
   type LlmSettingsResponse,
   type LoginRequest,
@@ -32,12 +38,17 @@ import {
   type MeResponse,
   type PatchFormRequest,
   type PatchFormResponse,
+  type PreviewFigureRequest,
+  type PreviewFigureResponse,
   type PublishRequest,
   type PublishResponse,
   type RedoDraftRequest,
   type RedoDraftResponse,
+  type RegenerateItemsResponse,
   type RemedialBlueprintRequest,
   type RemedialBlueprintResponse,
+  type RewriteExplanationRequest,
+  type RewriteExplanationResponse,
   type SaveFigureRecipeResponse,
   type SubmissionsResponse,
   type SuggestPatchRequest,
@@ -53,6 +64,69 @@ import { createAssetApi } from "./assets";
 import type { ApiResult, HttpClient } from "./http";
 import type { ReferenceFileLike } from "./reference";
 
+/** 前端只读入参形态：兼容 `FormItem` 只读数组，发往服务端前转为契约线格式。 */
+export interface RewriteExplanationInput {
+  readonly item: FormItem;
+  readonly verifyReason?: string;
+}
+
+/** 前端单题重生成与缺题补齐入参形态。 */
+export interface RegenerateItemsInput {
+  readonly requirement: string;
+  readonly kind: FormKind;
+  readonly mode: "single" | "missing";
+  readonly blueprint?: FormBlueprint;
+  readonly existingItems: readonly FormItem[];
+  readonly targetItemId?: string;
+  readonly missingNumbers?: readonly number[];
+  readonly instruction?: string;
+}
+
+function toWireRewriteItem(item: FormItem): RewriteExplanationRequest["item"] {
+  switch (item.type) {
+    case "single":
+      return {
+        ...item,
+        options: item.options.map((opt) => ({ id: opt.id, text: opt.text })),
+      };
+    case "multi": {
+      const { answer, options, ...rest } = item;
+      return {
+        ...rest,
+        options: options.map((opt) => ({ id: opt.id, text: opt.text })),
+        ...(answer === undefined ? {} : { answer: [...answer] }),
+      };
+    }
+    case "fill": {
+      const { answer, fillModes, ...rest } = item;
+      return {
+        ...rest,
+        ...(fillModes === undefined ? {} : { fillModes: [...fillModes] }),
+        ...(answer === undefined ? {} : { answer: [...answer] }),
+      };
+    }
+    case "number":
+      return { ...item };
+    case "short":
+      return { ...item };
+    case "scale": {
+      const { labels, ...rest } = item;
+      const wireLabels: [string, string] | undefined =
+        labels !== undefined && labels[0] !== undefined && labels[1] !== undefined
+          ? [labels[0], labels[1]]
+          : undefined;
+      return {
+        ...rest,
+        ...(wireLabels === undefined ? {} : { labels: wireLabels }),
+      };
+    }
+    case "section":
+      return { ...item };
+    default:
+      return assertNever(item);
+  }
+}
+
 export interface TeacherApi {
   readonly login: (request: LoginRequest) => Promise<ApiResult<LoginResponse>>;
   readonly logout: () => Promise<ApiResult<{ readonly ok: true }>>;
@@ -60,6 +134,7 @@ export interface TeacherApi {
   /** 全局模型设置（A-24）：读到的是当前运行值，Key 只以 hasApiKey 形式回显。 */
   readonly getLlmSettings: () => Promise<ApiResult<LlmSettingsResponse>>;
   readonly updateLlmSettings: (request: LlmSettingsRequest) => Promise<ApiResult<LlmSettingsResponse>>;
+  readonly listLlmModels: (request?: LlmModelsRequest) => Promise<ApiResult<LlmModelsResponse>>;
   readonly listForms: () => Promise<ApiResult<ListFormsResponse>>;
   readonly submissions: (formId: string) => Promise<ApiResult<SubmissionsResponse>>;
   /**
@@ -98,16 +173,19 @@ export interface TeacherApi {
   readonly uploadAsset: (
     formId: string,
     file: ReferenceFileLike,
+    signal?: AbortSignal,
   ) => Promise<ApiResult<AssetUploadResponse>>;
   /** AI 学科配图生成（P49）：按题干与意图生成模板参数与确定性 SVG。 */
   readonly generateFigure: (
     formId: string,
     request: FigureGenerateRequest,
+    signal?: AbortSignal,
   ) => Promise<ApiResult<FigureGenerateResponse>>;
   /** 独立确定性配图重渲染（P51）：按合法 spec 与标注直接重渲染 SVG，不调用模型。 */
   readonly renderFigure: (
     formId: string,
     request: FigureRenderRequest,
+    signal?: AbortSignal,
   ) => Promise<ApiResult<FigureGenerateResponse>>;
   /** 读取表单下已持久化的全部配图配方（P51）。 */
   readonly listFigureRecipes: (formId: string) => Promise<ApiResult<ListFigureRecipesResponse>>;
@@ -178,10 +256,34 @@ export interface TeacherApi {
     formId: string,
     body: RemedialBlueprintRequest,
   ) => Promise<ApiResult<RemedialBlueprintResponse>>;
+  /** 答案修正后按最新题干/选项/答案重写教师侧解析（#3）。 */
+  readonly rewriteExplanation: (
+    request: RewriteExplanationInput,
+  ) => Promise<ApiResult<RewriteExplanationResponse>>;
+  /** 单题原地重生成或按蓝图补齐缺失题目（A2）。 */
+  readonly regenerateItems: (
+    request: RegenerateItemsInput,
+    options?: { readonly signal?: AbortSignal },
+  ) => Promise<ApiResult<RegenerateItemsResponse>>;
+  /** 生成页免落库学科配图预览（#5）：严禁传入答案或解析。 */
+  readonly previewFigure: (
+    request: PreviewFigureRequest,
+    signal?: AbortSignal,
+  ) => Promise<ApiResult<PreviewFigureResponse>>;
 }
 
 export function createTeacherApi(client: HttpClient): TeacherApi {
   const assetApi = createAssetApi(client);
+  // 同题连续保存或移除设置时，后一笔必须等前一笔结束。其他题可以同时保存。
+  const writes = new Map<string, Promise<unknown>>();
+  function orderRecipeWrite<T>(path: string, write: () => Promise<T>): Promise<T> {
+    const previous = writes.get(path);
+    const pending = previous ? previous.then(write, write) : write();
+    writes.set(path, pending);
+    return pending.finally(() => {
+      if (writes.get(path) === pending) writes.delete(path);
+    });
+  }
   return {
     login: (request) =>
       client.request<LoginResponse>(API_PATHS.login, { method: "POST", body: request, csrf: true }),
@@ -191,6 +293,12 @@ export function createTeacherApi(client: HttpClient): TeacherApi {
     getLlmSettings: () => client.request<LlmSettingsResponse>(API_PATHS.llmSettings),
     updateLlmSettings: (request) =>
       client.request<LlmSettingsResponse>(API_PATHS.llmSettings, {
+        method: "POST",
+        body: request,
+        csrf: true,
+      }),
+    listLlmModels: (request = {}) =>
+      client.request<LlmModelsResponse>(API_PATHS.llmModels, {
         method: "POST",
         body: request,
         csrf: true,
@@ -221,32 +329,38 @@ export function createTeacherApi(client: HttpClient): TeacherApi {
         body: request,
         csrf: true,
       }),
-    uploadAsset: (formId, file) => assetApi.upload(formId, file),
-    generateFigure: (formId, request) =>
+    uploadAsset: (formId, file, signal) => assetApi.upload(formId, file, signal),
+    generateFigure: (formId, request, signal) =>
       client.request<FigureGenerateResponse>(API_PATHS.formFigure(formId), {
         method: "POST",
         body: request,
         csrf: true,
+        ...(signal ? { signal } : {}),
       }),
-    renderFigure: (formId, request) =>
+    renderFigure: (formId, request, signal) =>
       client.request<FigureGenerateResponse>(API_PATHS.formFigureRender(formId), {
         method: "POST",
         body: request,
         csrf: true,
+        ...(signal ? { signal } : {}),
       }),
     listFigureRecipes: (formId) =>
       client.request<ListFigureRecipesResponse>(API_PATHS.formFigureRecipes(formId)),
-    saveFigureRecipe: (formId, itemId, request) =>
-      client.request<SaveFigureRecipeResponse>(API_PATHS.formFigureRecipe(formId, itemId), {
+    saveFigureRecipe: (formId, itemId, request) => {
+      const path = API_PATHS.formFigureRecipe(formId, itemId);
+      return orderRecipeWrite(path, () => client.request<SaveFigureRecipeResponse>(path, {
         method: "PUT",
         body: request,
         csrf: true,
-      }),
-    deleteFigureRecipe: (formId, itemId) =>
-      client.request<{ readonly ok: true }>(API_PATHS.formFigureRecipe(formId, itemId), {
+      }));
+    },
+    deleteFigureRecipe: (formId, itemId) => {
+      const path = API_PATHS.formFigureRecipe(formId, itemId);
+      return orderRecipeWrite(path, () => client.request<{ readonly ok: true }>(path, {
         method: "DELETE",
         csrf: true,
-      }),
+      }));
+    },
     getForm: (formId, versionId) => client.request<FormDetailResponse>(API_PATHS.form(formId, versionId)),
     getSettings: (formId) => client.request<FormSettingsResponse>(API_PATHS.formSettings(formId)),
     updateSettings: (formId, request) =>
@@ -304,6 +418,44 @@ export function createTeacherApi(client: HttpClient): TeacherApi {
       client.request<RemedialBlueprintResponse>(API_PATHS.remedialBlueprint(formId), {
         method: "POST",
         body,
+        csrf: true,
+      }),
+    rewriteExplanation: (request) => {
+      const body: RewriteExplanationRequest = {
+        item: toWireRewriteItem(request.item),
+        ...(request.verifyReason === undefined ? {} : { verifyReason: request.verifyReason }),
+      };
+      return client.request<RewriteExplanationResponse>(API_PATHS.rewriteExplanation, {
+        method: "POST",
+        body,
+        csrf: true,
+      });
+    },
+    regenerateItems: (request, options) => {
+      const body = {
+        requirement: request.requirement,
+        kind: request.kind,
+        mode: request.mode,
+        existingItems: request.existingItems.map(toWireRewriteItem),
+        ...(request.blueprint === undefined ? {} : { blueprint: request.blueprint }),
+        ...(request.targetItemId === undefined ? {} : { targetItemId: request.targetItemId }),
+        ...(request.missingNumbers === undefined
+          ? {}
+          : { missingNumbers: [...request.missingNumbers] }),
+        ...(request.instruction === undefined ? {} : { instruction: request.instruction }),
+      };
+      return client.request<RegenerateItemsResponse>(API_PATHS.regenerateItems, {
+        method: "POST",
+        body,
+        csrf: true,
+        ...(options?.signal === undefined ? {} : { signal: options.signal }),
+      });
+    },
+    previewFigure: (request, signal) =>
+      client.request<PreviewFigureResponse>(API_PATHS.previewFigure, {
+        method: "POST",
+        ...(signal ? { signal } : {}),
+        body: request,
         csrf: true,
       }),
   };

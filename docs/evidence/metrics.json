@@ -1,9 +1,10 @@
 {
-  "generatedAt": "2026-12-01",
-  "commit": "28eefe2",
-  "commitCount": 333,
-  "testFiles": 119,
-  "tests": 1514,
-  "vcCount": 27,
-  "vcRange": "VC1–VC27"
+  "generatedAt": "2026-12-15",
+  "commit": "31f2b0b",
+  "commitCount": 510,
+  "testFiles": 156,
+  "tests": 2415,
+  "vcCount": 33,
+  "vcRange": "VC1–VC33",
+  "browserSteps": 30
 }

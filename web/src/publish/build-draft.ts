@@ -17,22 +17,28 @@ import {
   LIMITS,
   SCHEMA_VERSION,
   validateForm,
+  resolveBlueprintItemBindings,
+  type FormBlueprint,
   type ChoiceOption,
   type CreateFormRequest,
+  objectiveLabel,
   type FormItem,
   type FormKind,
   type Objective,
   type SchemaError,
 } from "@intentform/schema";
 
-/** `title` 取需求首行，最多这么多个字符（码点计，emoji 不会被劈成半个）。 */
+import type { PracticeSource } from "../dashboard/remediation";
+import { QUESTION_ISSUE } from "../feedback";
+
+/** 列表中的短标题，最多这么多个字符（码点计，emoji 不会被劈成半个）。 */
 export const DRAFT_TITLE_MAX = 40;
 /** 优先从首个生成分节提取表单标题时的长度上限（码点计）。 */
 export const SECTION_TITLE_MAX = 20;
-/** 需求为空时的兜底标题。 */
+/** 未提供标题时的默认值。 */
 export const DEFAULT_FORM_TITLE = "未命名表单" as const;
-/** 与服务端 `describeFormErrors` 同一句话的开头，让"谁抓到的"不影响用户看到的文案。 */
-export const PREFLIGHT_PREFIX = "表单未通过发布校验：" as const;
+/** 保存前检查提示。 */
+export const PREFLIGHT_PREFIX = "请先修改以下问题：" as const;
 /** 门禁错误里最多列几处（与服务端一致：多的折成"（共 N 处）"）。 */
 const MAX_SHOWN_ERRORS = 3;
 
@@ -75,7 +81,7 @@ export type PublishDraftResult = PublishDraftSuccess | PublishDraftFailure;
 
 /** 取首行（`\r\n` / `\n` / `\r` 都算），不做其他清洗。 */
 export function firstLineOf(text: string): string {
-  const [first = ""] = text.split(/\r?\n/u);
+  const [first = ""] = text.split(/\r\n?|\n/u);
   return first;
 }
 
@@ -85,14 +91,14 @@ function sliceCodePoints(text: string, max: number): string {
   return points.length <= max ? text : points.slice(0, max).join("");
 }
 
-/**
- * 短标题：需求首行 → trim → ≤40 码点 → 再 trim → 空则兜底。
- *
- * 尾部的第二次 `trim()` 是必要的：截断可能正好落在一个空格上，留着就是"标题末尾有空格"。
- */
+/** 只认教师明确标出的标题。出题要求可能包含答案、班级信息或命题备注。 */
+function namedTitle(text: string): string | null {
+  const title = /^(?:标题|卷名|试卷标题|问卷标题|title)\s*[:：]\s*(.+)$/iu.exec(firstLineOf(text).trim())?.[1];
+  return normalizePreferredTitle(title, LIMITS.formTitleMax);
+}
+
 export function deriveTitle(requirementText: string): string {
-  const cut = sliceCodePoints(firstLineOf(requirementText).trim(), DRAFT_TITLE_MAX).trim();
-  return cut === "" ? DEFAULT_FORM_TITLE : cut;
+  return sliceCodePoints(namedTitle(requirementText) ?? DEFAULT_FORM_TITLE, DRAFT_TITLE_MAX).trim();
 }
 
 /** 把多行文本压成单行并去掉首尾空白。 */
@@ -104,35 +110,72 @@ function singleLineTrimmed(text: string): string {
     .join(" ");
 }
 
+const SECTION_PREFIX_PATTERN =
+  /^(?:(?:第[一二三四五六七八九十百零\d]+(?:部分|节|章|大题)|(?:[Pp]art|[Ss]ection)\s*\d+)[\s、.．:：\-—]*|(?:[一二三四五六七八九十]+|[IVX]+|\d+)[\s、.．:：\-—]+)/u;
+const TRAILING_PAREN_PATTERN = /(?:\s*(?:（[^）]*）|\([^)]*\)))+$/u;
+const GENERIC_SECTION_CORE_PATTERN =
+  /^(?:(?:单项?|多项?|不定项)选(?:择)?(?:题)?|选择(?:题)?|判断(?:题)?|填空(?:题)?|数值(?:题)?|计算(?:题)?|简答(?:题)?|解答(?:题)?|问答(?:题)?|论述(?:题)?|主观(?:题)?|客观(?:题)?|应用(?:题)?|实验(?:题)?|作图(?:题)?|材料(?:题)?|阅读(?:理解)?|量表(?:题)?|开放(?:题)?|全部(?:题目)?|正文|题目|基础(?:题|巩固)?|提升(?:题)?|综合(?:题|应用)?|压轴(?:题)?|拓展(?:题)?|附加(?:题)?|选做(?:题)?)$/u;
+
 /**
- * 优先取首个非空 `section` 的标题（单行 trim 后截断至 ≤20 码点）；
- * 没有可用分节时返回 `null`，交由需求文案兜底。
+ * 判断分节标题是否只是题型/难度/序号占位（如「一、单项选择题」「选择题（单选）」「基础题」）。
+ * 这类结构分节名不应被当作整份试卷标题。
+ */
+export function isGenericSectionTitle(raw: string): boolean {
+  let core = singleLineTrimmed(raw);
+  if (core === "") return true;
+  for (let pass = 0; pass < 3; pass += 1) {
+    const stripped = core
+      .replace(SECTION_PREFIX_PATTERN, "")
+      .replace(TRAILING_PAREN_PATTERN, "")
+      .trim();
+    if (stripped === core) break;
+    core = stripped;
+  }
+  if (core === "") return true;
+  return GENERIC_SECTION_CORE_PATTERN.test(core);
+}
+
+function normalizePreferredTitle(preferredTitle: string | undefined, max: number): string | null {
+  if (preferredTitle === undefined) return null;
+  const line = singleLineTrimmed(preferredTitle);
+  if (line === "") return null;
+  // Zod 的字符串长度按 UTF-16 计。截断时保留完整字符。
+  const cut = line.slice(0, max).replace(/[\uD800-\uDBFF]$/u, "").trim();
+  return cut === "" ? null : cut;
+}
+
+/**
+ * 优先取首个非空且有主题含义的 `section` 标题（跳过「一、单项选择题」「选择题（单选）」等纯题型/泛化分节名，
+ * 单行 trim 后截断至 ≤20 码点）；没有可用分节时返回 `null`，改用默认标题。
  */
 function firstSectionTitle(fields: readonly FormItem[]): string | null {
   for (const item of fields) {
     if (item.type !== "section") continue;
     const line = singleLineTrimmed(item.title);
-    if (line === "") continue;
+    if (line === "" || isGenericSectionTitle(line)) continue;
     const cut = sliceCodePoints(line, SECTION_TITLE_MAX).trim();
     if (cut !== "") return cut;
   }
   return null;
 }
 
-/**
- * 表单短标题：优先取首个非空生成分节标题（≤20 码点），否则回退到需求首行（≤40 码点）。
- */
-export function deriveFormTitle(fields: readonly FormItem[], requirementText: string): string {
-  return firstSectionTitle(fields) ?? deriveTitle(requirementText);
+/** 保存时显示在学生卷首的整行标题。教师手动输入或确认的标题优先。 */
+export function studentTitle(
+  fields: readonly FormItem[],
+  requirementText: string,
+  preferredTitle?: string,
+  kind?: FormKind,
+): string {
+  return normalizePreferredTitle(preferredTitle, LIMITS.formTitleMax) ?? namedTitle(requirementText)
+    ?? firstSectionTitle(fields) ?? (kind === "survey" ? "课程反馈问卷" : kind === "quiz" ? "课堂练习" : DEFAULT_FORM_TITLE);
 }
 
-/**
- * `meta.title`：≤200 字，把多行需求压成一行（列表页是单行展示）。
- * 与 `deriveTitle` 两个长度是故意的：列表页短、表单头长。
- */
-function deriveMetaTitle(requirementText: string): string {
-  const single = sliceCodePoints(singleLineTrimmed(requirementText), LIMITS.formTitleMax).trim();
-  return single === "" ? DEFAULT_FORM_TITLE : single;
+export function deriveFormTitle(
+  fields: readonly FormItem[],
+  requirementText: string,
+  preferredTitle?: string,
+): string {
+  return sliceCodePoints(studentTitle(fields, requirementText, preferredTitle), DRAFT_TITLE_MAX).trim();
 }
 
 /**
@@ -177,9 +220,9 @@ type WireObjective = CreateFormRequest["schema"]["meta"]["objectives"][number];
  * 把题目引用到的知识点登记成 `objectives`。
  *
  * 生成流没有 objectives 事件，而 R8 要求引用必须能解析——不登记，草稿一定被门禁挡下。
- * 名字优先取教师确认过的蓝图；跳过蓝图时没有第二份可读文本，才退回 id。
+ * 优先使用教师确认的名称，未命名的考点按首次出现顺序编号。
  */
-function collectObjectives(
+export function collectObjectives(
   fields: readonly FormItem[],
   planned: readonly Objective[],
 ): WireObjective[] {
@@ -190,7 +233,7 @@ function collectObjectives(
     const id = knowledgePointOf(item);
     if (id === undefined || seen.has(id)) continue;
     seen.add(id);
-    objectives.push({ id, name: names.get(id) ?? id });
+    objectives.push({ id, name: objectiveLabel({ id, name: names.get(id) ?? id }, objectives.length) });
   }
   return objectives;
 }
@@ -256,6 +299,7 @@ function toWireItem(item: FormItem, kind: FormKind): WireItem {
         required: item.required,
         ...scoredExtras(item, kind),
         ...(quiz && item.answer !== undefined ? { answer: [...item.answer] } : {}),
+        ...(quiz && item.fillModes !== undefined ? { fillModes: [...item.fillModes] } : {}),
       };
     case "number":
       return {
@@ -292,15 +336,22 @@ function toWireItem(item: FormItem, kind: FormKind): WireItem {
   }
 }
 
-/**
- * 门禁错误 → `E_X@items[3].answer` 这种一行字（与服务端 `describeFormErrors` 同格式）。
- * 超过 3 处折成"（共 N 处）"，避免一屏红字把真正要看的那条挤掉。
- */
-export function formatGateErrors(errors: readonly SchemaError[]): string {
-  const shown = errors
-    .slice(0, MAX_SHOWN_ERRORS)
-    .map((error) => `${error.code}@${error.path}`)
-    .join("、");
+/** 按学生看到的题号提示，分节单独标注，不把标题算作一道题。 */
+export function formatGateErrors(
+  errors: readonly SchemaError[], items?: readonly Pick<FormItem, "type">[],
+): string {
+  const shown = errors.slice(0, MAX_SHOWN_ERRORS).map(error => {
+    const indexText = /^items\[(\d+)\]/u.exec(error.path)?.[1];
+    const issue = error.code === "E_SCORE_SUM" && error.path.endsWith(".score")
+      ? "请填写有效分值" : QUESTION_ISSUE[error.code];
+    if (indexText === undefined) return issue;
+    const index = Number(indexText);
+    const item = items?.[index];
+    if (!item || !items) return `第 ${index + 1} 项 · ${issue}`;
+    const section = item.type === "section";
+    const ordinal = items.slice(0, index + 1).filter(row => (row.type === "section") === section).length;
+    return `第 ${ordinal} ${section ? "节" : "题"} · ${issue}`;
+  }).join("；");
   return errors.length > MAX_SHOWN_ERRORS ? `${shown}（共 ${String(errors.length)} 处）` : shown;
 }
 
@@ -315,38 +366,45 @@ export function buildPublishDraft(
   requirementText: string,
   kind: FormKind,
   plannedObjectives: readonly Objective[] = [],
-  derivedFrom?: string,
+  derivedFrom?: PracticeSource,
+  preferredTitle?: string,
+  blueprint?: FormBlueprint | null,
+  hasUnresolvedPositionGap = false,
 ): PublishDraftResult {
   if (fields.length === 0) {
     return {
       ok: false,
       reason: "empty-fields",
-      message: "还没有可发布的字段：先生成一份表单，再点「保存为草稿」。",
+      message: "还没有可保存的题目，请先生成表单。",
     };
   }
 
   const items = fields.map((item) => toWireItem(item, kind));
+  const reviewPlan = kind === "quiz" && blueprint?.kind === "quiz"
+    ? [...resolveBlueprintItemBindings(fields, blueprint, { hasUnresolvedPositionGap })]
+        .flatMap(([itemId, binding]) => binding.matched ? [{ itemId, spec: { ...binding.spec } }] : [])
+    : [];
   const scoreSum = fields.reduce((sum, item) => sum + scoreOf(item), 0);
-  const sectionTitle = firstSectionTitle(fields);
+  const title = studentTitle(fields, requirementText, preferredTitle, kind);
 
   const meta: CreateFormRequest["schema"]["meta"] = {
     version: SCHEMA_VERSION,
     kind,
-    title: sectionTitle ?? deriveMetaTitle(requirementText),
+    title,
     objectives: collectObjectives(fields, plannedObjectives),
+    ...(reviewPlan.length ? { reviewPlan } : {}),
     // 问卷绝不能带 totalScore（R6：`E_SCORE_SUM@meta.totalScore`）。
     ...(kind === "quiz" ? { totalScore: scoreSum } : {}),
   };
 
-  const trimmedDerivedFrom = derivedFrom?.trim();
+  const sourceId = kind === "quiz" ? derivedFrom?.sourceFormId.trim() : undefined;
+  const versionId = derivedFrom?.sourceVersionId?.trim();
   const request: CreateFormRequest = {
-    title: deriveFormTitle(fields, requirementText),
+    title: sliceCodePoints(title, DRAFT_TITLE_MAX).trim(),
     kind,
     schema: { meta, items },
     source: "generate",
-    ...(trimmedDerivedFrom !== undefined && trimmedDerivedFrom !== ""
-      ? { derivedFrom: trimmedDerivedFrom }
-      : {}),
+    ...(sourceId && { derivedFrom: sourceId, ...(versionId && { derivedFromVersionId: versionId }) }),
   };
 
   // 与服务端同一套规则、同一个实现：这里过不了，服务端一定也过不了。
@@ -355,7 +413,7 @@ export function buildPublishDraft(
     return {
       ok: false,
       reason: "invalid-schema",
-      message: `${PREFLIGHT_PREFIX}${formatGateErrors(verdict.errors)}`,
+      message: `${PREFLIGHT_PREFIX}${formatGateErrors(verdict.errors, fields)}`,
     };
   }
 

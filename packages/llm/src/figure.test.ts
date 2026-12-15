@@ -1,7 +1,7 @@
 /**
- * P51 AI 学科配图 `@intentform/llm` 单测（`figure.v3`：全量 24 类标准模板 + CUSTOM 长尾组合图 + `annotations`）：
+ * P51 AI 学科配图 `@intentform/llm` 单测（`figure.v4`：全量 24 类标准模板 + CUSTOM 长尾组合图 + `annotations`）：
  *
- * 1. 系统提示词 `figure.v3` 覆盖全部 24 类标准模板、CUSTOM 10 类原语、18 类器件、坐标与 `annotations` 规范；
+ * 1. 系统提示词 `figure.v4` 覆盖全部 24 类标准模板、CUSTOM 10 类原语、18 类器件、坐标与 `annotations` 规范；
  * 2. mock 全量 24 类模板（M01–M08、P01–P09、C01–C07）确定性识别、歧义消解与防答案泄露；
  * 3. mock 长尾组合场景（数学/物理/化学 + 显式 CUSTOM）确定性生成合法 `CUSTOM` spec + 中文 `annotations`；
  * 4. 保留验证既有 M01/M06/P03/P05 细节、clarify 与 unsupported；
@@ -192,11 +192,11 @@ const CUSTOM_LONG_TAIL_CASES: readonly {
   },
 ];
 
-describe("figure.v3 系统提示词覆盖全量 24 类模板、CUSTOM 长尾原语与 annotations", () => {
-  it("FIGURE_PROMPT_VERSION 为 figure.v3，提示词包含全部 24 类 templateId、CUSTOM 原语/器件与核心学科禁区", () => {
-    expect(FIGURE_PROMPT_VERSION).toBe("figure.v3");
+describe("figure.v4 系统提示词覆盖全量 24 类模板、CUSTOM 长尾原语与 annotations", () => {
+  it("FIGURE_PROMPT_VERSION 为 figure.v4，提示词包含全部 24 类 templateId、CUSTOM 原语/器件与核心学科禁区", () => {
+    expect(FIGURE_PROMPT_VERSION).toBe("figure.v4");
     const prompt = buildFigureSystemPrompt();
-    expect(prompt).toContain("figure.v3");
+    expect(prompt).toContain("figure.v4");
     for (const id of FIGURE_TEMPLATE_IDS) {
       expect(prompt).toContain(id);
     }
@@ -221,15 +221,18 @@ describe("figure.v3 系统提示词覆盖全量 24 类模板、CUSTOM 长尾原�
       expect(prompt).toContain(part);
     }
     expect(prompt).toContain("annotations");
+    expect(prompt).toContain("黑白极简");
     expect(prompt).toContain("hideFieldDirection");
     expect(prompt).toContain("玻璃棒引流");
     expect(prompt).toContain("bottom_in_top_out");
     expect(prompt).toContain("全反射");
+    expect(prompt).not.toContain("0.999");
+    expect(prompt).toContain("incidentOnly");
   });
 });
 
 describe("mock 全量 24 类模板确定性提取与歧义消解", () => {
-  it("覆盖全部 24 个模板且每个样本均通过 validateFigureSpec 并带非空 alt 与中文 legend", async () => {
+  it("覆盖全部 24 个模板且每个样本均通过 validateFigureSpec 并带非空 alt 与极简空 legend", async () => {
     expect(ALL_24_MOCK_CASES.map((item) => item.templateId)).toEqual([...FIGURE_TEMPLATE_IDS]);
 
     for (const item of ALL_24_MOCK_CASES) {
@@ -240,15 +243,17 @@ describe("mock 全量 24 类模板确定性提取与歧义消解", () => {
       expect(result.ok).toBe(true);
       expect(result.status).toBe("ready");
       expect(result.source).toBe("mock");
-      expect(result.promptVersion).toBe("figure.v3");
+      expect(result.promptVersion).toBe("figure.v4");
       if (result.status !== "ready") {
         throw new Error(`expected ready for ${item.templateId}`);
       }
       expect(result.spec.templateId).toBe(item.templateId);
       expect(validateFigureSpec(result.spec)).toEqual({ ok: true });
       expect(result.alt.trim().length).toBeGreaterThan(0);
-      expect(result.legend.length).toBeGreaterThan(0);
-      expect(result.legend.some((entry) => /[\u4e00-\u9fff]/u.test(entry.text))).toBe(true);
+      expect(result.legend).toEqual([]);
+      if (item.templateId === "P06") {
+        expect(result).toMatchObject({annotations:[],spec:{hideIndices:true,schematicRefraction:true}});
+      } else expect(result.annotations).toBeUndefined();
     }
   });
 
@@ -290,7 +295,7 @@ describe("mock 全量 24 类模板确定性提取与歧义消解", () => {
     expect(validateFigureSpec(result.spec).ok).toBe(true);
   });
 
-  it("mock 长尾组合场景覆盖数理化全部 CUSTOM 模板且带合法中文 annotations", async () => {
+  it("mock 长尾组合场景覆盖数理化全部 CUSTOM 模板且保持极简无冗余图例与标注", async () => {
     for (const item of CUSTOM_LONG_TAIL_CASES) {
       const result = await generateFigurePlan({
         config: mockConfig,
@@ -299,23 +304,15 @@ describe("mock 全量 24 类模板确定性提取与歧义消解", () => {
       expect(result.ok).toBe(true);
       expect(result.status).toBe("ready");
       expect(result.source).toBe("mock");
-      expect(result.promptVersion).toBe("figure.v3");
+      expect(result.promptVersion).toBe("figure.v4");
       if (result.status !== "ready" || result.spec.templateId !== "CUSTOM") {
         throw new Error(`expected CUSTOM ready for ${item.label}`);
       }
       expect(result.spec.subject).toBe(item.subject);
       expect(validateFigureSpec(result.spec)).toEqual({ ok: true });
       expect(result.alt.trim().length).toBeGreaterThan(0);
-      expect(result.legend.length).toBeGreaterThan(0);
-      expect(result.annotations).toBeDefined();
-      expect(result.annotations?.length ?? 0).toBeGreaterThan(0);
-      for (const annotation of result.annotations ?? []) {
-        expect(annotation.x).toBeGreaterThanOrEqual(0.02);
-        expect(annotation.x).toBeLessThanOrEqual(0.98);
-        expect(annotation.y).toBeGreaterThanOrEqual(0.02);
-        expect(annotation.y).toBeLessThanOrEqual(0.98);
-        expect(/[\u4e00-\u9fff]/u.test(annotation.text)).toBe(true);
-      }
+      expect(result.legend).toEqual([]);
+      expect(result.annotations).toBeUndefined();
     }
   });
 });
@@ -351,19 +348,23 @@ describe("mock 既有四类模板细节、clarify 与 unsupported", () => {
     expect(result.annotations).toEqual([]);
   });
 
-  it("M01：未给出显式解析式时回退默认 a=1, b=-2, c=-3", async () => {
+  it("补充意图与题面冲突时先澄清，不输出错误图形", async () => {
+    const { conflictingPlots } = await import("./plot-data.ts");
+    expect(conflictingPlots("y=x²+2x+1", "改画 y=x²-2x+1")).toBe(true);
+    expect(conflictingPlots("v-t 图 (0,0)、(2,2)", "再标出 (0,0)、(2,4)")).toBe(true);
+    const result = await generateFigurePlan({
+      config: mockConfig, input: { stem: "画出速度时间图 (0,0),(2,2)", intent: "x-t 图" },
+    });
+    expect(result.status).toBe("clarify");
+  });
+
+  it("M01：未给出解析式时要求补充条件，不能伪造一条抛物线", async () => {
     const result = await generateFigurePlan({
       config: mockConfig,
       input: { stem: "根据二次函数抛物线图像，判断对称轴位置。" },
     });
-    expect(result.status).toBe("ready");
-    if (result.status !== "ready" || result.spec.templateId !== "M01") {
-      throw new Error("expected M01");
-    }
-    expect(result.spec.a).toBe(1);
-    expect(result.spec.b).toBe(-2);
-    expect(result.spec.c).toBe(-3);
-    expect(validateFigureSpec(result.spec).ok).toBe(true);
+    expect(result.status).toBe("clarify");
+    if (result.status === "clarify") expect(result.question).toContain("解析式");
   });
 
   it("M06：解析三角形与高线/中线/角平分线/垂足标签", async () => {
@@ -452,6 +453,25 @@ describe("mock 既有四类模板细节、clarify 与 unsupported", () => {
     expect(validateFigureSpec(concave.spec).ok).toBe(true);
   });
 
+  it.each(["live", "replay"] as const)("配图说明隐藏内部名称，保留老师能直接使用的条件 %s", async label => {
+    const ask = async (payload: unknown) => generateFigurePlan({
+      config:mockConfig,input:{stem:"试画光路图"},deltaSource:scriptedSource([JSON.stringify(payload)],[],label),
+    });
+    const unsupported = await ask({status:"unsupported",reason:"CUSTOM primitives 超限",suggestion:"change templateId"});
+    expect(unsupported.status).toBe("unsupported");
+    if (unsupported.status !== "unsupported") throw new Error("expected unsupported");
+    expect(unsupported.reason + unsupported.suggestion).not.toMatch(/CUSTOM|primitive|templateId/u);
+    expect(unsupported.suggestion).toContain("上传");
+    const more = await ask({status:"clarify", question:"P06 缺 incidentAngleDeg，请补充 JSON",
+      hints:["请填写 templateId","入射角 30°，从空气射向玻璃","y=x^2+1","电流 5 mA"]});
+    expect(more.status).toBe("clarify");
+    if (more.status !== "clarify") throw new Error("expected clarify");
+    expect(more.question).not.toMatch(/P06|incidentAngleDeg|JSON/u);
+    expect(more.hints).toEqual(["入射角 30°，从空气射向玻璃","y=x^2+1","电流 5 mA"]);
+    const specific = await ask({status:"clarify",question:"请写明光从哪种介质射入哪种介质",hints:["从水中射入空气"]});
+    expect(specific).toMatchObject({question:"请写明光从哪种介质射入哪种介质",hints:["从水中射入空气"]});
+  });
+
   it("模糊指令返回 clarify 并给出可点击 hints", async () => {
     for (const stem of ["画一个图", "请画一张图", "函数图像"]) {
       const result = await generateFigurePlan({
@@ -479,7 +499,8 @@ describe("mock 既有四类模板细节、clarify 与 unsupported", () => {
       expect(result.ok).toBe(true);
       expect(result.status).toBe("unsupported");
       if (result.status !== "unsupported") throw new Error("expected unsupported");
-      expect(result.reason.length).toBeGreaterThan(0);
+      expect(result.reason).toContain("照片");
+      expect(result.reason + result.suggestion).not.toMatch(/CUSTOM|受约束|长尾|模板|图元|原语/u);
       expect(result.suggestion).toContain("上传");
     }
   });
@@ -771,7 +792,7 @@ describe("修复环收敛与安全降级", () => {
 });
 
 describe("record → replay 临时目录双段往返与 checkFixtures", () => {
-  it("record 落盘 figure.v3 夹具（含 annotations），断网无 Key 的 replay 精确回放，且通过 checkFixtures 自检", async () => {
+  it("record 落盘 figure.v4 夹具（含 annotations），断网无 Key 的 replay 精确回放，且通过 checkFixtures 自检", async () => {
     expect(MAX_FIXTURES).toBe(24);
     const fixtureDir = await makeTempDir();
     const input: FigurePromptInput = {
@@ -834,7 +855,7 @@ describe("record → replay 临时目录双段往返与 checkFixtures", () => {
     expect(replayed.legend).toEqual(recorded.legend);
     expect(replayed.annotations).toEqual(recorded.annotations);
 
-    // checkFixtures 必须识别并放行 figure.v3 合法录像
+    // checkFixtures 必须识别并放行 figure.v4 合法录像
     const report = await checkFixtures(fixtureDir);
     expect(report.ok).toBe(true);
     expect(report.fixtures).toHaveLength(1);
@@ -857,6 +878,54 @@ describe("record → replay 临时目录双段往返与 checkFixtures", () => {
     if (!(caught instanceof LlmError)) throw new Error("expected LlmError");
     expect(caught.code).toBe("llm_config");
     expect(caught.message).toContain("回放");
+  });
+
+  it("历史配图先按旧版本读出，新增记录始终优先，明确标注实际版本", async () => {
+    const fixtureDir = await makeTempDir();
+    const config = resolveLlmRuntimeConfig("replay", { LLM_REPLAY_SPEED:"instant" }, {fixtureDir});
+    const input = {stem:"演示两种绘图记录的读取顺序"};
+    const requirement = figureReplayRequirement(input);
+    for (const promptVersion of ["figure.v3", "figure.v4"]) {
+      const key = {requirement, model:config.model, promptVersion, schemaVersion:SCHEMA_VERSION};
+      const chunks = [{d:JSON.stringify({status:"clarify",question:"请补充入射角",hints:["入射角为 30°"]}),dt:1}];
+      await writeFixture(fixtureDir,replayKey(key),chunks,createFixtureMeta(chunks,{
+        ...key,upstream:"local-stub:127.0.0.1:54321",recordedAt:new Date(),usage:{promptTokens:10,completionTokens:20},
+      }));
+      expect(await generateFigurePlan({config,input})).toMatchObject({source:"replay",status:"clarify",promptVersion});
+    }
+  });
+
+  it("不能拿玻璃的常见折射率补出未知量，题干和补充要求可分别提供方向与数据", async () => {
+    const plan = (n2: number) => JSON.stringify({status:"ready",spec:{templateId:"P06",phenomenon:"refraction",
+      incidentAngleDeg:45,n1:1,n2},alt:"光路",legend:[]});
+    const stem = "光从空气射入玻璃，入射角 45°，求玻璃的折射率。";
+    const captured: (readonly ChatMessage[])[] = [];
+    const unclear = await generateFigurePlan({config:mockConfig,input:{stem},
+      deltaSource:scriptedSource([plan(1.5),plan(1.5)],captured)});
+    expect(unclear.status).toBe("clarify");
+    expect(captured).toHaveLength(2);
+    expect(captured[1]?.at(-1)?.content).toContain("spec.refraction");
+    const result = await generateFigurePlan({config:mockConfig,input:{stem,intent:"折射角为 30°"},
+      deltaSource:scriptedSource([plan(1.5),plan(Math.SQRT2)],[])});
+    expect(result).toMatchObject({status:"ready",spec:{hideIndices:true,n2:Math.SQRT2}});
+    const named = await generateFigurePlan({config:mockConfig,input:{
+      stem:"光从空气进入玻璃，入射角 45°，求折射角。",intent:"玻璃折射率为 1.6"},
+      deltaSource:scriptedSource([plan(1.5),plan(1.6)],[])});
+    expect(named).toMatchObject({status:"ready",spec:{incidentOnly:true,n2:1.6}});
+  });
+
+  it("题设角度与配图不同时给出修复要求，重绘后隐藏待求的折射角", async () => {
+    const captured: (readonly ChatMessage[])[] = [];
+    const payload = (angle: number) => JSON.stringify({status:"ready",spec:{templateId:"P06",phenomenon:"both",
+      incidentAngleDeg:angle,n1:1,n2:1.5},alt:"答案提示",legend:[]});
+    const output = await generateFigurePlan({config:mockConfig,
+      input:{stem:"光从空气射入玻璃，入射角 30°，求折射角。"},
+      deltaSource:scriptedSource([payload(45),payload(30)],captured),
+    });
+    expect(captured).toHaveLength(2);
+    expect(captured[1]?.at(-1)?.content).toContain("spec.optics");
+    expect(output).toMatchObject({status:"ready",spec:{incidentAngleDeg:30,incidentOnly:true},legend:[],annotations:[]});
+    if (output.status === "ready") expect(output.alt).not.toContain("答案提示");
   });
 
   it("checkFixtures 拦截损坏的 figure.* 录像（如 a=0 语义违规）", async () => {
@@ -904,5 +973,49 @@ describe("record → replay 临时目录双段往返与 checkFixtures", () => {
     expect(result.status).toBe("ready");
     if (result.status !== "ready") throw new Error("expected ready");
     expect(result.spec.templateId).toBe("M03");
+  });
+
+  it("默认正弦函数题干（未要求 π 刻度与极值）不自动开启 piTicks 与 showExtrema", async () => {
+    const result = await generateFigurePlan({
+      config: mockConfig,
+      input: { stem: "画出正弦函数 y = sin(x) 的图像。" },
+    });
+    expect(result.status).toBe("ready");
+    if (result.status !== "ready" || result.spec.templateId !== "M04") {
+      throw new Error("expected M04");
+    }
+    expect(result.spec.piTicks).toBe(false);
+    expect(result.spec.showExtrema).toBe(false);
+  });
+});
+
+describe("实卷分段函数与题面一致", () => {
+  const config = resolveLlmRuntimeConfig("mock", {}, {});
+  const stem = "已知 $f(x)=\\begin{cases}2x+1,&-2\\le x\\le0,\\\\-x+3,&0<x\\le2.\\end{cases}$，则值域为（ ）";
+  it("不采用干扰项中的假斜率、端点、标注", async () => {
+    const result = await generateFigurePlan({ config, input: { stem, options: ["y=4x+4","y=-3x-2"] } });
+    expect(result).toMatchObject({status:"ready",legend:[],annotations:[],spec:{
+      templateId:"M02",highlightPoints:[],segments:[
+        {k:2,b:1,xStart:-2,xEnd:0,endOpen:false},
+        {k:-1,b:3,xStart:0,xEnd:2,startOpen:true},
+      ],
+    }});
+  });
+  it("相互矛盾、非线性或端点缺失时请求补充，不套用示例折线", async () => {
+    for (const input of [{ stem, intent:stem.replace("2x","5x") },{ stem:stem.replace("2x","x^2") },
+      {stem:"分段函数在 x=2 处跳跃，如图求值。"}]) {
+      expect((await generateFigurePlan({ config, input })).status).toBe("clarify");
+    }
+  });
+});
+
+it("分段直线运动按物理阶段读图，不被一次函数的澄清提示抢占", async () => {
+  const config = resolveLlmRuntimeConfig("mock", {}, {});
+  const input = {
+    stem:"0–2 s 从静止匀加速至 6 m/s，2–5 s 保持 6 m/s 匀速，5–7 s 匀减速至 0，绘制 v-t 图。",
+    intent:"绘制分段直线运动的 v-t 图像，标注单位",
+  };
+  expect(await generateFigurePlan({config,input})).toMatchObject({
+    status:"ready",spec:{templateId:"P07",points:[[0,0],[2,6],[5,6],[7,0]]},
   });
 });

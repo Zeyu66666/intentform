@@ -17,11 +17,13 @@ export type AnswerState = Readonly<Record<string, AnswerValue>>;
 export const EMPTY_ANSWERS: AnswerState = {};
 
 export type AnswerAction =
+  | { readonly type: "restore"; readonly kept: AnswerState }
   /** 单选 / 量表：一个字段只有一个值，后一次点选覆盖前一次。 */
   | { readonly type: "choose"; readonly fieldId: string; readonly value: string }
   /** 多选：勾选与取消勾选是同一个动作，靠当前集合判断方向。 */
   | { readonly type: "toggle"; readonly fieldId: string; readonly optionId: string }
   /** 文本类：填空 / 数值 / 简答。原样保存，不 trim（学生正在输入的中间态不能被改写）。 */
+  | { readonly type: "blank"; readonly fieldId: string; readonly position: number; readonly count: number; readonly value: string }
   | { readonly type: "type"; readonly fieldId: string; readonly value: string };
 
 function withoutKey(state: AnswerState, fieldId: string): AnswerState {
@@ -34,10 +36,19 @@ function withoutKey(state: AnswerState, fieldId: string): AnswerState {
 
 export function answerReducer(state: AnswerState, action: AnswerAction): AnswerState {
   switch (action.type) {
+    case "restore":
+      return action.kept;
     case "choose":
       return { ...state, [action.fieldId]: action.value };
     case "type":
       return action.value === "" ? withoutKey(state, action.fieldId) : { ...state, [action.fieldId]: action.value };
+    case "blank": {
+      if (action.position < 0 || action.position >= action.count) return state;
+      const current = selectedValues(state, action.fieldId);
+      const values = Array.from({ length: action.count }, (_, i) =>
+        i === action.position ? action.value : (current[i] ?? ""));
+      return values.every(part => part === "") ? withoutKey(state, action.fieldId) : { ...state, [action.fieldId]: values };
+    }
     case "toggle": {
       const current = state[action.fieldId];
       const selected = Array.isArray(current) ? current : [];

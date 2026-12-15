@@ -62,6 +62,7 @@ const sheetMod = await import(pathToFileURL(join(ROOT, "web", "src", "print", "s
 const docxMod = await import(pathToFileURL(join(ROOT, "web", "src", "print", "docx.ts")).href);
 
 const {
+  FIGURE_ENGINE_VERSION,
   FIGURE_TEMPLATE_IDS,
   FIGURE_TEMPLATE_META,
   figureSpecSchema,
@@ -1795,7 +1796,7 @@ function buildGalleryHtml({ date, standardResults, customResults, summary }) {
 <body>
   <header class="page-header">
     <h1>意卷 IntentForm — 24 类标准学科配图 + 12 类 CUSTOM 长尾样张审阅画册</h1>
-    <p class="meta">导出日期：${escapeHtml(date)} · 引擎：svg-engine.v2（零外部字体 / 零外部脚本 / 纯白底黑白高对比可打印）</p>
+    <p class="meta">导出日期：${escapeHtml(date)} · 引擎：${escapeHtml(FIGURE_ENGINE_VERSION)}（零外部字体 / 零外部脚本 / 纯白底黑白高对比可打印）</p>
     <div class="summary-strip">
       <span class="stat-pill">标准模板：${String(summary.templateCount)} / 24</span>
       <span class="stat-pill">正向验证（代表+变参）：${String(summary.positiveStandardCount)} / 48 通过</span>

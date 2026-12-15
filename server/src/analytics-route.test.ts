@@ -169,6 +169,12 @@ describe("GET /api/forms/:id/submissions", () => {
     expect(historical.json.summary.versionId).toBe(quiz.versionId);
     expect(historical.json.summary.count).toBe(1);
     expect(historical.json.summary.avgScore).toBe(20);
+    const csv = "/api/forms/" + quiz.formId + "/submissions.csv?format=teacher";
+    const recentExport = await call(app, "GET", csv, { cookie });
+    const previousExport = await call(app, "GET", csv + "&versionId=" + quiz.versionId, { cookie });
+    expect(previousExport.status).toBe(200);
+    expect(recentExport.text.trim().split("\r\n")).toHaveLength(1);
+    expect(previousExport.text.trim().split("\r\n")).toHaveLength(2);
     expect(historical.json.itemStats.map((stat) => stat.rate)).toEqual([1, 1, 1, 1]);
   });
 
@@ -200,6 +206,24 @@ describe("GET /api/forms/:id/submissions", () => {
 });
 
 describe("GET /api/forms/:id/submissions.csv", () => {
+  it("教师下载使用中文列名与实际作答，题号跳过分节，保留原始导出", async () => {
+    const { app, cookie, quiz } = await boot();
+    await submit(app, quiz, { ...ANSWERS, "q-single": "op2", "q-short": "=1+2" });
+    const url = `/api/forms/${quiz.formId}/submissions.csv`;
+    const readable = await call(app, "GET", `${url}?format=teacher`, { cookie });
+    expect(readable.status).toBe(200);
+    const [header, row] = readable.text.split("\r\n");
+    expect(header).toContain("序号,提交时间（北京时间）,已得分,满分,待批改分值,第 1 题 · 单选");
+    expect(row).toMatch(/^1,\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},15,20,0,B\. 选项二,/u);
+    expect(row).toContain("A. 选项一、C. 选项三");
+    expect(row).toContain("'=1+2");
+    expect(readable.text).not.toMatch(/q-single|op1|因为 A|submission_id|第一大题/u);
+    const raw = await call(app, "GET", url, { cookie });
+    expect(raw.text).toContain("q-single");
+    expect(raw.text).toContain("op2");
+  });
+
+
   it("表头是四列固定 + 字段 id，且没有 answer 列", async () => {
     const { app, cookie, quiz } = await boot();
     await submit(app, quiz, ANSWERS);
@@ -522,7 +546,12 @@ describe("GET /api/forms/:id/submissions · 掌握率矩阵与前后测对比（
       "q-short": "简答二",
     });
 
-    // 给第一份简答打 4/5 分，第二份暂不打分（按 0 计入 earnedScore，满分 10 计入 possibleScore）
+    const dashboardPath = `/api/forms/${quiz.formId}/submissions`;
+    const before = await call<SubmissionsResponse>(app, "GET", dashboardPath, { cookie });
+    expect(before.json.masteryMatrix?.rows[0]?.cells.analyze).toMatchObject({
+      itemCount: 1, possibleScore: 0, rate: null, pendingCount: 2,
+    });
+    // 先批一份，待批分值不拉低能力得分率。
     const graded = await call(
       app,
       "POST",
@@ -530,7 +559,6 @@ describe("GET /api/forms/:id/submissions · 掌握率矩阵与前后测对比（
       { body: { itemId: "q-short", score: 4 }, cookie },
     );
     expect(graded.status).toBe(200);
-    void sub2;
 
     const response = await call<SubmissionsResponse>(
       app,
@@ -592,18 +620,30 @@ describe("GET /api/forms/:id/submissions · 掌握率矩阵与前后测对比（
       possibleScore: 20,
       rate: 0.75,
     });
-    // analyze: q-short(5分，sub1 得 4 分，sub2 未批得 0 分) => earned 4 / possible 10 = 0.4
+    // analyze 目前只批了第一份，4/5。
     expect(row?.cells.analyze).toEqual({
       objectiveId: "kp-a",
       bloom: "analyze",
       itemCount: 1,
       earnedScore: 4,
-      possibleScore: 10,
-      rate: 0.4,
+      possibleScore: 5,
+      rate: 0.8,
+      pendingCount: 1,
     });
     expect(row?.cells.evaluate.rate).toBeNull();
-    // 全行：earned = 0 + 5 + 15 + 4 = 24, possible = 10 + 10 + 20 + 10 = 50 => 0.48
-    expect(row?.overallRate).toBe(0.48);
+    expect(row?.overallRate).toBe(0.5333); // 24 / 45
+    const practice = await call<{ requirement: string }>(app, "POST", `/api/forms/${quiz.formId}/remedial-blueprint`, {
+      cookie, body: { targets: [{objectiveId:"kp-a", bloom:"analyze"}] },
+    });
+    expect(practice.json.requirement).toContain("80%");
+    // 第二份明确给 0 分后，分母才是两份简答的满分。
+    const zero = await call(app, "POST", dashboardPath + "/" + sub2.submissionId + "/grades", {
+      body: { itemId: "q-short", score: 0 }, cookie,
+    });
+    expect(zero.status).toBe(200);
+    const complete = await call<SubmissionsResponse>(app, "GET", dashboardPath, { cookie });
+    expect(complete.json.masteryMatrix?.rows[0]?.cells.analyze).toMatchObject({ possibleScore: 10, rate: 0.4 });
+    expect(complete.json.masteryMatrix?.rows[0]?.overallRate).toBe(0.48);
 
     // survey 返回空矩阵
     const survey = await createPublishedQuiz(app, cookie, "survey");
@@ -656,6 +696,42 @@ describe("GET /api/forms/:id/submissions · 掌握率矩阵与前后测对比（
       { cookie },
     );
     expect(v1Res.json.masteryMatrix?.rows[0]?.overallRate).toBe(1);
+  });
+
+  it("原卷重新发布后，巩固练习仍和当时选择的版本比较", async () => {
+    const { app, cookie, quiz } = await boot();
+    await submit(app, quiz, { "q-single": "op2" });
+    const save = async (versionId?: string) => {
+      const created = await call<CreateFormResponse>(app, "POST", "/api/forms", {
+        cookie, body: { title: "巩固练习", kind: "quiz", schema: quizSchema(), derivedFrom: quiz.formId,
+          ...(versionId && { derivedFromVersionId: versionId }) },
+      });
+      expect(created.status).toBe(201);
+      const base = `/api/forms/${created.json.form.id}`;
+      const published = await call(app, "POST", base + "/publish", {
+        cookie, body: { versionId: created.json.version.id },
+      });
+      expect(published.status).toBe(200);
+      return base + "/submissions";
+    };
+    const derivedBefore = await save();
+    const v2 = appendVersion(app.db, {
+      id: "v2_republish", formId: quiz.formId, schemaJson: JSON.stringify(quizSchema()),
+      source: "patch", parentId: quiz.versionId, promptVersion: "test", createdAt: new Date().toISOString(),
+    });
+    await call(app, "POST", `/api/forms/${quiz.formId}/publish`, {
+      cookie, body: { versionId: v2.id },
+    });
+    await submit(app, { ...quiz, versionId: v2.id }, ANSWERS);
+    const derivedAfter = await save(quiz.versionId);
+    for (const url of [derivedBefore, derivedAfter]) {
+      const dash = await call<SubmissionsResponse>(app, "GET", url, { cookie });
+      expect(dash.json.derivedFrom).toMatchObject({ sourceVersionN: 1, sourceSubmissionCount: 1, sourceRepublished: true });
+      expect(dash.json.derivedFrom?.comparisons[0]?.beforeRate).toBe(0);
+    }
+    const current = await call<SubmissionsResponse>(app, "GET", await save(), { cookie });
+    expect(current.json.derivedFrom?.sourceVersionN).toBe(2);
+    expect(current.json.derivedFrom?.comparisons[0]?.beforeRate).toBe(1);
   });
 
   it("派生巩固卷看板自动计算与原测验的前后测对比 derivedFrom，原卷删除后自动省略", async () => {
@@ -933,5 +1009,11 @@ describe("P47 轻量名单看板、重交取最新口径与脱敏 CSV 导出", (
     expect(redactedCsv.text).not.toContain("张三");
     expect(redactedCsv.text).not.toContain("李四");
     expect(redactedCsv.text).not.toContain("王五");
+    const table = await call(app, "GET", `/api/forms/${quiz.formId}/submissions.csv?redact=1&format=teacher`, { cookie });
+    expect(table.text.trim().split("\r\n")).toHaveLength(3);
+    expect(table.text).toContain("学生代号");
+    expect(table.text).toContain("学生#01");
+    expect(table.text).toContain("学生#02");
+    expect(table.text).not.toMatch(/张三|李四|王五|student_label|q-single/u);
   });
 });

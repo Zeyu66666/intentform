@@ -12,6 +12,7 @@
 
 import {
   BLOOM_LEVELS,
+  objectiveLabel,
   formItemSchema,
   type BloomLevel,
   type FormItem,
@@ -141,20 +142,39 @@ export function parseSupplementItem(
 
 /** mock：确定性单选题，题干带上知识点名称，证明链路通电，不假装模型理解。 */
 export function mockSupplementItem(input: SupplementInput): FormItem {
-  const objective = input.schema.meta.objectives.find((entry) => entry.id === input.knowledgePoint);
-  const name = objective?.name ?? input.knowledgePoint;
+  const index = input.schema.meta.objectives.findIndex(entry => entry.id === input.knowledgePoint);
+  const objective = input.schema.meta.objectives[index];
+  const name = objective ? objectiveLabel(objective, index) : "本节内容";
+  if (name === "基础运算") {
+    return formItemSchema.parse({
+      id: "q_supp", type: "single", required: true, score: DEFAULT_SCORE,
+      title: "小明把 $18-3\\times4$ 算成了 60。他错在哪里？",
+      knowledgePoint: input.knowledgePoint, bloom: input.bloom,
+      options: [
+        { id: "a", text: "应该先算减法，再算乘法" },
+        { id: "b", text: "应该先算乘法，再算减法" },
+        { id: "c", text: "应该把减法改成加法" },
+        { id: "d", text: "他没有算错" },
+      ],
+      answer: "b",
+      explanation: "没有括号时先算乘法。$3\\times4=12$，所以 $18-12=6$。先算减法才会得到 60。",
+    });
+  }
+  const vertex = /二次函数|抛物线|顶点/u.test(name);
   return formItemSchema.parse({
     id: "q_supp",
     type: "single",
-    title: `${name}（${input.bloom}）练习`,
+    title: vertex ? `${name}练习：抛物线 $y=(x-2)^2+3$ 的顶点坐标是哪个？`
+      : `复习“${name}”的错题时，下列哪种做法更有助于检查自己是否掌握了解题方法？`,
     required: true,
     score: DEFAULT_SCORE,
     bloom: input.bloom,
     knowledgePoint: input.knowledgePoint,
-    explanation: "mock：补题脚本生成的占位题",
+    explanation: vertex ? "当 $x=2$ 时，平方项为 0，函数取得最小值 3，因此顶点为 $(2,3)$。"
+      : "独立重做能检验自己能否选对方法，核对步骤可以找到出错的原因。",
     options: [
-      { id: "a", text: "选项 A" },
-      { id: "b", text: "选项 B" },
+      { id: "a", text: vertex ? "$(2,3)$" : "遮住解答，独立重做并核对每一步" },
+      { id: "b", text: vertex ? "$(-2,3)$" : "只背下最后的答案" },
     ],
     answer: "a",
   });
@@ -171,7 +191,7 @@ export async function supplementItem(input: SupplementInput): Promise<Supplement
     return { item: mockSupplementItem(input), source: "mock", promptVersion: SUPPLEMENT_PROMPT_VERSION };
   }
   if (input.config.mode === "replay") {
-    throw new LlmError("llm_config", "补题还没有回放录像（supplement.v1），请用 live 或 mock");
+    throw new LlmError("llm_config", "暂时没有可回放的补题记录。请切换到在线生成或离线演示。");
   }
 
   let text = "";
@@ -181,8 +201,9 @@ export async function supplementItem(input: SupplementInput): Promise<Supplement
       apiKey: input.config.apiKey ?? "",
       model: input.config.model,
       timeoutMs: input.config.timeoutMs,
+      idleTimeoutMs: input.config.idleTimeoutMs,
       maxTokens: input.config.maxTokens,
-      temperature: input.config.temperature,
+      reasoningEffort: input.config.reasoningEffort,
       seed: input.config.seed,
       ...(input.fetchImpl === undefined ? {} : { fetchImpl: input.fetchImpl }),
     },

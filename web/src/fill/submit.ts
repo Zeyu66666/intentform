@@ -5,11 +5,10 @@
  *   1. `formVersionId` 取的是**本次渲染的** `view.versionId`。§3.5 的旧版拒绝策略
  *      全靠它：页面拿着 v1 渲染、服务端已发 v2，比对不等就回 409。
  *      少了这个字段，旧页面就会用新答案判分 —— 那是判分口径污染，不是小 bug。
- *   2. 409 `version_conflict` 有专属状态：**禁用提交 + 给"刷新页面"**，
+ *   2. 409 `version_conflict` 有专属状态：先禁用旧版提交，等学生确认切换，
  *      绝不自动刷新（学生刚写了半页，自动刷新等于把答案冲掉）。重试也没用，
  *      因为页面渲染的还是旧版，所以这个分支不能落到通用的"失败可重试"上。
- *   3. 成功态只带分数：`SubmitResponse` 本身就没有每题对错，这里也不从本地答案
- *      里拼任何"你填的是……"回显。
+ *   3. 成功后仅在教师已开启解析时展示本次成功响应中的解析。
  */
 
 import {
@@ -40,23 +39,11 @@ import { collectMissingRequired, type MissingField } from "./validate";
  * 多空填空题的分隔符：全角「／」。
  *
  * 为什么不用半角 `/`：数学答案里 `1/2`、`3/4` 很常见，按半角切会把一个答案
- * 切成两个空，学生莫名其妙得 0 分。服务端同样只认同全角（两边口径一致）。
+ * 切成两个空，学生莫名其妙得 0 分。没有全角分隔符时保留原文，由服务端按实际空数区分分数与分隔符。
  */
 export const BLANK_SEPARATOR = "／";
 
-/**
- * 多空填空题输入框的 `placeholder`，也是"分隔符怎么写"的唯一提示来源。
- *
- * 两件事必须同时说清：
- *   1. **全角「／」是推荐写法**，也是前端 `splitBlanks()` 唯一切的东西；
- *   2. 服务端在判分侧**同时认半角 `/`**（I4 联调后双方对齐的口径），所以提示里
- *      两种都写出来——只说全角会让敲半角 `/` 的学生以为写坏了。
- *
- * 放在 `.ts` 而不是直接写在 `.tsx` 里，是因为 vitest 只收 `.ts`：提示文案属于
- * 契约的一部分（学生看到的话），要能被 `submit.test.ts` 钉住。
- */
-export const BLANK_INPUT_PLACEHOLDER = `多个空用 ${BLANK_SEPARATOR} 或 / 分隔，按空位顺序填写`;
-
+/** 旧版只有一个输入框，兼容之前的多空答案。 */
 /** 一个元素 = 一个空。首尾空白先 trim：服务端按 trim 后比对。 */
 export function splitBlanks(text: string): readonly string[] {
   return text.split(BLANK_SEPARATOR).map((part) => part.trim());
@@ -80,8 +67,16 @@ export function toWireAnswers(
     if (!isAnswered(value)) continue;
 
     if (item.type === "fill") {
-      // 填空题界面是一个多行输入，交上去要按空位切开；服务端按下标逐个比。
-      wire[item.id] = typeof value === "string" ? [...splitBlanks(value)] : [...value];
+      // 新版逐空输入框中，分数、比以及文本中的斜杠均属于当前空。
+      if (typeof value === "string" && item.blankCount === 1) {
+        wire[item.id] = [value.trim()];
+      } else if (typeof value === "string") {
+        wire[item.id] = value.includes("/") && !value.includes(BLANK_SEPARATOR)
+          ? value.trim()
+          : [...splitBlanks(value)];
+      } else {
+        wire[item.id] = value.map(part => part.trim());
+      }
       continue;
     }
     wire[item.id] = value;
@@ -121,8 +116,9 @@ export function buildSubmitRequest(
 }
 
 export interface SubmitSuccess {
-  /** quiz：`8 / 10 分`；survey：`已提交`。除这两个之外不显示任何东西。 */
   readonly summary: string;
+  /** 尚未评分的简答题单独说明，不能算作学生已得分或扣分。 */
+  readonly pendingNotice?: string;
   /**
    * 提交后答案解析（A-18）。只有教师打开了该表单的开关，服务端才会返回；
    * 默认 `undefined`，界面因此什么也不多画。
@@ -141,13 +137,7 @@ export type SubmitState =
   | { readonly kind: "closed"; readonly message: string }
   | { readonly kind: "failed"; readonly message: string };
 
-/**
- * 成功后只报"得分 / 满分"或"已提交"，不回显作答内容、不报每题对错。
- *
- * 省赛 R-01：简答计分但不自动判分，于是 `maxScore` 可能大于学生此刻能拿到的上限。
- * 这时必须把"其中 N 分待人工批改"说出来——否则学生看到 28/40 会以为自己错了两题，
- * 而实际上那 10 分还在老师手里。`pendingScore` 为 0 时不加这句，避免噪声。
- */
+/** 纯简答卷等待教师批改时不显示零分。 */
 export function formatSuccess(
   kind: FormKind,
   score: number,
@@ -156,11 +146,12 @@ export function formatSuccess(
 ): string {
   if (kind !== "quiz") return "已提交";
   const base = `${String(score)} / ${String(maxScore)} 分`;
-  return pendingScore > 0 ? `${base}（其中 ${String(pendingScore)} 分待人工批改）` : base;
+  if (pendingScore <= 0) return base;
+  return pendingScore === maxScore ? "已交卷" : `当前得分 ${base}`;
 }
 
 export function missingSummary(missing: readonly MissingField[]): string {
-  return `还有 ${String(missing.length)} 道必答项没填`;
+  return `还有 ${String(missing.length)} 道必答题未完成`;
 }
 
 /**
@@ -189,6 +180,9 @@ export function mapSubmitOutcome(
           outcome.data.maxScore,
           outcome.data.pendingScore,
         ),
+        ...(kind === "quiz" && outcome.data.pendingScore > 0
+          ? { pendingNotice: `简答题共 ${outcome.data.pendingScore} 分，待老师批改` }
+          : {}),
         // 有才带：没有这个键时 `success.review` 是 `undefined`，界面一行都不多画。
         ...(outcome.data.review === undefined ? {} : { review: outcome.data.review }),
       },

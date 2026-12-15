@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { describe, expect, it } from "vitest";
 
 import { FIELD_TYPES, LIMITS, SCHEMA_VERSION } from "@intentform/schema";
@@ -74,6 +76,19 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain("不能写「开口方向」这种中文名称");
     expect(prompt).toContain("kp_ 前缀 id");
   });
+
+  it("客观题字段顺序严格要求先输出 explanation 推导过程、最后输出 answer（#2）", () => {
+    const prompt = buildSystemPrompt("generate.v7");
+    expect(prompt).toContain("先写 explanation 推导过程，最后再写 answer");
+    const singleShapeLine = prompt.split("\n").find((line) => line.startsWith("- single:"));
+    expect(singleShapeLine).toBeDefined();
+    expect(singleShapeLine!.indexOf("explanation")).toBeLessThan(singleShapeLine!.indexOf("answer"));
+    const sampleLine = prompt
+      .split("\n")
+      .find((line) => line.startsWith('{"type":"single"'));
+    expect(sampleLine).toBeDefined();
+    expect(sampleLine!.indexOf('"explanation"')).toBeLessThan(sampleLine!.indexOf('"answer"'));
+  });
 });
 
 describe("buildUserPrompt", () => {
@@ -145,4 +160,149 @@ describe("buildUserPrompt · 蓝图块（R-06）", () => {
     expect(system).toContain(BLUEPRINT_OPEN);
     expect(system).toContain("数据");
   });
+});
+
+describe("提示词版本选择能力（质量改善）", () => {
+  it("v9 复用逐题要求，分批和重生成不会被要求同时写整卷和分节", () => {
+    const full = buildSystemPrompt("generate.v9");
+    const targeted = buildSystemPrompt("generate.v9", "items");
+    expect(full).toContain("分节必须逐节兑现");
+    for (const prompt of [full, targeted]) {
+      for (const key of ["最短解", "fillModes", "simplestRatio", "折点", "评分要点", "单选恰好一个"]) {
+        expect(prompt).toContain(key);
+      }
+    }
+    expect(targeted).toContain("不要 section");
+    expect(targeted).not.toContain("分节必须逐节兑现");
+    expect(targeted).not.toContain("第一行建议是 section");
+    expect(buildSystemPrompt("generate.v8")).not.toContain("fillModes");
+  });
+  it("系统提示不随版本漂移：v8 与 v7 除版本号外逐字节相同（新能力只在用户消息里按版本追加）", () => {
+    const v8 = buildSystemPrompt("generate.v8").replace("generate.v8", "<version>");
+    const v7Raw = buildSystemPrompt("generate.v7");
+    const v7 = v7Raw.replace("generate.v7", "<version>");
+    expect(v8).toBe(v7);
+    // 固定 generate.v7 系统提示 SHA-256 字节锁（与升级前逐字节一致）
+    expect(createHash("sha256").update(v7Raw, "utf8").digest("hex")).toBe(
+      "d1eea58316d8f5830ed71914cf270508aad2933c22b4aad5af6100e987cd77d2",
+    );
+  });
+
+  it("逐题规格说明只在 v8 追加；v7 即使收到带规格的蓝图也不追加", () => {
+    const blueprint = {
+      title: "二次函数入门测验",
+      kind: "quiz" as const,
+      sections: [{ title: "基础", count: 1 }],
+      totalCount: 1,
+      typeMix: { single: 1 },
+      totalScore: 5,
+      knowledgePoints: [{ id: "kp-open", name: "开口方向" }],
+      items: [
+        {
+          number: 1,
+          section: 1,
+          score: 5,
+          type: "single" as const,
+          knowledgePoint: "kp-open",
+          difficulty: "basic" as const,
+          action: "读出开口方向",
+        },
+      ],
+    };
+    const v7 = buildUserPrompt("出一份测验", blueprint, "generate.v7");
+    const v8 = buildUserPrompt("出一份测验", blueprint, "generate.v8");
+    expect(v7).not.toContain("items 是**逐题规格**");
+    expect(v8).toContain("items 是**逐题规格**");
+    expect(v7).toContain('"items":[');
+
+    const unordered = {
+      ...blueprint,
+      sections: [{ title: "基础", count: 2 }],
+      totalCount: 2,
+      typeMix: { single: 2 },
+      totalScore: 10,
+      items: [
+        {
+          number: 2,
+          section: 1,
+          score: 5,
+          type: "single" as const,
+          knowledgePoint: "kp-open",
+          difficulty: "basic" as const,
+          action: "第二题动作",
+        },
+        {
+          number: 1,
+          section: 1,
+          score: 5,
+          type: "single" as const,
+          knowledgePoint: "kp-open",
+          difficulty: "basic" as const,
+          action: "第一题动作",
+        },
+      ],
+    };
+    const orderedPrompt = buildUserPrompt("出一份测验", unordered, "generate.v8");
+    expect(orderedPrompt.indexOf('"number":1')).toBeLessThan(orderedPrompt.indexOf('"number":2'));
+  });
+
+  it("v8 逐题规格按 difficulty 汇总题号并明确 difficulty 优先于顺位与旧版 action 难度暗示", () => {
+    const blueprint = {
+      title: "高三数学",
+      kind: "quiz" as const,
+      sections: [{ title: "一、单选", count: 2 }],
+      totalCount: 2,
+      typeMix: { single: 2 },
+      totalScore: 10,
+      knowledgePoints: [{ id: "kp_func", name: "函数性质" }],
+      difficultyMix: { basic: 1, standard: 0, comprehensive: 0, advanced: 1 },
+      items: [
+        {
+          number: 1,
+          section: 1,
+          score: 5,
+          type: "single" as const,
+          knowledgePoint: "kp_func",
+          difficulty: "advanced" as const,
+          action: "判断单调性",
+        },
+        {
+          number: 2,
+          section: 1,
+          score: 5,
+          type: "single" as const,
+          knowledgePoint: "kp_func",
+          difficulty: "basic" as const,
+          action: "含参分类讨论极值",
+        },
+      ],
+    };
+    const prompt = buildUserPrompt("出一份高三数学", blueprint, "generate.v8");
+    expect(prompt).toContain("逐题 difficulty 是单题硬约束");
+    expect(prompt).toContain("优先级高于「先易后难」的题号默认顺位");
+    expect(prompt).toContain("压轴（advanced");
+    expect(prompt).toContain("：第 1 题");
+    expect(prompt).toContain("基础（basic");
+    expect(prompt).toContain("：第 2 题");
+  });
+});
+
+it("v10 整卷与局部出题明确逐空规则和学科条件，v9 对照不变", () => {
+  for (const scope of ["paper", "items"] as const) {
+    const prompt = buildSystemPrompt("generate.v10", scope);
+    for (const text of ["signedDecimal", "rational", "radical", "quantity", "平均加速度", "逐项复加", "分类依据"]) {
+      expect(prompt).toContain(text);
+      expect(buildSystemPrompt("generate.v9", scope)).not.toContain(text);
+    }
+  }
+});
+
+it("v11 整卷和单题明确最简形式与单位限制，v10 仍可对照", () => {
+  for (const scope of ["paper","items"] as const) {
+    const prompt = buildSystemPrompt("generate.v11",scope);
+    for (const text of ["simplestRadical","reducedRational","只有题干允许换算","不得再列小计"]) {
+      expect(prompt).toContain(text);
+      expect(buildSystemPrompt("generate.v10",scope)).not.toContain(text);
+    }
+  }
 });

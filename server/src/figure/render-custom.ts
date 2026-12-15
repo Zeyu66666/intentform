@@ -24,8 +24,6 @@ import {
   FIGURE_HEIGHT,
   FIGURE_WIDTH,
   fmt,
-  fmtNum,
-  niceStep,
   svgArrow,
   svgArrowhead,
   svgCircle,
@@ -76,24 +74,6 @@ interface CoordinateMapper {
   readonly yMin: number;
   readonly yMax: number;
   readonly toSvg: (x: number, y: number) => Point2D;
-}
-
-function generateTicks(min: number, max: number, step: number): readonly number[] {
-  if (!Number.isFinite(min) || !Number.isFinite(max) || !Number.isFinite(step) || step <= 0) {
-    return [];
-  }
-  const ticks: number[] = [];
-  const start = Math.ceil(min / step) * step;
-  if (!Number.isFinite(start)) return [];
-  const maxCount = 24;
-  for (let i = 0; i < maxCount; i += 1) {
-    const val = start + i * step;
-    if (!Number.isFinite(val) || val > max + step * 1e-6) break;
-    if (val >= min - step * 1e-6) {
-      ticks.push(Math.abs(val) < step * 1e-6 ? 0 : val);
-    }
-  }
-  return ticks;
 }
 
 function buildMapper(spec: Readonly<CustomFigureSpec>): CoordinateMapper {
@@ -166,42 +146,8 @@ function drawCartesianGridAndAxes(
   const xMax = rawXMax > rawXMin ? rawXMax : 10;
   const yMin = mapper.yMin;
   const yMax = mapper.yMax;
-  const xSpan = xMax - xMin;
-  const ySpan = yMax - yMin;
 
-  const xStep = niceStep(xSpan, 8);
-  const yStep = niceStep(ySpan, 6);
-  const xTicks = generateTicks(xMin, xMax, xStep);
-  const yTicks = generateTicks(yMin, yMax, yStep);
-
-  // 1. 虚线网格
-  for (const x of xTicks) {
-    const sx = mapper.toSvg(x, yMin).x;
-    body.push(
-      svgLine(sx, mapper.plotTop, sx, mapper.plotBottom, {
-        stroke: FIGURE_COLORS.grid,
-        strokeWidth: 0.9,
-        dashArray: "3 3",
-      }),
-    );
-  }
-  for (const y of yTicks) {
-    const sy = mapper.toSvg(xMin, y).y;
-    body.push(
-      svgLine(mapper.plotLeft, sy, mapper.plotRight, sy, {
-        stroke: FIGURE_COLORS.grid,
-        strokeWidth: 0.9,
-        dashArray: "3 3",
-      }),
-    );
-  }
-
-  // 外框细线
-  body.push(
-    `<rect x="${fmt(mapper.plotLeft)}" y="${fmt(mapper.plotTop)}" width="${fmt(mapper.plotRight - mapper.plotLeft)}" height="${fmt(mapper.plotBottom - mapper.plotTop)}" fill="none" stroke="${FIGURE_COLORS.grid}" stroke-width="1"/>`,
-  );
-
-  // 2. 坐标轴与箭头
+  // 纯黑带箭头坐标轴与原点 O（高中试卷黑白极简风：无网格、无外框、无冗余数字刻度）
   const hasOriginX = xMin <= 0 && xMax >= 0;
   const hasOriginY = yMin <= 0 && yMax >= 0;
   const xAxisY = hasOriginY ? mapper.toSvg(0, 0).y : mapper.plotBottom;
@@ -211,7 +157,7 @@ function drawCartesianGridAndAxes(
     ...svgArrow(
       { x: mapper.plotLeft - 6, y: xAxisY },
       { x: mapper.plotRight + 16, y: xAxisY },
-      { stroke: FIGURE_COLORS.ink, strokeWidth: 1.6, headLength: 8, headHalfWidth: 3.5 },
+      { stroke: FIGURE_COLORS.ink, strokeWidth: 1.5, headLength: 8, headHalfWidth: 3.5 },
     ),
   );
   body.push(
@@ -227,7 +173,7 @@ function drawCartesianGridAndAxes(
     ...svgArrow(
       { x: yAxisX, y: mapper.plotBottom + 6 },
       { x: yAxisX, y: mapper.plotTop - 12 },
-      { stroke: FIGURE_COLORS.ink, strokeWidth: 1.6, headLength: 8, headHalfWidth: 3.5 },
+      { stroke: FIGURE_COLORS.ink, strokeWidth: 1.5, headLength: 8, headHalfWidth: 3.5 },
     ),
   );
   body.push(
@@ -239,40 +185,11 @@ function drawCartesianGridAndAxes(
     }),
   );
 
-  // 3. 刻度与数字
   const originShown = hasOriginX && hasOriginY;
-  for (const x of xTicks) {
-    if (originShown && Math.abs(x) < 1e-9) continue;
-    const sx = mapper.toSvg(x, 0).x;
-    body.push(svgLine(sx, xAxisY - 3, sx, xAxisY + 3, { stroke: FIGURE_COLORS.ink, strokeWidth: 1.2 }));
-    const labelY = xAxisY + 15 > FIGURE_HEIGHT - 8 ? xAxisY - 13 : xAxisY + 15;
-    body.push(
-      svgText(sx, labelY, fmtNum(x), {
-        fontSize: 11,
-        fill: FIGURE_COLORS.muted,
-        halo: true,
-      }),
-    );
-  }
-  for (const y of yTicks) {
-    if (originShown && Math.abs(y) < 1e-9) continue;
-    const sy = mapper.toSvg(0, y).y;
-    body.push(svgLine(yAxisX - 3, sy, yAxisX + 3, sy, { stroke: FIGURE_COLORS.ink, strokeWidth: 1.2 }));
-    const labelX = yAxisX - 10 < 22 ? yAxisX + 12 : yAxisX - 10;
-    const anchor = yAxisX - 10 < 22 ? "start" : "end";
-    body.push(
-      svgText(labelX, sy, fmtNum(y), {
-        fontSize: 11,
-        fill: FIGURE_COLORS.muted,
-        anchor,
-        halo: true,
-      }),
-    );
-  }
   if (originShown) {
     body.push(
       svgText(yAxisX - 10, xAxisY + 14, "O", {
-        fontSize: 12,
+        fontSize: 12.5,
         fontStyle: "italic",
         fill: FIGURE_COLORS.ink,
         anchor: "end",
@@ -285,7 +202,7 @@ function drawCartesianGridAndAxes(
 function resolveFill(fill: "none" | "light" | "hatch" | undefined): string {
   switch (fill) {
     case "light":
-      return FIGURE_COLORS.accentFill;
+      return FIGURE_COLORS.surface;
     case "hatch":
       return `url(#${HATCH_PATTERN_ID})`;
     case "none":
@@ -376,7 +293,7 @@ function renderComponentLocal(part: CustomComponentPart): readonly string[] {
   const ink = FIGURE_COLORS.ink;
   const muted = FIGURE_COLORS.muted;
   const white = FIGURE_COLORS.white;
-  const accentFill = FIGURE_COLORS.accentFill;
+  const accentFill = FIGURE_COLORS.surface;
   const blockFill = FIGURE_COLORS.blockFill;
 
   switch (part) {
@@ -438,22 +355,22 @@ function renderComponentLocal(part: CustomComponentPart): readonly string[] {
       return [
         svgPath("M 0 -30 Q 10 0 0 30 Q -10 0 0 -30 Z", {
           fill: accentFill,
-          stroke: FIGURE_COLORS.accent,
+          stroke: ink,
           strokeWidth: 1.8,
         }),
-        svgPath("M -6 -24 L 0 -32 L 6 -24", { stroke: FIGURE_COLORS.accent, strokeWidth: 1.6 }),
-        svgPath("M -6 24 L 0 32 L 6 24", { stroke: FIGURE_COLORS.accent, strokeWidth: 1.6 }),
+        svgPath("M -6 -24 L 0 -32 L 6 -24", { stroke: ink, strokeWidth: 1.6 }),
+        svgPath("M -6 24 L 0 32 L 6 24", { stroke: ink, strokeWidth: 1.6 }),
       ];
 
     case "concave_lens":
       return [
         svgPath("M -8 -30 L 8 -30 Q 2 0 8 30 L -8 30 Q -2 0 -8 -30 Z", {
           fill: accentFill,
-          stroke: FIGURE_COLORS.accent,
+          stroke: ink,
           strokeWidth: 1.8,
         }),
-        svgPath("M -6 -34 L 0 -28 L 6 -34", { stroke: FIGURE_COLORS.accent, strokeWidth: 1.5 }),
-        svgPath("M -6 34 L 0 28 L 6 34", { stroke: FIGURE_COLORS.accent, strokeWidth: 1.5 }),
+        svgPath("M -6 -34 L 0 -28 L 6 -34", { stroke: ink, strokeWidth: 1.5 }),
+        svgPath("M -6 34 L 0 28 L 6 34", { stroke: ink, strokeWidth: 1.5 }),
       ];
 
     case "mirror": {
@@ -499,7 +416,7 @@ function renderComponentLocal(part: CustomComponentPart): readonly string[] {
     case "beaker":
       return [
         svgPath("M -18 4 L -18 20 L 18 20 L 18 4 Z", { fill: accentFill, stroke: "none" }),
-        svgLine(-18, 4, 18, 4, { stroke: FIGURE_COLORS.accent, strokeWidth: 1.2, dashArray: "3 2" }),
+        svgLine(-18, 4, 18, 4, { stroke: ink, strokeWidth: 1.2, dashArray: "3 2" }),
         svgPath("M -22 -18 L -18 -14 L -18 20 L 18 20 L 18 -18", {
           stroke: ink,
           strokeWidth: 1.8,
@@ -509,7 +426,7 @@ function renderComponentLocal(part: CustomComponentPart): readonly string[] {
     case "flask":
       return [
         svgPath("M -15 8 A 16 16 0 1 0 15 8 Z", { fill: accentFill, stroke: "none" }),
-        svgLine(-14, 8, 14, 8, { stroke: FIGURE_COLORS.accent, strokeWidth: 1.2 }),
+        svgLine(-14, 8, 14, 8, { stroke: ink, strokeWidth: 1.2 }),
         svgPath(
           "M -7 -24 L -5 -22 L -5 -8 A 16 16 0 1 0 5 -8 L 5 -22 L 7 -24",
           { stroke: ink, strokeWidth: 1.8 },
@@ -529,7 +446,7 @@ function renderComponentLocal(part: CustomComponentPart): readonly string[] {
       return [
         svgPath("M 0 -22 Q 6 -13 0 -7 Q -6 -13 0 -22 Z", {
           fill: accentFill,
-          stroke: FIGURE_COLORS.accent,
+          stroke: ink,
           strokeWidth: 1.4,
         }),
         `<rect x="-4" y="-7" width="8" height="8" fill="${blockFill}" stroke="${ink}" stroke-width="1.5"/>`,
@@ -547,7 +464,7 @@ function renderComponentLocal(part: CustomComponentPart): readonly string[] {
     case "test_tube":
       return [
         svgPath("M -7 2 L -7 14 A 7 7 0 0 0 7 14 L 7 2 Z", { fill: accentFill, stroke: "none" }),
-        svgLine(-7, 2, 7, 2, { stroke: FIGURE_COLORS.accent, strokeWidth: 1.2 }),
+        svgLine(-7, 2, 7, 2, { stroke: ink, strokeWidth: 1.2 }),
         svgPath("M -9 -22 L -7 -20 L -7 14 A 7 7 0 0 0 7 14 L 7 -20 L 9 -22", {
           stroke: ink,
           strokeWidth: 1.8,
@@ -580,9 +497,9 @@ function renderPrimitive(
       const pt = mapper.toSvg(prim.x, prim.y);
       const style =
         prim.style === "open"
-          ? { fill: FIGURE_COLORS.white, stroke: FIGURE_COLORS.accent, strokeWidth: 2 }
-          : { fill: FIGURE_COLORS.ink, stroke: FIGURE_COLORS.white, strokeWidth: 1.2 };
-      body.push(svgCircle(pt.x, pt.y, 3.8, style));
+          ? { fill: FIGURE_COLORS.white, stroke: FIGURE_COLORS.ink, strokeWidth: 1.7 }
+          : { fill: FIGURE_COLORS.ink, stroke: FIGURE_COLORS.white, strokeWidth: 1.1 };
+      body.push(svgCircle(pt.x, pt.y, 2.8, style));
       if (prim.label !== undefined) {
         body.push(clampedLabel(pt.x + 10, pt.y - 10, prim.label, { anchor: "start" }));
       }
@@ -598,8 +515,8 @@ function renderPrimitive(
         warnings.push("存在零长度线段，已跳过绘制");
         break;
       }
-      const stroke = prim.emphasize === true ? FIGURE_COLORS.accent : FIGURE_COLORS.ink;
-      const strokeWidth = prim.emphasize === true ? 2.4 : 1.6;
+      const stroke = FIGURE_COLORS.ink;
+      const strokeWidth = prim.emphasize === true ? 2.2 : 1.6;
       const dashArray = prim.dashed === true ? "5 4" : undefined;
       const style = {
         stroke,
@@ -674,7 +591,7 @@ function renderPrimitive(
       const center = mapper.toSvg(prim.cx, prim.cy);
       const rx = clamp(Math.max(0.5, prim.r * mapper.scaleX), 0.5, MAX_SVG_COORD);
       const ry = clamp(Math.max(0.5, prim.r * mapper.scaleY), 0.5, MAX_SVG_COORD);
-      const fill = prim.fill === "light" ? FIGURE_COLORS.accentFill : "none";
+      const fill = prim.fill === "light" ? FIGURE_COLORS.surface : "none";
       const dashAttr = prim.dashed === true ? ' stroke-dasharray="5 4"' : "";
 
       if (Math.abs(rx - ry) < 0.5) {
@@ -774,8 +691,8 @@ function renderPrimitive(
         if (pathCommands.length > 0) {
           body.push(
             svgPath(pathCommands.join(" "), {
-              stroke: FIGURE_COLORS.accent,
-              strokeWidth: 2.2,
+              stroke: FIGURE_COLORS.ink,
+              strokeWidth: 1.9,
               clipPath: PLOT_CLIP_ID,
               ...(dashArray === undefined ? {} : { dashArray }),
             }),
@@ -805,7 +722,7 @@ function renderPrimitive(
         if (anchorPt !== undefined) {
           body.push(
             clampedLabel(anchorPt.x - 6, anchorPt.y - 12, prim.label, {
-              fill: FIGURE_COLORS.accent,
+              fill: FIGURE_COLORS.ink,
               anchor: anchorPt.x > mapper.plotRight - 70 ? "end" : "start",
             }),
           );
@@ -854,7 +771,7 @@ function renderPrimitive(
       const u2 = vecUnit(d2);
 
       if (prim.rightAngle === true) {
-        body.push(svgRightAngleMark(v, u1, u2, 11, FIGURE_COLORS.accent));
+        body.push(svgRightAngleMark(v, u1, u2, 11, FIGURE_COLORS.ink));
       } else {
         const a1 = Math.atan2(u1.y, u1.x);
         let delta = Math.atan2(u2.y, u2.x) - a1;
@@ -870,14 +787,14 @@ function renderPrimitive(
             y: v.y + arcR * Math.sin(ang),
           });
         }
-        body.push(svgPolyline(arcPts, { stroke: FIGURE_COLORS.accent, strokeWidth: 1.4 }));
+        body.push(svgPolyline(arcPts, { stroke: FIGURE_COLORS.ink, strokeWidth: 1.4 }));
       }
 
       if (prim.label !== undefined) {
         const bisectorSum = vecAdd(u1, u2);
         const bisector = vecLen(bisectorSum) < 1e-4 ? vecPerp(u1) : vecUnit(bisectorSum);
         const labelPos = vecAdd(v, vecScale(bisector, 26));
-        body.push(clampedLabel(labelPos.x, labelPos.y, prim.label, { fill: FIGURE_COLORS.accent, fontSize: 11 }));
+        body.push(clampedLabel(labelPos.x, labelPos.y, prim.label, { fill: FIGURE_COLORS.ink, fontSize: 11 }));
       }
       break;
     }

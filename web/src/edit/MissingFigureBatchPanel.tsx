@@ -2,12 +2,17 @@
  * P51 当前草稿缺图清单与有限批量候选面板（上限 5 题，候选全部留在教师端）。
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { MathText } from "../render/Latex";
 import type { TeacherApi } from "../api/teacher";
 import {
   MAX_FIGURE_BATCH,
+  defaultSelectedMissingFigureIds,
   runFigureBatch,
+  figureBinding,
+  validBatchResults,
+  type BatchResults,
   type BatchItemResult,
   type MissingFigureItem,
 } from "../figure/batch";
@@ -23,11 +28,12 @@ export interface MissingFigureBatchPanelProps {
   readonly baseVersionId: string;
   readonly missingItems: readonly MissingFigureItem[];
   readonly api: TeacherApi;
-  readonly results: Readonly<Record<string, BatchItemResult>>;
+  readonly results: BatchResults;
+  readonly revisionOf: (itemId: string) => number;
   readonly onResultsChange: (
     updater: (
-      prev: Readonly<Record<string, BatchItemResult>>,
-    ) => Readonly<Record<string, BatchItemResult>>,
+      prev: BatchResults,
+    ) => BatchResults,
   ) => void;
   readonly onSelectItem: (itemId: string) => void;
 }
@@ -44,9 +50,9 @@ function statusBadge(
   }
   switch (result.status) {
     case "ready":
-      return { label: "已出图", toneClass: "border-success text-success" };
+      return { label: "查看配图", toneClass: "border-success text-success" };
     case "clarify":
-      return { label: "需补充", toneClass: "border-line text-muted" };
+      return { label: "需补条件", toneClass: "border-line text-muted" };
     case "unsupported":
       return { label: "需上传", toneClass: "border-line text-muted" };
     case "error":
@@ -54,25 +60,30 @@ function statusBadge(
   }
 }
 
+const useContextEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
+
 export function MissingFigureBatchPanel({
   formId,
   baseVersionId,
   missingItems,
   api,
   results,
+  revisionOf,
   onResultsChange,
   onSelectItem,
 }: MissingFigureBatchPanelProps): JSX.Element {
   const [open, setOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<readonly string[]>(() =>
-    missingItems.slice(0, MAX_FIGURE_BATCH).map((item) => item.itemId),
+    defaultSelectedMissingFigureIds(missingItems),
   );
   const [running, setRunning] = useState(false);
   const [runningIds, setRunningIds] = useState<ReadonlySet<string>>(() => new Set());
   const abortRef = useRef<AbortController | null>(null);
   const aliveRef = useRef(true);
+  const prevFormIdRef = useRef(formId);
+  const hadMissingItemsRef = useRef(missingItems.length > 0);
 
-  useEffect(() => {
+  useContextEffect(() => {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
@@ -80,25 +91,32 @@ export function MissingFigureBatchPanel({
     };
   }, []);
 
-  useEffect(() => {
+  const selectedSet = new Set(selectedIds);
+  const targets = missingItems.filter(item => selectedSet.has(item.itemId)).slice(0, MAX_FIGURE_BATCH);
+  const inputs = JSON.stringify(targets.map(item => figureBinding(formId, baseVersionId, item)).sort());
+
+  useContextEffect(() => {
     abortRef.current?.abort();
     abortRef.current = null;
     setRunning(false);
     setRunningIds(new Set());
-  }, [formId]);
+  }, [formId, baseVersionId, inputs]);
 
   useEffect(() => {
+    onResultsChange(prev => validBatchResults(prev, formId, baseVersionId, missingItems));
     const validIds = new Set(missingItems.map((item) => item.itemId));
-    setSelectedIds((prev) => {
-      const filtered = prev.filter((id) => validIds.has(id));
-      if (filtered.length > 0 || missingItems.length === 0) {
-        return filtered;
-      }
-      return missingItems.slice(0, MAX_FIGURE_BATCH).map((item) => item.itemId);
-    });
-  }, [missingItems]);
+    const formChanged = prevFormIdRef.current !== formId;
+    const newlyPopulated = !hadMissingItemsRef.current && missingItems.length > 0;
+    prevFormIdRef.current = formId;
+    hadMissingItemsRef.current = missingItems.length > 0;
 
-  const selectedSet = new Set(selectedIds);
+    if (formChanged || newlyPopulated) {
+      setSelectedIds(defaultSelectedMissingFigureIds(missingItems));
+      return;
+    }
+
+    setSelectedIds(prev => prev.every(id => validIds.has(id)) ? prev : prev.filter(id => validIds.has(id)));
+  }, [formId, baseVersionId, missingItems, onResultsChange]);
 
   const toggleSelect = (itemId: string): void => {
     if (running) return;
@@ -115,9 +133,6 @@ export function MissingFigureBatchPanel({
 
   const handleRun = (): void => {
     if (running) return;
-    const targets = missingItems
-      .filter((item) => selectedSet.has(item.itemId))
-      .slice(0, MAX_FIGURE_BATCH);
     if (targets.length === 0) return;
 
     const controller = new AbortController();
@@ -127,6 +142,7 @@ export function MissingFigureBatchPanel({
 
     void runFigureBatch({
       items: targets,
+      revisionOf,
       formId,
       baseVersionId,
       generateFigure: api.generateFigure,
@@ -143,8 +159,10 @@ export function MissingFigureBatchPanel({
           return next;
         });
         if (update.state === "done" && update.result !== undefined) {
-          const result = update.result;
-          onResultsChange((prev) => ({ ...prev, [update.itemId]: result }));
+          const input = targets.find(item => item.itemId === update.itemId);
+          if (!input) return;
+          const result = { ...update.result, binding: figureBinding(formId, baseVersionId, input) };
+          onResultsChange(prev => ({ ...prev, [update.itemId]: result }));
         }
       },
     }).finally(() => {
@@ -163,7 +181,7 @@ export function MissingFigureBatchPanel({
 
   return (
     <section
-      aria-label="缺图清单与批量生成"
+      aria-label="未配图的题目"
       data-testid="missing-figure-batch-panel"
       className="border-b border-line bg-surface"
     >
@@ -177,13 +195,13 @@ export function MissingFigureBatchPanel({
             setOpen((prev) => !prev);
           }}
         >
-          <span>{`缺图清单与批量生成（${String(missingItems.length)} 题）`}</span>
+          <span>{`未配图的题目（${String(missingItems.length)} 题）`}</span>
           <span className="text-muted">{open ? "收起" : "展开"}</span>
         </button>
 
         {readyCount > 0 ? (
           <span className="text-xs text-success" data-testid="missing-figure-ready-count">
-            {`已备好 ${String(readyCount)} 题候选`}
+            {`已备好 ${String(readyCount)} 题配图`}
           </span>
         ) : null}
 
@@ -209,7 +227,7 @@ export function MissingFigureBatchPanel({
                 disabled={missingItems.length === 0 || selectedIds.length === 0}
                 onClick={handleRun}
               >
-                批量生成候选
+                批量绘图
               </button>
             )}
           </div>
@@ -220,7 +238,7 @@ export function MissingFigureBatchPanel({
         <div className="mx-auto w-full max-w-5xl px-2 pb-2">
           {missingItems.length === 0 ? (
             <p className="m-0 text-xs text-muted" data-testid="missing-figure-empty">
-              当前草稿所有题目均已配图
+              暂时没有可以补图的题目
             </p>
           ) : (
             <ul className="m-0 flex max-h-48 list-none flex-col gap-1 overflow-y-auto p-0">
@@ -249,12 +267,21 @@ export function MissingFigureBatchPanel({
                       type="button"
                       data-testid={`missing-figure-jump-${item.itemId}`}
                       className="min-w-0 flex-1 truncate text-left text-xs text-ink hover:text-accent"
+                      title={item.eligibilityReason}
                       onClick={() => {
                         onSelectItem(item.itemId);
                       }}
                     >
-                      {`第 ${String(item.ordinal)} 题 · ${item.stem}`}
+                      第 {item.ordinal} 题 · <MathText text={item.stem} />
                     </button>
+                    {item.recommended ? (
+                      <span
+                        data-testid={`missing-figure-recommended-${item.itemId}`}
+                        className="shrink-0 rounded-sm border border-accent px-1 py-0.5 text-[11px] text-accent"
+                      >
+                        建议配图
+                      </span>
+                    ) : null}
                     <button
                       type="button"
                       data-testid={`missing-figure-status-${item.itemId}`}

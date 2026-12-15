@@ -77,7 +77,7 @@ describe("statsOf", () => {
     expect(stats.averageIsUnknown).toBe(false);
     expect(stats.isEmpty).toBe(false);
     expect(stats.maxScoreText).toBe("20");
-    expect(stats.versionLabel).toBe("v2");
+    expect(stats.versionLabel).toBe("第 2 版");
   });
 
   it("平均 0 分是真实数据，必须显示 0", () => {
@@ -133,11 +133,11 @@ describe("表单元信息", () => {
   it("状态/种类/下拉标签都用中文，未发布标记存在", () => {
     expect(statusLabel("draft")).toBe("草稿");
     expect(statusLabel("published")).toBe("已发布");
-    expect(kindLabel("quiz")).toBe("判分测验");
+    expect(kindLabel("quiz")).toBe("测验");
     expect(kindLabel("survey")).toBe("问卷");
     expect(UNPUBLISHED_TEXT).toBe("未发布");
     expect(formOptionLabel(form({ id: "f3", status: "published", publishedVersionId: "v1" }))).toBe(
-      "第一单元小测 · 已发布 · 判分测验",
+      "第一单元小测 · 已发布 · 测验",
     );
   });
 });
@@ -209,7 +209,17 @@ describe("待批改（R-02）", () => {
     expect(text).toContain("待批改");
   });
 
-  it("needsGrading 只看 pendingScore：0 分但是批过的不再要求教师动手", () => {
+  it("重交前的历史作答不计入待批改，保留未评分分值供查看", () => {
+    const old = row({ submissionId: "old", pendingScore: 5, isLatest: false });
+    const current = row({ submissionId: "new", pendingScore: 0, isLatest: true });
+    const anonymous = row({ submissionId: "anon", pendingScore: 5 });
+    expect([old, current, anonymous].filter(needsGrading)).toEqual([anonymous]);
+    expect(rowScoreText(old)).toContain("5 分未批改");
+    expect(rowScoreText(old)).not.toContain("待批改");
+    expect(sortRowsNewestFirst([{ ...old, submissionId: "a" }, current])[0]).toBe(current);
+  });
+
+  it("已批 0 分不再要求教师动手", () => {
     expect(needsGrading(row({ submissionId: "s1", pendingScore: 5 }))).toBe(true);
     expect(needsGrading(row({ submissionId: "s2", pendingScore: 0, manualScores: { q03: 0 } }))).toBe(false);
   });
@@ -305,9 +315,9 @@ describe("rateBarWidth", () => {
     expect(rateToBarWidth(null)).toBe(0);
     expect(rateToBarWidth(0.6667)).toBe(67);
     expect(formatRateDelta(null)).toBe(NO_RATE_TEXT);
-    expect(formatRateDelta(0.25)).toBe("+25%");
-    expect(formatRateDelta(-0.125)).toBe("-12.5%");
-    expect(formatRateDelta(0)).toBe("0%");
+    expect(formatRateDelta(0.25)).toBe("提高 25 个百分点");
+    expect(formatRateDelta(-0.125)).toBe("下降 12.5 个百分点");
+    expect(formatRateDelta(0)).toBe("持平");
   });
 });
 

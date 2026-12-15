@@ -27,7 +27,7 @@ export interface GradeFormProps {
   readonly shortItems: readonly GradableShortItem[];
   readonly api: TeacherApi;
   /** 整批保存成功后的通知：上层据此刷新均分/待批数，但**不卸载表格**、不跳滚动。 */
-  readonly onGraded: () => void;
+  readonly onGraded: (graded: SubmissionRow) => void;
   readonly onClose: () => void;
 }
 
@@ -43,9 +43,9 @@ function initialValues(
 export function GradeForm(props: GradeFormProps): JSX.Element {
   const { formId, row, shortItems, api, onGraded, onClose } = props;
   const [aiEnabled, setAiEnabled] = useState(false);
-  const [values, setValues] = useState<Readonly<Record<string, string>>>(() =>
-    initialValues(row, shortItems),
-  );
+  // 只覆盖本次编辑的分数。刷新同一份答卷时，未保存的修改保留，其余题跟随服务端。
+  const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
+  const values = { ...initialValues(row, shortItems), ...drafts };
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,11 +64,6 @@ export function GradeForm(props: GradeFormProps): JSX.Element {
     };
   }, [api, formId]);
 
-  // 上层刷新后 `row` 换了个对象：已录过的分要跟着走，否则教师看到的还是自己刚才手打的字符串。
-  useEffect(() => {
-    setValues(initialValues(row, shortItems));
-  }, [row, shortItems]);
-
   if (shortItems.length === 0) {
     return (
       <section className="rounded-md border border-line bg-surface p-3" data-testid="grade-panel">
@@ -79,16 +74,14 @@ export function GradeForm(props: GradeFormProps): JSX.Element {
 
   const focusItem = (itemId: string): void => {
     setInvalidId(itemId);
-    window.setTimeout(() => {
-      const input = inputRefs.current.get(itemId);
-      if (input === undefined) return;
-      input.scrollIntoView({ block: "center", behavior: "smooth" });
-      input.focus({ preventScroll: true });
-    }, 0);
+    const input = inputRefs.current.get(itemId);
+    // 立刻定位，避免老师已填分并点击保存后，之前的滚动动画仍在移动页面。
+    input?.scrollIntoView({ block: "center", behavior: "instant" });
+    input?.focus({ preventScroll: true });
   };
 
   const changeValue = (itemId: string, value: string): void => {
-    setValues((current) => ({ ...current, [itemId]: value }));
+    setDrafts((current) => ({ ...current, [itemId]: value }));
     setSaved(false);
     setError(null);
     if (invalidId === itemId) setInvalidId(null);
@@ -111,6 +104,7 @@ export function GradeForm(props: GradeFormProps): JSX.Element {
       (item) => row.manualScores[item.itemId] !== parsedScores.get(item.itemId),
     );
     if (changed.length === 0) {
+      setDrafts({});
       setSaved(true);
       setError(null);
       return;
@@ -120,8 +114,8 @@ export function GradeForm(props: GradeFormProps): JSX.Element {
     setSaved(false);
     setError(null);
     void (async () => {
-      // 顺序提交而不是 Promise.all：一旦某题失败，前面的已经落库、后面的不再写，
-      // 重试时整批重发也只会覆盖同一组题，不会产生半截分数以外的副作用。
+      let latest = row;
+      let count = 0;
       for (const item of changed) {
         const score = parsedScores.get(item.itemId);
         if (score === undefined) continue;
@@ -131,13 +125,18 @@ export function GradeForm(props: GradeFormProps): JSX.Element {
         });
         if (!outcome.ok) {
           setSaving(false);
-          setError(describeFailure(outcome.failure, { notFound: "这条提交不存在了" }));
+          const reason = describeFailure(outcome.failure, { notFound: "这条提交不存在了" });
+          if (count > 0) onGraded(latest);
+          setError(count === 0 ? reason : `已保存 ${count} 题，其余分数请重新保存。${reason}`);
           return;
         }
+        latest = outcome.data.submission;
+        count += 1;
       }
       setSaving(false);
+      setDrafts({});
       setSaved(true);
-      onGraded();
+      onGraded(latest);
     })();
   };
 
@@ -249,8 +248,7 @@ function GradeRow({
         setAiError(describeFailure(outcome.failure, { notFound: "这条提交不存在了" }));
         return;
       }
-      // 只填建议分，不落库：教师仍要按底部的「保存批改」确认。
-      onChange(String(outcome.data.suggestedScore));
+      // 建议可能晚于教师输入返回，只有教师明确采用时才改分。
       setAiSuggestion({ score: outcome.data.suggestedScore, rationale: outcome.data.rationale });
     });
   };
@@ -305,6 +303,15 @@ function GradeRow({
           data-testid={`grade-ai-suggestion-${item.itemId}`}
         >
           {`建议 ${formatScoreNumber(aiSuggestion.score)} 分：${aiSuggestion.rationale}`}
+          <button
+            type="button"
+            className="ml-2 min-h-[44px] px-2 text-sm text-accent underline disabled:opacity-50"
+            data-testid={`grade-apply-${item.itemId}`}
+            disabled={disabled || aiBusy || value === String(aiSuggestion.score)}
+            onClick={() => { onChange(String(aiSuggestion.score)); }}
+          >
+            采用建议分
+          </button>
         </p>
       )}
 

@@ -29,8 +29,8 @@ import {
   CLARIFY_SLOTS,
   type ClarifyQuestion,
 } from "./clarify.ts";
-import { formSchema, type FormItem, type FormSchema } from "./types.ts";
-import type { FormBlueprint } from "./blueprint.ts";
+import { formItemSchema, formSchema, type FormItem, type FormSchema } from "./types.ts";
+import { blueprintSchema, type FormBlueprint } from "./blueprint.ts";
 import type { CoverageMatrix } from "./coverage.ts";
 import type {
   DerivedFromComparison,
@@ -65,10 +65,22 @@ export const LLM_MODES = ["live", "record", "replay", "mock"] as const;
 export type LlmModeName = (typeof LLM_MODES)[number];
 
 export const LLM_MODE_LABELS: Readonly<Record<LlmModeName, string>> = {
-  live: "真实调用（live）",
-  record: "真实调用并录制（record）",
-  replay: "回放录像（replay，不联网）",
-  mock: "内置演示数据（mock，不联网）",
+  live: "在线生成",
+  record: "在线生成并保存记录",
+  replay: "回放已有记录",
+  mock: "离线演示",
+};
+
+/** 上游推理强度（OpenAI 兼容 `reasoning_effort`）；`default` 表示省略该字段，交由模型默认策略。 */
+export const LLM_REASONING_EFFORTS = ["default", "low", "medium", "high"] as const;
+
+export type LlmReasoningEffort = (typeof LLM_REASONING_EFFORTS)[number];
+
+export const LLM_REASONING_EFFORT_LABELS: Readonly<Record<LlmReasoningEffort, string>> = {
+  default: "使用模型默认设置",
+  low: "低",
+  medium: "中",
+  high: "高",
 };
 
 /** 搜索端点只接受 http/https；空串表示「不配置搜索」。 */
@@ -89,6 +101,8 @@ export const llmSettingsRequestSchema = z.object({
   mode: z.enum(LLM_MODES),
   baseUrl: z.string().trim().url("API 端点必须是合法 URL").max(300),
   model: z.string().trim().min(1, "模型名不能为空").max(120),
+  /** 推理强度；省略 = 保持当前值。 */
+  reasoningEffort: z.enum(LLM_REASONING_EFFORTS).optional(),
   apiKey: z.string().trim().max(300).optional(),
   /**
    * 联网参考搜索端点（仅 live 模式使用）。空串 = 不配置；省略 = 保持原值。
@@ -111,6 +125,7 @@ export interface LlmSettingsResponse {
   readonly mode: LlmModeName;
   readonly baseUrl: string;
   readonly model: string;
+  readonly reasoningEffort: LlmReasoningEffort;
   /** 只回「有没有 Key」，绝不回 Key 本身。 */
   readonly hasApiKey: boolean;
   /** 搜索端点；空串表示未配置联网参考。 */
@@ -119,6 +134,31 @@ export interface LlmSettingsResponse {
   readonly hasSearchKey: boolean;
   /** 当前登录教师是否允许改全局设置（由服务端 `ADMIN_EMAIL` 决定）。 */
   readonly canEdit: boolean;
+}
+
+/**
+ * `POST /api/settings/llm/models`：按当前或待保存端点拉取可用模型列表。
+ * 离线模式（`mock`/`replay`）零外呼并返回内置候选；`live`/`record` 才向 `${baseUrl}/models` 发只读查询。
+ */
+export const llmModelsRequestSchema = z.object({
+  mode: z.enum(LLM_MODES).optional(),
+  baseUrl: z
+    .string()
+    .trim()
+    .max(300)
+    .refine((value) => value === "" || isHttpUrl(value), "API 端点必须是 http/https URL")
+    .optional(),
+  apiKey: z.string().trim().max(300).optional(),
+});
+
+export type LlmModelsRequest = z.infer<typeof llmModelsRequestSchema>;
+
+export type LlmModelsSource = "upstream" | "offline";
+
+export interface LlmModelsResponse {
+  readonly ok: true;
+  readonly models: readonly string[];
+  readonly source: LlmModelsSource;
 }
 
 /** 路由表：前后端都从这里取路径，避免 "/api/forms/:id/publish" 手写成两种拼法。 */
@@ -131,6 +171,12 @@ export const API_PATHS = {
   clarify: "/api/clarify",
   /** 两阶段蓝图（省赛 R-06）：只回结构，不写库。 */
   plan: "/api/plan",
+  /** 按新答案重写单题解析（#3）：只回新解析，不写库。 */
+  rewriteExplanation: "/api/items/rewrite-explanation",
+  /** 单独重生成一题或补齐蓝图缺失题目（A2）：只回新题目，不写库。 */
+  regenerateItems: "/api/items/regenerate",
+  /** 免落库学科配图预览（#5）：流式生成后自动配图用，仅收题干/选项/意图，绝不收答案。 */
+  previewFigure: "/api/figure/preview",
   /** 上传参考试卷（.docx / .pdf）并提取纯文本；只读，不写库。 */
   referenceExtract: "/api/reference/extract",
   forms: "/api/forms",
@@ -173,11 +219,21 @@ export const API_PATHS = {
   aiGrade: (formId: string, submissionId: string) =>
     `/api/forms/${encodeURIComponent(formId)}/submissions/${encodeURIComponent(submissionId)}/ai-grade`,
   llmSettings: "/api/settings/llm",
+  llmModels: "/api/settings/llm/models",
   /** 表单级轻量名单管理（P47 N-10）。 */
   formRoster: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/roster`,
   submissions: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/submissions`,
-  submissionsCsv: (formId: string, options?: { readonly redact?: boolean }) =>
-    `/api/forms/${encodeURIComponent(formId)}/submissions.csv${options?.redact === true ? "?redact=1" : ""}`,
+  submissionsCsv: (formId: string, options?: {
+    readonly redact?: boolean;
+    readonly readable?: boolean;
+    readonly versionId?: string;
+  }) => {
+    const params: string[] = [];
+    if (options?.redact) params.push("redact=1");
+    if (options?.readable) params.push("format=teacher");
+    if (options?.versionId) params.push(`versionId=${encodeURIComponent(options.versionId)}`);
+    return `/api/forms/${encodeURIComponent(formId)}/submissions.csv${params.length ? `?${params.join("&")}` : ""}`;
+  },
   /** 教师给某条提交里的某道简答打分（省赛 R-02）。 */
   gradeSubmission: (formId: string, submissionId: string) =>
     `/api/forms/${encodeURIComponent(formId)}/submissions/${encodeURIComponent(submissionId)}/grades`,
@@ -289,7 +345,10 @@ export const createFormRequestSchema = z.object({
   source: formVersionSourceSchema.default("generate"),
   /** 可选：本表单由哪份原表单的薄弱点巩固派生（P46）。 */
   derivedFrom: z.string().trim().min(1).max(64).optional(),
-});
+  /** 生成巩固练习所依据的原测验版本，不随原卷重新发布而改变。 */
+  derivedFromVersionId: z.string().trim().min(1).max(64).optional(),
+}).refine(input => input.derivedFromVersionId === undefined || input.derivedFrom !== undefined,
+  { message: "请同时指定原测验和对应的版本。" });
 
 export type CreateFormRequest = z.infer<typeof createFormRequestSchema>;
 
@@ -1064,6 +1123,10 @@ export interface PlanResponse {
   readonly searchStatus: PlanSearchStatus;
   /** 实际送入规划提示的搜索结果条数（`off`/`failed` 时为 0）。 */
   readonly searchCount: number;
+  /** 逐题规格经重试仍与整卷冲突时给教师的固定原因，不写进蓝图或回放键。 */
+  readonly itemSpecNotice?: string | undefined;
+  /** 回放命中旧版蓝图录像时的诚实说明（提醒教师不含逐题规格）。 */
+  readonly legacyReplayNotice?: string | undefined;
 }
 
 /* --------------------------- 错题巩固蓝图（P46） --------------------------- */
@@ -1108,6 +1171,7 @@ export type FigureGenerateRequest = z.infer<typeof figureGenerateRequestSchema>;
 
 /** `POST /api/forms/:id/figure/render` 的请求（P51）：按确定性 spec 与标注直接重渲染 SVG。 */
 export const figureRenderRequestSchema = z.object({
+  stemOverride: z.string().trim().min(1).max(LIMITS.titleMax).optional(),
   baseVersionId: z.string().min(1).max(64),
   itemId: z.string().min(1).max(64),
   spec: figureSpecSchema,
@@ -1187,3 +1251,131 @@ export type FigureGenerateResponse =
       readonly source: FigureSource;
       readonly promptVersion: string;
     };
+
+/* --------------------------- 答案变更后重写解析（#3） --------------------------- */
+
+/**
+ * `POST /api/items/rewrite-explanation` 的请求：当教师采纳模型建议答案或手动修改答案后，
+ * 按最新题干、选项与答案重新生成教师侧解析。
+ */
+export const rewriteExplanationRequestSchema = z.object({
+  item: formItemSchema,
+  /** 可选：来自答案独立核对（verify）的核对依据，便于离线兜底或提示模型对齐思路。 */
+  verifyReason: z.string().trim().max(LIMITS.explanationMax).optional(),
+});
+
+export type RewriteExplanationRequest = z.infer<typeof rewriteExplanationRequestSchema>;
+
+export interface RewriteExplanationResponse {
+  readonly ok: true;
+  readonly explanation: string;
+  readonly source: LlmModeName;
+  readonly promptVersion: string;
+}
+
+/* --------------------------- 免落库配图预览（#5） --------------------------- */
+
+/**
+ * `POST /api/figure/preview` 的请求：流式生成完成尚未保存为草稿时生成学科配图预览。
+ *
+ * 严格零答案泄漏：契约层不接收 `answer`、`explanation` 等字段。
+ */
+export const previewFigureRequestSchema = z.object({
+  itemId: z.string().trim().min(1).max(64),
+  stem: z.string().trim().min(1).max(LIMITS.titleMax),
+  options: z
+    .array(z.string().trim().max(LIMITS.optionTextMax))
+    .max(LIMITS.optionsMax)
+    .optional(),
+  intent: z.string().trim().max(300).optional(),
+});
+
+export type PreviewFigureRequest = z.infer<typeof previewFigureRequestSchema>;
+export type PreviewFigureResponse = FigureGenerateResponse;
+
+/* --------------------------- 缺题补齐与单题重生成（A2） --------------------------- */
+
+export const REGENERATE_ITEMS_MAX_MISSING = 12;
+
+/**
+ * `POST /api/items/regenerate` 的请求：
+ * - `mode: "single"`：仅重生成 `targetItemId` 这一道题，保持原 id、题型、分值与主考点；
+ * - `mode: "missing"`：仅补齐 `missingNumbers` 指定的缺失蓝图题号，不推倒重跑整卷。
+ */
+export const regenerateItemsRequestSchema = z
+  .object({
+    requirement: z.string().trim().min(1, "需求不能为空").max(LIMITS.requirementMaxChars),
+    kind: formKindSchema,
+    mode: z.enum(["single", "missing"]),
+    blueprint: blueprintSchema.optional(),
+    existingItems: z.array(formItemSchema).max(LIMITS.fieldsMax),
+    targetItemId: z.string().trim().min(1).max(64).optional(),
+    missingNumbers: z
+      .array(z.number().int().min(1).max(LIMITS.fieldsMax))
+      .min(1)
+      .max(REGENERATE_ITEMS_MAX_MISSING)
+      .optional(),
+    instruction: z.string().trim().max(LIMITS.regenerateInstructionMax).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.blueprint !== undefined && data.kind !== data.blueprint.kind) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["kind"],
+        message: "请求表单类型与蓝图 kind 不一致",
+      });
+    }
+    if (data.mode === "single") {
+      if (data.targetItemId === undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["targetItemId"],
+          message: "单题重生成必须指定 targetItemId",
+        });
+      }
+      return;
+    }
+    if (data.missingNumbers === undefined || data.missingNumbers.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["missingNumbers"],
+        message: "缺题补齐必须指定至少一个缺失题号",
+      });
+    }
+    if (data.blueprint === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["blueprint"],
+        message: "缺题补齐必须携带蓝图",
+      });
+      return;
+    }
+    for (const number of data.missingNumbers ?? []) {
+      if (number > data.blueprint.totalCount) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["missingNumbers"],
+          message: `缺失题号 ${String(number)} 超出蓝图总题量 ${String(data.blueprint.totalCount)}`,
+        });
+        break;
+      }
+    }
+  });
+
+export type RegenerateItemsRequest = z.infer<typeof regenerateItemsRequestSchema>;
+
+export interface RegeneratedItemEntry {
+  /** 对应的蓝图题号（1 起）；无蓝图逐题规格的单题重生成可省略。 */
+  readonly number?: number;
+  /** 对应的蓝图分节序号（1 起）；前端据此归入正确分节。 */
+  readonly section?: number;
+  readonly item: FormItem;
+}
+
+export interface RegenerateItemsResponse {
+  readonly ok: true;
+  readonly mode: "single" | "missing";
+  readonly items: readonly RegeneratedItemEntry[];
+  readonly source: LlmModeName;
+  readonly promptVersion: string;
+}

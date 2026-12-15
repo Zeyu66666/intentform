@@ -4,7 +4,7 @@ import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { LlmError } from "./errors.ts";
-import { streamChatCompletion } from "./provider.ts";
+import { listUpstreamModels, modelsListUrl, streamChatCompletion } from "./provider.ts";
 import type { ProviderConfig, UpstreamEvent } from "./provider.ts";
 
 const API_KEY = "test-key-not-a-real-secret"; // secret-scan:allow 单测里的假 Key，不指向任何真实上游
@@ -73,7 +73,7 @@ function configFor(stub: Stub, overrides: Partial<ProviderConfig> = {}): Provide
     model: "stub-model",
     timeoutMs: 5_000,
     maxTokens: 256,
-    temperature: 0,
+    reasoningEffort: "medium",
     seed: 7,
     ...overrides,
   };
@@ -137,14 +137,51 @@ describe("streamChatCompletion", () => {
     expect(content.includes("\uFFFD")).toBe(false);
     expect(usage).toEqual({ kind: "usage", usage: { promptTokens: 12, completionTokens: 34 } });
 
-    // 请求侧：URL 拼在 /v1 之后、Bearer 头在、body 是高温度 0 的 stream 请求。
+    // 请求侧：URL 拼在 /v1 之后、Bearer 头在、不传 temperature、按配置传 reasoning_effort。
     const sent = stub.requests[0];
     expect(sent?.authorization).toBe(`Bearer ${API_KEY}`);
     const body = JSON.parse(sent?.body ?? "{}") as Record<string, unknown>;
     expect(body["model"]).toBe("stub-model");
     expect(body["stream"]).toBe(true);
-    expect(body["temperature"]).toBe(0);
+    expect("temperature" in body).toBe(false);
+    expect(body["reasoning_effort"]).toBe("medium");
     expect(body["seed"]).toBe(7);
+  });
+
+  it("reasoningEffort 为 default 时省略 reasoning_effort；上游 400 明确拒收 reasoning_effort 时自动回退重试一次", async () => {
+    const defaultStub = await startStub((res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(contentDelta("ok"));
+      res.write("data: [DONE]\n\n");
+      res.end();
+    });
+    await collect(configFor(defaultStub, { reasoningEffort: "default" }));
+    const defaultBody = JSON.parse(defaultStub.requests[0]?.body ?? "{}") as Record<string, unknown>;
+    expect("reasoning_effort" in defaultBody).toBe(false);
+    expect("temperature" in defaultBody).toBe(false);
+
+    let attempt = 0;
+    const fallbackStub = await startStub((res) => {
+      attempt += 1;
+      if (attempt === 1) {
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "Unrecognized request argument: reasoning_effort" } }));
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(contentDelta("fallback-ok"));
+      res.write("data: [DONE]\n\n");
+      res.end();
+    });
+    const events = await collect(configFor(fallbackStub, { reasoningEffort: "high" }));
+    const content = events
+      .filter((event): event is Extract<UpstreamEvent, { kind: "content" }> => event.kind === "content")
+      .map((event) => event.delta)
+      .join("");
+    expect(content).toBe("fallback-ok");
+    expect(fallbackStub.requests).toHaveLength(2);
+    expect(JSON.parse(fallbackStub.requests[0]?.body ?? "{}")["reasoning_effort"]).toBe("high");
+    expect("reasoning_effort" in JSON.parse(fallbackStub.requests[1]?.body ?? "{}")).toBe(false);
   });
 
   it("非 2xx 转 llm_upstream，且出网文案与明细都不含 Key", async () => {
@@ -179,6 +216,67 @@ describe("streamChatCompletion", () => {
     expect(error).toBeInstanceOf(LlmError);
     expect((error as LlmError).code).toBe("llm_timeout");
     expect((error as LlmError).retryable).toBe(true);
+  });
+
+  it("流式空闲超时按收块重置：持续输出超过 idleTimeoutMs 仍可完成，中途静默超过 idleTimeoutMs 及时中止", async () => {
+    const aliveStub = await startStub((res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const parts = ["a", "b", "c", "d", "e"];
+      let index = 0;
+      const interval = setInterval(() => {
+        if (index < parts.length) {
+          res.write(contentDelta(parts[index] ?? ""));
+          index += 1;
+          return;
+        }
+        clearInterval(interval);
+        res.write("data: [DONE]\n\n");
+        res.end();
+      }, 45);
+      res.on("close", () => clearInterval(interval));
+    });
+
+    // 总时长 ~270ms > idleTimeoutMs(140ms)，但每 45ms 持续出块，必须顺利跑完。
+    const events = await collect(configFor(aliveStub, { idleTimeoutMs: 140, timeoutMs: 1_000 }));
+    const content = events
+      .filter((event): event is Extract<UpstreamEvent, { kind: "content" }> => event.kind === "content")
+      .map((event) => event.delta)
+      .join("");
+    expect(content).toBe("abcde");
+
+    const stalledStub = await startStub((res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(contentDelta("partial"));
+      // 发完首块后彻底静默，不应等到总超时 timeoutMs(1000ms)
+    });
+
+    const startedAt = Date.now();
+    const error = await collect(configFor(stalledStub, { idleTimeoutMs: 110, timeoutMs: 1_500 })).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    const elapsed = Date.now() - startedAt;
+    expect(error).toBeInstanceOf(LlmError);
+    expect((error as LlmError).code).toBe("llm_timeout");
+    expect((error as LlmError).retryable).toBe(true);
+    expect((error as LlmError).detail).toContain("idle timeout");
+    expect(elapsed).toBeLessThan(900);
+  });
+
+  it("非 2xx 错误响应正文卡死被空闲计时器中止时，准确报 llm_timeout 而非误报 llm_upstream", async () => {
+    const stalledErrStub = await startStub((res) => {
+      res.writeHead(502, { "content-type": "application/json" });
+      res.write('{"error":');
+      // 故意不 end，模拟非 2xx 错误体读取中途卡死
+    });
+
+    const error = await collect(configFor(stalledErrStub, { idleTimeoutMs: 110, timeoutMs: 1_500 })).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(LlmError);
+    expect((error as LlmError).code).toBe("llm_timeout");
+    expect((error as LlmError).detail).toContain("idle timeout");
   });
 
   it("外部 AbortSignal 取消 → llm_cancelled，不可重试", async () => {
@@ -252,5 +350,62 @@ describe("streamChatCompletion", () => {
       .map((event) => event.delta)
       .join("");
     expect(content).toBe("ok");
+  });
+});
+
+describe("listUpstreamModels", () => {
+  it("按 OpenAI 兼容 /models 拉取并去重排序，正确附带 Bearer Key", async () => {
+    const stub = await startStub((res, req) => {
+      if (req.url !== "/v1/models" || req.method !== "GET") {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          object: "list",
+          data: [
+            { id: "deepseek-reasoner" },
+            { id: "deepseek-chat" },
+            { id: "deepseek-chat" },
+            { id: "  " },
+          ],
+        }),
+      );
+    });
+
+    expect(modelsListUrl("https://api.deepseek.com/v1/")).toBe("https://api.deepseek.com/v1/models");
+    const models = await listUpstreamModels({ baseUrl: stub.baseUrl, apiKey: API_KEY });
+    expect(models).toEqual(["deepseek-chat", "deepseek-reasoner"]);
+    expect(stub.requests[0]?.authorization).toBe(`Bearer ${API_KEY}`);
+  });
+
+  it("401/403 映射为 llm_config 认证提示且不泄漏 Key", async () => {
+    const stub = await startStub((res) => {
+      res.writeHead(401, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: `bad key ${API_KEY}` } }));
+    });
+    const error = await listUpstreamModels({ baseUrl: stub.baseUrl, apiKey: API_KEY }).catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(LlmError);
+    expect((error as LlmError).code).toBe("llm_config");
+    expect((error as LlmError).message).toContain("认证失败");
+    expect((error as LlmError).message).not.toContain(API_KEY);
+    expect((error as LlmError).detail).not.toContain(API_KEY);
+  });
+
+  it("404 明确提示端点未提供 /models，支持手动输入", async () => {
+    const stub = await startStub((res) => {
+      res.writeHead(404);
+      res.end("not found");
+    });
+    const error = await listUpstreamModels({ baseUrl: stub.baseUrl, apiKey: API_KEY }).catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(LlmError);
+    expect((error as LlmError).code).toBe("llm_upstream");
+    expect((error as LlmError).message).toContain("/models");
   });
 });

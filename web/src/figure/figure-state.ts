@@ -9,6 +9,8 @@
 
 import {
   assertNever,
+  protectFigureAnswer,
+  plotMismatch,
   type FigureAnnotation,
   type FigureGenerateResponse,
   type FigureLegendItem,
@@ -40,6 +42,7 @@ export type FigurePhase =
       readonly draftAnnotations: readonly FigureAnnotation[];
       readonly rerendering: boolean;
       readonly adopting: boolean;
+      readonly keepDifference?: boolean;
       readonly adoptError: string | null;
       readonly staleNotice: string | null;
     }
@@ -67,6 +70,7 @@ export type FigurePhase =
 export interface FigureMachineState {
   readonly itemId: string;
   readonly stem: string;
+  readonly contextKey?: string | undefined;
   /** 单调递增请求序号，用于识别过时响应。 */
   readonly requestId: number;
   /** 当前唯一被允许落盘结果的请求序号；`null` 表示无进行中请求或已被失效。 */
@@ -74,10 +78,11 @@ export interface FigureMachineState {
   readonly phase: FigurePhase;
 }
 
-export function createInitialFigureState(itemId: string, stem: string): FigureMachineState {
+export function createInitialFigureState(itemId: string, stem: string, contextKey?: string): FigureMachineState {
   return {
     itemId,
     stem,
+    contextKey,
     requestId: 0,
     activeRequestId: null,
     phase: { status: "idle", staleNotice: null },
@@ -99,33 +104,36 @@ export function syncFigureContext(
   state: FigureMachineState,
   itemId: string,
   stem: string,
+  contextKey?: string,
 ): FigureMachineState {
   if (state.itemId !== itemId) {
     return {
       itemId,
       stem,
+      contextKey,
       requestId: state.requestId,
       activeRequestId: null,
       phase: { status: "idle", staleNotice: null },
     };
   }
 
-  if (state.stem === stem) {
+  if (state.stem === stem && state.contextKey === contextKey) {
     return state;
   }
 
   if (state.phase.status === "idle" && state.activeRequestId === null) {
-    return { ...state, stem };
+    return { ...state, stem, contextKey };
   }
 
   return {
     itemId,
     stem,
+    contextKey,
     requestId: state.requestId,
     activeRequestId: null,
     phase: {
       status: "idle",
-      staleNotice: "题干已修改，请重新生成配图",
+      staleNotice: state.stem !== stem ? "题干已修改，请重新生成配图" : "选项或试卷版本已变更，请重新生成配图",
     },
   };
 }
@@ -298,7 +306,7 @@ export function restoreFigureRecipe(
     phase: {
       status: "ready",
       candidate: rendered,
-      draftSpec: recipe.spec,
+      draftSpec: rendered.spec,
       draftAlt: recipe.alt,
       draftLegend: recipe.legend,
       draftAnnotations: recipe.annotations,
@@ -319,6 +327,7 @@ export function updateDraftSpec(state: FigureMachineState, draftSpec: FigureSpec
     phase: {
       ...state.phase,
       draftSpec,
+      keepDifference: false,
       adoptError: null,
     },
   };
@@ -369,12 +378,43 @@ export function updateDraftAnnotations(
   };
 }
 
+type ReadyPhase = Extract<FigurePhase, { status: "ready" }>;
+
+/** 预览、重绘和采用必须使用同一套文字与绘图参数。 */
+export function effectiveFigureDraft(stem: string, phase: ReadyPhase) {
+  const protectedDraft = protectFigureAnswer(stem, phase.draftSpec);
+  return {
+    protected: !!protectedDraft,
+    spec: protectedDraft?.spec ?? phase.draftSpec,
+    alt: protectedDraft?.alt ?? phase.draftAlt,
+    legend: protectedDraft?.legend ?? phase.draftLegend,
+    annotations: protectedDraft?.annotations ?? phase.draftAnnotations,
+  };
+}
+
+/** 预览的 SVG 与拟保存的参数必须来自同一版。文字标注单独栅格化，不依赖重绘。 */
+export function hasUnrenderedChanges(phase: ReadyPhase, stem = ""): boolean {
+  // 候选、编辑草稿由同一份已解析的模板创建，编辑只替换属性，恢复时以实际渲染的参数为准。
+  const { spec } = effectiveFigureDraft(stem, phase);
+  return JSON.stringify(spec) !== JSON.stringify(phase.candidate.spec);
+}
+
+/** 允许教师有意保留错例，但只对刚核对过的这张预览生效。 */
+export function setKeepDifference(state: FigureMachineState, keepDifference: boolean): FigureMachineState {
+  const { phase, stem } = state;
+  if (phase.status !== "ready" || phase.rerendering || phase.adopting ||
+      hasUnrenderedChanges(phase, stem) || !plotMismatch(stem, phase.candidate.spec)) return state;
+  return { ...state, phase: { ...phase, keepDifference } };
+}
+
 export function startAdopting(
   state: FigureMachineState,
 ): { readonly state: FigureMachineState; readonly requestId: number } | null {
   if (state.phase.status !== "ready" || state.phase.adopting || state.phase.rerendering) {
     return null;
   }
+  if (hasUnrenderedChanges(state.phase, state.stem)) return null;
+  if (!state.phase.keepDifference && plotMismatch(state.stem, state.phase.candidate.spec)) return null;
   const requestId = state.requestId + 1;
   return {
     requestId,

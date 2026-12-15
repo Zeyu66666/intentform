@@ -12,6 +12,7 @@
 
 import { describe, expect, it } from "vitest";
 
+import { protectFigureAnswer, validateFigureSpec } from "@intentform/schema";
 import type {
   P01FigureSpec,
   P02FigureSpec,
@@ -217,6 +218,161 @@ describe("物理新增 7 类确定性 SVG 渲染器（P01 / P02 / P04 / P06 / P0
   });
 
   describe("P06 光的反射与折射", () => {
+    it.each([41.8, Math.asin(1/1.5)*180/Math.PI, 41.82])("校验和绘图对临界角两侧作相同判断 %s", angle => {
+      const crit = Math.asin(1/1.5)*180/Math.PI;
+      const spec = {templateId:"P06",phenomenon:"refraction",incidentAngleDeg:angle,n1:1.5,n2:1} as const;
+      expect(validateFigureSpec(spec).ok).toBe(angle <= crit);
+      // 仅绘制入射条件时，跨过临界角也不要求教师手动改变已禁用的光学现象选项。
+      expect(validateFigureSpec({...spec,incidentOnly:true}).ok).toBe(true);
+      expect(renderP06({...spec,incidentOnly:true}).svg).not.toMatch(/θ2=|全反射/u);
+      const result = renderP06({...spec,phenomenon:"both"});
+      assertValidPhysicsSvg(result);
+      if (angle > crit) {
+        expect(result.svg).toContain("全反射");
+        expect(result.svg).not.toContain("θ2=");
+      } else {
+        const expected = Math.asin(1.5*Math.sin(angle*Math.PI/180))*180/Math.PI;
+        expect(result.svg).toContain(angle === crit ? "θ2=90°" : "θ2="+expected.toFixed(2)+"°");
+        expect(result.svg).not.toContain("全反射");
+      }
+    });
+    it("从小角度到掠射，三种角度标注的文字框都避开光线箭头", () => {
+      for (const angle of [5,10,20,30,41.8,45,55,60,65,75,85]) {
+        const {svg} = renderP06({templateId:"P06",phenomenon:"both",incidentAngleDeg:angle,n1:1,n2:1});
+        const labels = [...svg.matchAll(/<text x="([^"]+)" y="([^"]+)"[^>]*>(θ[^<]+)<\/text>/gu)];
+        const arrows = [...svg.matchAll(/<polygon points="([^"]+)"/gu)];
+        expect(labels).toHaveLength(3);
+        expect(arrows).toHaveLength(3);
+        for (const [,x,y,label] of labels) {
+          const textWidth = (label ?? "").replace("&#39;","'").length * 7;
+          const left = Number(x) - (label?.startsWith("θ1=") ? textWidth : 0);
+          for (const [,points] of arrows) {
+            const numbers = (points ?? "").split(/[\s,]+/u).map(Number);
+            for (let i=0; i<numbers.length; i+=2) {
+              const px = numbers[i]!, py = numbers[i+1]!;
+              expect(px < left-3 || px > left+textWidth+3 || Math.abs(py-Number(y)) > 9,
+                String(angle)+"° "+String(label)).toBe(true);
+            }
+          }
+        }
+      }
+    });
+
+    it("折射率保留常用精确值，临界角附近不把不同角度都写成 41.81°", () => {
+      const spec = {templateId:"P06",phenomenon:"both",incidentAngleDeg:41.8104,n1:1.5,n2:1} as const;
+      const result = renderP06(spec);
+      expect(result.svg).toContain("θ1=41.8104°");
+      expect(result.warnings.join("")).not.toContain("41.81° > 临界角 41.81°");
+      const precise = renderP06({...spec,n1:4/3,n2:Math.SQRT2});
+      expect(precise.svg).toContain("n1=4/3");
+      expect(precise.svg).toContain("n2=√2");
+      expect(renderP06({...spec,n1:1.333}).svg).toContain("n1=1.333");
+    });
+
+    it("隐藏折射率时不能通过介质标签或临界角给出答案", () => {
+      const result = renderP06({templateId:"P06",phenomenon:"both",incidentAngleDeg:60,n1:1.5,n2:1,
+        medium1Label:"玻璃 (n=1.5)",medium2Label:"光疏介质",hideIndices:true});
+      const labels = [...result.svg.matchAll(/<text [^>]*>([^<]+)<\/text>/gu)].map(m=>m[1]).join("");
+      expect(labels).not.toMatch(/1\.5|光疏|光密|θc|41\.81/u);
+      expect(labels).toContain("玻璃");
+    });
+
+    it("介质名称用中文显示，保留未知介质的自定义符号", () => {
+      const spec = {templateId:"P06",phenomenon:"both",incidentAngleDeg:45,n1:1,n2:1.5} as const;
+      const svg = renderP06({...spec,medium1Label:"air",medium2Label:"glass"}).svg;
+      expect(svg).toContain("空气 (n1=1)");
+      expect(svg).toContain("玻璃 (n2=1.5)");
+      expect(renderP06({...spec,medium1Label:"A",medium2Label:"B"}).svg).toContain("B (n2=1.5)");
+    });
+    it.each(["判断是否发生全反射。", "求折射角。", "请画出反射光线和折射光线。",
+      "求临界角。", "折射角是多少？", "光会不会射入空气？"])("学生需要推断出射情况时图上只给入射条件 %s", task => {
+      const stem = "从玻璃射向空气，入射角 60°。" + task;
+      const spec = {templateId:"P06",phenomenon:"both",incidentAngleDeg:60,n1:1.5,n2:1,
+        medium1Label:"玻璃",medium2Label:"空气",showAngles:true} as const;
+      const protectedFigure = protectFigureAnswer(stem,spec);
+      expect(protectedFigure).toMatchObject({legend:[],annotations:[],spec:{incidentOnly:true}});
+      if (protectedFigure?.spec.templateId !== "P06") throw new Error("缺少受保护的入射图");
+      const safe = renderP06(protectedFigure.spec);
+      expect(safe.svg).toContain("θ1=60°");
+      expect(safe.svg + protectedFigure.alt).not.toMatch(/全反射|临界角|θ2=|θ1&#39;/u);
+      expect(safe.warnings).toHaveLength(0);
+      expect(protectFigureAnswer(stem,protectedFigure.spec)).toEqual(protectedFigure);
+    });
+    it.each([
+      "求折射角。","能发生全反射吗？","折射角为 （　）。","能否发生全反射？","写出折射角的大小。",
+      "此时会发生什么光学现象？","若有折射光线，请画出它的方向。","请补全光路图。",
+    ])("未给介质折射率时不把参考值或暗示结果的阴影带到图上 %s", task => {
+      const stem = "光从玻璃射入空气，入射角为 41.8°。" + task;
+      const spec = {templateId:"P06",phenomenon:"both",incidentAngleDeg:41.8,n1:1.5,n2:1,
+        medium1Label:"玻璃",medium2Label:"空气",showAngles:true} as const;
+      const figure = protectFigureAnswer(stem,spec);
+      if (figure?.spec.templateId !== "P06") throw new Error("缺少入射图");
+      const {svg} = renderP06(figure.spec);
+      expect(svg).toContain("θ1=41.8°");
+      expect(svg).toContain("玻璃");
+      expect(svg).not.toMatch(/n[12]=|1\.5<|fill="url\(#p06-dense|全反射|临界角|θ2=|θ1&#39;/u);
+      expect((svg.match(/<polygon/gu) ?? [])).toHaveLength(1);
+    });
+
+    it.each(["光从玻璃射向空气，玻璃的折射率为 1.5", "光从玻璃射向空气，n₁=1.5，n₂=1"])(
+      "题干已经给出的折射率在入射图中照常展示 %s", stem => {
+        const spec = {templateId:"P06",phenomenon:"both",incidentAngleDeg:41.8,n1:1.5,n2:1} as const;
+        const figure = protectFigureAnswer(stem+"，入射角为 41.8°。求折射角。",spec);
+        if (figure?.spec.templateId !== "P06") throw new Error("缺少入射图");
+        expect(renderP06(figure.spec).svg).toContain("n1=1.5");
+      },
+    );
+
+    it.each(["从空气射向玻璃","由空气进入水中"])("只给介质时标出方向示意，保留入射角和法线 · %s", direction => {
+      const stem = "光"+direction+"，入射角 45°，画出反射与折射光路。";
+      const spec = {templateId:"P06",phenomenon:"both",incidentAngleDeg:45,n1:1,n2:1.5,
+        medium1Label:"空气",medium2Label:direction.includes("水")?"水":"玻璃"} as const;
+      const safe = protectFigureAnswer(stem,spec);
+      if (safe?.spec.templateId !== "P06") throw new Error("应区分示意光路和按给定数值计算的光路");
+      expect(safe).toMatchObject({legend:[],annotations:[],spec:{hideIndices:true,schematicRefraction:true}});
+      const out = renderP06(safe.spec);
+      expect(out.svg).toContain("θ1=45°");
+      expect(out.svg).toContain("折射方向示意");
+      expect((out.svg.match(/<polygon/gu) ?? [])).toHaveLength(3);
+      expect(out.svg + safe.alt).not.toMatch(/θ2=|n[12]=|全反射|临界角|1\.5<|fill="url\(#p06-dense/u);
+      expect(protectFigureAnswer(stem,safe.spec)).toEqual(safe);
+    });
+
+    it("玻璃折射率未知时不能凭经验在图上断言全反射", () => {
+      const stem = "光从玻璃射向空气，入射角为 42°，画出光路图。";
+      const spec = {templateId:"P06",phenomenon:"both",incidentAngleDeg:42,n1:1.5,n2:1} as const;
+      const safe = protectFigureAnswer(stem,spec);
+      if (safe?.spec.templateId !== "P06") throw new Error("不能推断全反射");
+      const out = renderP06(safe.spec);
+      expect((out.svg.match(/<polygon/gu) ?? [])).toHaveLength(1);
+      expect(out.svg+out.warnings.join("")).not.toMatch(/全反射|临界角|θ2=|n[12]=/u);
+    });
+
+    it("给出两个角可以标折射角，不能额外写出由此得到的折射率", () => {
+      const stem = "光从空气进入玻璃，入射角 45°，折射角 30°，画出光路。";
+      const spec = {templateId:"P06",phenomenon:"both",incidentAngleDeg:45,n1:1,n2:Math.SQRT2} as const;
+      const figure = protectFigureAnswer(stem,spec);
+      if (figure?.spec.templateId !== "P06") throw new Error("应隐藏未给出的折射率");
+      const out = renderP06(figure.spec);
+      expect(out.svg).toContain("θ2=30°");
+      expect(out.svg).not.toMatch(/n[12]=|折射方向示意/u);
+    });
+
+    it("求折射率时保留给定光路，隐藏结果数字和暗示光密介质的阴影", () => {
+      const spec = {templateId:"P06",phenomenon:"both",incidentAngleDeg:30,n1:1.5,n2:1} as const;
+      const safe = protectFigureAnswer("如图，光从介质 A 射入空气，请计算介质 A 的折射率。",spec);
+      if (safe?.spec.templateId !== "P06") throw new Error("没有保护折射率");
+      const output = renderP06(safe.spec);
+      expect(output.svg).not.toMatch(/n1=|n2=|fill="url\(#p06-dense/u);
+      expect(output.svg).toContain("θ2=");
+      expect(protectFigureAnswer("画出光线从玻璃进入空气的完整反射与折射光路图。",spec)).toBeUndefined();
+    });
+
+    it.each(["凸透镜成什么像？","判断是实像还是虚像。","像距是多少？"])("透镜题不直接画出待求的像 %s", stem => {
+      const spec = {templateId:"P05",lensType:"convex",focalLength:3,objectDistance:9,objectHeight:1} as const;
+      expect(protectFigureAnswer(stem,spec)).toMatchObject({spec:{showImage:false,showRays:false},annotations:[]});
+    });
+
     it("P06-1 空气入玻璃反射+折射（both，验证斯涅尔折射角）", () => {
       const spec: P06FigureSpec = {
         templateId: "P06",
@@ -299,6 +455,14 @@ describe("物理新增 7 类确定性 SVG 渲染器（P01 / P02 / P04 / P06 / P0
       expect(out.svg).toContain(">匀加速<");
       expect(out.svg).toContain(">匀速<");
       expect(out.svg).toContain(">甲车<");
+    });
+
+    it("按折点优先标出非整刻度时间和速度，并投影到两轴", () => {
+      const out = renderP07({ templateId: "P07", graphType: "v-t", points: [[0, 3.25], [3.5, 6.75], [8, -1]] });
+      expect(out.svg).toContain(">3.5<");
+      expect(out.svg).toContain(">6.75<");
+      expect(out.svg).toContain(">3.25<");
+      expect(out.svg.match(/stroke-dasharray="4 4"/gu)).toHaveLength(4);
     });
 
     it("P07-2 x-t 分段折线图像", () => {

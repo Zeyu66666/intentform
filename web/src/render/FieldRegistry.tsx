@@ -11,7 +11,8 @@
  * 分派处是穷举 `switch` + `assertNever`，没有 `default: return null` 这种静默漏渲染。
  */
 
-import { type FormItem } from "@intentform/schema";
+import { choiceLabel, optionLetter } from "./choice";
+import { FIELD_TYPE_LABELS, FILL_MODE_LABELS, type FormItem } from "@intentform/schema";
 
 import { BLOOM_LABELS } from "../bloom";
 import { MathText } from "./Latex";
@@ -24,15 +25,7 @@ import {
   type FillRenderPlan,
 } from "./fill-plan";
 
-export const TYPE_LABELS: Record<FormItem["type"], string> = {
-  single: "单选",
-  multi: "多选",
-  fill: "填空",
-  number: "数值",
-  short: "简答",
-  scale: "量表",
-  section: "分节",
-};
+export const TYPE_LABELS = FIELD_TYPE_LABELS;
 
 function assertNever(value: never): never {
   throw new Error(`未处理的题型分支: ${JSON.stringify(value)}`);
@@ -123,7 +116,7 @@ function OptionList({
 }): JSX.Element {
   return (
     <ul className="mt-1 flex list-none flex-col gap-1 p-0">
-      {options.map((option) => {
+      {options.map((option, index) => {
         const correct = answers.includes(option.id);
         return (
           <li
@@ -132,7 +125,7 @@ function OptionList({
               correct ? "bg-bg" : ""
             }`}
           >
-            <span className="mt-[2px] shrink-0 font-mono text-xs text-muted">{option.id}</span>
+            <span className="mt-[2px] shrink-0 font-mono text-xs text-muted">{optionLetter(index)}</span>
             <span className="min-w-0 break-words">
               <MathText text={option.text} />
             </span>
@@ -169,7 +162,7 @@ function FillAnswerValue({ text }: { readonly text: string }): JSX.Element {
 
 /** edit 注册表：键 = 题型，值是"这个题型在教师视角要显示的东西"。 */
 const EDIT_REGISTRY: {
-  readonly [K in FormItem["type"]]: (item: Extract<FormItem, { readonly type: K }>) => JSX.Element;
+  readonly [K in FormItem["type"]]: (item: Extract<FormItem, { readonly type: K }>) => JSX.Element | null;
 } = {
   // answer 可选之后，四种判分题型都要能表达"没有答案"：
   // survey 里这是**合法**的（只收集不判分），quiz 里则由门禁拦下并给可读原因。
@@ -180,9 +173,7 @@ const EDIT_REGISTRY: {
       <>
         <OptionList options={item.options} answers={[item.answer]} />
         <AnswerLine label="答案">
-          {item.answer}（
-          <MathText text={item.options.find((option) => option.id === item.answer)?.text ?? "选项不存在"} />
-          ）
+          <MathText text={choiceLabel(item.options, item.answer)} />
         </AnswerLine>
       </>
     ),
@@ -192,7 +183,7 @@ const EDIT_REGISTRY: {
     ) : (
       <>
         <OptionList options={item.options} answers={item.answer} />
-        <AnswerLine label="答案">{item.answer.join("、")}</AnswerLine>
+        <AnswerLine label="答案"><MathText text={item.answer.map(id => choiceLabel(item.options, id)).join("、")} /></AnswerLine>
       </>
     ),
   fill: (item) =>
@@ -208,7 +199,10 @@ const EDIT_REGISTRY: {
             </span>
           ))}
         </AnswerLine>
-        <p className="mt-1 text-xs text-muted">共 {item.answer.length} 个空，按空序作答。</p>
+        <p className="mt-1 text-xs text-muted">
+          {item.fillModes?.map((mode) => FILL_MODE_LABELS[mode]).join(" ／ ") ??
+            `共 ${item.answer.length} 个空，按空序作答。`}
+        </p>
       </>
     ),
   number: (item) =>
@@ -220,11 +214,7 @@ const EDIT_REGISTRY: {
         <p className="mt-1 text-xs text-muted">允许容差 ±{item.answer.tolerance}</p>
       </>
     ),
-  short: (item) => (
-    <p className="mt-1 text-xs text-muted">
-      简答题不自动判分，学生作答上限 {item.maxLength} 字（人工/AI 评分在 I4 落地）。
-    </p>
-  ),
+  short: () => null,
   scale: (item) => (
     <p className="mt-1 text-xs text-muted">
       量表 {item.min}–{item.max}
@@ -241,7 +231,17 @@ const EDIT_REGISTRY: {
     ),
 };
 
-export function EditField({ item }: { readonly item: FormItem }): JSX.Element {
+export function EditField({
+  item,
+  survey = false,
+  objectiveName,
+  figureSlot,
+}: {
+  readonly survey?: boolean;
+  readonly item: FormItem;
+  readonly figureSlot?: React.ReactNode;
+  readonly objectiveName?: string | undefined;
+}): JSX.Element {
   const meta = metaOf(item);
 
   if (item.type === "section") {
@@ -269,9 +269,8 @@ export function EditField({ item }: { readonly item: FormItem }): JSX.Element {
           </span>
         ) : null}
         <div className="ml-auto flex flex-wrap gap-1">
-          {meta.score === null ? null : <Badge>{meta.score} 分</Badge>}
-          {/* 布鲁姆层级是教学分析用的内部标注，不摆在每道题的标题旁。 */}
-          {meta.knowledgePoint === null ? null : <Badge>知识点</Badge>}
+          {survey || meta.score === null ? null : <Badge>{meta.score} 分</Badge>}
+          {!survey && objectiveName ? <Badge>{objectiveName}</Badge> : null}
         </div>
       </header>
 
@@ -279,10 +278,13 @@ export function EditField({ item }: { readonly item: FormItem }): JSX.Element {
         <MathText text={item.title} />
       </p>
       <QuestionImage image={item.image} />
+      {figureSlot ?? null}
 
-      {renderEditBody(item)}
+      {survey && (item.type === "single" || item.type === "multi")
+        ? <OptionList options={item.options} answers={[]} />
+        : survey && item.type !== "scale" ? null : renderEditBody(item)}
 
-      {meta.explanation === null ? null : (
+      {survey || meta.explanation === null ? null : (
         <details className="mt-2 rounded-sm border border-line px-2 py-1">
           <summary className="cursor-pointer text-xs text-muted">解析</summary>
           <p className="mb-0 mt-1 text-sm text-ink">
@@ -295,7 +297,7 @@ export function EditField({ item }: { readonly item: FormItem }): JSX.Element {
 }
 
 /** 穷举分派：注册表的键与 `FormItem["type"]` 一一对应。 */
-function renderEditBody(item: FormItem): JSX.Element {
+function renderEditBody(item: FormItem): JSX.Element | null {
   switch (item.type) {
     case "single":
       return EDIT_REGISTRY.single(item);
@@ -345,11 +347,12 @@ const FILL_REGISTRY: FillRegistry = {
   single: (plan) => (
     <fieldset className="m-0 mt-2 flex flex-col gap-1 border-0 p-0">
       <legend className="sr-only">{plan.title}</legend>
-      {plan.control.options.map((option) => {
+      {plan.control.options.map((option, index) => {
         const id = `${plan.id}-opt-${option.id}`;
         return (
           <label key={option.id} htmlFor={id} className="flex cursor-pointer items-center gap-2 rounded-sm px-1 py-[2px] text-sm hover:bg-bg">
             <input id={id} type="radio" name={plan.id} value={option.id} className="size-[14px] shrink-0" />
+            <span className="shrink-0 text-muted">{optionLetter(index)}.</span>
             <span className="min-w-0 break-words">
               <MathText text={option.text} />
             </span>
@@ -361,11 +364,12 @@ const FILL_REGISTRY: FillRegistry = {
   multi: (plan) => (
     <fieldset className="m-0 mt-2 flex flex-col gap-1 border-0 p-0">
       <legend className="sr-only">{plan.title}</legend>
-      {plan.control.options.map((option) => {
+      {plan.control.options.map((option, index) => {
         const id = `${plan.id}-opt-${option.id}`;
         return (
           <label key={option.id} htmlFor={id} className="flex cursor-pointer items-center gap-2 rounded-sm px-1 py-[2px] text-sm hover:bg-bg">
             <input id={id} type="checkbox" name={plan.id} value={option.id} className="size-[14px] shrink-0" />
+            <span className="shrink-0 text-muted">{optionLetter(index)}.</span>
             <span className="min-w-0 break-words">
               <MathText text={option.text} />
             </span>
@@ -375,20 +379,22 @@ const FILL_REGISTRY: FillRegistry = {
     </fieldset>
   ),
   fill: (plan) => {
-    const id = `${plan.id}-answer`;
+    const count = plan.blankCount ?? 1;
     return (
       <div className="mt-2 flex flex-col gap-1">
-        <label htmlFor={id} className="text-xs text-muted">
-          按空序依次填写，用「／」分隔
-        </label>
-        <input
-          id={id}
-          name={plan.id}
-          type="text"
-          maxLength={plan.control.maxLength}
-          placeholder="在此作答"
-          className="w-full rounded-sm border border-line bg-surface px-2 py-1 text-sm"
-        />
+        {Array.from({ length: count }, (_, i) => (
+          <label className="flex items-center gap-2 text-sm text-muted" key={i}>
+            <span className={count === 1 ? "sr-only" : "shrink-0"}>{count === 1 ? "作答" : `第 ${i + 1} 空`}</span>
+            <input
+              id={i === 0 ? `${plan.id}-answer` : `${plan.id}-answer-${i + 1}`}
+              name={plan.id}
+              type="text"
+              maxLength={plan.control.maxLength}
+              placeholder="在此作答"
+              className="min-w-0 flex-1 rounded-sm border border-line bg-surface px-2 py-1 text-sm"
+            />
+          </label>
+        ))}
       </div>
     );
   },
@@ -464,7 +470,13 @@ const FILL_REGISTRY: FillRegistry = {
 };
 
 /** 学生视角入口：**先投影，再渲染**（顺序不能反）。 */
-export function FillField({ item }: { readonly item: FormItem }): JSX.Element {
+export function FillField({
+  item,
+  figureSlot,
+}: {
+  readonly item: FormItem;
+  readonly figureSlot?: React.ReactNode;
+}): JSX.Element {
   // 第 1 道闸门：publicView 剥答案；第 2 道闸门：fill-plan 白名单重建。
   const plan = toFillRenderPlan(toFillItem(item));
 
@@ -492,6 +504,7 @@ export function FillField({ item }: { readonly item: FormItem }): JSX.Element {
           </span>
         ) : null}
       </p>
+      {figureSlot ?? null}
       {renderFillBody(plan)}
     </article>
   );

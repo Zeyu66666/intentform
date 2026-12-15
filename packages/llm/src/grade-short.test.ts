@@ -74,12 +74,13 @@ describe("aiGradeShort", () => {
     const result = await aiGradeShort(input(mockConfig));
     expect(result.score).toBe(2);
     expect(result.source).toBe("mock");
-    expect(result.rationale).toContain("mock");
+    expect(result.rationale).toContain("演示评分固定为满分的一半");
+    expect(result.rationale).toContain("未评阅学生作答");
   });
 
   it("replay 没有录像时明确报错，不回落 mock", async () => {
     const replay = resolveLlmRuntimeConfig("replay", {}, {});
-    await expect(aiGradeShort(input(replay))).rejects.toThrowError(/还没有回放录像/);
+    await expect(aiGradeShort(input(replay))).rejects.toThrowError(/没有可回放的评分记录。请切换到在线生成或离线演示/);
   });
 
   it("live 走假 fetch，返回前仍做分数校验", async () => {

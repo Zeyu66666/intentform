@@ -10,18 +10,21 @@
  * - 填空：一行一个空；数值：值 + 容差；
  * - 分节：只有标题与说明，其余栏目结构上就不存在。
  *
- * 题干与解析下方各有一块**渲染预览**：输入框里写的是 `$...$` 原文，预览用 MathText
+ * 题干与解析下方各有一块**显示效果**：输入框里写的是 `$...$` 原文，预览用 MathText
  * 立刻显示学生看到的样子。改公式时不用保存、发布、再打开学生页去确认。
  *
  * 组件本身**不拼 Schema、不算总分**：所有回调都落到 `patch-plan` 的纯函数，
  * 预览与保存仍走同一条 `applyPatch`。
  */
 
+import { objectiveLabel } from "@intentform/schema";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import {
   BLOOM_LEVELS,
   LIMITS,
+  assertNever,
   type BloomLevel,
   type ChoiceOption,
   type FigureRecipeRecord,
@@ -34,9 +37,21 @@ import type { TeacherApi } from "../api/teacher";
 import type { ReadyFigureCandidate } from "../figure/figure-state";
 import { BLOOM_LABELS } from "../bloom";
 import { TYPE_LABELS } from "../render/FieldRegistry";
+import { FillModeFields } from "./FillModeFields";
+import { alignFillModes, fillModePayload } from "./answer-input";
 import { ItemImageEditor } from "./ItemImageEditor";
 import { MathText } from "../render/Latex";
-import type { AnswerDraft } from "./answer-input";
+import {
+  answerSignatureOfDraft,
+  answerSignatureOfItem,
+  isRewriteSnapshotEqual,
+  optionsSignatureOf,
+  resolveManualRewriteDecision,
+  rewriteSnapshotOfDraft,
+  supportsAnswer,
+  type AnswerDraft,
+  type RewriteItemSnapshot,
+} from "./answer-input";
 import { scoreOfItem, type ItemDraft } from "./patch-plan";
 
 const FIELD =
@@ -84,7 +99,10 @@ function Group({
 }
 
 export interface ItemEditorProps {
+  readonly survey?: boolean;
   readonly item: FormItem;
+  /** 当前版本已落库的题目快照，用于跨切题检测未保存的答案变更（#3）。 */
+  readonly savedItem?: FormItem | null;
   readonly draft: ItemDraft;
   readonly hasDraft: boolean;
   readonly index: number;
@@ -95,6 +113,7 @@ export interface ItemEditorProps {
   readonly savedRecipe?: FigureRecipeRecord | null;
   readonly onRecipeSaved?: (recipe: FigureRecipeRecord) => void;
   readonly batchCandidate?: ReadyFigureCandidate | null;
+  readonly onDiscardBatch?: () => void;
   readonly objectives: readonly Objective[];
   /** 上移/下移的**绝对**目标下标；`null` 表示到头了。 */
   readonly upTarget: number | null;
@@ -116,8 +135,71 @@ export interface ItemEditorProps {
   readonly onDelete: () => void;
 }
 
+type RewriteState =
+  | { readonly status: "idle" }
+  | { readonly status: "loading" }
+  | { readonly status: "done" }
+  | { readonly status: "error"; readonly message: string };
+
+/** 将编辑面板草稿合成可供 `rewriteExplanation` 使用的 `FormItem`（无效答案返回 `null`）。 */
+function buildItemFromDraft(item: FormItem, draft: ItemDraft): FormItem | null {
+  const title = draft.stem.trim();
+  if (title === "") return null;
+  const optional = {
+    ...(Number.isFinite(draft.score) ? { score: draft.score } : {}),
+    ...(draft.explanation.trim() === "" ? {} : { explanation: draft.explanation }),
+    ...(draft.bloom === null ? {} : { bloom: draft.bloom }),
+    ...(draft.knowledgePoint === null ? {} : { knowledgePoint: draft.knowledgePoint }),
+    ...(draft.image === null ? {} : { image: draft.image }),
+  };
+  const common = {
+    id: item.id,
+    title,
+    required: draft.required ?? true,
+    ...optional,
+  };
+  switch (item.type) {
+    case "single": {
+      const singleAnswer = draft.answer;
+      if (singleAnswer?.type !== "single" || singleAnswer.id === "") return null;
+      const options = draft.options ?? item.options;
+      if (!options.some((opt) => opt.id === singleAnswer.id)) return null;
+      return { type: "single", ...common, options: [...options], answer: singleAnswer.id };
+    }
+    case "multi": {
+      if (draft.answer?.type !== "multi") return null;
+      const options = draft.options ?? item.options;
+      const validIds = draft.answer.ids.filter((id) => options.some((opt) => opt.id === id));
+      if (validIds.length === 0) return null;
+      return { type: "multi", ...common, options: [...options], answer: validIds };
+    }
+    case "fill": {
+      if (draft.answer?.type !== "fill") return null;
+      const blanks = draft.answer.blanks.map((b) => b.trim());
+      if (blanks.length === 0 || blanks.some(blank => !blank)) return null;
+      return { type: "fill", ...common, answer: blanks, ...fillModePayload(draft.answer.fillModes) };
+    }
+    case "number": {
+      if (draft.answer?.type !== "number") return null;
+      const value = draft.answer.value.trim() === "" ? Number.NaN : Number(draft.answer.value);
+      if (!Number.isFinite(value)) return null;
+      const rawTol = draft.answer.tolerance.trim() === "" ? 0 : Number(draft.answer.tolerance);
+      const tolerance = Number.isFinite(rawTol) && rawTol >= 0 ? rawTol : 0;
+      return { type: "number", ...common, answer: { value, tolerance } };
+    }
+    case "short":
+    case "scale":
+    case "section":
+      return null;
+    default:
+      return assertNever(item);
+  }
+}
+
 export function ItemEditor({
+  survey = false,
   item,
+  savedItem,
   draft,
   hasDraft,
   index,
@@ -128,6 +210,7 @@ export function ItemEditor({
   savedRecipe,
   onRecipeSaved,
   batchCandidate,
+  onDiscardBatch,
   objectives,
   upTarget,
   downTarget,
@@ -148,9 +231,118 @@ export function ItemEditor({
   const question = `第 ${String(index + 1)} 题`;
   const isChoice = item.type === "single" || item.type === "multi";
   // 拽成局部常量，事件回调里才能保住判别联合的窄化（`draft` 是可变的属性）。
-  const answer = draft.answer;
-  const score = scoreOfItem(item);
+  const answer = survey ? null : draft.answer;
+  const score = survey ? null : scoreOfItem(item);
   const options = draft.options ?? [];
+
+  const baselineSource = savedItem ?? item;
+  const [baselineAnswerSig, setBaselineAnswerSig] = useState<string | null>(() =>
+    answerSignatureOfItem(baselineSource),
+  );
+  const [rewriteState, setRewriteState] = useState<RewriteState>({ status: "idle" });
+  const rewriteSeqRef = useRef(0);
+  const aliveRef = useRef(true);
+  const prevVersionRef = useRef(baseVersionId);
+  const pendingSnapshotRef = useRef<RewriteItemSnapshot | null>(null);
+  const latestSnapshot = rewriteSnapshotOfDraft(item.id, draft);
+  const latestSnapshotRef = useRef<RewriteItemSnapshot>(latestSnapshot);
+  latestSnapshotRef.current = latestSnapshot;
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      rewriteSeqRef.current += 1;
+      pendingSnapshotRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (prevVersionRef.current !== baseVersionId) {
+      prevVersionRef.current = baseVersionId;
+      rewriteSeqRef.current += 1;
+      pendingSnapshotRef.current = null;
+      setBaselineAnswerSig(answerSignatureOfItem(savedItem ?? item));
+      setRewriteState({ status: "idle" });
+    }
+  }, [baseVersionId, savedItem, item]);
+
+  const invalidateInFlightRewrite = (nextSnapshot: RewriteItemSnapshot): void => {
+    latestSnapshotRef.current = nextSnapshot;
+    const pending = pendingSnapshotRef.current;
+    if (pending !== null && !isRewriteSnapshotEqual(pending, nextSnapshot)) {
+      rewriteSeqRef.current += 1;
+      pendingSnapshotRef.current = null;
+      setRewriteState({ status: "idle" });
+    } else if (rewriteState.status === "done" || rewriteState.status === "error") {
+      setRewriteState({ status: "idle" });
+    }
+  };
+
+  const handleStemChange = (stem: string): void => {
+    invalidateInFlightRewrite({ ...latestSnapshotRef.current, stem });
+    onStem(stem);
+  };
+
+  const handleOptionsChange = (nextOptions: readonly ChoiceOption[]): void => {
+    invalidateInFlightRewrite({
+      ...latestSnapshotRef.current,
+      optionsSignature: optionsSignatureOf(nextOptions),
+    });
+    onOptions(nextOptions);
+  };
+
+  const handleAnswerChange = (nextAnswer: AnswerDraft): void => {
+    invalidateInFlightRewrite({
+      ...latestSnapshotRef.current,
+      answerSignature: answerSignatureOfDraft(nextAnswer),
+    });
+    onAnswer(nextAnswer);
+  };
+
+  const handleExplanationChange = (explanation: string): void => {
+    invalidateInFlightRewrite({ ...latestSnapshotRef.current, explanation });
+    onExplanation(explanation);
+  };
+
+  const currentAnswerSig = answerSignatureOfDraft(answer);
+  const canRewriteExplanation = supportsAnswer(item);
+  const answerChanged = canRewriteExplanation && currentAnswerSig !== baselineAnswerSig;
+  const showRewriteBar = canRewriteExplanation && (answerChanged || rewriteState.status !== "idle");
+  const itemForRewrite = canRewriteExplanation ? buildItemFromDraft(item, draft) : null;
+
+  const handleRewriteExplanation = (): void => {
+    if (rewriteState.status === "loading" || itemForRewrite === null || currentAnswerSig === null) {
+      return;
+    }
+    const seq = rewriteSeqRef.current + 1;
+    rewriteSeqRef.current = seq;
+    const targetAnswerSig = currentAnswerSig;
+    const requestSnapshot = latestSnapshotRef.current;
+    pendingSnapshotRef.current = requestSnapshot;
+    setRewriteState({ status: "loading" });
+
+    void api.rewriteExplanation({ item: itemForRewrite }).then((outcome) => {
+      if (!aliveRef.current || rewriteSeqRef.current !== seq) return;
+      pendingSnapshotRef.current = null;
+      const decision = resolveManualRewriteDecision({
+        requestSnapshot,
+        currentSnapshot: latestSnapshotRef.current,
+        outcome,
+      });
+      if (decision.kind === "discard") {
+        setRewriteState({ status: "idle" });
+        return;
+      }
+      if (decision.kind === "error") {
+        setRewriteState({ status: "error", message: decision.message });
+        return;
+      }
+      onExplanation(decision.explanation);
+      setBaselineAnswerSig(targetAnswerSig);
+      setRewriteState({ status: "done" });
+    });
+  };
 
   return (
     <div className="flex flex-col gap-2" data-testid="edit-item-editor">
@@ -158,8 +350,7 @@ export function ItemEditor({
         <span className="rounded-sm bg-accent px-2 py-1 text-xs font-medium text-white">
           {TYPE_LABELS[item.type]}
         </span>
-        <span className="text-sm font-semibold text-ink">{isSection ? "分节" : question}</span>
-        <span className="text-xs text-muted">{item.id}</span>
+        {isSection ? null : <span className="text-sm font-semibold text-ink">{question}</span>}
         <div className="ml-auto flex flex-wrap items-center gap-1">
           {score === null ? null : (
             <span className="rounded-sm border border-line px-2 py-1 text-xs tabular-nums text-muted">
@@ -189,12 +380,12 @@ export function ItemEditor({
           placeholder={item.title}
           className={FIELD}
           onChange={(event) => {
-            onStem(event.target.value);
+            handleStemChange(event.target.value);
           }}
         />
         <div className="rounded-sm border border-dashed border-line bg-surface p-2">
           <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
-            <span className={LABEL}>渲染预览</span>
+            <span className={LABEL}>显示效果</span>
             <span className="text-xs text-muted">学生看到的样子</span>
           </div>
           <div className="text-base text-ink">
@@ -237,7 +428,7 @@ export function ItemEditor({
         </div>
       </Group>
 
-      <Group title="配图" hint="几何图形、实验装置等需要看图作答的题目">
+      <Group title="配图" hint="可上传图片，也可根据题干绘制">
         <ItemImageEditor
           formId={formId}
           api={api}
@@ -249,6 +440,7 @@ export function ItemEditor({
           options={draft.options}
           {...(savedRecipe === undefined ? {} : { savedRecipe })}
           {...(onRecipeSaved === undefined ? {} : { onRecipeSaved })}
+          {...(onDiscardBatch === undefined ? {} : { onDiscardBatch })}
           {...(batchCandidate === undefined ? {} : { batchCandidate })}
         />
       </Group>
@@ -257,9 +449,10 @@ export function ItemEditor({
         <OptionsEditor
           item={item}
           options={options}
-          answer={draft.answer}
-          onOptions={onOptions}
-          onAnswer={onAnswer}
+          survey={survey}
+          answer={answer}
+          onOptions={handleOptionsChange}
+          onAnswer={handleAnswerChange}
         />
       ) : null}
 
@@ -271,14 +464,22 @@ export function ItemEditor({
             value={answer.blanks.join("\n")}
             className={FIELD}
             onChange={(event) => {
-              onAnswer({ type: "fill", blanks: event.target.value.split("\n") });
+              const blanks = event.target.value.split("\n");
+              const modes = alignFillModes(answer.blanks, blanks, answer.fillModes);
+              handleAnswerChange({ type: "fill", blanks, ...fillModePayload(modes) });
             }}
+          />
+          <FillModeFields
+            stem={draft.stem}
+            blanks={answer.blanks}
+            modes={answer.fillModes}
+            onChange={(fillModes) => handleAnswerChange({ ...answer, fillModes })}
           />
         </Group>
       ) : null}
 
       {item.type === "number" && answer?.type === "number" ? (
-        <Group title="正确答案" hint="判分时按容差比较绝对值">
+        <Group title="正确答案" hint="学生答案与正确答案的差不超过允许误差就得分">
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <label className="flex flex-col gap-1">
               <span className={LABEL}>值</span>
@@ -289,12 +490,12 @@ export function ItemEditor({
                 value={answer.value}
                 className={`${FIELD} tabular-nums`}
                 onChange={(event) => {
-                  onAnswer({ ...answer, value: event.target.value });
+                  handleAnswerChange({ ...answer, value: event.target.value });
                 }}
               />
             </label>
             <label className="flex flex-col gap-1">
-              <span className={LABEL}>容差</span>
+              <span className={LABEL}>允许误差</span>
               <input
                 data-testid="edit-answer-tolerance"
                 type="number"
@@ -303,7 +504,7 @@ export function ItemEditor({
                 value={answer.tolerance}
                 className={`${FIELD} tabular-nums`}
                 onChange={(event) => {
-                  onAnswer({ ...answer, tolerance: event.target.value });
+                  handleAnswerChange({ ...answer, tolerance: event.target.value });
                 }}
               />
             </label>
@@ -311,16 +512,53 @@ export function ItemEditor({
         </Group>
       ) : null}
 
-      <Group
+      {!isSection && (survey || item.type === "scale") ? null : <Group
         title={isSection ? "分节说明" : "解析 / 参考答案"}
         hint={
           isSection
             ? "显示在分节标题下方"
             : item.type === "short"
               ? "写清参考答案与分步评分要点，批改时对照使用"
-              : "学生开启答案解析后才可见"
+              : "开启「提交后展示答案解析」后，学生交卷即可查看"
         }
       >
+        {showRewriteBar ? (
+          <div
+            data-testid="edit-rewrite-explanation-bar"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-accent/50 bg-surface px-2 py-1.5 text-xs"
+          >
+            <span
+              data-testid="edit-rewrite-explanation-status"
+              role={rewriteState.status === "error" ? "alert" : "status"}
+              className={
+                rewriteState.status === "error"
+                  ? "text-danger"
+                  : rewriteState.status === "done" && !answerChanged
+                    ? "text-success"
+                    : "text-ink"
+              }
+            >
+              {rewriteState.status === "error"
+                ? rewriteState.message
+                : rewriteState.status === "done" && !answerChanged
+                  ? "已按新答案更新解析"
+                  : "答案已修改，解析可能与新答案不一致"}
+            </span>
+            <button
+              type="button"
+              data-testid="edit-rewrite-explanation"
+              disabled={rewriteState.status === "loading" || itemForRewrite === null}
+              onClick={handleRewriteExplanation}
+              className="inline-flex min-h-[36px] items-center rounded-sm bg-accent px-2.5 text-xs font-medium text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {rewriteState.status === "loading"
+                ? "重写中…"
+                : rewriteState.status === "error"
+                  ? "重试重写解析"
+                  : "按新答案重写解析"}
+            </button>
+          </div>
+        ) : null}
         <textarea
           id={`edit-explanation-${item.id}`}
           data-testid="edit-explanation"
@@ -329,7 +567,7 @@ export function ItemEditor({
           value={draft.explanation}
           className={FIELD}
           onChange={(event) => {
-            onExplanation(event.target.value);
+            handleExplanationChange(event.target.value);
           }}
         />
         <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs text-muted">
@@ -340,19 +578,17 @@ export function ItemEditor({
         </div>
         {draft.explanation.trim() === "" ? null : (
           <div className="rounded-sm border border-dashed border-line bg-surface p-2">
-            <div className="mb-1 text-xs text-muted">渲染预览</div>
+            <div className="mb-1 text-xs text-muted">显示效果</div>
             <div className="text-sm text-ink">
               <MathText text={draft.explanation} />
             </div>
           </div>
         )}
-      </Group>
+      </Group>}
 
-      <Group title="评分与标注" hint="分值会计入整卷总分">
+      {isSection ? null : <Group title={score === null ? "作答设置" : "分值与考点"}>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          {score === null ? (
-            <p className="m-0 text-sm text-muted">这题不计分（分节/量表），没有分值可改。</p>
-          ) : (
+          {score === null ? null : (
             <label className="flex flex-col gap-1">
               <span className={LABEL}>{`分值（0–${String(LIMITS.scoreMax)}）`}</span>
               <input
@@ -394,7 +630,7 @@ export function ItemEditor({
             </label>
           ) : null}
 
-          {item.type === "scale" || item.type === "section" ? null : (
+          {survey || item.type === "scale" ? null : (
             <>
               <label className="flex flex-col gap-1">
                 <span className={LABEL}>考什么</span>
@@ -433,9 +669,9 @@ export function ItemEditor({
                   }}
                 >
                   <option value="">（无）</option>
-                  {objectives.map((objective) => (
+                  {objectives.map((objective, index) => (
                     <option key={objective.id} value={objective.id}>
-                      {objective.name}
+                      {objectiveLabel(objective, index)}
                     </option>
                   ))}
                 </select>
@@ -456,10 +692,10 @@ export function ItemEditor({
               }}
             />
             <span>必答</span>
-            <span className="text-xs text-muted">不填会提示学生，但不会阻止保存</span>
+            <span className="text-xs text-muted">学生必须回答这道题才能提交</span>
           </label>
         )}
-      </Group>
+      </Group>}
 
       <div className="flex flex-wrap items-center gap-2">
         <button
@@ -510,6 +746,7 @@ export function ItemEditor({
 
 /** 选项编辑器：单选用 radio、多选用 checkbox 标正确项；行内改文本、增删条目。 */
 function OptionsEditor({
+  survey,
   item,
   options,
   answer,
@@ -517,6 +754,7 @@ function OptionsEditor({
   onAnswer,
 }: {
   readonly item: FormItem;
+  readonly survey: boolean;
   readonly options: readonly ChoiceOption[];
   readonly answer: AnswerDraft | null;
   readonly onOptions: (options: readonly ChoiceOption[]) => void;
@@ -565,8 +803,8 @@ function OptionsEditor({
 
   return (
     <Group
-      title="选项与正确答案"
-      hint={multiple ? "勾选所有正确答案（可多选）" : "选中唯一正确答案"}
+      title={survey ? "选项" : "选项与正确答案"}
+      hint={survey ? (multiple ? "可多选" : "只能选一项") : multiple ? "勾选所有正确答案（可多选）" : "选中唯一正确答案"}
     >
       <ul className="m-0 flex list-none flex-col gap-1 p-0" data-testid="edit-options">
         {options.map((option, index) => {
@@ -578,7 +816,7 @@ function OptionsEditor({
                 correct ? "border-accent bg-surface" : "border-line bg-surface"
               }`}
             >
-              <input
+              {survey ? null : <input
                 data-testid={`edit-option-${String(index)}-correct`}
                 type={multiple ? "checkbox" : "radio"}
                 name={`edit-answer-${item.id}`}
@@ -588,7 +826,7 @@ function OptionsEditor({
                 onChange={(event) => {
                   toggle(option.id, event.target.checked);
                 }}
-              />
+              />}
               <span className="w-5 shrink-0 text-center text-sm font-medium text-muted">
                 {String.fromCharCode(65 + index)}
               </span>

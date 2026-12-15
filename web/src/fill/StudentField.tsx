@@ -14,14 +14,15 @@ import type { PublicFormItem } from "@intentform/schema";
 
 import { MathText } from "../render/Latex";
 import { QuestionImage } from "../render/QuestionImage";
+import { optionLetter } from "../render/choice";
 import { TYPE_LABELS } from "../render/FieldRegistry";
 import { toFillRenderPlan, type FillOption, type FillPlanOf, type FillRenderPlan } from "../render/fill-plan";
-import { choiceValues, stringValue, type AnswerAction, type AnswerState } from "./answers";
-import { BLANK_INPUT_PLACEHOLDER, splitBlanks } from "./submit";
+import { choiceValues, selectedValues, stringValue, type AnswerAction, type AnswerState } from "./answers";
 
 export interface StudentFieldProps {
   readonly item: PublicFormItem;
   readonly answers: AnswerState;
+  readonly ordinal?: number;
   /** 必答校验没过：高亮这一题（清单由页面统一列在提交按钮上方）。 */
   readonly invalid: boolean;
   readonly dispatch: (action: AnswerAction) => void;
@@ -29,9 +30,9 @@ export interface StudentFieldProps {
 
 const CARD_BASE = "rounded-md border bg-surface p-2";
 const INPUT_BASE =
-  "mt-2 w-full rounded-sm border border-line bg-surface p-2 text-base text-ink focus:outline-none focus:ring-1 focus:ring-accent";
+  "w-full rounded-sm border border-line bg-surface p-2 text-base text-ink focus:outline-none focus:ring-1 focus:ring-accent";
 
-export function StudentField({ item, answers, invalid, dispatch }: StudentFieldProps): JSX.Element {
+export function StudentField({ item, ordinal, answers, invalid, dispatch }: StudentFieldProps): JSX.Element {
   const plan = toFillRenderPlan(item);
 
   if (plan.type === "section") {
@@ -56,7 +57,8 @@ export function StudentField({ item, answers, invalid, dispatch }: StudentFieldP
       className={`${CARD_BASE} ${invalid ? "border-danger ring-1 ring-danger" : "border-line"}`}
     >
       <div className="flex items-start justify-between gap-1">
-        <p className="m-0 text-base font-medium text-ink">
+        <p className="m-0 min-w-0 break-words text-base font-medium text-ink">
+          {ordinal !== undefined ? <span className="mr-1 tabular-nums" data-testid="fill-ordinal">{ordinal}.</span> : null}
           <MathText text={plan.title} />
           {plan.required ? (
             <span className="ml-1 text-danger" aria-label="必答">
@@ -75,7 +77,7 @@ export function StudentField({ item, answers, invalid, dispatch }: StudentFieldP
 
       {invalid ? (
         <p className="m-0 mt-1 text-sm text-danger" role="alert">
-          这是必答题，请先填写
+          {plan.type === "fill" && (plan.blankCount ?? 1) > 1 ? "这道题还有空没填完" : "请完成这道必答题"}
         </p>
       ) : null}
     </article>
@@ -110,16 +112,15 @@ function renderControl(
         />
       );
     case "fill":
-      // 空位数量在公开视图里拿不到（`answer` 被剥了），所以是"一个多行输入 + ／ 分隔"：
-      // 提交时按全角 ／ 切开，服务端按下标逐个比（两边同一口径，见 `submit.ts`）。
       return <BlankInput plan={plan} answers={answers} dispatch={dispatch} />;
     case "short":
       return <ShortInput plan={plan} answers={answers} dispatch={dispatch} />;
     case "number":
       return (
         <input
-          className={INPUT_BASE}
+          className={`${INPUT_BASE} mt-2`}
           type="number"
+          aria-label={`${plan.title}（作答）`}
           inputMode="decimal"
           step="any"
           data-testid={`fill-${plan.id}`}
@@ -154,7 +155,7 @@ function ChoiceList({
 
   return (
     <div className="mt-2 flex flex-col gap-1">
-      {options.map((option) => {
+      {options.map((option, index) => {
         const checked = selected.includes(option.id);
         return (
           <label
@@ -171,7 +172,7 @@ function ChoiceList({
               name={fieldId}
               type={multiple ? "checkbox" : "radio"}
               className="size-4 shrink-0 accent-accent"
-              aria-label={option.text}
+              aria-label={`${optionLetter(index)}. ${option.text}`}
               checked={checked}
               onChange={() => {
                 if (multiple) {
@@ -181,7 +182,8 @@ function ChoiceList({
                 dispatch({ type: "choose", fieldId, value: option.id });
               }}
             />
-            <span>
+            <span className="shrink-0 text-muted">{optionLetter(index)}.</span>
+            <span className="min-w-0 break-words">
               <MathText text={option.text} />
             </span>
           </label>
@@ -200,30 +202,37 @@ function BlankInput({
   readonly answers: AnswerState;
   readonly dispatch: (action: AnswerAction) => void;
 }): JSX.Element {
-  const raw = stringValue(answers, plan.id);
-  const filledBlanks = raw.trim() === "" ? 0 : splitBlanks(raw).length;
-
-  return (
-    <>
+  const count = plan.blankCount ?? 1;
+  if (count === 1) {
+    return (
       <textarea
-        className={INPUT_BASE}
+        className={`${INPUT_BASE} mt-2`}
         rows={2}
-        // 填不了 200 字以上：与服务端字段上限一致，避免"能写进去但提交被拒"。
         maxLength={plan.control.maxLength}
-        // 分隔符提示放 `placeholder` 而不是下面再挂一行说明：多空填空本来就窄，
-        // 说明文字会和「已填 N 个空」抢同一行。文案来源是 `submit.ts` 的常量，有测试钉着。
-        placeholder={BLANK_INPUT_PLACEHOLDER}
+        placeholder="在此作答"
         aria-label={`${plan.title}（作答）`}
         data-testid={`fill-${plan.id}`}
-        value={raw}
-        onChange={(event) => {
-          dispatch({ type: "type", fieldId: plan.id, value: event.target.value });
-        }}
+        value={stringValue(answers, plan.id)}
+        onChange={event => dispatch({ type: "type", fieldId: plan.id, value: event.target.value })}
       />
-      {filledBlanks === 0 ? null : (
-        <p className="m-0 mt-1 text-xs text-muted">{`已填 ${String(filledBlanks)} 个空`}</p>
-      )}
-    </>
+    );
+  }
+  const parts = selectedValues(answers, plan.id);
+  return (
+    <div className="mt-2 flex flex-col gap-2">
+      {Array.from({ length: count }, (_, position) => (
+        <label key={position} className="flex items-center gap-2 text-sm text-muted">
+          <span className="shrink-0">{`第 ${position + 1} 空`}</span>
+          <input
+            className={`${INPUT_BASE} min-h-[44px] min-w-0 flex-1`}
+            maxLength={plan.control.maxLength}
+            data-testid={`fill-${plan.id}-blank-${position + 1}`}
+            value={parts[position] ?? ""}
+            onChange={event => dispatch({ type: "blank", fieldId: plan.id, count, position, value: event.target.value })}
+          />
+        </label>
+      ))}
+    </div>
   );
 }
 
@@ -241,7 +250,7 @@ function ShortInput({
   return (
     <>
       <textarea
-        className={INPUT_BASE}
+        className={`${INPUT_BASE} mt-2`}
         rows={4}
         maxLength={plan.control.maxLength}
         aria-label={`${plan.title}（作答）`}
@@ -282,7 +291,7 @@ function ScaleChoices({
     return (
       <>
         <input
-          className={INPUT_BASE}
+          className={`${INPUT_BASE} mt-2`}
           type="number"
           inputMode="numeric"
           min={min}

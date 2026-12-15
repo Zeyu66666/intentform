@@ -39,6 +39,18 @@ function inputTag(markup: string, testId: string): string {
 }
 
 describe("RequirementPanel 的参考卷与联网开关", () => {
+  it("解析参考卷时允许清空，避免先用没读完的参考卷生成计划", () => {
+    const html = render({referenceUpload:{status:"loading", filename:"参考卷.docx"}});
+    expect(html).toMatch(/<button[^>]* disabled=""[^>]*>[^<]*等待参考卷/u);
+    expect(html).not.toMatch(/<button[^>]* disabled=""[^>]*>清空重来/u);
+  });
+
+  it("确认前可以清空，出题过程中仍保留取消按钮", () => {
+    expect(render({preStepSlot:createElement("p", null, "确认计划")})).not.toMatch(/<button[^>]* disabled=""[^>]*>清空重来/u);
+    expect(render({status:"streaming"})).toMatch(/<button[^>]* disabled=""[^>]*>清空重来/u);
+    expect(render({preparing:true})).not.toMatch(/<button[^>]* disabled=""[^>]*>取消准备/u);
+  });
+
   it("离线模式禁用联网勾选框，并显示原因", () => {
     const markup = render();
     expect(inputTag(markup, "web-search")).toContain("disabled");

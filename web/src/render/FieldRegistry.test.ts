@@ -14,6 +14,18 @@ import { EditField } from "./FieldRegistry";
  * `katex` 类名，而原始 `$...$` 不应再出现在答案行里。
  */
 describe("EditField 的公式渲染", () => {
+  it("按卷面顺序显示选项和答案，隐藏内部标识", () => {
+    const item: FormItem = {
+      id: "q_math", type: "multi", title: "选出偶数", required: true,
+      knowledgePoint: "kp_basic", score: 5, answer: ["opt_33", "opt_21"],
+      options: [{ id: "opt_33", text: "2" }, { id: "opt_09", text: "3" }, { id: "opt_21", text: "4" }],
+    };
+    const markup = renderToStaticMarkup(createElement(EditField, { item, objectiveName: "基础运算" }));
+    expect(markup).toContain("A（2）、C（4）");
+    expect(markup).toContain("基础运算");
+    expect(markup).not.toMatch(/kp_basic|opt_33|opt_09|opt_21/u);
+  });
+
   it("单选答案行把选项里的 LaTeX 渲染成 KaTeX，不显示原始 $...$", () => {
     const item = {
       id: "q_math",
@@ -51,6 +63,8 @@ describe("EditField 的公式渲染", () => {
     expect(markup).toContain("whitespace-pre-line");
     expect(markup).toContain("<br/>（1）");
     expect(markup).toContain("<br/>（2）");
+    expect(markup).not.toContain("简答题不自动判分");
+    expect(markup).not.toContain("I4 落地");
   });
 
   it("填空答案里的公式走 MathText：带 $ 的与裸 LaTeX 都不显示源码", () => {

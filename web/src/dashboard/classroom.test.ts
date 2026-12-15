@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ROSTER_MAX_ENTRIES } from "@intentform/schema";
+import { ROSTER_LABEL_MAX_CHARS, ROSTER_MAX_ENTRIES, ROSTER_TEXT_MAX_CHARS } from "@intentform/schema";
 
 import {
   collectionStatusText,
@@ -46,26 +46,31 @@ describe("collectionStatusText", () => {
 });
 
 describe("rosterDraftSummary", () => {
+  it("区分单个姓名过长与总字数超限，不回显具体姓名", () => {
+    const long = "A".repeat(ROSTER_LABEL_MAX_CHARS + 1);
+    expect(rosterDraftSummary(`01\n01\n${long}`).problem).toMatch(/^第 2 位成员/u);
+    expect(rosterDraftSummary("B".repeat(ROSTER_TEXT_MAX_CHARS + 3)).problem).toContain("减少 3 个字符");
+  });
   it("支持多分隔符并按归一化键去重计数", () => {
     expect(rosterDraftSummary("张三\n李四, 张三; 王五\t赵六")).toEqual({
       count: 4,
-      truncated: false,
+      problem: null,
     });
     expect(rosterDraftSummary("Alice\n alice ")).toEqual({
       count: 1,
-      truncated: false,
+      problem: null,
     });
     expect(rosterDraftSummary("   \n , ")).toEqual({
       count: 0,
-      truncated: false,
+      problem: null,
     });
   });
 
-  it("超过人数上限时标记 truncated 并截断计数", () => {
+  it("超出人数时报告实际人数与需减少的数量", () => {
     const names = Array.from({ length: ROSTER_MAX_ENTRIES + 5 }, (_, i) => `学生${String(i + 1)}`).join("\n");
     expect(rosterDraftSummary(names)).toEqual({
-      count: ROSTER_MAX_ENTRIES,
-      truncated: true,
+      count: ROSTER_MAX_ENTRIES + 5,
+      problem: `名单最多 ${ROSTER_MAX_ENTRIES} 人，请减少 5 人。`,
     });
   });
 });

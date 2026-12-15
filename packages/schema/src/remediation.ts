@@ -10,6 +10,8 @@
  */
 
 import { z } from "zod";
+import { remedialItems, REVIEW_ITEM_SCORE } from "./remedial-items.ts";
+import { objectiveLabel } from "./coverage.ts";
 import {
   BLOOM_LEVELS,
   LIMITS,
@@ -53,7 +55,10 @@ export interface MasteryCell {
   readonly bloom: BloomLevel;
   readonly itemCount: number;
   readonly earnedScore: number;
+  /** 已有成绩的题目满分之和。待批简答暂不计入，已判零分仍计入。 */
   readonly possibleScore: number;
+  /** 本格尚待批改的作答数，每份答卷中的每道简答各计一次。 */
+  readonly pendingCount?: number;
   readonly rate: number | null;
   readonly topDistractor?: MasteryDistractorRef;
 }
@@ -88,6 +93,10 @@ export interface DerivedFromComparison {
   readonly sourceFormId: string;
   readonly sourceFormTitle: string;
   readonly sourceVersionN: number;
+  /** 没有原版记录的早期巩固卷仅能与当前发布版本比较。 */
+  readonly sourceVersionUnspecified?: boolean;
+  readonly sourceRepublished?: boolean;
+  readonly hasPendingGrades?: boolean;
   readonly sourceSubmissionCount: number;
   readonly currentSubmissionCount: number;
   readonly comparisons: readonly KnowledgePointDelta[];
@@ -107,8 +116,9 @@ export interface RemedialTarget {
 
 export const remedialBlueprintRequestSchema = z.object({
   versionId: z.string().trim().min(1).optional(),
-  targets: z.array(remedialTargetSchema).min(1).max(12),
-  totalCount: z.number().int().min(3).max(20).default(6),
+  targets: z.array(remedialTargetSchema).min(1).max(LIMITS.remedialTargetsMax),
+  totalCount: z.number().int().min(LIMITS.remedialQuestionsMin).max(LIMITS.remedialQuestionsMax)
+    .default(LIMITS.remedialQuestionsDefault),
 });
 
 /** 高频错选的题干级聚合线索（无学生身份、无学生作答原文）。 */
@@ -150,17 +160,13 @@ const BLOOM_LABELS: Readonly<Record<BloomLevel, string>> = {
   create: "创造",
 };
 
-const SCORE_PER_ITEM = 5;
-const MIN_TOTAL_COUNT = 3;
-const MAX_TOTAL_COUNT = 20;
-const DEFAULT_TOTAL_COUNT = 6;
 const TARGET_MIN_RATIO = 0.7;
 const STYLE_NOTES_MAX = 500;
 const KP_NAME_MAX = 64;
 
 function clampTotalCount(raw: number | undefined): number {
-  if (raw === undefined || !Number.isFinite(raw)) return DEFAULT_TOTAL_COUNT;
-  return Math.min(MAX_TOTAL_COUNT, Math.max(MIN_TOTAL_COUNT, Math.round(raw)));
+  if (raw === undefined || !Number.isFinite(raw)) return LIMITS.remedialQuestionsDefault;
+  return Math.min(LIMITS.remedialQuestionsMax, Math.max(LIMITS.remedialQuestionsMin, Math.round(raw)));
 }
 
 function truncateText(text: string, maxLength: number): string {
@@ -172,7 +178,7 @@ function truncateText(text: string, maxLength: number): string {
 
 function formatPercent(rate: number | null): string {
   if (rate === null || !Number.isFinite(rate)) return "暂无数据";
-  return `${String(Math.round(Math.max(0, Math.min(1, rate)) * 100))}%`;
+  return `${String(Math.round(Math.max(0, Math.min(1, rate)) * 1000) / 10)}%`;
 }
 
 function normalizeObjectiveName(name: string): string {
@@ -237,17 +243,17 @@ function effectiveRateFor(
   blooms: readonly BloomLevel[],
 ): number | null {
   if (row === undefined) return null;
-  if (blooms.length > 0) {
-    let minBloomRate: number | null = null;
-    for (const bloom of blooms) {
-      const cellRate = row.cells[bloom].rate;
-      if (cellRate !== null && (minBloomRate === null || cellRate < minBloomRate)) {
-        minBloomRate = cellRate;
-      }
-    }
-    if (minBloomRate !== null) return minBloomRate;
+  if (blooms.length === 0) return row.overallRate;
+  // 教师选择了具体能力时，只汇总这些格子的实得分和满分。
+  let possible = 0;
+  let earned = 0;
+  for (const bloom of blooms) {
+    const cell = row.cells[bloom];
+    if (cell.rate === null || cell.possibleScore <= 0) continue;
+    possible += cell.possibleScore;
+    earned += cell.earnedScore;
   }
-  return row.overallRate;
+  return possible === 0 ? null : earned / possible;
 }
 
 function compareByWeakness(a: ResolvedObjective, b: ResolvedObjective): number {
@@ -301,6 +307,12 @@ function allocateCounts(
   }
   let remaining = budget - items.length;
   const prioritized = [...items].sort(compareByWeakness);
+  // 同一知识点下选了几种能力，尽量给每种能力至少一道题。
+  for (const point of prioritized) {
+    const extra = Math.min(remaining, Math.max(0, point.blooms.length - 1));
+    counts.set(point.blueprintId, 1 + extra);
+    remaining -= extra;
+  }
   let cursor = 0;
   while (remaining > 0) {
     const pick = prioritized[cursor % prioritized.length];
@@ -316,6 +328,7 @@ function buildQuotas(
   orderedObjectives: readonly ResolvedObjective[],
   countsByKp: ReadonlyMap<string, number>,
   typeMix: Readonly<Record<QuotaType, number>>,
+  reviewCount: number,
 ): readonly BlueprintQuota[] {
   const typeOrder: readonly QuotaType[] = ["single", "multi", "fill", "number", "short"];
   const slots: QuotaType[] = [];
@@ -326,6 +339,8 @@ function buildQuotas(
     }
   }
 
+  // 把关联复习的名额留给单选，简答留给教师选中的重点。
+  slots.push(...slots.splice(0, Math.min(typeMix.single, reviewCount)));
   let slotIndex = 0;
   const quotas: BlueprintQuota[] = [];
   for (const obj of orderedObjectives) {
@@ -364,18 +379,18 @@ function buildStyleNotes(
     return `${truncateText(target.name, 20)}${bloomNote} ${formatPercent(target.rate)}`;
   });
 
-  const segments: string[] = [`薄弱点聚合掌握率：${rateParts.join("；")}。`];
+  const segments: string[] = [`所选考点的得分率：${rateParts.join("；")}。`];
 
   if (usedStems.length > 0) {
     const stemParts = usedStems.slice(0, 3).map((stem) => {
       const title = truncateText(stem.itemTitle, 32);
       const option = truncateText(stem.topOptionLabel, 20);
-      return `「${title}」高频误选「${option}」(错误率${formatPercent(stem.wrongRate)})`;
+      return `「${title}」有 ${formatPercent(stem.wrongRate)} 的答卷误选了「${option}」`;
     });
-    segments.push(`高频错选辨析：${stemParts.join("；")}。`);
+    segments.push(`原题错选情况：${stemParts.join("；")}。`);
   }
 
-  segments.push("请围绕上述薄弱点设计全新变式题，强化易错概念辨析，切勿照抄原题。");
+  segments.push("请更换情境与数据，考查学生能否区分容易混淆的概念。");
   return truncateText(segments.join(""), STYLE_NOTES_MAX);
 }
 
@@ -391,13 +406,13 @@ function buildStyleNotes(
  */
 export function buildRemedialPlan(input: RemedialAggregateInput): RemedialPlanResult {
   const totalCount = clampTotalCount(input.totalCount);
-  const totalScore = totalCount * SCORE_PER_ITEM;
+  const totalScore = totalCount * REVIEW_ITEM_SCORE;
 
   const objectiveNameMap = new Map<string, string>();
-  for (const obj of input.objectives) {
+  for (const [index, obj] of input.objectives.entries()) {
     const id = obj.id.trim();
     if (id.length > 0 && !objectiveNameMap.has(id)) {
-      objectiveNameMap.set(id, obj.name.trim());
+      objectiveNameMap.set(id, objectiveLabel(obj, index));
     }
   }
   const rowById = new Map<string, MasteryMatrixRow>();
@@ -506,7 +521,8 @@ export function buildRemedialPlan(input: RemedialAggregateInput): RemedialPlanRe
 
   // 2. 分配目标薄弱点题量（严格 >= 70%）与关联巩固题量
   const minTargetCount = Math.ceil(totalCount * TARGET_MIN_RATIO);
-  const desiredTargetCount = Math.max(minTargetCount, activeTargets.length);
+  const selectedCount = activeTargets.reduce((sum, point) => sum + Math.max(1, point.blooms.length), 0);
+  const desiredTargetCount = Math.max(minTargetCount, Math.min(totalCount, selectedCount));
   const canIncludeReview = nonTargetIds.length > 0 && desiredTargetCount < totalCount;
   const targetCount = canIncludeReview ? desiredTargetCount : totalCount;
   const reviewCount = totalCount - targetCount;
@@ -544,32 +560,32 @@ export function buildRemedialPlan(input: RemedialAggregateInput): RemedialPlanRe
   // 3. 题型、难度、分节与配额
   const typeMix = buildTypeMix(totalCount);
   const difficultyMix = buildDifficultyMix(totalCount);
-  const quotas = buildQuotas(orderedObjectives, combinedCounts, typeMix);
+  const quotas = buildQuotas(orderedObjectives, combinedCounts, typeMix, reviewCount);
 
   const sections: readonly BlueprintSection[] =
     reviewCount > 0
       ? [
-          { title: "一、薄弱点专项突破", count: targetCount },
-          { title: "二、关联知识点巩固", count: reviewCount },
+          { title: "一、重点练习", count: targetCount },
+          { title: "二、相关知识复习", count: reviewCount },
         ]
       : totalCount >= 4
         ? [
-            { title: "一、薄弱点概念纠错", count: Math.ceil(totalCount / 2) },
-            { title: "二、薄弱点变式巩固", count: totalCount - Math.ceil(totalCount / 2) },
+            { title: "一、辨析概念", count: Math.ceil(totalCount / 2) },
+            { title: "二、换个情境再练习", count: totalCount - Math.ceil(totalCount / 2) },
           ]
-        : [{ title: "一、薄弱点专项巩固", count: totalCount }];
+        : [{ title: "一、重点练习", count: totalCount }];
 
-  // 4. 高频错选聚合线索（只保留目标薄弱点优先，其次全卷高频错选）
-  const activeTargetRawIds = new Set(activeTargets.map((t) => t.rawId));
-  const sortedStems = [...input.distractorStems].sort((a, b) => b.wrongRate - a.wrongRate);
-  const targetStems = sortedStems.filter((stem) => activeTargetRawIds.has(stem.objectiveId.trim()));
-  const usedStems = (targetStems.length > 0 ? targetStems : sortedStems).slice(0, 3);
+  // 没有相关错选时，不能拿别的考点或能力的错误替代。
+  const usedStems = input.distractorStems.filter(stem => activeTargets.some(target =>
+    target.rawId === stem.objectiveId.trim() &&
+    (target.blooms.length === 0 || (stem.bloom !== undefined && target.blooms.includes(stem.bloom))),
+  )).sort((a, b) => b.wrongRate - a.wrongRate).slice(0, 3);
 
   const styleNotes = buildStyleNotes(activeTargets, usedStems);
 
   // 5. 标题、摘要与需求文案
   const baseTitle = input.sourceTitle.trim().length > 0 ? input.sourceTitle.trim() : "测验";
-  const titleSuffix = " · 薄弱点巩固练习";
+  const titleSuffix = " · 巩固练习";
   const maxBaseLen = Math.max(1, LIMITS.formTitleMax - titleSuffix.length);
   const blueprintTitle = `${truncateText(baseTitle, maxBaseLen)}${titleSuffix}`;
 
@@ -590,6 +606,7 @@ export function buildRemedialPlan(input: RemedialAggregateInput): RemedialPlanRe
     knowledgePoints,
     quotas,
     difficultyMix,
+    items: remedialItems({ points: orderedObjectives, quotas, sections, difficultyMix, mistakes: usedStems }),
     styleNotes,
   });
 
@@ -601,7 +618,7 @@ export function buildRemedialPlan(input: RemedialAggregateInput): RemedialPlanRe
           ? `[${target.blooms.map((b) => BLOOM_LABELS[b]).join("/")}]`
           : "";
       const allocated = targetCounts.get(target.blueprintId) ?? 0;
-      return `${target.name}${bloomText}（原掌握率 ${formatPercent(target.rate)}，规划 ${String(allocated)} 题）`;
+      return `${target.name}${bloomText}（得分率 ${formatPercent(target.rate)}，出 ${String(allocated)} 题）`;
     })
     .join("、");
 
@@ -612,7 +629,7 @@ export function buildRemedialPlan(input: RemedialAggregateInput): RemedialPlanRe
 
   const distractorNote =
     usedStems.length > 0
-      ? `针对以下高频误选设计辨析变式：${usedStems
+      ? `请针对这些错选另出新题：${usedStems
           .map(
             (stem) =>
               `「${truncateText(stem.itemTitle, 40)}」易误选「${truncateText(stem.topOptionLabel, 24)}」`,
@@ -621,17 +638,17 @@ export function buildRemedialPlan(input: RemedialAggregateInput): RemedialPlanRe
       : "";
 
   const requirement = truncateText(
-    `基于《${truncateText(baseTitle, 60)}》的班级薄弱点诊断，生成一份 ${String(totalCount)} 题（共 ${String(totalScore)} 分）的薄弱点巩固测验。` +
-      `重点覆盖以下薄弱知识点（占总题量 ${String(targetRatioPct)}%）：${targetDesc}。` +
+    `根据《${truncateText(baseTitle, 60)}》的答题情况，出一份巩固练习，共 ${String(totalCount)} 题，满分 ${String(totalScore)} 分。` +
+      `重点练习以下知识点（占总题量 ${String(targetRatioPct)}%）：${targetDesc}。` +
       `题型分布：${typeMixDesc}。${distractorNote}` +
-      `所有题目须为原创变式题并附清晰解析，严格按蓝图知识点与配额出题。`,
+      `按出题计划安排题型和题数。更换原题的情境或数据，给出完整条件和解题过程。`,
     LIMITS.requirementMaxChars,
   );
 
   const weakSummaryNames = activeTargets
     .map((target) => `${target.name}(${formatPercent(target.rate)})`)
     .join("、");
-  const weakSummary = `聚焦 ${String(activeTargets.length)} 个薄弱知识点：${weakSummaryNames}；共规划 ${String(totalCount)} 题，薄弱点占比 ${String(targetRatioPct)}%${usedStems.length > 0 ? `，参考 ${String(usedStems.length)} 处高频误选` : ""}。`;
+  const weakSummary = `重点练习 ${String(activeTargets.length)} 个知识点：${weakSummaryNames}。共 ${String(totalCount)} 题，其中 ${String(targetCount)} 题练习所选知识点${usedStems.length > 0 ? `，参考了 ${String(usedStems.length)} 道题的错选情况` : ""}。`;
 
   return {
     blueprint,
@@ -679,7 +696,8 @@ export function compareMasteryMatrices(
   before.rows.forEach((row, index) => {
     if (usedBeforeIndices.has(index)) return;
     const key = normalizeObjectiveName(row.objectiveName);
-    if (key.length === 0) return;
+    // 自动编号仅在单张卷内有意义，跨卷比较仍须按稳定编号匹配。
+    if (key.length === 0 || /^知识点\s*\d+$/u.test(key)) return;
     const bucket = beforeByNormalizedName.get(key);
     if (bucket === undefined) {
       beforeByNormalizedName.set(key, [{ index, row }]);

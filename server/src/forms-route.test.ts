@@ -11,6 +11,7 @@ import type {
   CreateFormResponse,
   DeleteFormResponse,
   FormDetailResponse,
+  FormSchema,
   ListFormsResponse,
   PatchFormResponse,
   PublishResponse,
@@ -71,6 +72,52 @@ describe("POST /api/forms", () => {
 });
 
 describe("GET /api/forms 与详情", () => {
+  it("旧演示模板在列表、详情和改动建议中使用相同正文，保留教师同名卷与原始版本", async () => {
+    const { app, cookie } = await boot();
+    const title = "模拟表单：旧需求";
+    const schema: FormSchema = {
+      meta: { title, kind: "quiz", version: 1, totalScore: 5, objectives: [] },
+      items: [
+        { type: "section", id: "sec_main", title: title + "节选", description: "mock 模式输出，仅用于联调" },
+        { type: "short", id: "q_short", title: "示例简答题：请说明计算方法（mock 改写）",
+          required: true, maxLength: 100, score: 5 },
+      ],
+    };
+    const create = (items: typeof schema.items) => call<CreateFormResponse>(app, "POST", "/api/forms", {
+      cookie, body: { title, kind: "quiz", schema: { ...schema, items } },
+    });
+    const old = await create(schema.items);
+    expect(old.status).toBe(201);
+    const own = await create(schema.items.map(item => item.type === "section"
+      ? { ...item, description: "软件测试中的 mock" } : item));
+    const list = await call<ListFormsResponse>(app, "GET", "/api/forms", { cookie });
+    expect(list.json.forms.find(form => form.id === old.json.form.id)?.title).toBe("基础练习");
+    expect(list.json.forms.find(form => form.id === own.json.form.id)?.title).toBe(title);
+    const url = `/api/forms/${old.json.form.id}`;
+    const detail = await call<FormDetailResponse>(app, "GET", url, { cookie });
+    expect(detail.json.schema.meta.title).toBe("基础练习");
+    expect(detail.json.form.title).toBe("基础练习");
+    const suggestion = await call(app, "POST", url + "/suggest", {
+      cookie, body: { baseVersionId: old.json.version.id, instruction: "修改题干" },
+    });
+    expect(suggestion.status).toBe(200);
+    expect(JSON.stringify(suggestion.json)).not.toMatch(/mock 改写|示例简答题|旧需求/u);
+    const edited = await call<PatchFormResponse>(app, "PATCH", url, {
+      cookie, body: { baseVersionId: old.json.version.id, ops: [
+        { op: "setExplanation", itemId: "sec_main", explanation: "请写出解题步骤。" },
+        { op: "setStem", itemId: "q_short", title: "写出计算步骤。" },
+      ] },
+    });
+    expect(edited.status).toBe(200);
+    expect(edited.json.form.title).toBe("基础练习");
+    expect(edited.json.schema.meta.title).toBe("基础练习");
+    expect(edited.json.schema.items[0]).toMatchObject({ title: "基础练习", description: "请写出解题步骤。" });
+    expect(JSON.stringify(edited.json)).not.toMatch(/mock|示例简答题|旧需求|联调/u);
+    const row = app.db.prepare<[string], { schema_json: string }>("SELECT schema_json FROM form_versions WHERE id = ?")
+      .get(old.json.version.id);
+    expect(row?.schema_json).toContain("mock 改写");
+  });
+
   it("只列出自己的表单，详情带完整 schema（含答案）", async () => {
     const { app, cookie } = await boot();
     const created = await createForm(app, cookie);
@@ -352,7 +399,8 @@ describe("PATCH /api/forms/:id", () => {
       cookie,
     });
     expect(response.status).toBe(400);
-    expect(response.text).toContain("找不到题目 q-nope");
+    expect(response.text).toContain("找不到这道题，请刷新后重试");
+    expect(response.text).not.toContain("q-nope");
   });
 
   it("空改动不产生新版本（点一次保存不该多一版）", async () => {
@@ -675,6 +723,21 @@ describe("POST /api/forms · derivedFrom 派生关系（P46）", () => {
     );
     expect(patched.status).toBe(200);
     expect(patched.json.form.derivedFrom).toBe(source.form.id);
+  });
+
+  it("原卷和版本必须同时匹配，不能混用另一卷的版本", async () => {
+    const { app, cookie } = await boot();
+    const source = await createForm(app, cookie);
+    const other = await createForm(app, cookie);
+    for (const extra of [
+      { derivedFromVersionId: other.version.id },
+      { derivedFrom: source.form.id, derivedFromVersionId: other.version.id },
+    ]) {
+      const result = await call(app, "POST", "/api/forms", { cookie, body: { ...createFormBody("quiz"), ...extra } });
+      expect([400, 404]).toContain(result.status);
+    }
+    const list = await call<ListFormsResponse>(app, "GET", "/api/forms", { cookie });
+    expect(list.json.forms).toHaveLength(2);
   });
 
   it("derivedFrom 指向他人表单返回 403，指向不存在或已删除表单返回 404", async () => {

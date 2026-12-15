@@ -73,7 +73,7 @@ describe("describeFailure", () => {
       "网络异常，请检查连接后重试",
     );
     expect(describeFailure(failure({ status: 503, message: "upstream down" }), options)).toBe(
-      "服务端出错了，请稍后重试",
+      "服务暂不可用，请稍后重试",
     );
   });
 

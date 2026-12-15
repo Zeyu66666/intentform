@@ -10,15 +10,16 @@ import { API_PATHS, type ClarifyRequest, type ClarifyResponse } from "@intentfor
 import type { ApiResult, HttpClient } from "./http";
 
 export interface ClarifyApi {
-  readonly clarify: (request: ClarifyRequest) => Promise<ApiResult<ClarifyResponse>>;
+  readonly clarify: (request: ClarifyRequest, signal?: AbortSignal) => Promise<ApiResult<ClarifyResponse>>;
 }
 
 export function createClarifyApi(client: HttpClient): ClarifyApi {
   return {
-    clarify: (request) =>
+    clarify: (request, signal) =>
       client.request<ClarifyResponse>(API_PATHS.clarify, {
         method: "POST",
         body: request,
+        ...(signal && { signal }),
         // POST 要过服务端的跨站写保护：头是契约里的常量，不在各处手写。
         csrf: true,
       }),

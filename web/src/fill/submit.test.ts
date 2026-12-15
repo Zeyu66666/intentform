@@ -9,7 +9,6 @@ import {
 
 import { EMPTY_ANSWERS, type AnswerState } from "./answers";
 import {
-  BLANK_INPUT_PLACEHOLDER,
   BLANK_SEPARATOR,
   beginSubmit,
   buildSubmitRequest,
@@ -33,11 +32,10 @@ describe("splitBlanks", () => {
     expect(splitBlanks("1/2")).toEqual(["1/2"]);
   });
 
-  it("输入框提示同时说到全角「／」与半角 `/` 两种分隔符", () => {
-    // 判分侧两种都收（I4 联调对齐），提示只写一种会让敲另一种的学生以为写坏了。
-    expect(BLANK_INPUT_PLACEHOLDER).toContain(BLANK_SEPARATOR);
-    expect(BLANK_INPUT_PLACEHOLDER).toContain("/");
-    expect(BLANK_INPUT_PLACEHOLDER).not.toBe(BLANK_SEPARATOR);
+  it("已知只有一空时，不拆开分数或原文中的斜杠", () => {
+    const items = [{ type: "fill" as const, blankCount: 1, id: "q01", title: "回答", required: true }];
+    expect(toWireAnswers(items, { q01: " 甲／乙 " })).toEqual({ q01: ["甲／乙"] });
+    expect(toWireAnswers(items, { q01: " 1/2 " })).toEqual({ q01: ["1/2"] });
   });
 });
 
@@ -56,6 +54,12 @@ describe("toWireAnswers", () => {
     // 未作答的题不出现；section 永远不出现。
     expect(Object.hasOwn(wire, "item-number")).toBe(false);
     expect(Object.hasOwn(wire, "sec-intro")).toBe(false);
+  });
+
+  it("半角分隔交服务端按题目空数解释，全角分隔可同时保留多个分数", () => {
+    const items = quizView().form.items;
+    expect(toWireAnswers(items, { "item-fill": "8/12" })["item-fill"]).toBe("8/12");
+    expect(toWireAnswers(items, { "item-fill": "1/2／3/4" })["item-fill"]).toEqual(["1/2", "3/4"]);
   });
 
   it("全是空白输入的字段等同于没答，不提交", () => {
@@ -129,7 +133,7 @@ describe("mapSubmitOutcome", () => {
     expect(canSubmit(state)).toBe(false);
   });
 
-  it("有简答时把「待人工批改」说出来（省赛 R-01：28/40 不是误判）", () => {
+  it("当前得分和未批改的简答分开说明", () => {
     const state = mapSubmitOutcome(
       {
         ok: true,
@@ -138,7 +142,14 @@ describe("mapSubmitOutcome", () => {
       "quiz",
     );
     if (state.kind !== "success") throw new Error("应为 success");
-    expect(state.success.summary).toBe("28 / 40 分（其中 10 分待人工批改）");
+    expect(state.success.summary).toBe("当前得分 28 / 40 分");
+    expect(state.success.pendingNotice).toBe("简答题共 10 分，待老师批改");
+  });
+
+  it("全卷都待批时不显示零分，客观题确实得零分时如实显示", () => {
+    expect(formatSuccess("quiz", 0, 20, 20)).toBe("已交卷");
+    expect(formatSuccess("quiz", 0, 20, 5)).toBe("当前得分 0 / 20 分");
+    expect(formatSuccess("quiz", 0, 20, 0)).toBe("0 / 20 分");
   });
 
   it("survey 成功只说「已提交」，不显示分数", () => {
@@ -148,6 +159,7 @@ describe("mapSubmitOutcome", () => {
     );
     if (state.kind !== "success") throw new Error("应为 success");
     expect(state.success.summary).toBe("已提交");
+    expect(state.success.pendingNotice).toBeUndefined();
   });
 
   it("409 走专属 conflict 态：给契约文案、禁提交（重试没用，得刷新页面）", () => {

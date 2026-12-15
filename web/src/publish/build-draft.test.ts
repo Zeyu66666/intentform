@@ -25,6 +25,7 @@ import {
   deriveFormTitle,
   deriveTitle,
   formatGateErrors,
+  isGenericSectionTitle,
 } from "./build-draft";
 
 const SECTION: FormItem = {
@@ -119,8 +120,8 @@ function at<T>(list: readonly T[], index: number): T {
 }
 
 describe("deriveTitle", () => {
-  it("取需求首行，trim 掉两端空白", () => {
-    expect(deriveTitle("  初二数学小测  \n第二行不重要")).toBe("初二数学小测");
+  it("只取第一行明确指定的标题", () => {
+    expect(deriveTitle(" 标题： 初二数学小测  \n第二行不重要")).toBe("初二数学小测");
   });
 
   it("首行为空则用兜底标题", () => {
@@ -129,8 +130,8 @@ describe("deriveTitle", () => {
   });
 
   it("按码点截断：长需求不超过 40 字，emoji 不会被切开", () => {
-    expect(deriveTitle("数".repeat(100))).toHaveLength(DRAFT_TITLE_MAX);
-    const emoji = deriveTitle("🎯".repeat(50));
+    expect(deriveTitle("卷名：" + "数".repeat(100))).toHaveLength(DRAFT_TITLE_MAX);
+    const emoji = deriveTitle("Title: " + "🎯".repeat(50));
     expect(Array.from(emoji)).toHaveLength(DRAFT_TITLE_MAX);
     expect(emoji).toBe("🎯".repeat(DRAFT_TITLE_MAX));
   });
@@ -162,7 +163,7 @@ describe("buildPublishDraft — 失败是可判定的", () => {
     if (result.ok) throw new Error("unreachable");
     expect(result.reason).toBe("invalid-schema");
     expect(result.message.startsWith(PREFLIGHT_PREFIX)).toBe(true);
-    expect(result.message).toContain("E_ANSWER_MISSING@items[0].answer");
+    expect(result.message).toContain("第 1 题 · 请补全答案并检查允许误差");
   });
 
   it("quiz 缺分值：报 E_SCORE_SUM（不静默清零，那会把 0 分题洗成合法）", () => {
@@ -180,7 +181,7 @@ describe("buildPublishDraft — 失败是可判定的", () => {
     const result = buildPublishDraft([noScore], REQUIREMENT, "quiz");
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error("unreachable");
-    expect(result.message).toContain("E_SCORE_SUM@items[0].score");
+    expect(result.message).toContain("第 1 题 · 请填写有效分值");
   });
 });
 
@@ -238,6 +239,20 @@ describe("buildPublishDraft — quiz", () => {
     });
     expect(at(result.request.schema.items, 3)).toMatchObject({ answer: ["1"] });
     expect(at(result.request.schema.items, 4)).toMatchObject({ answer: { value: 1, tolerance: 0 } });
+  });
+
+  it("旧示例和未命名知识点使用可读名称，保存时仍保留原编号", () => {
+    const fields = ["kp_basic", "kp_other", "kp_other", "kp_three", "kp_four"].map((knowledgePoint, index) => ({
+      type: "number" as const, id: `num${index}`, title: "运算", score: 1, required: true,
+      answer: { value: 1, tolerance: 0 }, knowledgePoint,
+    }));
+    const result = buildPublishDraft(fields, REQUIREMENT, "quiz", [{ id: "kp_four", name: "DNA" }]);
+    expect(result.ok && result.request.schema.meta.objectives).toEqual([
+      { id: "kp_basic", name: "基础运算" },
+      { id: "kp_other", name: "知识点 2" },
+      { id: "kp_three", name: "知识点 3" },
+      { id: "kp_four", name: "DNA" },
+    ]);
   });
 
   it("knowledgePoint 去重后登记进 meta.objectives（R8 的前提）", () => {
@@ -368,35 +383,80 @@ describe("buildPublishDraft — 标题", () => {
     expect(deriveFormTitle([blankSection, SINGLE, validSection], REQUIREMENT)).toBe("函数性质巩固");
   });
 
-  it("仅含空 section 或无 section 时回退到需求文本", () => {
-    const blankSection: FormItem = { type: "section", id: "sec-blank", title: "   \t  " };
-    const result = buildPublishDraft([blankSection, SINGLE], "  高一物理随堂测 \n补充说明", "quiz");
-    if (!result.ok) throw new Error(result.message);
-    expect(result.request.title).toBe("高一物理随堂测");
-    expect(result.request.schema.meta.title).toBe("高一物理随堂测 补充说明");
+  it("无有效分节时不把出题指令或教师备注带到卷面和列表", () => {
+    for (const kind of ["quiz", "survey"] as const) {
+      for (const text of ["", "只出一道题", "答案选 A\n学生不可见", "数".repeat(300), "首行\r标题：后续说明"]) {
+        const result = buildPublishDraft(QUIZ_FIELDS_NO_SECTION, text, kind);
+        if (!result.ok) throw new Error(result.message);
+        expect(result.request.title).toBe(kind === "quiz" ? "课堂练习" : "课程反馈问卷");
+        expect(result.request.schema.meta.title).toBe(result.request.title);
+      }
+    }
   });
 
-  it("无 section 时超长需求：短标题 ≤40、meta.title ≤200，两者都从需求派生", () => {
-    const long = "数".repeat(300);
-    const result = buildPublishDraft(QUIZ_FIELDS_NO_SECTION, long, "quiz");
+  it("明确指定的标题优先于分节，保留英文与数学文字，跳过后面的命题说明", () => {
+    const result = buildPublishDraft(QUIZ_FIELDS, "标题：Mock API 与 JSON\r答案 B", "quiz");
     if (!result.ok) throw new Error(result.message);
-    expect(result.title).toHaveLength(DRAFT_TITLE_MAX);
-    expect(result.request.title).toBe(result.title);
-    expect(result.request.schema.meta.title).toHaveLength(200);
+    expect(result.title).toBe("Mock API 与 JSON");
+    expect(result.request.schema.meta.title).toBe(result.title);
   });
 
-  it("无 section 时多行需求：短标题取首行，meta.title 压成一行", () => {
-    const result = buildPublishDraft(QUIZ_FIELDS_NO_SECTION, "第一行标题\n第二行补充说明", "quiz");
+  it("超长的教师标题符合存储长度限制，列表和卷首都不拆开 emoji", () => {
+    const result = buildPublishDraft(QUIZ_FIELDS, "无需公开", "quiz", [], undefined, "题" + "🎯".repeat(150));
     if (!result.ok) throw new Error(result.message);
-    expect(result.request.title).toBe("第一行标题");
-    expect(result.request.schema.meta.title).toBe("第一行标题 第二行补充说明");
+    expect(result.title).toBe("题" + "🎯".repeat(39));
+    expect(result.request.schema.meta.title).toBe("题" + "🎯".repeat(99));
+    expect(createFormRequestSchema.safeParse(result.request).success).toBe(true);
   });
 
-  it("无 section 且空需求：两处标题都兜底", () => {
-    const result = buildPublishDraft(QUIZ_FIELDS_NO_SECTION, "   ", "quiz");
+  it("传入蓝图标题 preferredTitle 时优先采用，不再被「一、单项选择题」盖掉", () => {
+    const genericSection: FormItem = { type: "section", id: "sec-1", title: "一、单项选择题" };
+    const result = buildPublishDraft(
+      [genericSection, SINGLE],
+      "出一份高三数学综合测评卷",
+      "quiz",
+      [],
+      undefined,
+      "高三数学综合测评卷",
+    );
     if (!result.ok) throw new Error(result.message);
-    expect(result.request.title).toBe(DEFAULT_FORM_TITLE);
-    expect(result.request.schema.meta.title).toBe(DEFAULT_FORM_TITLE);
+    expect(result.title).toBe("高三数学综合测评卷");
+    expect(result.request.title).toBe("高三数学综合测评卷");
+    expect(result.request.schema.meta.title).toBe("高三数学综合测评卷");
+  });
+
+  it("无蓝图标题且分节名仅为题型/泛化占位（选择题（单选）、一、单项选择题等）时跳过并使用明确指定的标题", () => {
+    for (const heading of [
+      "选择题（单选）",
+      "一、单项选择题",
+      "一、单选题",
+      "二、多选题",
+      "二、多项选择题（每题 6 分）",
+      "三、填空题",
+      "四、解答题",
+      "第一部分：选择题（共 8 题）",
+      "全部题目",
+      "基础",
+      "Section 1",
+    ]) {
+      expect(isGenericSectionTitle(heading), heading).toBe(true);
+    }
+    for (const topicHeading of [
+      "第一部分：牛顿定律",
+      "函数性质巩固",
+      "初二数学·二次函数随堂测",
+      "Calculus 导数小测",
+    ]) {
+      expect(isGenericSectionTitle(topicHeading), topicHeading).toBe(false);
+    }
+
+    const sec1: FormItem = { type: "section", id: "sec-1", title: "选择题（单选）" };
+    const sec2: FormItem = { type: "section", id: "sec-2", title: "二、填空题" };
+    const result = buildPublishDraft([sec1, SINGLE, sec2], "标题：高三数学综合测评卷", "quiz");
+    if (!result.ok) throw new Error(result.message);
+    expect(result.title).toBe("高三数学综合测评卷");
+    expect(result.request.title).toBe("高三数学综合测评卷");
+    expect(result.request.schema.meta.title).toBe("高三数学综合测评卷");
   });
 });
 
@@ -414,16 +474,27 @@ describe("契约门禁", () => {
     expect(createFormRequestSchema.safeParse(result.request).success).toBe(true);
   });
 
+  it("保存巩固练习时传回选定的原卷版本，不串进问卷或卷面", () => {
+    const source = { sourceFormId: "original", sourceVersionId: "original-2" };
+    const quiz = buildPublishDraft(QUIZ_FIELDS, REQUIREMENT, "quiz", [], source);
+    const survey = buildPublishDraft(QUIZ_FIELDS, REQUIREMENT, "survey", [], source);
+    if (!quiz.ok || !survey.ok) throw Error("草稿应可保存");
+    expect(quiz.request).toMatchObject({ derivedFrom: "original", derivedFromVersionId: "original-2" });
+    expect(JSON.stringify(quiz.request.schema)).not.toContain("original-2");
+    expect(survey.request).not.toHaveProperty("derivedFromVersionId");
+    expect(survey.request).not.toHaveProperty("derivedFrom");
+  });
+
   it("第 5 参数 derivedFrom 非空时写入 request.derivedFrom 并通过契约校验", () => {
     const withoutDerived = buildPublishDraft(QUIZ_FIELDS, REQUIREMENT, "quiz", []);
     if (!withoutDerived.ok) throw new Error(withoutDerived.message);
     expect(Object.hasOwn(withoutDerived.request, "derivedFrom")).toBe(false);
 
-    const blankDerived = buildPublishDraft(QUIZ_FIELDS, REQUIREMENT, "quiz", [], "   ");
+    const blankDerived = buildPublishDraft(QUIZ_FIELDS, REQUIREMENT, "quiz", [], { sourceFormId: "   " });
     if (!blankDerived.ok) throw new Error(blankDerived.message);
     expect(Object.hasOwn(blankDerived.request, "derivedFrom")).toBe(false);
 
-    const withDerived = buildPublishDraft(QUIZ_FIELDS, REQUIREMENT, "quiz", [], "form-source-1");
+    const withDerived = buildPublishDraft(QUIZ_FIELDS, REQUIREMENT, "quiz", [], { sourceFormId: "form-source-1" });
     if (!withDerived.ok) throw new Error(withDerived.message);
     expect(withDerived.request.derivedFrom).toBe("form-source-1");
     expect(createFormRequestSchema.safeParse(withDerived.request).success).toBe(true);
@@ -438,10 +509,14 @@ describe("formatGateErrors", () => {
     repair: code,
   });
 
-  it("三条以内原样列出，格式与服务端一致（code@path）", () => {
+  it("题号跳过分节，仍能准确指出缺答案的题", () => {
+    expect(formatGateErrors([error("E_ANSWER_MISSING", "items[1].answer")],
+      [{ type: "section" }, { type: "single" }])).toBe("第 1 题 · 请补全答案并检查允许误差");
+  });
+  it("缺少题目清单时用条目位置和修改提示", () => {
     expect(
       formatGateErrors([error("E_ANSWER_MISSING", "items[0].answer"), error("E_SCORE_SUM", "meta.totalScore")]),
-    ).toBe("E_ANSWER_MISSING@items[0].answer、E_SCORE_SUM@meta.totalScore");
+    ).toBe("第 1 项 · 请补全答案并检查允许误差；题目分值之和与总分不一致");
   });
 
   it("超过三条折成（共 N 处），不把真正要看的那条挤掉", () => {
@@ -452,7 +527,18 @@ describe("formatGateErrors", () => {
       error("E_SCORE_SUM", "items[3].score"),
     ]);
     expect(text).toBe(
-      "E_ANSWER_MISSING@items[0].answer、E_ANSWER_MISSING@items[1].answer、E_ANSWER_MISSING@items[2].answer（共 4 处）",
+      "第 1 项 · 请补全答案并检查允许误差；第 2 项 · 请补全答案并检查允许误差；第 3 项 · 请补全答案并检查允许误差（共 4 处）",
     );
   });
+});
+
+it("教师选择的逐空判分模式随草稿通过接口校验，仅用于测验", () => {
+  const field = { ...FILL, answer: ["8","2:3"], fillModes: ["decimal","ratio"] } as const;
+  const built = buildPublishDraft([field], "两空", "quiz");
+  if (!built.ok) throw new Error(built.message);
+  const wire = createFormRequestSchema.parse(built.request);
+  expect(wire.schema.items[0]).toMatchObject({ answer: ["8","2:3"], fillModes: ["decimal","ratio"] });
+  const survey = buildPublishDraft([field], "问卷", "survey");
+  if (!survey.ok) throw new Error(survey.message);
+  expect(survey.request.schema.items[0]).not.toHaveProperty("fillModes");
 });

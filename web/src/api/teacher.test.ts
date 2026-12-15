@@ -153,3 +153,131 @@ describe("teacherApi.undoDraft", () => {
     expect(result.data.undone).toBe(false);
   });
 });
+
+describe("teacherApi.rewriteExplanation", () => {
+  it("POST /api/items/rewrite-explanation，带 CSRF 头与题干/新答案载荷", async () => {
+    const captured: Captured[] = [];
+    const api = apiFor(
+      jsonResponse({
+        ok: true,
+        explanation: "由题意选 a。",
+        source: "mock",
+        promptVersion: "explain.v1",
+      }),
+      captured,
+    );
+
+    const request = {
+      item: {
+        id: "q_rewrite_1",
+        type: "single" as const,
+        title: "1+1=?",
+        required: true,
+        options: [
+          { id: "a", text: "2" },
+          { id: "b", text: "3" },
+        ],
+        answer: "a",
+        score: 5,
+      },
+      verifyReason: "1+1=2 对应选项 a",
+    };
+    const result = await api.rewriteExplanation(request);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data.explanation).toBe("由题意选 a。");
+    const [sent] = captured;
+    expect(sent?.url).toBe("/api/items/rewrite-explanation");
+    expect(sent?.init.method).toBe("POST");
+    expect(sent?.init.credentials).toBe("include");
+    const headers = sent?.init.headers as Record<string, string>;
+    expect(headers[CSRF_HEADER]).toBe(CSRF_HEADER_VALUE);
+    expect(JSON.parse(String(sent?.init.body))).toEqual(request);
+  });
+});
+
+describe("teacherApi.previewFigure", () => {
+  it("POST /api/figure/preview，带 CSRF 头且仅传题干/选项（零答案字段）", async () => {
+    const captured: Captured[] = [];
+    const api = apiFor(
+      jsonResponse({
+        ok: true,
+        status: "unsupported",
+        reason: "演示",
+        suggestion: "手工上传",
+        source: "mock",
+        promptVersion: "figure.v3",
+      }),
+      captured,
+    );
+
+    const request = {
+      itemId: "q_fig_1",
+      stem: "已知抛物线 y = x^2 - 2x",
+      options: ["(1, -1)", "(0, 0)"],
+    };
+    const result = await api.previewFigure(request);
+
+    expect(result.ok).toBe(true);
+    const [sent] = captured;
+    expect(sent?.url).toBe("/api/figure/preview");
+    expect(sent?.init.method).toBe("POST");
+    expect(sent?.init.credentials).toBe("include");
+    const headers = sent?.init.headers as Record<string, string>;
+    expect(headers[CSRF_HEADER]).toBe(CSRF_HEADER_VALUE);
+    expect(JSON.parse(String(sent?.init.body))).toEqual(request);
+  });
+});
+
+describe("配图取消", () => {
+  it("批量和单题生成、上传均把取消信号传给请求", async () => {
+    const calls: Captured[] = [];
+    const controller = new AbortController();
+    const { signal } = controller;
+    await apiFor(jsonResponse({}), calls).generateFigure("form", { itemId: "q_1", baseVersionId: "v_1" }, signal);
+    await apiFor(jsonResponse({}), calls).uploadAsset("form", new File(["abc"], "img.png"), signal);
+    await apiFor(jsonResponse({}), calls).previewFigure({ itemId: "q_1", stem: "绘制图像" }, signal);
+    expect(calls).toHaveLength(3);
+    controller.abort();
+    for (const call of calls) {
+      expect(call.init.signal).toBe(signal);
+      expect(call.init.signal?.aborted).toBe(true);
+    }
+  });
+
+  it("切题时仍在读取的文件不再发出上传请求", async () => {
+    const calls: Captured[] = [];
+    const controller = new AbortController();
+    const file = { size: 1, name: "img.png", arrayBuffer: async () => {
+      controller.abort();
+      return new ArrayBuffer(1);
+    } };
+    const result = await apiFor(jsonResponse({}), calls).uploadAsset("form", file, controller.signal);
+    expect(result.ok).toBe(false);
+    expect(calls).toHaveLength(0);
+  });
+});
+
+it("同题绘图设置按操作顺序写入，首笔失败不阻塞后续，其他题独立", async () => {
+  const calls: string[] = [];
+  let finish = (): void => { throw new Error("尚未发送"); };
+  const api = createTeacherApi(createHttpClient({ fetchImpl: async (url, init) => {
+    calls.push(`${init?.method} ${String(url).split("/").at(-1)}`);
+    if (calls.length === 1) return new Promise<Response>(resolve => {
+      finish = () => resolve(jsonResponse({}, 500));
+    });
+    return jsonResponse({ ok: true });
+  } }));
+  const first = api.saveFigureRecipe("form", "one", {
+    assetId: "image", alt: "", legend: [], spec: { templateId: "M01", a: 1, b: 0, c: 0, xMin: -2, xMax: 2,
+      showAxisOfSymmetry: false, showRoots: false, showVertex: false, showYIntercept: false },
+  });
+  const second = api.deleteFigureRecipe("form", "one");
+  await api.deleteFigureRecipe("form", "two");
+  expect(calls).toEqual(["PUT one", "DELETE two"]);
+  finish();
+  expect((await first).ok).toBe(false);
+  expect((await second).ok).toBe(true);
+  expect(calls).toEqual(["PUT one", "DELETE two", "DELETE one"]);
+});

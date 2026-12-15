@@ -15,7 +15,7 @@ import {
   summarizeBlueprint,
   type PlanResponse,
 } from "@intentform/schema";
-import { planForm } from "@intentform/llm";
+import { planFormWithMeta } from "@intentform/llm";
 
 import { describeZodError, readJsonBody, sendApiError, sendJson, type RouteContext } from "./http.ts";
 import { runWebSearch } from "./search.ts";
@@ -26,7 +26,7 @@ const MAX_BODY_BYTES = 64 * 1024;
 
 export async function handlePlan(ctx: RouteContext): Promise<void> {
   if (ctx.llm === undefined) {
-    sendApiError(ctx.res, "internal", "服务端未配置模型，无法规划蓝图");
+    sendApiError(ctx.res, "internal", "尚未设置生成方式，暂时无法生成出题计划");
     return;
   }
   const body = await readJsonBody(ctx, MAX_BODY_BYTES, "请求体过大");
@@ -58,29 +58,40 @@ export async function handlePlan(ctx: RouteContext): Promise<void> {
     return;
   }
 
-  // 联网参考：四道闸全过才外呼。离线模式（mock/replay/record）零调用，
-  // 回执恒为 off——这不是优化，是「评审机器上不产生任何外部请求」的保证。
-  const credentials = ctx.llm.search?.() ?? { baseUrl: "", apiKey: "" };
-  const search = await runWebSearch(
-    {
-      mode: ctx.llm.config.mode,
-      webSearch: webSearch === true,
-      credentials,
-      requirement: composed,
-    },
-    { logger: ctx.llm.logger },
-  );
-
+  if (ctx.res.destroyed) return;
+  const controller = new AbortController();
+  const onClose = (): void => {
+    if (!ctx.res.writableEnded) controller.abort();
+  };
+  ctx.res.on("close", onClose);
+  let searchHeader = "off";
   try {
-    const blueprint = await planForm(
+    // 联网参考：四道闸全过才外呼。离线模式（mock/replay/record）零调用，
+    // 回执恒为 off——这不是优化，是「评审机器上不产生任何外部请求」的保证。
+    const credentials = ctx.llm.search?.() ?? { baseUrl: "", apiKey: "" };
+    const search = await runWebSearch(
+      {
+        mode: ctx.llm.config.mode,
+        webSearch: webSearch === true,
+        credentials,
+        requirement: composed,
+      },
+      { logger: ctx.llm.logger, signal: controller.signal },
+    );
+    if (controller.signal.aborted) return;
+    searchHeader = search.status === "off" ? "off" : "on";
+    const planned = await planFormWithMeta(
       { config: ctx.llm.config, logger: ctx.llm.logger },
       {
         requirement: composed,
+        signal: controller.signal,
         ...(kind === undefined ? {} : { kind }),
         ...(reference === undefined ? {} : { reference }),
         ...(search.results.length === 0 ? {} : { searchResults: search.results }),
       },
     );
+    if (controller.signal.aborted || ctx.res.writableEnded || ctx.res.destroyed) return;
+    const { blueprint } = planned;
     const response: PlanResponse = {
       ok: true,
       kind: blueprint.kind,
@@ -89,15 +100,17 @@ export async function handlePlan(ctx: RouteContext): Promise<void> {
       requirement: composed,
       searchStatus: search.status,
       searchCount: search.results.length,
+      ...(planned.itemSpecNotice ? { itemSpecNotice: planned.itemSpecNotice } : {}),
+      ...(planned.legacyReplayNotice === undefined
+        ? {}
+        : { legacyReplayNotice: planned.legacyReplayNotice }),
     };
-    sendJson(ctx.res, 200, response, {
-      "x-intentform-search": search.status === "off" ? "off" : "on",
-    });
+    sendJson(ctx.res, 200, response, { "x-intentform-search": searchHeader });
   } catch (error) {
-    // 蓝图不合法是模型的问题，不是请求的问题：502（上游给不出可用结构）。
-    const message = error instanceof Error ? error.message : "蓝图生成失败";
-    sendApiError(ctx.res, "internal", message, {
-      "x-intentform-search": search.status === "off" ? "off" : "on",
-    });
+    if (controller.signal.aborted || ctx.res.writableEnded || ctx.res.destroyed) return;
+    const message = error instanceof Error ? error.message : "未能生成出题计划，请重试";
+    sendApiError(ctx.res, "internal", message, { "x-intentform-search": searchHeader });
+  } finally {
+    ctx.res.off("close", onClose);
   }
 }

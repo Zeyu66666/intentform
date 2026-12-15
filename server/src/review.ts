@@ -11,6 +11,7 @@
  * 本模块只是纯函数，不做开关判断——开关属于路由与展示策略。
  */
 
+import { formForDisplay } from "@intentform/schema";
 import type { FormItem, FormSchema, SubmitReviewItem } from "@intentform/schema";
 
 import { isJudgeableItem, judgeItem, type AnswerValue } from "./grading.ts";
@@ -22,7 +23,7 @@ function optionLabel(item: Extract<FormItem, { type: "single" | "multi" }>, id: 
   const option = item.options.find((candidate) => candidate.id === id);
   // 找不到选项（旧版答案引用了已删除的选项）时原样显示 id：
   // 显示「（未知选项）」会让教师以为学生答了个不存在的东西，而实际是改版后的孤儿引用。
-  return option?.text ?? id;
+  return option?.text ?? "选项已不存在";
 }
 
 /** 标准答案的可读文本；简答/量表没有答案，返回空串。 */
@@ -81,7 +82,7 @@ export function buildSubmitReview(
   answers: Readonly<Record<string, AnswerValue>>,
 ): readonly SubmitReviewItem[] {
   const review: SubmitReviewItem[] = [];
-  for (const item of schema.items) {
+  for (const item of formForDisplay(schema).items) {
     if (item.type === "section") continue;
     const value = answers[item.id];
     const explanation = "explanation" in item ? item.explanation : undefined;

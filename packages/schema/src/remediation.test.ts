@@ -58,6 +58,9 @@ function assertBlueprintInvariants(result: ReturnType<typeof buildRemedialPlan>,
   const bp = result.blueprint;
   expect(bp.kind).toBe("quiz");
   expect(bp.totalScore).toBe(bp.totalCount * 5);
+  expect(bp.items).toHaveLength(bp.totalCount);
+  expect(bp.items?.every(item => item.score === 5 && item.action.trim() !== "")).toBe(true);
+  expect(bp.items?.every(item => item.type === "short" ? item.rubric?.includes("2 分") : !item.rubric)).toBe(true);
 
   const sectionSum = bp.sections.reduce((acc, s) => acc + s.count, 0);
   expect(sectionSum).toBe(bp.totalCount);
@@ -211,6 +214,30 @@ describe("buildRemedialPlan", () => {
     expect(result.weakSummary).toContain("对称轴与单调性");
   });
 
+  it("只引用所选知识点与能力的误选，没数据时不拿其他题代替", () => {
+    const result = buildRemedialPlan({
+      ...baseInput, targets: [{ objectiveId: "kp_vertex", bloom: "understand" }],
+    });
+    expect(result.blueprint.styleNotes).toContain("暂无数据");
+    expect(result.requirement).not.toMatch(/顶点坐标」|判别式大于零|35%|高频误选/u);
+    expect(result.weakSummary).not.toContain("误选");
+  });
+
+  it("同一考点选择两种能力时按所占分值合算，不能把最低一格当作整体结果", () => {
+    const result = buildRemedialPlan({
+      ...baseInput,
+      targets: [{ objectiveId: "kp_vertex", bloom: "apply" }, { objectiveId: "kp_vertex", bloom: "analyze" }],
+      masteryMatrix: makeMatrix([makeRow("kp_vertex", "二次函数顶点坐标", 0.4, {
+        apply: { itemCount: 1, earnedScore: 2, possibleScore: 10, rate: 0.2 },
+        analyze: { itemCount: 3, earnedScore: 27, possibleScore: 30, rate: 0.9 },
+      })]),
+    });
+    expect(result.blueprint.styleNotes).toContain("72.5%");
+    expect(result.blueprint.styleNotes).toContain("65%");
+    expect(result.blueprint.styleNotes).not.toContain("错误率");
+    expect(result.requirement).not.toMatch(/聚合|配额|蓝图|kp_vertex/u);
+  });
+
   it("去重重复 target objectiveId 并合并同一知识点下的多个 bloom 层级", () => {
     const result = buildRemedialPlan({
       ...baseInput,
@@ -226,6 +253,33 @@ describe("buildRemedialPlan", () => {
     const kpIds = result.blueprint.knowledgePoints.map((kp) => kp.id);
     expect(kpIds.filter((id) => id === "kp_vertex")).toHaveLength(1);
     expect(result.blueprint.styleNotes).toContain("应用/分析");
+  });
+
+  it("按所选能力逐题安排，简答考查重点，错选只用于相关题目", () => {
+    const result = buildRemedialPlan({ ...baseInput, targets: [
+      { objectiveId: "kp_vertex", bloom: "apply" }, { objectiveId: "kp_vertex", bloom: "analyze" },
+      { objectiveId: "kp_vertex", bloom: "evaluate" }, { objectiveId: "kp_vertex", bloom: "create" },
+      { objectiveId: "kp_axis", bloom: "understand" },
+    ] });
+    const items = result.blueprint.items ?? [];
+    expect(items.filter(item => item.knowledgePoint === "kp_vertex")).toHaveLength(4);
+    expect(items.some(item => item.action.includes("构造"))).toBe(true);
+    expect(items.find(item => item.type === "short")?.section).toBe(1);
+    expect(items.filter(item => item.section === 2).map(item => item.knowledgePoint)).toEqual(["kp_zero"]);
+    expect(items.filter(item => item.pitfall?.includes("(-2, -3)")).map(item => item.knowledgePoint)).toEqual(["kp_vertex"]);
+    expect(JSON.stringify(items)).not.toContain("1 个实根");
+  });
+
+  it("单个考点连续练习 3 至 20 题时，题目要求有区分，题数、分值、难度与题型逐条对应", () => {
+    for (let count = 3; count <= LIMITS.remedialQuestionsMax; count++) {
+      const result = buildRemedialPlan({ ...baseInput, objectives: baseInput.objectives.slice(0, 1),
+        targets: [{ objectiveId: "kp_vertex", bloom: "apply" }], totalCount: count,
+        masteryMatrix: makeMatrix(baseInput.masteryMatrix.rows.slice(0, 1)),
+      });
+      assertBlueprintInvariants(result, new Set(["kp_vertex"]));
+      expect(new Set(result.blueprint.items?.map(item => item.action)).size).toBe(count);
+      expect(result.blueprint.items?.filter(item => item.pitfall)).toHaveLength(1);
+    }
   });
 
   it("在 3..20 全部合法题量与越界钳制下均满足 >= 70% 目标占比与 blueprintSchema 契约", () => {
@@ -312,6 +366,13 @@ describe("buildRemedialPlan", () => {
 });
 
 describe("compareMasteryMatrices", () => {
+  it("两份试卷的默认名称相同不能说明考点相同", () => {
+    const before = makeMatrix([makeRow("kp_old", "知识点 1", 0.4)]);
+    const after = makeMatrix([makeRow("kp_new", "知识点 1", 0.8)]);
+    expect(compareMasteryMatrices(before, after)[0]).toMatchObject({ beforeRate: null, delta: null });
+  });
+
+
   it("优先按 objectiveId 匹配并精确到 4 位小数", () => {
     const before = makeMatrix([
       makeRow("kp_1", "二次函数顶点", 0.4),

@@ -1,7 +1,7 @@
 /**
- * 左栏：需求输入 + 3 个预置需求 + 生成 / 取消。
+ * 左栏：需求输入 + 3 个示例要求 + 生成 / 取消。
  *
- * 预置需求的文本**必须**来自 `@intentform/schema` 的 `GENERATE_PRESETS`：
+ * 示例要求的文本**必须**来自 `@intentform/schema` 的 `GENERATE_PRESETS`：
  * 回放文件的 hash 把需求原文算进去了，前端抄一份副本，改一个错别字就换一个 hash，
  * 回放当场未命中（见 `packages/schema/src/presets.ts` 顶部注释）。
  */
@@ -39,6 +39,7 @@ export interface RequirementPanelProps {
   readonly onKindChange: (kind: FormKind) => void;
   readonly onRequirementChange: (value: string) => void;
   readonly onStart: () => void;
+  readonly preparing?: boolean;
   readonly onCancel: () => void;
   readonly onReset: () => void;
   /** 假数据模式的提示语；生产（live）为 null。 */
@@ -49,7 +50,7 @@ export interface RequirementPanelProps {
    */
   readonly preStepSlot?: JSX.Element | null;
   /**
-   * 「先看蓝图再生成」开关（A-02 文档里的入口）。默认开：走两阶段。
+   * 「先确认出题计划」开关（A-02 文档里的入口）。默认开：走两阶段。
    * 关掉时跳过规划，直接逐字段生成——两阶段对照因此不会出现，界面如实说明。
    */
   readonly planFirst: boolean;
@@ -94,6 +95,7 @@ export function RequirementPanel({
   onKindChange,
   onRequirementChange,
   onStart,
+  preparing = false,
   onCancel,
   onReset,
   demoNotice,
@@ -113,8 +115,9 @@ export function RequirementPanel({
   const length = requirement.length;
   const overLimit = length > LIMITS.requirementMaxChars;
   const streaming = status === "streaming";
-  const canStart = requirement.trim() !== "" && !overLimit && !streaming;
-  const canReset = status !== "idle" && !streaming;
+  const readingReference = referenceUpload.status === "loading";
+  const canStart = requirement.trim() !== "" && !overLimit && !streaming && !readingReference;
+  const canReset = !streaming && (status !== "idle" || requirement !== "" || preStepSlot !== null || referenceUpload.status !== "idle");
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 overflow-y-auto p-2">
@@ -150,7 +153,7 @@ export function RequirementPanel({
       </div>
 
       <section className="flex flex-col gap-1">
-        <h3 className="m-0 text-xs font-semibold text-muted">预置需求</h3>
+        <h3 className="m-0 text-xs font-semibold text-muted">示例要求</h3>
         {GENERATE_PRESETS.map((preset) => (
           <button
             key={preset.id}
@@ -246,7 +249,7 @@ export function RequirementPanel({
 
             {referenceUpload.status === "idle" ? (
               <p className="m-0 text-xs text-muted">
-                最多 {Math.floor(REFERENCE_UPLOAD_MAX_BYTES / (1024 * 1024))} MiB，提取后最多{" "}
+                最多 {Math.floor(REFERENCE_UPLOAD_MAX_BYTES / (1024 * 1024))} MB，提取后最多{" "}
                 {PLAN_REFERENCE_MAX_CHARS} 字
               </p>
             ) : null}
@@ -297,24 +300,24 @@ export function RequirementPanel({
               onPlanFirstChange(event.target.checked);
             }}
           />
-          先看蓝图再生成
+          先确认出题计划
         </label>
         <p className="m-0 text-xs text-muted">
-          {planFirst ? "先规划结构，确认后逐字段生成" : "跳过蓝图，直接逐字段生成（不会出现蓝图对照）"}
+          {planFirst ? kind === "survey" ? "可先调整题型和题量" : "可先调整题型、题量和分值" : "按当前要求直接生成题目"}
         </p>
-        <label className="flex min-h-[44px] items-center gap-2 text-sm text-ink">
+        {kind === "survey" ? null : <label className="flex min-h-[44px] items-center gap-2 text-sm text-ink">
           <input
             type="checkbox"
             data-testid="verify-answers"
             className="size-4 accent-accent"
             checked={verifyAnswers}
-            disabled={streaming || kind === "survey"}
+            disabled={streaming}
             onChange={(event) => {
               onVerifyAnswersChange?.(event.target.checked);
             }}
           />
           独立核对答案
-        </label>
+        </label>}
       </section>
 
       <section className="flex flex-col gap-1">
@@ -345,16 +348,16 @@ export function RequirementPanel({
             data-testid="generate-start"
             className="w-full rounded-sm bg-accent px-2 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
           >
-            {streaming ? "生成中…" : "生成表单"}
+            {streaming ? "生成中…" : readingReference ? "等待参考卷解析…" : "生成表单"}
           </button>
         )}
         <button
           type="button"
           onClick={onCancel}
-          disabled={!streaming}
+          disabled={!streaming && !preparing}
           className="w-full rounded-sm border border-danger px-2 py-1 text-sm text-danger disabled:cursor-not-allowed disabled:opacity-30"
         >
-          取消生成
+          {preparing ? "取消准备" : "取消生成"}
         </button>
         <button
           type="button"

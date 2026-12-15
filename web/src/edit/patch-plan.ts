@@ -18,6 +18,8 @@
 
 import {
   LIMITS,
+  FILL_MODE_LABELS,
+  compareExplicitFill,
   applyPatch,
   formItemSchema,
   type AnswerPayload,
@@ -222,7 +224,7 @@ export function findItem(items: readonly FormItem[], itemId: string): FormItem |
  */
 export function resolveSelection(schema: FormSchema, selectedItemId: string | null): FormItem | null {
   const found = selectedItemId === null ? null : findItem(schema.items, selectedItemId);
-  return found ?? schema.items[0] ?? null;
+  return found ?? schema.items.find(item => item.type !== "section") ?? schema.items[0] ?? null;
 }
 
 /** Schema 里现有的答案；没有答案时 `null`（与"答案是空串"区分开）。 */
@@ -478,10 +480,10 @@ export function planPatch(state: EditState): PatchPlan {
       const seen = new Set<string>();
       for (const option of options) {
         if (!LIMITS.shortIdPattern.test(option.id)) {
-          return reject("invalid-input", `${question}的选项 id「${option.id}」只能用小写字母/数字/下划线/连字符`);
+          return reject("invalid-input", `${question}的选项编号无效，请删除对应选项后重新添加`);
         }
         if (seen.has(option.id)) {
-          return reject("invalid-input", `${question}的选项 id「${option.id}」重复`);
+          return reject("invalid-input", `${question}的选项编号重复，请删除重复选项后重新添加`);
         }
         seen.add(option.id);
         if (option.text === "") {
@@ -539,6 +541,15 @@ export function planPatch(state: EditState): PatchPlan {
         case "fill":
           if (payload.answer.length === 0 || payload.answer.some((blank) => blank.trim() === "")) {
             return reject("invalid-input", `${question}的填空答案不能有空`);
+          }
+          if (payload.fillModes && payload.fillModes.length !== payload.answer.length) {
+            return reject("invalid-input", `${question}的判分方式必须和答案逐空对应`);
+          }
+          for (const [index, mode] of (payload.fillModes ?? []).entries()) {
+            const value = payload.answer[index] ?? "";
+            if (mode !== "text" && !compareExplicitFill(value, value, mode)) {
+              return reject("invalid-input", `${question}第 ${index + 1} 空答案不符合「${FILL_MODE_LABELS[mode]}」`);
+            }
           }
           break;
         case "number": {

@@ -174,7 +174,7 @@ const bodies: readonly (SseEventBody | "heartbeat")[] = [
   { type: "field", index: 6, node: items.scale, tMs: 2_620 },
   { type: "usage", promptTokens: 812, completionTokens: 466, ms: 940 },
   { type: "phase", phase: "validate", ts: BASE_TS + 3_560 },
-  { type: "thinking", kind: "summary", delta: "8 个节点全部通过 R1–R8 校验，1 处错误已由修复环解决。" },
+  { type: "thinking", kind: "summary", delta: "已完成检查，自动修复了 1 处问题。" },
   { type: "phase", phase: "done", ts: BASE_TS + 4_120 },
   {
     type: "done",

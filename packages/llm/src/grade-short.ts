@@ -108,13 +108,13 @@ export async function aiGradeShort(input: AiGradeInput): Promise<AiGradeResult> 
   if (input.config.mode === "mock") {
     return {
       score: Math.floor(input.maxScore / 2),
-      rationale: "mock：按满分一半给出的演示建议，不代表真实评分",
+      rationale: "演示评分固定为满分的一半，未评阅学生作答。请自行核定分数。",
       source: "mock",
       promptVersion: AI_GRADE_PROMPT_VERSION,
     };
   }
   if (input.config.mode === "replay") {
-    throw new LlmError("llm_config", "AI 辅助评分还没有回放录像（grade.v1），请用 live 或 mock");
+    throw new LlmError("llm_config", "暂时没有可回放的评分记录。请切换到在线生成或离线演示。");
   }
 
   let text = "";
@@ -124,8 +124,9 @@ export async function aiGradeShort(input: AiGradeInput): Promise<AiGradeResult> 
       apiKey: input.config.apiKey ?? "",
       model: input.config.model,
       timeoutMs: input.config.timeoutMs,
+      idleTimeoutMs: input.config.idleTimeoutMs,
       maxTokens: input.config.maxTokens,
-      temperature: input.config.temperature,
+      reasoningEffort: input.config.reasoningEffort,
       seed: input.config.seed,
       ...(input.fetchImpl === undefined ? {} : { fetchImpl: input.fetchImpl }),
     },

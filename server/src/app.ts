@@ -23,9 +23,12 @@ import {
   handleDeleteFigureRecipe,
   handleGenerateFigure,
   handleListFigureRecipes,
+  handlePreviewFigure,
   handleRenderFigure,
   handleSaveFigureRecipe,
 } from "./figure-route.ts";
+import { handleRewriteExplanation } from "./explain-route.ts";
+import { handleRegenerateItems } from "./regenerate-route.ts";
 import { checkCsrf, corsHeadersFor } from "./csrf.ts";
 import type { Db } from "./db/index.ts";
 import { isMutatingMethod, type ServerEnv } from "./env.ts";
@@ -35,7 +38,11 @@ import { handleGetFormSettings, handleUpdateFormSettings } from "./settings-rout
 import { handleGradeSubmission } from "./grade-route.ts";
 import { handleAiGrade } from "./ai-grade-route.ts";
 import { handleRemedialBlueprint } from "./remedial-route.ts";
-import { handleGetLlmSettings, handleUpdateLlmSettings } from "./llm-settings-route.ts";
+import {
+  handleGetLlmSettings,
+  handleListLlmModels,
+  handleUpdateLlmSettings,
+} from "./llm-settings-route.ts";
 import {
   handleCreateForm,
   handleDeleteForm,
@@ -85,9 +92,36 @@ export const ROUTES: readonly RouteDef[] = [
     handler: handleExtractReference,
     rateLimit: { name: "reference", limitPerWindow: (env) => env.rateGeneratePerMin },
   },
+  // #3：答案修正后按最新标准答案重写单题解析（须登录教师、不写库、受限流保护）。
+  {
+    method: "POST",
+    pattern: "/api/items/rewrite-explanation",
+    handler: handleRewriteExplanation,
+    rateLimit: { name: "rewrite-explanation", limitPerWindow: (env) => env.rateSuggestPerMin },
+  },
+  // A2：单题原地重生成与蓝图缺题补齐（须登录教师、不写库、受限流保护）。
+  {
+    method: "POST",
+    pattern: "/api/items/regenerate",
+    handler: handleRegenerateItems,
+    rateLimit: { name: "regenerate-items", limitPerWindow: (env) => env.rateGeneratePerMin },
+  },
+  // #5：生成后自动免落库学科配图预览（须登录教师、零答案泄漏、受队列与限流保护）。
+  {
+    method: "POST",
+    pattern: "/api/figure/preview",
+    handler: handlePreviewFigure,
+    rateLimit: { name: "figure-preview", limitPerWindow: (env) => env.rateSuggestPerMin },
+  },
 
   { method: "GET", pattern: "/api/settings/llm", handler: handleGetLlmSettings },
   { method: "POST", pattern: "/api/settings/llm", handler: handleUpdateLlmSettings },
+  {
+    method: "POST",
+    pattern: "/api/settings/llm/models",
+    handler: handleListLlmModels,
+    rateLimit: { name: "llm-models", limitPerWindow: (env) => env.rateSuggestPerMin },
+  },
   { method: "POST", pattern: "/api/forms", handler: handleCreateForm },
   { method: "GET", pattern: "/api/forms", handler: handleListForms },
   { method: "GET", pattern: "/api/forms/:id", handler: handleGetForm },

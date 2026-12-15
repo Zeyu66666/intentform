@@ -8,16 +8,17 @@
  * 唯一必须区分的差异是**持久化**：只有 `record` 往 `fixtures/replays/` 写文件。
  */
 
-import { createFixtureMeta, readFixture, writeFixture } from "./fixtures.ts";
-import type { FixtureChunk, WriteFixtureResult } from "./fixtures.ts";
+import { REPLAY_MISS_HINT, createFixtureMeta, tryReadFixture, writeFixture } from "./fixtures.ts";
+import type { FixtureChunk, LoadedFixture, WriteFixtureResult } from "./fixtures.ts";
 import { LlmError } from "./errors.ts";
+import { LEGACY_PROMPT_VERSIONS, replayPromptVersions } from "./config.ts";
 import type { LlmRuntimeConfig, ReplaySpeed } from "./config.ts";
 import type { FetchLike, ProviderConfig, TokenUsage } from "./provider.ts";
 import { streamChatCompletion } from "./provider.ts";
-import { buildMessages } from "./prompt.ts";
+import { buildMessages, hasItemSpecSupport } from "./prompt.ts";
 import type { ChatMessage } from "./provider.ts";
-import { replayKey } from "./replay-key.ts";
-import { SCHEMA_VERSION, type FormBlueprint } from "@intentform/schema";
+import { blueprintFingerprint, replayKey } from "./replay-key.ts";
+import { SCHEMA_VERSION, parseBlueprint, type FormBlueprint } from "@intentform/schema";
 
 export type SourceLabel = "live" | "record" | "replay" | "mock";
 
@@ -34,7 +35,16 @@ export interface UsageDelta {
   readonly tMs: number;
 }
 
-export type SourceDelta = ContentDelta | UsageDelta;
+export interface MetaDelta {
+  readonly kind: "meta";
+  /** 本次流实际命中的提示词版本（replay 兼容旧录像时可能不同于当前版本）。 */
+  readonly promptVersion: string;
+  /** 当旧录像按未绑定蓝图指纹的兼容键命中时为 true。 */
+  readonly legacyUnblueprinted?: boolean;
+  readonly tMs: number;
+}
+
+export type SourceDelta = ContentDelta | UsageDelta | MetaDelta;
 
 export interface StreamInput {
   readonly requirement: string;
@@ -42,7 +52,7 @@ export interface StreamInput {
   /** 本次生成开始的时间戳（`clock()`），用于算 `tMs`。 */
   readonly startedAt: number;
   /**
-   * 覆写 prompt 版本（省赛 R-06 的蓝图链路用 `plan.v3`）。
+   * 覆写 prompt 版本（省赛 R-06 的蓝图链路用 `plan.v4`）。
    * 它进回放键，所以蓝图与生成是**两个独立的键**，互不覆盖。
    */
   readonly promptVersion?: string;
@@ -103,8 +113,9 @@ function providerConfigOf(config: LlmRuntimeConfig, fetchImpl: FetchLike | undef
     apiKey: config.apiKey,
     model: config.model,
     timeoutMs: config.timeoutMs,
+    idleTimeoutMs: config.idleTimeoutMs,
     maxTokens: config.maxTokens,
-    temperature: config.temperature,
+    reasoningEffort: config.reasoningEffort,
     seed: config.seed,
     ...(fetchImpl === undefined ? {} : { fetchImpl }),
   };
@@ -176,7 +187,7 @@ export function createRecordSource(
           const dt = Math.max(0, Math.round(delta.tMs) - Math.round(lastTMs));
           lastTMs = delta.tMs;
           chunks.push({ d: delta.delta, dt });
-        } else {
+        } else if (delta.kind === "usage") {
           usage = delta.usage;
         }
         yield delta;
@@ -194,12 +205,15 @@ export function createRecordSource(
         promptVersion,
         schemaVersion: SCHEMA_VERSION,
         reference: input.reference,
+        blueprint: input.blueprint,
       });
       const meta = createFixtureMeta(chunks, {
         requirement: input.requirement,
         model: config.model,
         promptVersion,
         schemaVersion: SCHEMA_VERSION,
+        reference: input.reference,
+        blueprint: input.blueprint,
         upstream: config.upstreamLabel,
         recordedAt: new Date(clock()),
         usage,
@@ -222,7 +236,47 @@ export interface ReplaySourceOptions {
  * 未命中/损坏都由 `readFixture()` 抛 `LlmError`（码 `llm_config`，文案含
  * `REPLAY_MISS_HINT`）。**绝不降级成空流**——那会让前端显示一张空表单，
  * 而评委以为「模型生成了什么也没生成」。
+ *
+ * 版本兼容：先按当前提示词版本与蓝图指纹查；未命中再按 `LEGACY_PROMPT_VERSIONS`
+ * 声明的旧版本只读命中。只有未带逐题规格且蓝图与旧 `plan.v3` 录像原样一致时，
+ * 才允许只读兼容无蓝图指纹的旧生成录像；修改了蓝图或带 `items` 时绝不误用旧录像。
+ * 实际命中版本通过单次流的 `MetaDelta` 传递，不在 `DeltaSource` 实例上写共享可变状态。
  */
+async function matchesLegacyPlanBlueprint(
+  fixtureDir: string,
+  input: StreamInput,
+  model: string,
+): Promise<boolean> {
+  if (input.blueprint === undefined) return false;
+  const expectedFp = blueprintFingerprint(input.blueprint);
+  const planLegacyVersions = LEGACY_PROMPT_VERSIONS["plan.v4"] ?? [];
+  for (const planVersion of planLegacyVersions) {
+    const planHash = replayKey({
+      requirement: input.requirement,
+      model,
+      promptVersion: planVersion,
+      schemaVersion: SCHEMA_VERSION,
+      reference: input.reference,
+    });
+    const planFixture = await tryReadFixture(fixtureDir, planHash);
+    if (planFixture === null) continue;
+    if (planFixture.meta.promptVersion !== planVersion) continue;
+    const text = planFixture.chunks.map((chunk) => chunk.d).join("");
+    const trimmed = text.trim();
+    const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/iu.exec(trimmed);
+    try {
+      const raw = JSON.parse(fenced?.[1] ?? trimmed) as unknown;
+      const parsed = parseBlueprint(raw);
+      if (parsed.ok && blueprintFingerprint(parsed.blueprint) === expectedFp) {
+        return true;
+      }
+    } catch {
+      // 损坏的 plan 录像不视作匹配，防止掩盖异常或误用生成录像
+    }
+  }
+  return false;
+}
+
 export function createReplaySource(
   config: LlmRuntimeConfig,
   options: ReplaySourceOptions = {},
@@ -234,14 +288,89 @@ export function createReplaySource(
     label: "replay",
     async *stream(input: StreamInput): AsyncGenerator<SourceDelta, void, undefined> {
       const promptVersion = input.promptVersion ?? config.promptVersion;
-      const hash = replayKey({
-        requirement: input.requirement,
-        model: config.model,
-        promptVersion,
-        schemaVersion: SCHEMA_VERSION,
-        reference: input.reference,
-      });
-      const fixture = await readFixture(config.fixtureDir, hash);
+      const hasItemSpecs = (input.blueprint?.items?.length ?? 0) > 0;
+      if (hasItemSpecs && !hasItemSpecSupport(promptVersion)) {
+        throw new LlmError(
+          "llm_config",
+          `当前回放版本 ${promptVersion} 不支持逐题规格（blueprint.items），请升级到支持逐题规格的提示词版本后重录`,
+          { detail: `promptVersion=${promptVersion} does not support blueprint.items` },
+        );
+      }
+      const versions = replayPromptVersions(promptVersion).filter(
+        (version) => !hasItemSpecs || hasItemSpecSupport(version),
+      );
+      let fixture: LoadedFixture | null = null;
+      let usedVersion = promptVersion;
+      let legacyUnblueprinted = false;
+      for (const version of versions) {
+        const hash = replayKey({
+          requirement: input.requirement,
+          model: config.model,
+          promptVersion: version,
+          schemaVersion: SCHEMA_VERSION,
+          reference: input.reference,
+          blueprint: input.blueprint,
+        });
+        const candidate = await tryReadFixture(config.fixtureDir, hash);
+        if (candidate !== null) {
+          if (candidate.meta.promptVersion !== version) {
+            throw new LlmError(
+              "llm_config",
+              `回放录像损坏（${hash.slice(0, 8)}）：meta.promptVersion=${candidate.meta.promptVersion} 与命中版本 ${version} 不一致`,
+              { detail: `${hash}: meta.promptVersion=${candidate.meta.promptVersion}, expected=${version}` },
+            );
+          }
+          fixture = candidate;
+          usedVersion = version;
+          break;
+        }
+      }
+      if (
+        fixture === null &&
+        input.blueprint !== undefined &&
+        (input.blueprint.items?.length ?? 0) === 0
+      ) {
+        const legacyVersions = LEGACY_PROMPT_VERSIONS[promptVersion] ?? [];
+        if (
+          legacyVersions.length > 0 &&
+          (await matchesLegacyPlanBlueprint(config.fixtureDir, input, config.model))
+        ) {
+          for (const version of legacyVersions) {
+            const hash = replayKey({
+              requirement: input.requirement,
+              model: config.model,
+              promptVersion: version,
+              schemaVersion: SCHEMA_VERSION,
+              reference: input.reference,
+            });
+            const candidate = await tryReadFixture(config.fixtureDir, hash);
+            if (candidate !== null) {
+              if (candidate.meta.promptVersion !== version) {
+                throw new LlmError(
+                  "llm_config",
+                  `回放录像损坏（${hash.slice(0, 8)}）：meta.promptVersion=${candidate.meta.promptVersion} 与命中版本 ${version} 不一致`,
+                  { detail: `${hash}: meta.promptVersion=${candidate.meta.promptVersion}, expected=${version}` },
+                );
+              }
+              fixture = candidate;
+              usedVersion = version;
+              legacyUnblueprinted = true;
+              break;
+            }
+          }
+        }
+      }
+      if (fixture === null) {
+        throw new LlmError("llm_config", REPLAY_MISS_HINT, {
+          detail: `no fixture for prompt versions ${versions.join(", ")} under ${config.fixtureDir}`,
+        });
+      }
+      yield {
+        kind: "meta",
+        promptVersion: usedVersion,
+        ...(legacyUnblueprinted ? { legacyUnblueprinted: true } : {}),
+        tMs: 0,
+      };
 
       let elapsed = 0;
       for (const chunk of fixture.chunks) {
@@ -286,14 +415,14 @@ export interface MockLinesOptions {
 }
 
 export function mockLines(
-  requirement: string,
+  _requirement: string,
   kind: "quiz" | "survey" = "quiz",
   options?: MockLinesOptions,
 ): readonly string[] {
-  const title = requirement.trim().slice(0, 12).replace(/\s+/g, " ") || "未命名需求";
+  // 固定示例不得把教师的原始需求截进学生卷面。
   if (kind === "survey") {
     const lines = [
-      { type: "section", id: "sec_survey", title: `模拟问卷：${title}`, description: "mock 模式输出，仅用于联调" },
+      { type: "section", id: "sec_survey", title: "课程反馈", description: "本页使用演示题目。" },
       { type: "short", id: "s_feedback", title: "这次课程最有收获的一点是什么？", required: true, maxLength: 200 },
       { type: "scale", id: "s_confidence", title: "你对本章内容的掌握信心有多大？", required: true, min: 1, max: 5, labels: ["没把握", "很有把握"] },
       { type: "short", id: "s_suggest", title: "还有什么建议？", required: false, maxLength: 200 },
@@ -301,11 +430,11 @@ export function mockLines(
     return lines.map((line) => `${JSON.stringify(line)}\n`);
   }
   const lines = [
-    { type: "section", id: "sec_main", title: `模拟表单：${title}`, description: "mock 模式输出，仅用于联调" },
+    { type: "section", id: "sec_main", title: "基础练习", description: "本页使用演示题目。" },
     {
       type: "single",
       id: "q_single",
-      title: "示例单选题：$2+2$ 等于几？",
+      title: "计算 $2+2$，结果是多少？",
       required: true,
       score: 5,
       bloom: "remember",
@@ -315,7 +444,7 @@ export function mockLines(
         { id: "b", text: "4" },
       ],
       answer: "b",
-      explanation: "基础加法。",
+      explanation: "从 2 开始再数两个数，得到 4。",
     },
     // 故意写坏的一行。理由：《计划 v3.0》§2.4 的修复环（校验失败 → 回喂 → 重发）
     // 必须有可复现的素材，而三条回放 fixture 录的是模型一次写对（干净生成），
@@ -324,7 +453,7 @@ export function mockLines(
     {
       type: "single",
       id: MOCK_BROKEN_LINE_ID,
-      title: "示例单选题（故意写坏）：$3\\times3$ 等于几？",
+      title: "正方形的边长为 3 厘米，它的面积是多少平方厘米？",
       required: true,
       score: 5,
       // 两处真实模型常犯的错：
@@ -337,14 +466,14 @@ export function mockLines(
         { id: "b", text: "6" },
       ],
       answer: "c",
-      explanation: "bloom 与答案都是错的，用来演示修复环。",
+      explanation: "正方形的面积等于边长的平方，因此面积为 $3\\times3=9$ 平方厘米。",
     },
     // 空位必须能在公式里正常显示：模型常把整段算式包进 `$...$`，空位写成
     // `___`。KaTeX 会把连续下划线当坏下标，这里用它做回归素材。
     {
       type: "fill",
       id: "q_fill",
-      title: "示例填空题：$12-___=7$ 中填什么？",
+      title: "在横线上填入合适的数，$12-___=7$。",
       required: true,
       score: 5,
       bloom: "understand",
@@ -354,7 +483,7 @@ export function mockLines(
     {
       type: "number",
       id: "q_number",
-      title: "示例数值题：$\\sqrt{81}$ 等于多少？",
+      title: "求 $\\sqrt{81}$ 的值。",
       required: true,
       score: 5,
       bloom: "apply",
@@ -367,7 +496,7 @@ export function mockLines(
     {
       type: "short",
       id: "q_short",
-      title: "示例简答题：还有什么想补充的？\n（1）写一条建议；\n（2）说明理由。",
+      title: "用 12 根同样长的小棒围成一个长方形，每条边都由整根小棒组成。\n（1）列出所有可能的长和宽。\n（2）哪种围法面积最大？说明理由。",
       required: false,
       score: 5,
     },
@@ -376,7 +505,7 @@ export function mockLines(
           {
             type: "single",
             id: MOCK_DISPUTED_LINE_ID,
-            title: "示例核对题：$3\\times 4$ 等于几？",
+            title: "每袋有 3 个球，4 袋共有多少个球？",
             required: true,
             score: 5,
             bloom: "apply",
@@ -386,7 +515,7 @@ export function mockLines(
               { id: "b", text: "7" },
             ],
             answer: "b",
-            explanation: "故意写错为 7 以验证独立核对",
+            explanation: "请检查这里应使用加法还是乘法。",
           },
         ]
       : []),

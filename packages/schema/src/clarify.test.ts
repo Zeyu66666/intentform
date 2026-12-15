@@ -48,6 +48,13 @@ describe("detectMissingSlots", () => {
     expect(detectMissingSlots("出 5 道单选题，每题 4 分")).not.toContain("score");
   });
 
+  it("题号、时长和分数运算不能代替测验的题数和分值", () => {
+    expect(detectMissingSlots("数学测验，第 12 题为单选，限时20分钟")).toEqual(["count", "score"]);
+    expect(detectMissingSlots("初二数学测验，５ 道单项选择题，满分一百分")).toEqual([]);
+    expect(detectMissingSlots("数学测验，2道填空题，考查二分之一")).toEqual(["score"]);
+    expect(detectMissingSlots("数学测验，3道解答题，每题10分")).toEqual([]);
+    expect(detectMissingSlots("数学测验，题量：十，总分：一百，单选题")).toEqual([]);
+  });
   it("中文数字题量也算给了题量", () => {
     expect(detectMissingSlots("出十道判断题")).not.toContain("count");
     expect(detectMissingSlots("出两道简答题")).not.toContain("count");

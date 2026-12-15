@@ -10,7 +10,9 @@
 
 import {
   BLOOM_LEVELS,
+  LIMITS,
   blueprintSchema,
+  type RemedialBlueprintRequest,
   type BloomLevel,
   type FormBlueprint,
   type MasteryMatrix,
@@ -20,10 +22,14 @@ import {
 export const REMEDIAL_HANDOFF_STORAGE_KEY = "intentform:remedial-handoff" as const;
 
 const WEAK_THRESHOLD = 0.75;
-const MAX_REMEDIAL_TARGETS = 12;
+const MAX_REMEDIAL_TARGETS = LIMITS.remedialTargetsMax;
 
-export interface RemedialHandoff {
+export interface PracticeSource {
   readonly sourceFormId: string;
+  readonly sourceVersionId?: string;
+}
+
+export interface RemedialHandoff extends PracticeSource {
   readonly sourceTitle: string;
   readonly requirement: string;
   readonly blueprint: FormBlueprint;
@@ -112,16 +118,24 @@ export function toggleRemedialTarget(
   return [...targets, { objectiveId, bloom }];
 }
 
-/** 把补救卷交接包写入 `sessionStorage`。存储异常时静默忽略。 */
+/** 教师选择较多考点时，每个选择都要有位置。固定当前查看的测验版本。 */
+export function practiceRequest(versionId: string, selected: readonly RemedialTarget[]): RemedialBlueprintRequest {
+  const targets = selected.slice(0, MAX_REMEDIAL_TARGETS);
+  return { versionId, targets, totalCount: Math.max(LIMITS.remedialQuestionsDefault, targets.length) };
+}
+
+/** 只有交接成功才跳转，避免存储不可用时打开空白出题页。 */
 export function saveRemedialHandoff(
   handoff: RemedialHandoff,
   storage: StorageLike | null = defaultStorage(),
-): void {
-  if (storage === null) return;
+): boolean {
+  if (storage === null) return false;
   try {
+    storage.removeItem(REMEDIAL_HANDOFF_STORAGE_KEY);
     storage.setItem(REMEDIAL_HANDOFF_STORAGE_KEY, JSON.stringify(handoff));
+    return true;
   } catch {
-    // 隐私模式或存储受限时不影响当前界面，不抛出未捕获异常。
+    return false;
   }
 }
 
@@ -150,11 +164,13 @@ export function consumeRemedialHandoff(
   const record = parsed as Record<string, unknown>;
   const sourceFormId = record["sourceFormId"];
   const sourceTitle = record["sourceTitle"];
+  const versionId = record["sourceVersionId"];
   const requirement = record["requirement"];
   const weakSummary = record["weakSummary"];
   if (
     typeof sourceFormId !== "string" ||
     sourceFormId.trim() === "" ||
+    (versionId !== undefined && (typeof versionId !== "string" || !versionId.trim())) ||
     typeof sourceTitle !== "string" ||
     typeof requirement !== "string" ||
     requirement.trim() === "" ||
@@ -168,6 +184,7 @@ export function consumeRemedialHandoff(
 
   return {
     sourceFormId: sourceFormId.trim(),
+    ...(versionId !== undefined && { sourceVersionId: versionId.trim() }),
     sourceTitle,
     requirement,
     blueprint: blueprintResult.data,

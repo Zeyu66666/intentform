@@ -166,6 +166,8 @@ export function startServer(env: NodeJS.ProcessEnv = process.env): ReturnType<ty
       refreshLogger();
       return next;
     },
+    listModels: (input?: Parameters<typeof llmRuntime.listModels>[0]) =>
+      llmRuntime.listModels(input),
   };
   const api = createApiApp({ db, env: serverEnv, limiter, llm: llmDeps });
 

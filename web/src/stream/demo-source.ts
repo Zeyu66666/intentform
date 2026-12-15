@@ -9,7 +9,7 @@
 import { createFixtureStreamSource, type StreamSource } from "./source";
 
 export const DEMO_NOTICE =
-  "当前是假数据模式（?stream=fixture）：时间线由本地假帧驱动，尚未与后端联调。";
+  "正在展示本地示例，未连接生成服务。";
 
 export function createDemoStreamSource(delayMs = 40): StreamSource {
   return async function* demoSource(request) {

@@ -3,7 +3,7 @@
  *
  * 三条最容易被"顺手优化"掉的规则，在这里钉死：
  *   1. 401 → 给登录入口，且**不**自动跳转（`showLogin`，没有 navigate）；
- *   2. 400 → 服务端 `message` 原样透出（它带着 `E_X@items[3].answer` 的定位）；
+ *   2. 400 → 保留问题位置并说明解决办法；
  *   3. 学生路径只能来自 `API_PATHS.fill()`，前端不手写 `/f/`。
  */
 
@@ -51,11 +51,11 @@ describe("describePublishFailure", () => {
     );
   });
 
-  it("400：原样显示服务端 message（含 code@path 定位）", () => {
+  it("400：把旧服务返回的错误位置转换为可读的文字", () => {
     const message = "表单未通过发布校验：E_ANSWER_MISSING@items[3].answer";
     const view = describePublishFailure({ status: 400, code: "bad_request", message });
     expect(view.kind).toBe("gate");
-    expect(view.message).toBe(message);
+    expect(view.message).toBe("请先修改以下问题：第 4 项 · 请补全答案并检查允许误差");
     expect(view.showLogin).toBe(false);
   });
 
@@ -97,7 +97,7 @@ describe("describeDraftFailure", () => {
     });
     expect(view).toEqual({
       kind: "draft",
-      message: "表单未通过发布校验：E_OPTIONS_INVALID@items[2].options",
+      message: "请先修改以下问题：第 3 项 · 请填写 2 至 8 个互不重复的选项",
       showLogin: false,
     });
   });

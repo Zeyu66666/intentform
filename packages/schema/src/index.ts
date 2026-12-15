@@ -27,18 +27,32 @@ export * from "./errors.ts";
 export * from "./rules.ts";
 export * from "./latex.ts";
 export * from "./public-view.ts";
+export * from "./display.ts";
+export * from "./choice.ts";
 export * from "./sse-events.ts";
 export * from "./presets.ts";
 export * from "./clarify.ts";
 export * from "./blueprint.ts";
+export * from "./requested-structure.ts";
 export * from "./coverage.ts";
 export * from "./remediation.ts";
 export * from "./classroom.ts";
 export * from "./figure.ts";
+export * from "./figure-feedback.ts";
+export * from "./plot-data.ts";
+export * from "./optics.ts";
+export * from "./optical-conditions.ts";
+export * from "./piecewise.ts";
+export * from "./motion.ts";
 export * from "./api.ts";
 export * from "./patch.ts";
 export * from "./json-patch.ts";
+export * from "./fill-comparison.ts";
+export * from "./fill-suggestion.ts";
 export * from "./verify.ts";
+export * from "./quiz-review.ts";
+export * from "./rubric.ts";
+export * from "./subject-check.ts";
 
 /**
  * 生产装配：R7 使用真实的 KaTeX 校验。

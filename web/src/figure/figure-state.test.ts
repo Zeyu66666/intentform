@@ -18,6 +18,7 @@ import {
   loadFigureCandidate,
   receiveFigureOutcome,
   restoreFigureRecipe,
+  setKeepDifference,
   startAdopting,
   startFigureRequest,
   syncFigureContext,
@@ -67,6 +68,38 @@ const READY_RESPONSE: Extract<FigureGenerateResponse, { readonly status: "ready"
   source: "mock",
   promptVersion: "fig-v1",
 };
+
+it("旧预览带有题干没给的玻璃折射率时要先重绘", () => {
+  const initial = createInitialFigureState("q1", "光从玻璃射向空气，入射角为 41.8°。");
+  const spec: FigureSpec = { templateId:"P06", phenomenon:"both", incidentAngleDeg:41.8, n1:1.5, n2:1 };
+  const ready = loadFigureCandidate(initial,{...READY_RESPONSE,templateId:spec.templateId,spec});
+  expect(startAdopting(ready)).toBeNull();
+  expect(startAdopting(setKeepDifference(ready,true))).toBeNull();
+});
+
+it("重绘完成也不能把与题面角度不同的预览直接采用", () => {
+  const initial = createInitialFigureState("q1", "光从玻璃射向空气，入射角为 41.8°，玻璃折射率为 1.5。");
+  const spec: FigureSpec = { templateId:"P06", phenomenon:"both", incidentAngleDeg:41.8, n1:1.5, n2:1 };
+  const candidate = { ...READY_RESPONSE, templateId:spec.templateId, spec };
+  const ready = loadFigureCandidate(initial, candidate);
+  expect(startAdopting(ready)).not.toBeNull();
+  const wrong = { ...spec, incidentAngleDeg:55 };
+  const req = startFigureRequest(updateDraftSpec(ready,wrong),"","rerender");
+  const redrawn = receiveFigureOutcome(req.state,req.requestId,{
+    ok:true, data:{...candidate,spec:wrong},
+  });
+  expect(startAdopting(redrawn)).toBeNull();
+  const checked = setKeepDifference(redrawn,true);
+  expect(startAdopting(checked)).not.toBeNull();
+  expect(startAdopting(setKeepDifference(checked,false))).toBeNull();
+  expect(startAdopting(loadFigureCandidate(checked, {...candidate,spec:wrong}))).toBeNull();
+  const changed = updateDraftSpec(checked,spec);
+  expect(startAdopting(updateDraftSpec(changed,wrong))).toBeNull();
+  const rereq = startFigureRequest(checked,"","rerender");
+  expect(startAdopting(receiveFigureOutcome(rereq.state,rereq.requestId,{
+    ok:true,data:{...candidate,spec:wrong},
+  }))).toBeNull();
+});
 
 describe("figure-state 状态机与竞态保护", () => {
   it("初始状态为 idle，且处理 ready / clarify / unsupported 三种成功响应", () => {
@@ -209,6 +242,8 @@ describe("figure-state 状态机与竞态保护", () => {
       "新替代文本",
     );
     expect(edited.phase.status).toBe("ready");
+    expect(startAdopting(edited)).toBeNull();
+    expect(startAdopting(updateDraftSpec(edited, M01_SPEC))).not.toBeNull();
 
     const rerenderReq = startFigureRequest(edited, "", "rerender");
     expect(rerenderReq.state.phase.status).toBe("ready");
@@ -563,4 +598,22 @@ describe("figure-state 状态机与竞态保护", () => {
       expect(["math", "physics", "chemistry"]).toContain(FIGURE_TEMPLATE_META[id].subject);
     }
   });
+});
+
+it("选项或版本发生变化，旧候选和在途上传不得覆盖现有题目", () => {
+  const state = createInitialFigureState("q01","画图","v1-A");
+  const ready = loadFigureCandidate(state,READY_RESPONSE);
+  expect(syncFigureContext(ready,"q01","画图","v1-A")).toBe(ready);
+  const adopting = startAdopting(ready)!;
+  for (const context of ["v1-B","v2-A"]) {
+    const fresh = syncFigureContext(adopting.state,"q01","画图",context);
+    expect(fresh.phase.status).toBe("idle");
+    expect(finishAdoptingSuccess(fresh,adopting.requestId).applied).toBe(false);
+  }
+});
+
+it("旧候选带有受保护的顶点，必须先重新渲染再采用", () => {
+  const state = createInitialFigureState("q01","求二次函数顶点坐标");
+  const ready = loadFigureCandidate(state,READY_RESPONSE);
+  expect(startAdopting(ready)).toBeNull();
 });

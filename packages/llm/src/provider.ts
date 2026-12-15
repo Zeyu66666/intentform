@@ -8,6 +8,9 @@
  * 本文件只做「上游 → 事件」的翻译，不碰语义（NDJSON 校验在 generate.ts）。
  */
 
+import type { LlmReasoningEffort } from "@intentform/schema";
+
+import { DEFAULT_IDLE_TIMEOUT_MS } from "./config.ts";
 import { LlmError, redactSecrets, truncate } from "./errors.ts";
 import { asRecord, readArray, readNumber, readString, tryParseJson } from "./json.ts";
 import { LineSplitter } from "./line-splitter.ts";
@@ -41,10 +44,13 @@ export interface ProviderConfig {
   readonly baseUrl: string;
   readonly apiKey: string;
   readonly model: string;
-  /** 整条流的最长存活时间（含首包）。 */
+  /** 整条流的最长总存活时间（含首包）。 */
   readonly timeoutMs: number;
+  /** 相邻两次收到上游数据块之间的最大静默时长；缺省取 `Math.min(DEFAULT_IDLE_TIMEOUT_MS, timeoutMs)`。 */
+  readonly idleTimeoutMs?: number;
   readonly maxTokens: number;
-  readonly temperature: number;
+  /** 推理强度；`default` 或省略时请求体不带 `reasoning_effort`。 */
+  readonly reasoningEffort?: LlmReasoningEffort;
   /** DeepSeek 支持 `seed`；其它兼容实现可能不认，null 表示不发送。 */
   readonly seed: number | null;
   readonly fetchImpl?: FetchLike;
@@ -62,19 +68,217 @@ export function chatCompletionsUrl(baseUrl: string): string {
   return `${trimmed}/chat/completions`;
 }
 
+/** OpenAI 兼容模型列表端点：`${baseUrl}/models`。 */
+export function modelsListUrl(baseUrl: string): string {
+  const trimmed = baseUrl.replace(/\/+$/, "");
+  return `${trimmed}/models`;
+}
+
+export interface ModelsFetchInit {
+  readonly method: "GET";
+  readonly headers: Record<string, string>;
+  readonly signal: AbortSignal;
+}
+
+export type ModelsFetchLike = (url: string, init: ModelsFetchInit) => Promise<Response>;
+
+export interface ListUpstreamModelsOptions {
+  readonly baseUrl: string;
+  readonly apiKey?: string | null;
+  readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
+  readonly fetchImpl?: ModelsFetchLike;
+}
+
+const DEFAULT_MODELS_TIMEOUT_MS = 8_000;
+const MAX_MODELS_RESPONSE_BYTES = 512 * 1024;
+const MAX_MODEL_ID_CHARS = 120;
+const MAX_MODELS_COUNT = 200;
+
+const defaultModelsFetch: ModelsFetchLike = (url, init) =>
+  fetch(url, { ...init, redirect: "error" });
+
+async function readCappedText(response: Response, maxBytes: number): Promise<string> {
+  const body = response.body;
+  if (body === null) return "";
+  const reader = body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let bytesRead = 0;
+  let text = "";
+  try {
+    for (;;) {
+      const step = await reader.read();
+      if (step.done) break;
+      if (step.value === undefined) continue;
+      bytesRead += step.value.byteLength;
+      if (bytesRead > maxBytes) {
+        throw new LlmError("llm_invalid_output", "模型列表响应过大，请手动输入模型名", {
+          detail: `models response exceeded ${String(maxBytes)} bytes`,
+        });
+      }
+      text += decoder.decode(step.value, { stream: true });
+    }
+    text += decoder.decode();
+    return text;
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {
+      // 响应流已结束时忽略取消错误。
+    }
+  }
+}
+
+/** 从 OpenAI 兼容 `/models` 响应体提取去重排序后的模型 id 列表（兼容 `{ data: [{ id }] }` 与 `{ models: [{ id | name }] }`）。 */
+export function parseUpstreamModelsPayload(payload: unknown): readonly string[] {
+  const record = asRecord(payload);
+  if (record === undefined) {
+    throw new LlmError("llm_invalid_output", "上游 /models 响应不是 JSON 对象，请手动输入模型名", {
+      detail: "models payload is not an object",
+    });
+  }
+  const entries = readArray(record, "data") ?? readArray(record, "models");
+  if (entries === undefined) {
+    throw new LlmError("llm_invalid_output", "上游 /models 响应缺少 data 数组，请手动输入模型名", {
+      detail: "models payload missing data/models array",
+    });
+  }
+  const seen = new Set<string>();
+  const models: string[] = [];
+  for (const entry of entries) {
+    if (models.length >= MAX_MODELS_COUNT) break;
+    let candidate: string | undefined;
+    if (typeof entry === "string") {
+      candidate = entry;
+    } else {
+      const item = asRecord(entry);
+      candidate = item === undefined ? undefined : (readString(item, "id") ?? readString(item, "name"));
+    }
+    if (candidate === undefined) continue;
+    const trimmed = candidate.trim();
+    if (trimmed === "" || trimmed.length > MAX_MODEL_ID_CHARS || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    models.push(trimmed);
+  }
+  return models.sort((left, right) => left.localeCompare(right));
+}
+
+/**
+ * 拉取上游 OpenAI 兼容 `/models` 列表。
+ * 严格限制重定向（`redirect: "error"`）、8 秒超时与 512 KiB 响应体上限；所有日志与错误文案不泄漏 Key。
+ */
+export async function listUpstreamModels(
+  options: ListUpstreamModelsOptions,
+): Promise<readonly string[]> {
+  const fetchImpl: ModelsFetchLike = options.fetchImpl ?? defaultModelsFetch;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_MODELS_TIMEOUT_MS;
+  const external = options.signal;
+  if (external?.aborted === true) {
+    throw new LlmError("llm_cancelled", "拉取模型列表已取消", { detail: "signal already aborted" });
+  }
+
+  const controller = new AbortController();
+  const state: AbortState = { timedOut: false, cancelled: false };
+  const onExternalAbort = (): void => {
+    state.cancelled = true;
+    controller.abort();
+  };
+  external?.addEventListener("abort", onExternalAbort, { once: true });
+  const timer = setTimeout(() => {
+    state.timedOut = "total";
+    controller.abort();
+  }, timeoutMs);
+
+  const cleanup = (): void => {
+    clearTimeout(timer);
+    external?.removeEventListener("abort", onExternalAbort);
+  };
+
+  const trimmedKey = options.apiKey?.trim() ?? "";
+  const headers: Record<string, string> = {
+    accept: "application/json",
+    ...(trimmedKey === "" ? {} : { authorization: `Bearer ${trimmedKey}` }),
+  };
+
+  let response: Response;
+  try {
+    response = await fetchImpl(modelsListUrl(options.baseUrl), {
+      method: "GET",
+      headers,
+      signal: controller.signal,
+    });
+  } catch (error) {
+    cleanup();
+    if (state.timedOut !== false) {
+      throw new LlmError("llm_timeout", "拉取模型列表超时，请稍后重试或手动输入模型名", {
+        detail: `models timeout after ${String(timeoutMs)}ms`,
+        cause: error,
+      });
+    }
+    if (state.cancelled) {
+      throw new LlmError("llm_cancelled", "拉取模型列表已取消", { detail: "aborted by caller", cause: error });
+    }
+    const rawMsg = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+    throw new LlmError("llm_upstream", "无法连接模型端点，请检查网络或端点地址", {
+      detail: redactSecrets(truncate(rawMsg, 400), trimmedKey === "" ? [] : [trimmedKey]),
+      cause: error,
+    });
+  }
+
+  if (!response.ok) {
+    const snippet = await readSnippet(response);
+    cleanup();
+    const detail = `status=${String(response.status)} body=${redactSecrets(snippet, trimmedKey === "" ? [] : [trimmedKey])}`;
+    if (response.status === 401 || response.status === 403) {
+      throw new LlmError("llm_config", "上游认证失败，请填写有效的 API Key 后重试", { detail });
+    }
+    if (response.status === 404) {
+      throw new LlmError("llm_upstream", "该端点未提供 /models 模型列表接口，请手动输入模型名", { detail });
+    }
+    throw new LlmError("llm_upstream", `拉取模型列表失败（HTTP ${String(response.status)}）`, { detail });
+  }
+
+  let rawText: string;
+  try {
+    rawText = await readCappedText(response, MAX_MODELS_RESPONSE_BYTES);
+  } catch (error) {
+    cleanup();
+    if (error instanceof LlmError) throw error;
+    throw new LlmError("llm_upstream", "读取模型列表响应中断，请重试", {
+      detail: redactSecrets(truncate(String(error), 400), trimmedKey === "" ? [] : [trimmedKey]),
+      cause: error,
+    });
+  } finally {
+    cleanup();
+  }
+
+  const parsed = tryParseJson(rawText);
+  if (!parsed.ok) {
+    throw new LlmError("llm_invalid_output", "上游 /models 返回的不是合法 JSON，请手动输入模型名", {
+      detail: `invalid models JSON: ${truncate(rawText, 200)}`,
+    });
+  }
+  return parseUpstreamModelsPayload(parsed.value);
+}
+
 export function buildChatRequestBody(
-  config: Pick<ProviderConfig, "model" | "maxTokens" | "temperature" | "seed">,
+  config: Pick<ProviderConfig, "model" | "maxTokens" | "reasoningEffort" | "seed">,
   messages: readonly ChatMessage[],
 ): Record<string, unknown> {
+  const effort = config.reasoningEffort;
   return {
     model: config.model,
     messages: messages.map((message) => ({ role: message.role, content: message.content })),
     stream: true,
     stream_options: { include_usage: true },
-    temperature: config.temperature,
     max_tokens: config.maxTokens,
+    ...(effort !== undefined && effort !== "default" ? { reasoning_effort: effort } : {}),
     ...(config.seed === null ? {} : { seed: config.seed }),
   };
+}
+
+function isUnsupportedReasoningEffortResponse(status: number, snippet: string): boolean {
+  return status === 400 && /reasoning[_ -]?effort/iu.test(snippet);
 }
 
 type ParsedFrame =
@@ -195,7 +399,7 @@ class SseFrameCollector {
 }
 
 interface AbortState {
-  timedOut: boolean;
+  timedOut: false | "idle" | "total";
   cancelled: boolean;
 }
 
@@ -216,90 +420,165 @@ export async function* streamChatCompletion(
 
   const controller = new AbortController();
   const state: AbortState = { timedOut: false, cancelled: false };
+  const markTimeout = (reason: "idle" | "total"): void => {
+    if (state.timedOut !== false || state.cancelled) return;
+    state.timedOut = reason;
+    controller.abort();
+  };
   const onExternalAbort = (): void => {
+    if (state.timedOut !== false || state.cancelled) return;
     state.cancelled = true;
     controller.abort();
   };
   external?.addEventListener("abort", onExternalAbort, { once: true });
-  const timer = setTimeout(() => {
-    state.timedOut = true;
-    controller.abort();
+
+  const effectiveIdleTimeoutMs = Math.min(
+    config.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS,
+    config.timeoutMs,
+  );
+  const useIdleTimer = effectiveIdleTimeoutMs < config.timeoutMs;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  const armIdleTimer = (): void => {
+    if (!useIdleTimer || state.timedOut !== false || state.cancelled) return;
+    if (idleTimer !== undefined) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      markTimeout("idle");
+    }, effectiveIdleTimeoutMs);
+  };
+  const totalTimer = setTimeout(() => {
+    markTimeout("total");
   }, config.timeoutMs);
+  armIdleTimer();
 
   const cleanup = (): void => {
-    clearTimeout(timer);
+    clearTimeout(totalTimer);
+    if (idleTimer !== undefined) {
+      clearTimeout(idleTimer);
+      idleTimer = undefined;
+    }
     external?.removeEventListener("abort", onExternalAbort);
   };
 
-  let response: Response;
-  try {
-    response = await fetchImpl(chatCompletionsUrl(config.baseUrl), {
+  const throwIfAborted = (): void => {
+    if (state.timedOut !== false || state.cancelled) {
+      throw toUpstreamError(
+        new Error("stream aborted"),
+        state,
+        config.timeoutMs,
+        effectiveIdleTimeoutMs,
+        config.apiKey,
+      );
+    }
+  };
+
+  const sendChatRequest = (requestConfig: ProviderConfig): Promise<Response> =>
+    fetchImpl(chatCompletionsUrl(requestConfig.baseUrl), {
       method: "POST",
       headers: {
         "content-type": "application/json",
         accept: "text/event-stream",
-        authorization: `Bearer ${config.apiKey}`,
+        authorization: `Bearer ${requestConfig.apiKey}`,
       },
-      body: JSON.stringify(buildChatRequestBody(config, messages)),
+      body: JSON.stringify(buildChatRequestBody(requestConfig, messages)),
       signal: controller.signal,
     });
-  } catch (error) {
-    cleanup();
-    throw toUpstreamError(error, state, config.timeoutMs, config.apiKey);
-  }
-
-  if (!response.ok) {
-    const snippet = await readSnippet(response);
-    cleanup();
-    throw new LlmError("llm_upstream", `上游模型返回 HTTP ${String(response.status)}，请稍后重试`, {
-      detail: `status=${String(response.status)} body=${redactSecrets(snippet, [config.apiKey])}`,
-    });
-  }
-
-  const body = response.body;
-  if (body === null) {
-    cleanup();
-    throw new LlmError("llm_upstream", "上游响应没有响应体", { detail: "empty body" });
-  }
-
-  const reader = body.getReader();
-  const splitter = new LineSplitter({ keepEmptyLines: true });
-  const pending: UpstreamEvent[] = [];
-  let sawDone = false;
-  const collector = new SseFrameCollector((payload: string) => {
-    const frame = parseUpstreamFrame(payload);
-    if (frame.kind === "done") {
-      sawDone = true;
-      return;
-    }
-    if (frame.kind === "events") {
-      for (const event of frame.events) pending.push(event);
-    }
-  });
 
   try {
-    for (;;) {
-      const step = await reader.read();
-      if (step.done) {
-        for (const line of splitter.flush()) collector.push(line);
-        collector.dispatch();
-      } else if (step.value !== undefined) {
-        for (const line of splitter.push(step.value)) collector.push(line);
-      }
-      for (const event of pending) yield event;
-      pending.length = 0;
-      if (step.done) break;
-      if (sawDone) break;
+    let response: Response;
+    try {
+      response = await sendChatRequest(config);
+      armIdleTimer();
+    } catch (error) {
+      throw toUpstreamError(error, state, config.timeoutMs, effectiveIdleTimeoutMs, config.apiKey);
     }
-  } catch (error) {
-    throw toUpstreamError(error, state, config.timeoutMs, config.apiKey);
+
+    if (!response.ok) {
+      const snippet = await readSnippet(response);
+      throwIfAborted();
+      // 兼容不支持 `reasoning_effort` 的传统上游：仅在 HTTP 400 明确提及该参数时自动省略并重试一次。
+      if (
+        config.reasoningEffort !== undefined &&
+        config.reasoningEffort !== "default" &&
+        isUnsupportedReasoningEffortResponse(response.status, snippet)
+      ) {
+        try {
+          armIdleTimer();
+          response = await sendChatRequest({ ...config, reasoningEffort: "default" });
+          armIdleTimer();
+        } catch (error) {
+          throw toUpstreamError(error, state, config.timeoutMs, effectiveIdleTimeoutMs, config.apiKey);
+        }
+        if (!response.ok) {
+          const retrySnippet = await readSnippet(response);
+          throwIfAborted();
+          throw new LlmError("llm_upstream", `上游模型返回 HTTP ${String(response.status)}，请稍后重试`, {
+            detail: `status=${String(response.status)} body=${redactSecrets(retrySnippet, [config.apiKey])}`,
+          });
+        }
+      } else {
+        throw new LlmError("llm_upstream", `上游模型返回 HTTP ${String(response.status)}，请稍后重试`, {
+          detail: `status=${String(response.status)} body=${redactSecrets(snippet, [config.apiKey])}`,
+        });
+      }
+    }
+
+    const body = response.body;
+    if (body === null) {
+      throw new LlmError("llm_upstream", "上游响应没有响应体", { detail: "empty body" });
+    }
+
+    const reader = body.getReader();
+    const splitter = new LineSplitter({ keepEmptyLines: true });
+    const pending: UpstreamEvent[] = [];
+    let sawDone = false;
+    let pendingFrameError: LlmError | undefined;
+    const collector = new SseFrameCollector((payload: string) => {
+      if (pendingFrameError !== undefined) return;
+      try {
+        const frame = parseUpstreamFrame(payload);
+        if (frame.kind === "done") {
+          sawDone = true;
+          return;
+        }
+        if (frame.kind === "events") {
+          for (const event of frame.events) pending.push(event);
+        }
+      } catch (error) {
+        if (error instanceof LlmError) {
+          pendingFrameError = error;
+          return;
+        }
+        throw error;
+      }
+    });
+
+    try {
+      for (;;) {
+        const step = await reader.read();
+        if (step.done) {
+          for (const line of splitter.flush()) collector.push(line);
+          collector.dispatch();
+        } else if (step.value !== undefined) {
+          if (step.value.byteLength > 0) armIdleTimer();
+          for (const line of splitter.push(step.value)) collector.push(line);
+        }
+        for (const event of pending) yield event;
+        pending.length = 0;
+        if (pendingFrameError !== undefined) throw pendingFrameError;
+        if (step.done) break;
+        if (sawDone) break;
+      }
+    } catch (error) {
+      throw toUpstreamError(error, state, config.timeoutMs, effectiveIdleTimeoutMs, config.apiKey);
+    } finally {
+      try {
+        await reader.cancel();
+      } catch {
+        // 上游已经关闭，取消失败不影响结果。
+      }
+    }
   } finally {
     cleanup();
-    try {
-      await reader.cancel();
-    } catch {
-      // 上游已经关闭，取消失败不影响结果。
-    }
   }
 }
 
@@ -315,14 +594,22 @@ function toUpstreamError(
   error: unknown,
   state: AbortState,
   timeoutMs: number,
+  idleTimeoutMs: number,
   apiKey: string,
 ): LlmError {
   if (error instanceof LlmError) return error;
-  if (state.timedOut) {
+  if (state.timedOut === "idle") {
+    return new LlmError(
+      "llm_timeout",
+      `上游模型连续 ${String(idleTimeoutMs)} 毫秒未返回新内容，已中止流式请求，请重试`,
+      { detail: `idle timeout after ${String(idleTimeoutMs)}ms`, cause: error },
+    );
+  }
+  if (state.timedOut === "total") {
     return new LlmError(
       "llm_timeout",
       `上游模型在 ${String(timeoutMs)} 毫秒内没有返回完整结果，请重试`,
-      { detail: `timeout after ${String(timeoutMs)}ms`, cause: error },
+      { detail: `total timeout after ${String(timeoutMs)}ms`, cause: error },
     );
   }
   if (state.cancelled) {

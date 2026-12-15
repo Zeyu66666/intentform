@@ -38,7 +38,7 @@ export const FORM_STATUS_LABELS: Readonly<Record<FormStatus, string>> = {
 };
 
 export const FORM_KIND_LABELS: Readonly<Record<FormKind, string>> = {
-  quiz: "判分测验",
+  quiz: "测验",
   survey: "问卷",
 };
 
@@ -55,7 +55,7 @@ export function isPublished(form: FormSummary): boolean {
   return form.publishedVersionId !== undefined;
 }
 
-/** 下拉框一行：`第一单元小测 · 已发布 · 判分测验`。 */
+/** 下拉框一行：`第一单元小测 · 已发布 · 测验`。 */
 export function formOptionLabel(form: FormSummary): string {
   return `${form.title} · ${statusLabel(form.status)} · ${kindLabel(form.kind)}`;
 }
@@ -74,6 +74,7 @@ export interface DashboardStats {
   readonly averageIsUnknown: boolean;
   readonly maxScoreText: string;
   readonly versionLabel: string;
+  readonly versionId: string;
   readonly isEmpty: boolean;
 }
 
@@ -84,7 +85,8 @@ export function statsOf(summary: SubmissionSummary): DashboardStats {
       summary.avgScore === null ? NO_AVERAGE_TEXT : formatScoreNumber(summary.avgScore),
     averageIsUnknown: summary.avgScore === null,
     maxScoreText: formatScoreNumber(summary.maxScore),
-    versionLabel: `v${String(summary.versionN)}`,
+    versionId: summary.versionId,
+    versionLabel: `第 ${String(summary.versionN)} 版`,
     isEmpty: summary.count === 0,
   };
 }
@@ -109,7 +111,10 @@ export function pickInitialForm(
 export function sortRowsNewestFirst(rows: readonly SubmissionRow[]): readonly SubmissionRow[] {
   return [...rows].sort((left, right) => {
     const delta = new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime();
-    if (delta !== 0) return delta;
+    if (Number.isFinite(delta) && delta !== 0) return delta;
+    // 同一毫秒的重交也应先显示实际计分的一份。
+    const historyOrder = Number(left.isLatest === false) - Number(right.isLatest === false);
+    if (historyOrder !== 0) return historyOrder;
     return left.submissionId.localeCompare(right.submissionId);
   });
 }
@@ -122,7 +127,8 @@ export function sortRowsNewestFirst(rows: readonly SubmissionRow[]): readonly Su
  */
 export function pendingText(row: SubmissionRow): string {
   if (row.pendingScore <= 0) return "";
-  return `（另有 ${formatScoreNumber(row.pendingScore)} 分待批改）`;
+  const label = row.isLatest === false ? "未批改" : "待批改";
+  return `（另有 ${formatScoreNumber(row.pendingScore)} 分${label}）`;
 }
 
 /**
@@ -139,7 +145,7 @@ export function rowScoreText(row: SubmissionRow): string {
 
 /** 这条提交还需不需要教师动手。 */
 export function needsGrading(row: SubmissionRow): boolean {
-  return row.pendingScore > 0;
+  return row.isLatest !== false && row.pendingScore > 0;
 }
 
 /* ------------------------------ 每题正确率（R-04） ------------------------------ */
@@ -177,12 +183,12 @@ export function ratePercentText(rate: number | null): string {
   return `${String(percent)}%`;
 }
 
-/** 掌握率变化差值 → `+12.5%` / `-5%` / `0%`；`null` → `—`。 */
+/** 两次得分率相减，差值的单位是百分点。 */
 export function formatRateDelta(delta: number | null): string {
   if (delta === null || !Number.isFinite(delta)) return NO_RATE_TEXT;
   const percent = Math.round(delta * 1000) / 10;
-  if (percent > 0) return `+${String(percent)}%`;
-  return `${String(percent)}%`;
+  if (percent === 0) return "持平";
+  return `${percent > 0 ? "提高" : "下降"} ${String(Math.abs(percent))} 个百分点`;
 }
 
 export function collectionRateText(stat: CollectionStat): string {

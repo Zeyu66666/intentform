@@ -67,6 +67,7 @@ export function insertFormWithInitialVersion(
   form: NewForm,
   version: NewVersion,
   derivedFromId?: string,
+  sourceVersionId?: string,
 ): void {
   const run = db.transaction((): void => {
     db.prepare(
@@ -76,7 +77,7 @@ export function insertFormWithInitialVersion(
     ).run(form.id, form.teacherId, form.title, form.kind, version.id, form.updatedAt);
     insertVersionLine(db, version, 1);
     if (derivedFromId !== undefined) {
-      setFormDerivation(db, form.id, derivedFromId, form.updatedAt);
+      setFormDerivation(db, form.id, derivedFromId, form.updatedAt, sourceVersionId);
     }
   });
   run();
@@ -379,24 +380,31 @@ export function setFormDerivation(
   formId: string,
   derivedFromId: string,
   createdAt: string,
+  sourceVersionId?: string,
 ): void {
   db.prepare(
-    `INSERT INTO form_derivations (form_id, derived_from_id, created_at)
-     VALUES (?, ?, ?)
+    `INSERT INTO form_derivations (form_id, derived_from_id, created_at, source_version_id)
+     VALUES (?, ?, ?, ?)
      ON CONFLICT(form_id) DO UPDATE SET
        derived_from_id = excluded.derived_from_id,
+       source_version_id = excluded.source_version_id,
        created_at = excluded.created_at`,
-  ).run(formId, derivedFromId, createdAt);
+  ).run(formId, derivedFromId, createdAt, sourceVersionId ?? null);
 }
 
-/** 查询某表单的源表单 id；非派生表单返回 undefined。 */
+interface PracticeSource {
+  readonly derived_from_id: string;
+  readonly source_version_id: string | null;
+}
+
+export function findPracticeSource(db: Db, formId: string): PracticeSource | undefined {
+  return db.prepare<[string], PracticeSource>(
+    "SELECT derived_from_id, source_version_id FROM form_derivations WHERE form_id = ?",
+  ).get(formId);
+}
+
 export function findFormDerivation(db: Db, formId: string): string | undefined {
-  const row = db
-    .prepare<[string], { derived_from_id: string }>(
-      "SELECT derived_from_id FROM form_derivations WHERE form_id = ?",
-    )
-    .get(formId);
-  return row?.derived_from_id;
+  return findPracticeSource(db, formId)?.derived_from_id;
 }
 
 /** 批量查询多个表单的派生关系，供列表接口一次读完，避免 N+1 查询。 */

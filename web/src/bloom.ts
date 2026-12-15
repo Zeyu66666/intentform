@@ -14,17 +14,9 @@
  * 和「背诵」并存的界面。
  */
 
-import { BLOOM_LEVELS, type BloomLevel } from "@intentform/schema";
+import { BLOOM_LABELS, BLOOM_LEVELS, type BloomLevel } from "@intentform/schema";
 
-/** 六个层级的界面短词。键与 `BLOOM_LEVELS` 一一对应，漏一个键编译不过。 */
-export const BLOOM_LABELS: Readonly<Record<BloomLevel, string>> = {
-  remember: "背诵",
-  understand: "解释",
-  apply: "套用",
-  analyze: "拆解",
-  evaluate: "判断",
-  create: "设计",
-};
+export { BLOOM_LABELS };
 
 /** 覆盖率里每个层级的题量（`CoverageMatrixRow["counts"]` 的结构）。 */
 export type BloomCounts = Readonly<Record<BloomLevel, number>>;

@@ -43,6 +43,21 @@ const GOOD_RESULTS = [
 ] as const;
 
 describe("searchWeb", () => {
+  it("出题请求取消时，中止正在进行的参考搜索并跳过后续请求", async () => {
+    const controller = new AbortController();
+    let count = 0;
+    const fetchImpl: SearchFetch = async (_url, init) => {
+      count++;
+      controller.abort();
+      init.signal.throwIfAborted();
+      return responseOf({results: GOOD_RESULTS});
+    };
+    const options = {signal:controller.signal, fetchImpl};
+    await expect(searchWeb(CREDENTIALS, "测验", options)).rejects.toBeInstanceOf(SearchError);
+    await expect(searchWeb(CREDENTIALS, "测验", options)).rejects.toBeInstanceOf(SearchError);
+    expect(count).toBe(1);
+  });
+
   it("按薄契约发 POST：Bearer Key、{query,limit}、只取合规条目", async () => {
     const calls: { url: string; headers: Readonly<Record<string, string>>; body: string }[] = [];
     const fetchImpl: SearchFetch = (url, init) => {
@@ -57,6 +72,43 @@ describe("searchWeb", () => {
     expect(calls[0]?.headers["authorization"]).toBe(`Bearer ${CREDENTIALS.apiKey}`);
     expect(JSON.parse(calls[0]?.body ?? "{}")).toEqual({ query: "高三数学 8 题", limit: SEARCH_RESULT_LIMIT });
     expect(results).toEqual(GOOD_RESULTS);
+  });
+
+  it("DeepSeek 官方搜索端点发送 {query, count}，且在 snippet 为空时兼容 summary 字段", async () => {
+    const calls: { url: string; body: string }[] = [];
+    const results = await searchWeb(
+      { baseUrl: "https://api.deepseek.com/v1/tools/search", apiKey: SEARCH_TEST_CREDENTIAL },
+      "高三数学 19 题",
+      {
+        fetchImpl: (url, init) => {
+          calls.push({ url, body: init.body });
+          return Promise.resolve(
+            responseOf({
+              results: [
+                {
+                  title: "新高考数学结构",
+                  snippet: "",
+                  summary: "8 道单选、3 道多选、3 道填空、5 道解答共 150 分",
+                  url: "https://example.com/ds",
+                },
+              ],
+            }),
+          );
+        },
+      },
+    );
+    expect(calls[0]?.url).toBe("https://api.deepseek.com/v1/tools/search");
+    expect(JSON.parse(calls[0]?.body ?? "{}")).toEqual({
+      query: "高三数学 19 题",
+      count: SEARCH_RESULT_LIMIT,
+    });
+    expect(results).toEqual([
+      {
+        title: "新高考数学结构",
+        snippet: "8 道单选、3 道多选、3 道填空、5 道解答共 150 分",
+        url: "https://example.com/ds",
+      },
+    ]);
   });
 
   it("字段缺失、空标题、非 http(s) URL 的条目丢弃；最多 8 条", async () => {

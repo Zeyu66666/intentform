@@ -7,11 +7,11 @@
  * - 严禁使用 `dangerouslySetInnerHTML`、`dark:` Tailwind 类或 `as any`。
  */
 
-import { useEffect, useRef, useState } from "react";
 
 import {
   assertNever,
   figureTemplateMetaOf,
+  protectFigureAnswer,
   type C02FigureSpec,
   type C03FigureSpec,
   type C04FigureSpec,
@@ -31,26 +31,20 @@ import {
   type P04FigureSpec,
   type P05FigureSpec,
   type P06FigureSpec,
-  type P07FigureSpec,
   type P08FigureSpec,
   type P09FigureSpec,
 } from "@intentform/schema";
 
-const INPUT =
-  "min-h-[36px] w-full rounded-sm border border-line bg-surface px-2 text-sm text-ink transition-colors focus:border-accent disabled:opacity-50";
-
-const CHECKBOX_LABEL =
-  "inline-flex min-h-[36px] cursor-pointer items-center gap-2 rounded-sm border border-line bg-surface px-2 text-xs text-ink transition-colors hover:border-accent";
+import { FunctionEditor } from "./FunctionEditor";
+import { MotionEditor } from "./MotionEditor";
+import { NumberParamInput, CheckboxParamInput, TextParamInput, SelectParamInput,
+  type SelectOption } from "./FigureInputs";
 
 export interface FigureTweakFieldsProps {
   readonly spec: FigureSpec;
+  readonly stem?: string;
   readonly disabled: boolean;
   readonly onChange: (next: FigureSpec) => void;
-}
-
-interface SelectOption<T extends string> {
-  readonly value: T;
-  readonly label: string;
 }
 
 const M04_WAVE_KINDS: readonly SelectOption<M04FigureSpec["waves"][number]["kind"]>[] = [
@@ -123,11 +117,6 @@ const P06_PHENOMENA: readonly SelectOption<P06FigureSpec["phenomenon"]>[] = [
   { value: "both", label: "反射与折射" },
 ];
 
-const P07_GRAPH_TYPES: readonly SelectOption<P07FigureSpec["graphType"]>[] = [
-  { value: "x-t", label: "位移-时间 (x-t)" },
-  { value: "v-t", label: "速度-时间 (v-t)" },
-];
-
 const P08_SOURCES: readonly SelectOption<P08FigureSpec["source"]>[] = [
   { value: "bar_magnet", label: "条形磁铁" },
   { value: "straight_wire", label: "通电直导线" },
@@ -174,8 +163,8 @@ const C04_METHODS: readonly SelectOption<C04FigureSpec["method"]>[] = [
 ];
 
 const C04_TUBE_DEPTHS: readonly SelectOption<NonNullable<C04FigureSpec["tubeDepth"]>>[] = [
-  { value: "deep", label: "伸至瓶底 (deep)" },
-  { value: "shallow", label: "瓶口浅插 (shallow)" },
+  { value: "deep", label: "伸至瓶底" },
+  { value: "shallow", label: "浅插瓶口" },
 ];
 
 const C05_OPERATIONS: readonly SelectOption<C05FigureSpec["operation"]>[] = [
@@ -239,117 +228,12 @@ function omitOptionalField<T extends Record<string, unknown>, K extends keyof T>
   return copy;
 }
 
-export function FigureTweakFields({ spec, disabled, onChange }: FigureTweakFieldsProps): JSX.Element {
+export function FigureTweakFields({ spec, stem = "", disabled, onChange }: FigureTweakFieldsProps): JSX.Element {
+  const protectedSpec = !!protectFigureAnswer(stem,spec);
   switch (spec.templateId) {
     case "M01":
-      return (
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5" data-testid="figure-controls-m01">
-          <NumberParamInput
-            label="a"
-            value={spec.a}
-            min={-10}
-            max={10}
-            step={0.1}
-            testId="figure-param-a"
-            disabled={disabled}
-            onCommit={(a) => onChange({ ...spec, a })}
-          />
-          <NumberParamInput
-            label="b"
-            value={spec.b}
-            min={-20}
-            max={20}
-            step={0.5}
-            testId="figure-param-b"
-            disabled={disabled}
-            onCommit={(b) => onChange({ ...spec, b })}
-          />
-          <NumberParamInput
-            label="c"
-            value={spec.c}
-            min={-20}
-            max={20}
-            step={0.5}
-            testId="figure-param-c"
-            disabled={disabled}
-            onCommit={(c) => onChange({ ...spec, c })}
-          />
-          <NumberParamInput
-            label="xMin"
-            value={spec.xMin}
-            min={-50}
-            max={50}
-            step={1}
-            testId="figure-param-xmin"
-            disabled={disabled}
-            onCommit={(xMin) => onChange({ ...spec, xMin })}
-          />
-          <NumberParamInput
-            label="xMax"
-            value={spec.xMax}
-            min={-50}
-            max={50}
-            step={1}
-            testId="figure-param-xmax"
-            disabled={disabled}
-            onCommit={(xMax) => onChange({ ...spec, xMax })}
-          />
-        </div>
-      );
-
-    case "M02": {
-      const firstSeg = spec.segments[0] ?? {
-        k: 1,
-        b: 0,
-        xStart: spec.xMin,
-        xEnd: spec.xMax,
-      };
-      const restSegs = spec.segments.slice(1);
-      return (
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" data-testid="figure-controls-m02">
-          <NumberParamInput
-            label="xMin"
-            value={spec.xMin}
-            min={-50}
-            max={50}
-            step={1}
-            testId="figure-param-xmin"
-            disabled={disabled}
-            onCommit={(xMin) => onChange({ ...spec, xMin })}
-          />
-          <NumberParamInput
-            label="xMax"
-            value={spec.xMax}
-            min={-50}
-            max={50}
-            step={1}
-            testId="figure-param-xmax"
-            disabled={disabled}
-            onCommit={(xMax) => onChange({ ...spec, xMax })}
-          />
-          <NumberParamInput
-            label="首段斜率 k"
-            value={firstSeg.k}
-            min={-20}
-            max={20}
-            step={0.5}
-            testId="figure-param-seg-k"
-            disabled={disabled}
-            onCommit={(k) => onChange({ ...spec, segments: [{ ...firstSeg, k }, ...restSegs] })}
-          />
-          <NumberParamInput
-            label="首段截距 b"
-            value={firstSeg.b}
-            min={-50}
-            max={50}
-            step={0.5}
-            testId="figure-param-seg-b"
-            disabled={disabled}
-            onCommit={(b) => onChange({ ...spec, segments: [{ ...firstSeg, b }, ...restSegs] })}
-          />
-        </div>
-      );
-    }
+    case "M02":
+      return <FunctionEditor spec={spec} stem={stem} disabled={disabled} onChange={onChange} />;
 
     case "M03": {
       const firstCurve = spec.curves[0] ?? { kind: "exp" as const, base: 2 };
@@ -357,7 +241,7 @@ export function FigureTweakFields({ spec, disabled, onChange }: FigureTweakField
       return (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" data-testid="figure-controls-m03">
           <NumberParamInput
-            label="xMin"
+            label="横轴最小值"
             value={spec.xMin}
             min={-20}
             max={20}
@@ -367,7 +251,7 @@ export function FigureTweakFields({ spec, disabled, onChange }: FigureTweakField
             onCommit={(xMin) => onChange({ ...spec, xMin })}
           />
           <NumberParamInput
-            label="xMax"
+            label="横轴最大值"
             value={spec.xMax}
             min={-20}
             max={20}
@@ -377,7 +261,7 @@ export function FigureTweakFields({ spec, disabled, onChange }: FigureTweakField
             onCommit={(xMax) => onChange({ ...spec, xMax })}
           />
           <NumberParamInput
-            label="底数 base"
+            label="底数"
             value={firstCurve.base}
             min={0.05}
             max={20}
@@ -638,7 +522,7 @@ export function FigureTweakFields({ spec, disabled, onChange }: FigureTweakField
               label="显示电流方向"
               checked={spec.showCurrentArrow === true}
               testId="figure-param-current-arrow"
-              disabled={disabled}
+              disabled={disabled || protectedSpec}
               onChange={(showCurrentArrow) => onChange({ ...spec, showCurrentArrow })}
             />
           </div>
@@ -817,78 +701,60 @@ export function FigureTweakFields({ spec, disabled, onChange }: FigureTweakField
     case "P06":
       return (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" data-testid="figure-controls-p06">
-          <SelectParamInput
-            label="光学现象"
-            value={spec.phenomenon}
-            options={P06_PHENOMENA}
-            testId="figure-param-phenomenon"
-            disabled={disabled}
-            onChange={(phenomenon) => onChange({ ...spec, phenomenon })}
-          />
+          {spec.incidentOnly ? (
+            <div className="flex flex-col gap-1">
+              <span className="text-xs text-muted">图中显示</span>
+              <span className="flex min-h-9 items-center text-sm text-ink" data-testid="figure-incident-only">仅入射光线</span>
+            </div>
+          ) : (
+            <SelectParamInput
+              label="光学现象"
+              value={spec.phenomenon}
+              options={P06_PHENOMENA}
+              testId="figure-param-phenomenon"
+              disabled={disabled}
+              onChange={(phenomenon) => onChange({ ...spec, phenomenon })}
+            />
+          )}
           <NumberParamInput
             label="入射角 (°)"
             value={spec.incidentAngleDeg}
             min={5}
             max={85}
-            step={1}
+            step="any"
             testId="figure-param-incident-angle"
             disabled={disabled}
             onCommit={(incidentAngleDeg) => onChange({ ...spec, incidentAngleDeg })}
           />
-          <NumberParamInput
-            label="折射率 n₁"
-            value={spec.n1}
-            min={1}
-            max={2.5}
-            step={0.05}
-            testId="figure-param-n1"
-            disabled={disabled}
-            onCommit={(n1) => onChange({ ...spec, n1 })}
-          />
-          <NumberParamInput
-            label="折射率 n₂"
-            value={spec.n2}
-            min={1}
-            max={2.5}
-            step={0.05}
-            testId="figure-param-n2"
-            disabled={disabled}
-            onCommit={(n2) => onChange({ ...spec, n2 })}
-          />
+          {!spec.schematicRefraction && !(spec.incidentOnly && spec.hideIndices) && (
+            <>
+              <NumberParamInput
+                label="折射率 n₁"
+                value={spec.n1}
+                min={1}
+                max={2.5}
+                step="any"
+                testId="figure-param-n1"
+                disabled={disabled}
+                onCommit={(n1) => onChange({ ...spec, n1 })}
+              />
+              <NumberParamInput
+                label="折射率 n₂"
+                value={spec.n2}
+                min={1}
+                max={2.5}
+                step="any"
+                testId="figure-param-n2"
+                disabled={disabled}
+                onCommit={(n2) => onChange({ ...spec, n2 })}
+              />
+            </>
+          )}
         </div>
       );
 
     case "P07":
-      return (
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" data-testid="figure-controls-p07">
-          <SelectParamInput
-            label="图像类型"
-            value={spec.graphType}
-            options={P07_GRAPH_TYPES}
-            testId="figure-param-graph-type"
-            disabled={disabled}
-            onChange={(graphType) => onChange({ ...spec, graphType })}
-          />
-          <div className="flex items-end">
-            <CheckboxParamInput
-              label="显示面积阴影"
-              checked={spec.showArea === true}
-              testId="figure-param-show-area"
-              disabled={disabled}
-              onChange={(showArea) => onChange({ ...spec, showArea })}
-            />
-          </div>
-          <div className="flex items-end">
-            <CheckboxParamInput
-              label="分段标注"
-              checked={spec.annotateSegments === true}
-              testId="figure-param-annotate-segments"
-              disabled={disabled}
-              onChange={(annotateSegments) => onChange({ ...spec, annotateSegments })}
-            />
-          </div>
-        </div>
-      );
+      return <MotionEditor locked={protectedSpec} spec={spec} disabled={disabled} onChange={onChange} />;
 
     case "P08":
       return (
@@ -920,7 +786,7 @@ export function FigureTweakFields({ spec, disabled, onChange }: FigureTweakField
               label="隐藏磁感线方向"
               checked={spec.hideFieldDirection === true}
               testId="figure-param-hide-field-dir"
-              disabled={disabled}
+              disabled={disabled || protectedSpec}
               onChange={(hideFieldDirection) => onChange({ ...spec, hideFieldDirection })}
             />
           </div>
@@ -1190,188 +1056,6 @@ export function FigureTweakFields({ spec, disabled, onChange }: FigureTweakField
   }
 }
 
-function NumberParamInput({
-  label,
-  value,
-  min,
-  max,
-  step,
-  testId,
-  disabled,
-  onCommit,
-}: {
-  readonly label: string;
-  readonly value: number;
-  readonly min: number;
-  readonly max: number;
-  readonly step: number;
-  readonly testId: string;
-  readonly disabled: boolean;
-  readonly onCommit: (next: number) => void;
-}): JSX.Element {
-  const [raw, setRaw] = useState(() => String(value));
-  const lastCommittedRef = useRef(value);
-
-  useEffect(() => {
-    if (value !== lastCommittedRef.current) {
-      lastCommittedRef.current = value;
-      setRaw(String(value));
-    }
-  }, [value]);
-
-  return (
-    <label className="flex flex-col gap-1">
-      <span className="text-xs text-muted">{label}</span>
-      <input
-        type="number"
-        data-testid={testId}
-        min={min}
-        max={max}
-        step={step}
-        value={raw}
-        disabled={disabled}
-        className={`${INPUT} tabular-nums`}
-        onChange={(event) => {
-          const nextRaw = event.target.value;
-          setRaw(nextRaw);
-          if (nextRaw.trim() === "") return;
-          const parsed = Number(nextRaw);
-          if (Number.isFinite(parsed)) {
-            const clamped = Math.min(max, Math.max(min, parsed));
-            lastCommittedRef.current = clamped;
-            onCommit(clamped);
-          }
-        }}
-        onBlur={() => {
-          setRaw(String(value));
-        }}
-      />
-    </label>
-  );
-}
-
-function SelectParamInput<T extends string>({
-  label,
-  value,
-  options,
-  testId,
-  disabled,
-  onChange,
-}: {
-  readonly label: string;
-  readonly value: T;
-  readonly options: readonly SelectOption<T>[];
-  readonly testId: string;
-  readonly disabled: boolean;
-  readonly onChange: (next: T) => void;
-}): JSX.Element {
-  return (
-    <label className="flex flex-col gap-1">
-      <span className="text-xs text-muted">{label}</span>
-      <select
-        data-testid={testId}
-        value={value}
-        disabled={disabled}
-        className={INPUT}
-        onChange={(event) => {
-          const matched = options.find((opt) => opt.value === event.target.value);
-          if (matched !== undefined) {
-            onChange(matched.value);
-          }
-        }}
-      >
-        {options.map((opt) => (
-          <option key={opt.value} value={opt.value}>
-            {opt.label}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
-
-function CheckboxParamInput({
-  label,
-  checked,
-  testId,
-  disabled,
-  onChange,
-}: {
-  readonly label: string;
-  readonly checked: boolean;
-  readonly testId: string;
-  readonly disabled: boolean;
-  readonly onChange: (checked: boolean) => void;
-}): JSX.Element {
-  return (
-    <label className={`${CHECKBOX_LABEL} ${disabled ? "cursor-not-allowed opacity-50" : ""}`}>
-      <input
-        type="checkbox"
-        data-testid={testId}
-        checked={checked}
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.checked)}
-      />
-      <span>{label}</span>
-    </label>
-  );
-}
-
-function TextParamInput({
-  label,
-  value,
-  maxLength,
-  placeholder,
-  testId,
-  disabled,
-  onCommit,
-}: {
-  readonly label: string;
-  readonly value: string | undefined;
-  readonly maxLength: number;
-  readonly placeholder: string;
-  readonly testId: string;
-  readonly disabled: boolean;
-  readonly onCommit: (next: string | undefined) => void;
-}): JSX.Element {
-  const normalizedValue = value ?? "";
-  const [raw, setRaw] = useState(normalizedValue);
-  const lastCommittedRef = useRef(normalizedValue);
-
-  useEffect(() => {
-    if (normalizedValue !== lastCommittedRef.current) {
-      lastCommittedRef.current = normalizedValue;
-      setRaw(normalizedValue);
-    }
-  }, [normalizedValue]);
-
-  return (
-    <label className="flex flex-col gap-1">
-      <span className="text-xs text-muted">{label}</span>
-      <input
-        type="text"
-        data-testid={testId}
-        value={raw}
-        maxLength={maxLength}
-        placeholder={placeholder}
-        disabled={disabled}
-        className={INPUT}
-        onChange={(event) => {
-          const nextRaw = event.target.value;
-          setRaw(nextRaw);
-          const trimmed = nextRaw.trim();
-          const committed = trimmed === "" ? undefined : trimmed.slice(0, maxLength);
-          lastCommittedRef.current = committed ?? "";
-          onCommit(committed);
-        }}
-        onBlur={() => {
-          setRaw(normalizedValue);
-        }}
-      />
-    </label>
-  );
-}
-
 function CustomSpecFields({
   spec,
   disabled,
@@ -1389,10 +1073,10 @@ function CustomSpecFields({
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
         <span>{meta.name}</span>
         <span>·</span>
-        <span>{spec.coordinateSystem === "cartesian" ? "笛卡尔坐标系" : "自由画布"}</span>
+        <span>{spec.coordinateSystem === "cartesian" ? "平面直角坐标系" : "自由画布"}</span>
         <span>·</span>
         <span data-testid="figure-custom-primitive-summary">
-          {`原语 ${String(spec.primitives.length)} 项（${summary}）`}
+          {`共 ${String(spec.primitives.length)} 个图形元素（${summary}）`}
         </span>
       </div>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1423,7 +1107,7 @@ function CustomSpecFields({
       {spec.coordinateSystem === "cartesian" ? (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           <NumberParamInput
-            label="xMin"
+            label="横轴最小值"
             value={spec.xMin ?? -10}
             min={-100}
             max={100}
@@ -1433,7 +1117,7 @@ function CustomSpecFields({
             onCommit={(xMin) => onChange({ ...spec, xMin })}
           />
           <NumberParamInput
-            label="xMax"
+            label="横轴最大值"
             value={spec.xMax ?? 10}
             min={-100}
             max={100}
@@ -1443,7 +1127,7 @@ function CustomSpecFields({
             onCommit={(xMax) => onChange({ ...spec, xMax })}
           />
           <NumberParamInput
-            label="yMin"
+            label="纵轴最小值"
             value={spec.yMin ?? -10}
             min={-100}
             max={100}
@@ -1453,7 +1137,7 @@ function CustomSpecFields({
             onCommit={(yMin) => onChange({ ...spec, yMin })}
           />
           <NumberParamInput
-            label="yMax"
+            label="纵轴最大值"
             value={spec.yMax ?? 10}
             min={-100}
             max={100}

@@ -20,11 +20,15 @@ import {
   assertNever,
   FIGURE_ENGINE_VERSION,
   figureGenerateRequestSchema,
+  figureIssue,
   figureRecipeUpsertRequestSchema,
   figureRenderRequestSchema,
   figureTemplateMetaOf,
   formSchema,
-  protectQuadraticVertex,
+  previewFigureRequestSchema,
+  protectFigureAnswer,
+  plotMismatch,
+  plotGuidance,
   validateFigureSpec,
   VERSION_CONFLICT_MESSAGE,
   type FigureAnnotation,
@@ -43,6 +47,7 @@ import {
   type GenerateFigurePlanOptions,
 } from "@intentform/llm";
 
+import { requireTeacher } from "./auth.ts";
 import { findFormOwnedAssetIds } from "./db/assets.ts";
 import {
   deleteFigureRecipe,
@@ -141,115 +146,8 @@ function defaultAltFor(spec: Readonly<FigureSpec>): string {
   return `${figureTemplateMetaOf(spec).name}示意图`;
 }
 
-function defaultLegendFor(spec: Readonly<FigureSpec>): readonly FigureLegendItem[] {
-  switch (spec.templateId) {
-    case "M01":
-    case "M02":
-    case "M03":
-    case "M04":
-      return [
-        { symbol: "x, y", text: "平面直角坐标系坐标轴" },
-        { symbol: "O", text: "坐标原点" },
-      ];
-    case "M05":
-      return [
-        { symbol: "F", text: "圆锥曲线焦点" },
-        { symbol: "V / A", text: "圆锥曲线顶点" },
-      ];
-    case "M06":
-      return [{ symbol: "A, B, C", text: "三角形顶点" }];
-    case "M07":
-      return [
-        { symbol: spec.centerLabel ?? "O", text: "圆心" },
-        { symbol: "r", text: `圆半径（${String(spec.radius)}）` },
-      ];
-    case "M08":
-      return [{ symbol: "实线/虚线", text: "可见棱与隐藏棱" }];
-    case "P01":
-    case "P02":
-      return [
-        { symbol: spec.sourceLabel ?? "E", text: "电源" },
-        { symbol: "K", text: "电路开关" },
-      ];
-    case "P03":
-      return spec.forces.map((force) => ({
-        symbol: force.label,
-        text: `作用力 ${force.label}`,
-      }));
-    case "P04":
-      return [
-        { symbol: spec.fulcrumLabel ?? "O", text: "支点/滑轮轴" },
-        { symbol: spec.leftForceLabel ?? "F1", text: "作用力" },
-      ];
-    case "P05":
-      return [
-        { symbol: "O", text: "透镜光心" },
-        { symbol: "F, F'", text: "透镜焦点" },
-      ];
-    case "P06":
-      return [
-        { symbol: "NN'", text: "法线" },
-        { symbol: "i / r", text: "入射角与反射/折射角" },
-      ];
-    case "P07":
-      return [
-        { symbol: "t", text: `时间轴（${spec.timeUnit ?? "s"}）` },
-        {
-          symbol: spec.graphType === "x-t" ? "x" : "v",
-          text: spec.graphType === "x-t" ? "位移" : "速度",
-        },
-      ];
-    case "P08":
-      return [{ symbol: "B", text: "磁场与磁感线示意" }];
-    case "P09":
-      return [{ symbol: "液面", text: spec.liquidLabel ?? "液体" }];
-    case "C01":
-      return [{ symbol: "过滤", text: "漏斗、滤纸、玻璃棒与烧杯" }];
-    case "C02":
-      return [{ symbol: "蒸馏", text: "蒸馏烧瓶、温度计、冷凝管与接收器" }];
-    case "C03":
-      return [{ symbol: "滴定", text: spec.buretteType === "acid" ? "酸式滴定管" : "碱式滴定管" }];
-    case "C04":
-      return [{ symbol: "集气", text: spec.gasLabel ?? "气体收集装置" }];
-    case "C05":
-      return [
-        {
-          symbol: spec.operation === "separatory_funnel" ? "分液" : "蒸发",
-          text:
-            spec.operation === "separatory_funnel" ? "分液漏斗液液分层" : "蒸发皿浓缩结晶",
-        },
-      ];
-    case "C06":
-      return [{ symbol: spec.formulaLabel ?? spec.molecule, text: "有机分子结构式" }];
-    case "C07":
-      return spec.species.map((sp) => ({
-        symbol: sp.charge === undefined ? sp.symbol : `${sp.symbol}${sp.charge}`,
-        text: `${sp.symbol} 粒子（${String(sp.count)} 个）`,
-      }));
-    case "CUSTOM": {
-      const items: FigureLegendItem[] = [];
-      const seen = new Set<string>();
-      for (const prim of spec.primitives) {
-        if (items.length >= 6) break;
-        if ("label" in prim && prim.label !== undefined && !seen.has(prim.label)) {
-          seen.add(prim.label);
-          items.push({ symbol: prim.label, text: prim.label });
-        }
-      }
-      if (items.length > 0) return items;
-      return [{ symbol: spec.title ?? "图示", text: figureTemplateMetaOf(spec).name }];
-    }
-    default:
-      return assertNever(spec);
-  }
-}
-
-type ReadyFigurePlan = Extract<FigurePlanResult, { readonly status: "ready" }> & {
-  readonly annotations?: readonly FigureAnnotation[] | undefined;
-};
-
-function annotationsOfPlan(plan: ReadyFigurePlan): readonly FigureAnnotation[] | undefined {
-  return plan.annotations;
+function defaultLegendFor(_spec: Readonly<FigureSpec>): readonly FigureLegendItem[] {
+  return [];
 }
 
 async function renderDeterministicSpec(
@@ -266,13 +164,13 @@ async function renderDeterministicSpec(
     readonly promptVersion: string;
   },
 ): Promise<void> {
-  const options = { ...input, ...protectQuadraticVertex(input.stem, input.spec) };
+  const options = { ...input, ...protectFigureAnswer(input.stem, input.spec) };
   const checked = validateFigureSpec(options.spec);
   if (!checked.ok) {
     sendApiError(
       ctx.res,
       "unprocessable",
-      checked.errors[0]?.message ?? "配图参数未通过学科自洽校验",
+      figureIssue(checked.errors[0]),
     );
     return;
   }
@@ -290,7 +188,7 @@ async function renderDeterministicSpec(
 
   const safe = validateGeneratedSvg(rendered.svg);
   if (!safe.ok) {
-    sendApiError(ctx.res, "internal", "生成的 SVG 未通过安全校验");
+    sendApiError(ctx.res, "internal", "这张配图无法显示，请重新生成或上传图片。");
     return;
   }
 
@@ -299,6 +197,7 @@ async function renderDeterministicSpec(
       ? options.alt
       : defaultAltFor(options.spec);
 
+  const mismatch = plotMismatch(options.stem, options.spec);
   const response: FigureGenerateResponse = {
     ok: true,
     status: "ready",
@@ -311,12 +210,68 @@ async function renderDeterministicSpec(
     legend: options.legend ?? defaultLegendFor(options.spec),
     ...(options.annotations === undefined ? {} : { annotations: options.annotations }),
     engineVersion: FIGURE_ENGINE_VERSION,
-    warnings: rendered.warnings,
+    warnings: mismatch ? [plotGuidance(mismatch), ...rendered.warnings] : rendered.warnings,
     cached: rendered.cached,
     source: options.source,
     promptVersion: options.promptVersion,
   };
   sendJson(ctx.res, 200, response);
+}
+
+async function sendFigurePlanResponse(
+  ctx: RouteContext,
+  executor: FigureExecutor,
+  teacherId: string,
+  plan: FigurePlanResult,
+  promptInput: FigurePromptInput,
+  overrides: {
+    readonly alt?: string | undefined;
+    readonly legend?: readonly FigureLegendItem[] | undefined;
+    readonly annotations?: readonly FigureAnnotation[] | undefined;
+  } = {},
+): Promise<void> {
+  switch (plan.status) {
+    case "clarify": {
+      const response: FigureGenerateResponse = {
+        ok: true,
+        status: "clarify",
+        question: plan.question,
+        hints: plan.hints,
+        source: plan.source,
+        promptVersion: plan.promptVersion,
+      };
+      sendJson(ctx.res, 200, response);
+      return;
+    }
+    case "unsupported": {
+      const response: FigureGenerateResponse = {
+        ok: true,
+        status: "unsupported",
+        reason: plan.reason,
+        suggestion: plan.suggestion,
+        source: plan.source,
+        promptVersion: plan.promptVersion,
+      };
+      sendJson(ctx.res, 200, response);
+      return;
+    }
+    case "ready": {
+      // 高中试卷极简风（#6）：AI 生成路径默认输出 legend: [] 且不自动附带 annotations；
+      // 仅在教师显式传入 legendOverride / annotationsOverride 时保留可控透传。
+      await renderDeterministicSpec(ctx, executor, teacherId, {
+        spec: plan.spec,
+        stem: promptInput.stem,
+        alt: overrides.alt ?? plan.alt,
+        legend: overrides.legend ?? [],
+        annotations: overrides.annotations,
+        source: plan.source,
+        promptVersion: plan.promptVersion,
+      });
+      return;
+    }
+    default:
+      return assertNever(plan);
+  }
 }
 
 export function createFigureHandler(deps: FigureRouteDeps = {}): RouteHandler {
@@ -402,47 +357,64 @@ export function createFigureHandler(deps: FigureRouteDeps = {}): RouteHandler {
       return;
     }
 
-    switch (plan.status) {
-      case "clarify": {
-        const response: FigureGenerateResponse = {
-          ok: true,
-          status: "clarify",
-          question: plan.question,
-          hints: plan.hints,
-          source: plan.source,
-          promptVersion: plan.promptVersion,
-        };
-        sendJson(ctx.res, 200, response);
-        return;
-      }
-      case "unsupported": {
-        const response: FigureGenerateResponse = {
-          ok: true,
-          status: "unsupported",
-          reason: plan.reason,
-          suggestion: plan.suggestion,
-          source: plan.source,
-          promptVersion: plan.promptVersion,
-        };
-        sendJson(ctx.res, 200, response);
-        return;
-      }
-      case "ready": {
-        const effectiveAnnotations = annotationsOverride ?? annotationsOfPlan(plan);
-        await renderDeterministicSpec(ctx, executor, form.teacher_id, {
-          spec: plan.spec,
-          stem: promptInput.stem,
-          alt: altOverride ?? plan.alt,
-          legend: legendOverride ?? plan.legend,
-          annotations: effectiveAnnotations,
-          source: plan.source,
-          promptVersion: plan.promptVersion,
-        });
-        return;
-      }
-      default:
-        return assertNever(plan);
+    await sendFigurePlanResponse(ctx, executor, form.teacher_id, plan, promptInput, {
+      alt: altOverride,
+      legend: legendOverride,
+      annotations: annotationsOverride,
+    });
+  };
+}
+
+/**
+ * 免落库配图预览路由处理器（`POST /api/figure/preview`）：
+ * 仅校验教师登录态与 `previewFigureRequestSchema`，零答案/解析入参，复用同一渲染队列与 SVG 净室门禁。
+ */
+export function createFigurePreviewHandler(deps: FigureRouteDeps = {}): RouteHandler {
+  const executor = deps.executor ?? defaultFigureExecutor;
+  const planFn = deps.generatePlan ?? generateFigurePlan;
+
+  return async function handlePreviewFigureImpl(ctx: RouteContext): Promise<void> {
+    const teacher = requireTeacher(ctx);
+    if (teacher === undefined) return;
+
+    const body = await readJsonBody(ctx, FIGURE_BODY_MAX_BYTES, TOO_LARGE_MESSAGE);
+    if (!body.ok) return;
+
+    const parsed = previewFigureRequestSchema.safeParse(body.value);
+    if (!parsed.success) {
+      sendApiError(ctx.res, "bad_request", describeZodError(parsed.error));
+      return;
     }
+
+    if (ctx.llm === undefined) {
+      sendApiError(ctx.res, "internal", "服务端未配置模型，无法生成配图");
+      return;
+    }
+
+    const cleanOptions = parsed.data.options?.filter((text) => text.length > 0);
+    const promptInput: FigurePromptInput = {
+      stem: parsed.data.stem,
+      ...(cleanOptions !== undefined && cleanOptions.length > 0 ? { options: cleanOptions } : {}),
+      ...(parsed.data.intent !== undefined && parsed.data.intent.length > 0
+        ? { intent: parsed.data.intent }
+        : {}),
+    };
+
+    let plan: FigurePlanResult;
+    try {
+      plan = await planFn({
+        config: ctx.llm.config,
+        logger: ctx.llm.logger,
+        input: promptInput,
+      });
+    } catch (error) {
+      const code = (error as { readonly code?: unknown }).code;
+      const message = error instanceof Error ? error.message : "生成配图失败";
+      sendApiError(ctx.res, code === "llm_config" ? "bad_request" : "internal", message);
+      return;
+    }
+
+    await sendFigurePlanResponse(ctx, executor, teacher.id, plan, promptInput);
   };
 }
 
@@ -485,7 +457,7 @@ export function createFigureRenderHandler(
 
     await renderDeterministicSpec(ctx, executor, form.teacher_id, {
       spec: parsed.data.spec,
-      stem: item.title,
+      stem: parsed.data.stemOverride ?? item.title,
       alt: parsed.data.alt,
       legend: parsed.data.legend,
       annotations: parsed.data.annotations,
@@ -547,7 +519,7 @@ export async function handleSaveFigureRecipe(ctx: RouteContext): Promise<void> {
     sendApiError(
       ctx.res,
       "unprocessable",
-      checked.errors[0]?.message ?? "配图参数未通过学科自洽校验",
+      figureIssue(checked.errors[0]),
     );
     return;
   }
@@ -607,4 +579,5 @@ export async function handleDeleteFigureRecipe(ctx: RouteContext): Promise<void>
 }
 
 export const handleGenerateFigure: RouteHandler = createFigureHandler();
+export const handlePreviewFigure: RouteHandler = createFigurePreviewHandler();
 export const handleRenderFigure: RouteHandler = createFigureRenderHandler();
