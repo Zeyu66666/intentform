@@ -127,8 +127,9 @@ describe("SaveDraftPanel", () => {
         onSaved: () => undefined,
       }),
     );
-    expect(markup).toContain("将保存：高三数学综合测评卷");
-    expect(markup).not.toContain("将保存：一、单项选择题");
+    expect(markup).toContain('data-testid="draft-title"');
+    expect(markup).toContain('value="高三数学综合测评卷"');
+    expect(markup).not.toContain('value="一、单项选择题"');
   });
 });
 

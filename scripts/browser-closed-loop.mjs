@@ -1846,6 +1846,10 @@ async function main() {
       artifacts.push(await page.screenshot("13-survey-generated.png"));
 
       // 发布：与第 3 步同一入口（生成页保存草稿 → 编辑器发布）。
+      const surveyTitle = "本周课堂反馈";
+      must(await page.evaluate(`return setValue('[data-testid="draft-title"]', "   ");`), "未找到问卷标题");
+      must(await page.evaluate(`return byTestId("save-draft").disabled;`), "标题为空时仍可保存");
+      must(await page.evaluate(`return setValue('[data-testid="draft-title"]', ${JSON.stringify(surveyTitle)});`), "无法编辑标题");
       const surveyPublish = await saveDraftAndPublishViaEditor(page, webBase);
       const slug = surveyPublish.slug;
       must(await page.evaluate(`return byTestId("edit-item-s_feedback")?.getAttribute("aria-current") === "true" &&
@@ -1867,6 +1871,9 @@ async function main() {
       );
       const surveyDetail = await request("GET", `/api/forms/${surveyForm.id}`, { cookie });
       must(surveyDetail.status === 200, `读取 survey 详情失败（${String(surveyDetail.status)}）`);
+      must(surveyForm.title === surveyTitle && surveyDetail.json.schema.meta.title === surveyTitle &&
+        (await page.text()).includes(surveyTitle) && !(await page.text()).includes(SURVEY_REQUIREMENT),
+        "教师确认的标题没有同时出现在列表、问卷和学生页面");
       const surveyItems = surveyDetail.json.schema.items;
       must(
         surveyItems.every((item) => item.answer === undefined && item.score === undefined),

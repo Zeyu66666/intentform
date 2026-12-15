@@ -30,11 +30,11 @@ import {
 
 import { QUESTION_ISSUE } from "../feedback";
 
-/** `title` 取需求首行，最多这么多个字符（码点计，emoji 不会被劈成半个）。 */
+/** 列表中的短标题，最多这么多个字符（码点计，emoji 不会被劈成半个）。 */
 export const DRAFT_TITLE_MAX = 40;
 /** 优先从首个生成分节提取表单标题时的长度上限（码点计）。 */
 export const SECTION_TITLE_MAX = 20;
-/** 需求为空时的兜底标题。 */
+/** 未提供标题时的默认值。 */
 export const DEFAULT_FORM_TITLE = "未命名表单" as const;
 /** 保存前检查提示。 */
 export const PREFLIGHT_PREFIX = "请先修改以下问题：" as const;
@@ -80,7 +80,7 @@ export type PublishDraftResult = PublishDraftSuccess | PublishDraftFailure;
 
 /** 取首行（`\r\n` / `\n` / `\r` 都算），不做其他清洗。 */
 export function firstLineOf(text: string): string {
-  const [first = ""] = text.split(/\r?\n/u);
+  const [first = ""] = text.split(/\r\n?|\n/u);
   return first;
 }
 
@@ -90,14 +90,14 @@ function sliceCodePoints(text: string, max: number): string {
   return points.length <= max ? text : points.slice(0, max).join("");
 }
 
-/**
- * 短标题：需求首行 → trim → ≤40 码点 → 再 trim → 空则兜底。
- *
- * 尾部的第二次 `trim()` 是必要的：截断可能正好落在一个空格上，留着就是"标题末尾有空格"。
- */
+/** 只认教师明确标出的标题。出题要求可能包含答案、班级信息或命题备注。 */
+function namedTitle(text: string): string | null {
+  const title = /^(?:标题|卷名|试卷标题|问卷标题|title)\s*[:：]\s*(.+)$/iu.exec(firstLineOf(text).trim())?.[1];
+  return normalizePreferredTitle(title, LIMITS.formTitleMax);
+}
+
 export function deriveTitle(requirementText: string): string {
-  const cut = sliceCodePoints(firstLineOf(requirementText).trim(), DRAFT_TITLE_MAX).trim();
-  return cut === "" ? DEFAULT_FORM_TITLE : cut;
+  return sliceCodePoints(namedTitle(requirementText) ?? DEFAULT_FORM_TITLE, DRAFT_TITLE_MAX).trim();
 }
 
 /** 把多行文本压成单行并去掉首尾空白。 */
@@ -138,13 +138,14 @@ function normalizePreferredTitle(preferredTitle: string | undefined, max: number
   if (preferredTitle === undefined) return null;
   const line = singleLineTrimmed(preferredTitle);
   if (line === "") return null;
-  const cut = sliceCodePoints(line, max).trim();
+  // Zod 的字符串长度按 UTF-16 计。截断时保留完整字符。
+  const cut = line.slice(0, max).replace(/[\uD800-\uDBFF]$/u, "").trim();
   return cut === "" ? null : cut;
 }
 
 /**
  * 优先取首个非空且有主题含义的 `section` 标题（跳过「一、单项选择题」「选择题（单选）」等纯题型/泛化分节名，
- * 单行 trim 后截断至 ≤20 码点）；没有可用分节时返回 `null`，交由需求文案兜底。
+ * 单行 trim 后截断至 ≤20 码点）；没有可用分节时返回 `null`，改用默认标题。
  */
 function firstSectionTitle(fields: readonly FormItem[]): string | null {
   for (const item of fields) {
@@ -157,31 +158,23 @@ function firstSectionTitle(fields: readonly FormItem[]): string | null {
   return null;
 }
 
-/**
- * 表单短标题：
- * 1. 优先取教师确认过的蓝图标题 `preferredTitle`（≤40 码点）；
- * 2. 否则取首个非泛化生成分节标题（≤20 码点，跳过「一、单项选择题」「选择题（单选）」等）；
- * 3. 最后回退到需求首行（≤40 码点）。
- */
+/** 保存时显示在学生卷首的整行标题。教师手动输入或确认的标题优先。 */
+export function studentTitle(
+  fields: readonly FormItem[],
+  requirementText: string,
+  preferredTitle?: string,
+  kind?: FormKind,
+): string {
+  return normalizePreferredTitle(preferredTitle, LIMITS.formTitleMax) ?? namedTitle(requirementText)
+    ?? firstSectionTitle(fields) ?? (kind === "survey" ? "课程反馈问卷" : kind === "quiz" ? "课堂练习" : DEFAULT_FORM_TITLE);
+}
+
 export function deriveFormTitle(
   fields: readonly FormItem[],
   requirementText: string,
   preferredTitle?: string,
 ): string {
-  return (
-    normalizePreferredTitle(preferredTitle, DRAFT_TITLE_MAX) ??
-    firstSectionTitle(fields) ??
-    deriveTitle(requirementText)
-  );
-}
-
-/**
- * `meta.title`：≤200 字，把多行需求压成一行（列表页是单行展示）。
- * 与 `deriveTitle` 两个长度是故意的：列表页短、表单头长。
- */
-function deriveMetaTitle(requirementText: string): string {
-  const single = sliceCodePoints(singleLineTrimmed(requirementText), LIMITS.formTitleMax).trim();
-  return single === "" ? DEFAULT_FORM_TITLE : single;
+  return sliceCodePoints(studentTitle(fields, requirementText, preferredTitle), DRAFT_TITLE_MAX).trim();
 }
 
 /**
@@ -391,13 +384,12 @@ export function buildPublishDraft(
         .flatMap(([itemId, binding]) => binding.matched ? [{ itemId, spec: { ...binding.spec } }] : [])
     : [];
   const scoreSum = fields.reduce((sum, item) => sum + scoreOf(item), 0);
-  const preferredMetaTitle = normalizePreferredTitle(preferredTitle, LIMITS.formTitleMax);
-  const sectionTitle = preferredMetaTitle === null ? firstSectionTitle(fields) : null;
+  const title = studentTitle(fields, requirementText, preferredTitle, kind);
 
   const meta: CreateFormRequest["schema"]["meta"] = {
     version: SCHEMA_VERSION,
     kind,
-    title: preferredMetaTitle ?? sectionTitle ?? deriveMetaTitle(requirementText),
+    title,
     objectives: collectObjectives(fields, plannedObjectives),
     ...(reviewPlan.length ? { reviewPlan } : {}),
     // 问卷绝不能带 totalScore（R6：`E_SCORE_SUM@meta.totalScore`）。
@@ -406,7 +398,7 @@ export function buildPublishDraft(
 
   const trimmedDerivedFrom = derivedFrom?.trim();
   const request: CreateFormRequest = {
-    title: deriveFormTitle(fields, requirementText, preferredTitle),
+    title: sliceCodePoints(title, DRAFT_TITLE_MAX).trim(),
     kind,
     schema: { meta, items },
     source: "generate",

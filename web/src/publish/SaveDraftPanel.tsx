@@ -49,7 +49,7 @@ import { rasterizeFigureToPng, type RasterizeFigureInput } from "../figure/raste
 import { Link } from "../Link";
 import type { ExplanationSyncStatus } from "../panels/PreviewPanel";
 import { DASHBOARD_PATH, LOGIN_PATH, routeToPath } from "../router";
-import { buildPublishDraft } from "./build-draft";
+import { buildPublishDraft, studentTitle } from "./build-draft";
 
 type DraftOutcome = ReturnType<typeof buildPublishDraft>;
 import {
@@ -1044,6 +1044,9 @@ export function SaveDraftPanel({
 }: SaveDraftPanelProps): JSX.Element {
   const [savingPhase, setSavingPhase] = useState<SaveDraftPhase>("idle");
   const saving = savingPhase !== "idle";
+  const [editedTitle, setEditedTitle] = useState<string | null>(null);
+  const title = editedTitle ?? studentTitle(fields, requirementText, blueprint?.title, kind);
+  const emptyTitle = title.trim() === "";
   const [figureSaveNotice, setFigureSaveNotice] = useState<string | null>(null);
   const [lateSyncing, setLateSyncing] = useState<"idle" | "explanations" | "figures">("idle");
   const [lateSyncFailed, setLateSyncFailed] = useState(false);
@@ -1333,7 +1336,7 @@ export function SaveDraftPanel({
     kind,
     objectives,
     derivedFrom ?? undefined,
-    blueprint?.title,
+    title,
     blueprint,
     hasUnresolvedPositionGap,
   );
@@ -1344,7 +1347,7 @@ export function SaveDraftPanel({
     scoreDiffers && (acceptedScore?.actual !== actualScore || acceptedScore.planned !== plannedTotalScore);
 
   async function handleSave(): Promise<void> {
-    if (saving || needsScoreConfirmation) return;
+    if (saving || emptyTitle || needsScoreConfirmation) return;
     setFailure(null);
 
     const current = buildPublishDraft(
@@ -1353,7 +1356,7 @@ export function SaveDraftPanel({
       kind,
       objectives,
       derivedFrom ?? undefined,
-      blueprintRef.current?.title,
+      title,
       blueprintRef.current,
       hasUnresolvedPositionGapRef.current,
     );
@@ -1377,7 +1380,7 @@ export function SaveDraftPanel({
           kind,
           objectives,
           derivedFrom ?? undefined,
-          blueprintRef.current?.title,
+          title,
           blueprintRef.current,
           hasUnresolvedPositionGapRef.current,
         ),
@@ -1490,11 +1493,23 @@ export function SaveDraftPanel({
 
   return (
     <div className="flex shrink-0 flex-col gap-1 border-t border-line p-2">
-      <h2 className="m-0 text-sm font-semibold">保存草稿</h2>
+      <label className="flex min-w-0 flex-col gap-1 text-sm font-semibold">
+        {kind === "quiz" ? "试卷标题" : "问卷标题"}
+        <input
+          data-testid="draft-title"
+          className="min-h-[44px] w-full rounded-sm border border-line bg-surface px-2 font-normal text-ink"
+          value={title}
+          disabled={saving}
+          maxLength={LIMITS.formTitleMax}
+          aria-invalid={emptyTitle}
+          onChange={(event) => setEditedTitle(event.target.value)}
+        />
+      </label>
+      {emptyTitle && <p className="m-0 text-xs text-danger" role="alert">请填写标题</p>}
 
       {draft.ok ? (
         <p className="m-0 text-xs text-muted">
-          将保存：{draft.title} · {FORM_KIND_LABELS[kind]} · {String(fields.filter(item => item.type !== "section").length)} 题
+          {FORM_KIND_LABELS[kind]} · {String(fields.filter(item => item.type !== "section").length)} 题
           {draft.totalScore === null ? "" : ` · 满分 ${String(draft.totalScore)} 分`}
         </p>
       ) : null}
@@ -1530,7 +1545,7 @@ export function SaveDraftPanel({
         onClick={() => {
           void handleSave();
         }}
-        disabled={saving || blocked !== null || needsScoreConfirmation}
+        disabled={saving || emptyTitle || blocked !== null || needsScoreConfirmation}
         className="w-full rounded-sm bg-accent px-2 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
       >
         {savingPhase === "syncing_explanations"

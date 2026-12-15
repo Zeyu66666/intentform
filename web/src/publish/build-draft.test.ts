@@ -120,8 +120,8 @@ function at<T>(list: readonly T[], index: number): T {
 }
 
 describe("deriveTitle", () => {
-  it("取需求首行，trim 掉两端空白", () => {
-    expect(deriveTitle("  初二数学小测  \n第二行不重要")).toBe("初二数学小测");
+  it("只取第一行明确指定的标题", () => {
+    expect(deriveTitle(" 标题： 初二数学小测  \n第二行不重要")).toBe("初二数学小测");
   });
 
   it("首行为空则用兜底标题", () => {
@@ -130,8 +130,8 @@ describe("deriveTitle", () => {
   });
 
   it("按码点截断：长需求不超过 40 字，emoji 不会被切开", () => {
-    expect(deriveTitle("数".repeat(100))).toHaveLength(DRAFT_TITLE_MAX);
-    const emoji = deriveTitle("🎯".repeat(50));
+    expect(deriveTitle("卷名：" + "数".repeat(100))).toHaveLength(DRAFT_TITLE_MAX);
+    const emoji = deriveTitle("Title: " + "🎯".repeat(50));
     expect(Array.from(emoji)).toHaveLength(DRAFT_TITLE_MAX);
     expect(emoji).toBe("🎯".repeat(DRAFT_TITLE_MAX));
   });
@@ -383,35 +383,30 @@ describe("buildPublishDraft — 标题", () => {
     expect(deriveFormTitle([blankSection, SINGLE, validSection], REQUIREMENT)).toBe("函数性质巩固");
   });
 
-  it("仅含空 section 或无 section 时回退到需求文本", () => {
-    const blankSection: FormItem = { type: "section", id: "sec-blank", title: "   \t  " };
-    const result = buildPublishDraft([blankSection, SINGLE], "  高一物理随堂测 \n补充说明", "quiz");
-    if (!result.ok) throw new Error(result.message);
-    expect(result.request.title).toBe("高一物理随堂测");
-    expect(result.request.schema.meta.title).toBe("高一物理随堂测 补充说明");
+  it("无有效分节时不把出题指令或教师备注带到卷面和列表", () => {
+    for (const kind of ["quiz", "survey"] as const) {
+      for (const text of ["", "只出一道题", "答案选 A\n学生不可见", "数".repeat(300), "首行\r标题：后续说明"]) {
+        const result = buildPublishDraft(QUIZ_FIELDS_NO_SECTION, text, kind);
+        if (!result.ok) throw new Error(result.message);
+        expect(result.request.title).toBe(kind === "quiz" ? "课堂练习" : "课程反馈问卷");
+        expect(result.request.schema.meta.title).toBe(result.request.title);
+      }
+    }
   });
 
-  it("无 section 时超长需求：短标题 ≤40、meta.title ≤200，两者都从需求派生", () => {
-    const long = "数".repeat(300);
-    const result = buildPublishDraft(QUIZ_FIELDS_NO_SECTION, long, "quiz");
+  it("明确指定的标题优先于分节，保留英文与数学文字，跳过后面的命题说明", () => {
+    const result = buildPublishDraft(QUIZ_FIELDS, "标题：Mock API 与 JSON\r答案 B", "quiz");
     if (!result.ok) throw new Error(result.message);
-    expect(result.title).toHaveLength(DRAFT_TITLE_MAX);
-    expect(result.request.title).toBe(result.title);
-    expect(result.request.schema.meta.title).toHaveLength(200);
+    expect(result.title).toBe("Mock API 与 JSON");
+    expect(result.request.schema.meta.title).toBe(result.title);
   });
 
-  it("无 section 时多行需求：短标题取首行，meta.title 压成一行", () => {
-    const result = buildPublishDraft(QUIZ_FIELDS_NO_SECTION, "第一行标题\n第二行补充说明", "quiz");
+  it("超长的教师标题符合存储长度限制，列表和卷首都不拆开 emoji", () => {
+    const result = buildPublishDraft(QUIZ_FIELDS, "无需公开", "quiz", [], undefined, "题" + "🎯".repeat(150));
     if (!result.ok) throw new Error(result.message);
-    expect(result.request.title).toBe("第一行标题");
-    expect(result.request.schema.meta.title).toBe("第一行标题 第二行补充说明");
-  });
-
-  it("无 section 且空需求：两处标题都兜底", () => {
-    const result = buildPublishDraft(QUIZ_FIELDS_NO_SECTION, "   ", "quiz");
-    if (!result.ok) throw new Error(result.message);
-    expect(result.request.title).toBe(DEFAULT_FORM_TITLE);
-    expect(result.request.schema.meta.title).toBe(DEFAULT_FORM_TITLE);
+    expect(result.title).toBe("题" + "🎯".repeat(39));
+    expect(result.request.schema.meta.title).toBe("题" + "🎯".repeat(99));
+    expect(createFormRequestSchema.safeParse(result.request).success).toBe(true);
   });
 
   it("传入蓝图标题 preferredTitle 时优先采用，不再被「一、单项选择题」盖掉", () => {
@@ -430,7 +425,7 @@ describe("buildPublishDraft — 标题", () => {
     expect(result.request.schema.meta.title).toBe("高三数学综合测评卷");
   });
 
-  it("无蓝图标题且分节名仅为题型/泛化占位（选择题（单选）、一、单项选择题等）时跳过并回退需求文本", () => {
+  it("无蓝图标题且分节名仅为题型/泛化占位（选择题（单选）、一、单项选择题等）时跳过并使用明确指定的标题", () => {
     for (const heading of [
       "选择题（单选）",
       "一、单项选择题",
@@ -457,7 +452,7 @@ describe("buildPublishDraft — 标题", () => {
 
     const sec1: FormItem = { type: "section", id: "sec-1", title: "选择题（单选）" };
     const sec2: FormItem = { type: "section", id: "sec-2", title: "二、填空题" };
-    const result = buildPublishDraft([sec1, SINGLE, sec2], "高三数学综合测评卷", "quiz");
+    const result = buildPublishDraft([sec1, SINGLE, sec2], "标题：高三数学综合测评卷", "quiz");
     if (!result.ok) throw new Error(result.message);
     expect(result.title).toBe("高三数学综合测评卷");
     expect(result.request.title).toBe("高三数学综合测评卷");
