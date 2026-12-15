@@ -352,7 +352,8 @@ describe("PATCH /api/forms/:id", () => {
       cookie,
     });
     expect(response.status).toBe(400);
-    expect(response.text).toContain("找不到题目 q-nope");
+    expect(response.text).toContain("找不到这道题，请刷新后重试");
+    expect(response.text).not.toContain("q-nope");
   });
 
   it("空改动不产生新版本（点一次保存不该多一版）", async () => {

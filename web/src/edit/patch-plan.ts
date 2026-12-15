@@ -480,10 +480,10 @@ export function planPatch(state: EditState): PatchPlan {
       const seen = new Set<string>();
       for (const option of options) {
         if (!LIMITS.shortIdPattern.test(option.id)) {
-          return reject("invalid-input", `${question}的选项 id「${option.id}」只能用小写字母/数字/下划线/连字符`);
+          return reject("invalid-input", `${question}的选项编号无效，请删除对应选项后重新添加`);
         }
         if (seen.has(option.id)) {
-          return reject("invalid-input", `${question}的选项 id「${option.id}」重复`);
+          return reject("invalid-input", `${question}的选项编号重复，请删除重复选项后重新添加`);
         }
         seen.add(option.id);
         if (option.text === "") {

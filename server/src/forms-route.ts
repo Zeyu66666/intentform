@@ -513,8 +513,7 @@ export async function handlePatchForm(ctx: RouteContext): Promise<void> {
 
   const applied = applyPatch(base.schema, ops);
   if (!applied.ok) {
-    const detail = applied.errors.map((error) => `#${String(error.opIndex)} ${error.code}`).join("、");
-    sendApiError(ctx.res, "bad_request", `修改未通过校验：${applied.errors[0]?.message ?? detail}`);
+    sendApiError(ctx.res, "bad_request", applied.errors[0]?.message ?? "修改未保存，请检查题目内容");
     return;
   }
   const derivedFrom = findFormDerivation(ctx.db, form.id);

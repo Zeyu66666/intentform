@@ -23,7 +23,10 @@
 import { z } from "zod";
 import { FILL_MODES, FILL_MODE_LABELS, type FillMode } from "./fill-comparison.ts";
 
-import { BLOOM_LEVELS, LIMITS } from "./constants.ts";
+import { BLOOM_LABELS, BLOOM_LEVELS, LIMITS, type BloomLevel } from "./constants.ts";
+import { FIELD_TYPE_LABELS } from "./blueprint.ts";
+import { objectiveLabel } from "./coverage.ts";
+import { itemForDisplay } from "./display.ts";
 import {
   choiceOptionSchema,
   formItemSchema,
@@ -220,9 +223,9 @@ const FIELD_LABELS: Partial<Record<PatchOp["op"], string>> = {
  */
 function whereOf(items: readonly FormItem[], itemId: string): string {
   const index = items.findIndex((item) => item.id === itemId);
-  if (index < 0) return `题目 ${itemId}`;
+  if (index < 0) return "所选题目";
   const item = items[index];
-  if (item === undefined) return `题目 ${itemId}`;
+  if (item === undefined) return "所选题目";
   if (item.type === "section") return `分节「${item.title}」`;
   return `第 ${String(questionOrdinal(items, index))} 题`;
 }
@@ -259,12 +262,12 @@ function supportsOptions(item: FormItem): boolean {
   return item.type === "single" || item.type === "multi";
 }
 
-/** 选项 id → 选项文字；找不到时退回 id（让差异条至少能显示"改到了哪一项"）。 */
+/** 选项 id → 选项文字；选项已删除时明确提示，不显示内部编号。 */
 function optionTextOf(item: FormItem, optionId: string): string {
   if (item.type === "single" || item.type === "multi") {
-    return item.options.find((option) => option.id === optionId)?.text ?? optionId;
+    return item.options.find((option) => option.id === optionId)?.text ?? "原选项已移除";
   }
-  return optionId;
+  return "选项不存在";
 }
 
 /** 答案载荷的人话版本：**一律用选项文字**，显示 id 对教师没有意义。 */
@@ -339,10 +342,15 @@ function answerEquals(item: FormItem, payload: AnswerPayload): boolean {
   }
 }
 
-/** 教学标注的人话版本：`apply · kp2`；两个都空时是「（无标注）」。 */
-function metaText(bloom: string | null, knowledgePoint: string | null): string {
-  if (bloom === null && knowledgePoint === null) return "（无标注）";
-  return `${bloom ?? "—"} · ${knowledgePoint ?? "—"}`;
+function metaText(schema: FormSchema, bloom: BloomLevel | null, knowledgePoint: string | null): string {
+  const labels: string[] = [];
+  if (bloom !== null) labels.push(BLOOM_LABELS[bloom]);
+  if (knowledgePoint !== null) {
+    const index = schema.meta.objectives.findIndex(point => point.id === knowledgePoint);
+    const point = schema.meta.objectives[index];
+    labels.push(point ? objectiveLabel(point, index) : "请重新选择知识点");
+  }
+  return labels.length ? labels.join(" · ") : "（无标注）";
 }
 
 /** 删掉一个可选键（`null` 的落库方式：删键，不写空串/`null`）。 */
@@ -403,11 +411,18 @@ function recomputeTotalScore(schema: FormSchema): FormSchema {
 }
 
 /** 把 zod 的结构错误压成一条人话，够界面显示即可（完整 issue 列表不进响应）。 */
-function describeIssues(issues: readonly z.ZodIssue[]): string {
-  const first = issues[0];
-  if (first === undefined) return "修改后的表单结构不合法";
-  const where = first.path.length === 0 ? "根" : first.path.join(".");
-  return `${where}：${first.message}`;
+function describeIssues(issues: readonly z.ZodIssue[], items: readonly FormItem[]): string {
+  const path = issues[0]?.path;
+  const index = path?.[0] === "items" ? path[1] : undefined;
+  const item = typeof index === "number" ? items[index] : undefined;
+  if (!item) return "请检查修改后的表单信息是否填写完整";
+  const where = whereOf(items, item.id);
+  if (path?.includes("options")) {
+    return `${where}：请填写 ${LIMITS.optionsMin} 至 ${LIMITS.optionsMax} 个有效选项`;
+  }
+  if (path?.includes("image")) return `${where}：配图信息有误，请重新选择图片`;
+  if (path?.includes("answer")) return `${where}：请检查答案是否完整且符合题型`;
+  return `${where}：请检查题目内容、答案和分值`;
 }
 
 /**
@@ -427,7 +442,7 @@ export function applyPatch(input: FormSchema, ops: readonly PatchOp[]): PatchRes
         return fail(i, "patch_index_out_of_range", `${label}：位置 ${String(op.index)} 超出题目数 ${String(items.length)}`);
       }
       if (items.some((item) => item.id === op.item.id)) {
-        return fail(i, "patch_duplicate_item_id", `${label}：题目 id ${op.item.id} 已存在`);
+        return fail(i, "patch_duplicate_item_id", `${label}：新增题目与已有题目编号重复，请重新添加`);
       }
       items = [...items.slice(0, op.index), op.item, ...items.slice(op.index)];
       changes.push({
@@ -445,7 +460,7 @@ export function applyPatch(input: FormSchema, ops: readonly PatchOp[]): PatchRes
 
     const index = items.findIndex((item) => item.id === op.itemId);
     if (index < 0) {
-      return fail(i, "patch_item_not_found", `${label}：找不到题目 ${op.itemId}`);
+      return fail(i, "patch_item_not_found", `${label}：找不到这道题，请刷新后重试`);
     }
     const target = items[index] as FormItem;
     const where = whereOf(items, op.itemId);
@@ -453,14 +468,14 @@ export function applyPatch(input: FormSchema, ops: readonly PatchOp[]): PatchRes
     if (op.op === "setStem") {
       if (target.title === op.title) continue;
       items = items.map((item, at) => (at === index ? { ...item, title: op.title } : item));
-      changes.push({ op: op.op, itemId: op.itemId, where, before: target.title, after: op.title });
+      changes.push({ op: op.op, itemId: op.itemId, where, before: itemForDisplay(target).title, after: op.title });
       continue;
     }
 
     if (op.op === "setScore") {
       const currentScore = scoreOf(target);
       if (currentScore === null) {
-        return fail(i, "patch_score_unsupported", `${label}：${where}是分节，没有分值`);
+        return fail(i, "patch_score_unsupported", `${label}：${where}不计分`);
       }
       const before = currentScore;
       if (before === op.score) continue;
@@ -479,9 +494,13 @@ export function applyPatch(input: FormSchema, ops: readonly PatchOp[]): PatchRes
       if (!supportsOptions(target)) {
         return fail(i, "patch_options_unsupported", `${label}：${where}不是选择题，没有选项`);
       }
-      const before = "options" in target ? target.options.map((o) => o.text).join(" / ") : "";
-      const after = op.options.map((o) => o.text).join(" / ");
-      if (before === after) continue;
+      const previous = "options" in target ? target.options : [];
+      if (previous.length === op.options.length && previous.every((option, at) =>
+        option.id === op.options[at]?.id && option.text === op.options[at]?.text)) continue;
+      const before = previous.map(o => o.text).join(" / ");
+      const text = op.options.map(o => o.text).join(" / ");
+      // 文字相同时也可能替换了选项，答案绑定和下一条操作必须使用新的选项。
+      const after = before === text ? `已重新设置选项：${text}` : text;
       items = items.map((item, at) => (at === index ? { ...item, options: op.options } : item));
       changes.push({ op: op.op, itemId: op.itemId, where, before, after });
       continue;
@@ -493,7 +512,7 @@ export function applyPatch(input: FormSchema, ops: readonly PatchOp[]): PatchRes
         return fail(
           i,
           "patch_answer_unsupported",
-          `${label}：${where}是 ${target.type} 题，不能写成 ${op.answer.type} 的答案`,
+          `${label}：${where}是${FIELD_TYPE_LABELS[target.type]}，不能使用${FIELD_TYPE_LABELS[op.answer.type]}题的答案`,
         );
       }
       if (answerEquals(target, op.answer)) continue;
@@ -561,7 +580,7 @@ export function applyPatch(input: FormSchema, ops: readonly PatchOp[]): PatchRes
 
     if (op.op === "setMeta") {
       if (target.type === "scale" || target.type === "section") {
-        return fail(i, "patch_meta_unsupported", `${label}：${where}是量表/分节，没有教学标注`);
+        return fail(i, "patch_meta_unsupported", `${label}：${where}不能设置知识点和考查能力`);
       }
       const beforeBloom = target.bloom ?? null;
       const beforeKp = target.knowledgePoint ?? null;
@@ -579,8 +598,8 @@ export function applyPatch(input: FormSchema, ops: readonly PatchOp[]): PatchRes
         op: op.op,
         itemId: op.itemId,
         where: `${where} · ${FIELD_LABELS[op.op] ?? ""}`,
-        before: metaText(beforeBloom, beforeKp),
-        after: metaText(op.bloom, op.knowledgePoint),
+        before: metaText(input, beforeBloom, beforeKp),
+        after: metaText(input, op.bloom, op.knowledgePoint),
       });
       continue;
     }
@@ -613,14 +632,15 @@ export function applyPatch(input: FormSchema, ops: readonly PatchOp[]): PatchRes
         itemId: op.itemId,
         where: `${where} · ${FIELD_LABELS[op.op] ?? ""}`,
         before: describe(target.image),
-        after: describe(op.image),
+        after: target.image && op.image && target.image.assetId !== op.image.assetId
+          && describe(target.image) === describe(op.image) ? "已更换配图" : describe(op.image),
       });
       continue;
     }
 
     if (op.op === "removeItem") {
       items = [...items.slice(0, index), ...items.slice(index + 1)];
-      changes.push({ op: op.op, itemId: op.itemId, where, before: target.title, after: "（已删除）" });
+      changes.push({ op: op.op, itemId: op.itemId, where, before: itemForDisplay(target).title, after: "（已删除）" });
       continue;
     }
 
@@ -658,7 +678,7 @@ export function applyPatch(input: FormSchema, ops: readonly PatchOp[]): PatchRes
   // 结构再过一遍 zod：单条 op 合法不等于组合结果合法（例如把唯一选项删到不足两条）。
   const parsed = formSchema.safeParse(next);
   if (!parsed.success) {
-    return fail(ops.length - 1, "patch_schema_invalid", describeIssues(parsed.error.issues));
+    return fail(ops.length - 1, "patch_schema_invalid", describeIssues(parsed.error.issues, items));
   }
   // 用解析结果而不是 next：`formSchema` 会补默认值（required / maxLength），
   // 落库前统一成「解析后」的形状，读侧就不用再猜哪些默认值没写。

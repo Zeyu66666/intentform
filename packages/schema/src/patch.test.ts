@@ -89,6 +89,22 @@ describe("applyPatch：六种操作", () => {
     expect(added.changes[0]?.where).toBe("第 3 题");
   });
 
+  it("重新添加相同文字的选项后，答案指向新选项", () => {
+    const result = apply(quiz(), [
+      { op: "setOptions", itemId: "q-single", options: [{ id: "first", text: "甲" }, { id: "last", text: "乙" }] },
+      { op: "setAnswer", itemId: "q-single", answer: { type: "single", answer: "last" } },
+    ]);
+    expect(result.ok && result.schema.items[0]).toMatchObject({ options: [{ id: "first" }, { id: "last" }], answer: "last" });
+    expect(result.ok && result.changes[1]?.after).toBe("乙");
+  });
+
+  it("相同说明的两张图也能看出已更换", () => {
+    const result = apply(quiz(), ["1", "2"].map(digit => ({
+      op: "setImage", itemId: "q-single", image: { assetId: "a_" + digit.repeat(16), alt: "函数图" },
+    })));
+    expect(result.ok && result.changes[1]?.after).toBe("已更换配图");
+  });
+
   it("setOptions 换选项，并记一条人话差异", () => {
     const result = apply(quiz(), [
       {
@@ -175,7 +191,7 @@ describe("applyPatch：拒绝路径", () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.errors).toEqual([
-      { code: "patch_item_not_found", opIndex: 1, message: "改题干：找不到题目 q-nope" },
+      { code: "patch_item_not_found", opIndex: 1, message: "改题干：找不到这道题，请刷新后重试" },
     ]);
   });
 
@@ -241,7 +257,7 @@ describe("applyPatch：拒绝路径", () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.errors[0]?.code).toBe("patch_schema_invalid");
-    expect(result.errors[0]?.message).toContain("items.0.options");
+    expect(result.errors[0]?.message).toContain("第 1 题：请填写 2 至 8 个有效选项");
   });
 });
 
@@ -287,7 +303,7 @@ describe("applyPatch：setAnswer", () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.errors[0]?.code).toBe("patch_answer_unsupported");
-    expect(result.errors[0]?.message).toContain("single");
+    expect(result.errors[0]?.message).toContain("单选");
   });
 
   it("简答 / 量表 / 分节没有标准答案 → patch_answer_unsupported", () => {
@@ -395,6 +411,13 @@ describe("applyPatch：setRequired", () => {
 });
 
 describe("applyPatch：setMeta", () => {
+  it("差异预览显示考查能力和知识点名称", () => {
+    const form = quiz();
+    const result = apply({ ...form, meta: { ...form.meta, objectives: [{ id: "kp_a", name: "函数单调性" }] } }, [
+      { op: "setMeta", itemId: "q-single", bloom: "apply", knowledgePoint: "kp_a" },
+    ]);
+    expect(result.ok && result.changes[0]?.after).toBe("套用 · 函数单调性");
+  });
   it("两个字段同改，不出现「改了一个、另一个留在旧值」", () => {
     const result = apply(quiz(), [
       { op: "setMeta", itemId: "q-single", bloom: "apply", knowledgePoint: "kp2" },

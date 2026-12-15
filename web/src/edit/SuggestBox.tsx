@@ -14,6 +14,7 @@ import type { FormSchema, PatchChange, PatchIssue, SuggestPatchResponse } from "
 
 import { describeFailure, isUnauthorized, isVersionConflict } from "../api/failures";
 import { createHttpClient } from "../api/http";
+import { QUESTION_ISSUE } from "../feedback";
 import { MathText } from "../render/Latex";
 import { createTeacherApi } from "../api/teacher";
 
@@ -279,5 +280,5 @@ function ChangeList({
 
 function issueText(issue: PatchIssue | undefined): string {
   if (issue === undefined) return "请检查题目、答案和分值";
-  return issue.message;
+  return QUESTION_ISSUE[issue.code];
 }
