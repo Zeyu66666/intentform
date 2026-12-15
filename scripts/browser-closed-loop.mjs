@@ -4,14 +4,14 @@
  *
  * 为什么要有它：`scripts/verify.mjs` 用 fetch 证明了接口对得上，但证不了**前端真的渲染、
  * 真的能点**。评审看到的"跑通"如果只存在于 curl 输出里，那就不是最小浏览器闭环。
- * 这个脚本把每一步的 DOM 断言与截图一起留下，作为 `docs/evidence/` 里的证据。
+ * 原始截图和导出只留在本地。确认可公开的画面后，另存到 `docs/evidence/`。
  *
  * 用法（在仓库根）：
  *   node scripts/browser-closed-loop.mjs
  *
  * 环境变量：
  *   CHROME_PATH      Chrome/Edge 可执行文件；缺省按 Windows 常见安装路径逐个试。
- *   EVIDENCE_DIR     截图目录，缺省 `docs/evidence`（相对仓库根）。
+ *   EVIDENCE_DIR     截图目录，缺省 `.tmp/browser-evidence`（相对仓库根）。
  *   KEEP_RUN_DIR=1   保留临时目录（库文件、vite 日志、chrome 用户目录），默认跑完删掉。
  *
  * 它自己起两个进程，跑完全部收掉：
@@ -27,6 +27,7 @@
  * 退出码：0 = 全绿；1 = 某步断言失败（会打印失败的那一步与原因）；2 = 找不到浏览器。
  */
 
+import { suiteDigest } from "./browser-summary.mjs";
 import { checkEditableFigures } from "./browser-figure-checks.mjs";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -49,7 +50,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 const ROOT = resolve(import.meta.dirname, "..");
 const SERVER_ENTRY = join(ROOT, "server", "src", "main.ts");
 const SEED_ENTRY = join(ROOT, "server", "src", "seed.ts");
-const EVIDENCE_DIR = resolve(ROOT, process.env["EVIDENCE_DIR"] ?? join("docs", "evidence"));
+const EVIDENCE_DIR = resolve(ROOT, process.env["EVIDENCE_DIR"] ?? join(".tmp", "browser-evidence"));
 
 /** 演示账号：`server/src/seed.ts` 里写死的那个（密码只在本机演示库生效）。 */
 const DEMO_EMAIL = "teacher@example.com";
@@ -536,7 +537,7 @@ class Page {
   async screenshot(fileName, region = null) {
     // 只检查页面可见文字。题目编号、事件名等仍可用于测试定位，不应成为教师或学生读到的内容。
     const jargon = await this.evaluate(String.raw`
-      const pattern = /\b(?:mock|replay|live|record|schema|prompt|bloom|seq|itemId|ADMIN_EMAIL|LLM_MODE|E_[A-Z_]+|q_[a-z0-9_]+|kp_[a-z0-9_]+|sec_[a-z0-9_]+|(?:plan|patch|generate|figure|supplement)\.v\d+)\b|[MPC]0\d · |逐字段|同步落盘|写库|仅用于联调|修复环|故意写坏|上游请求|回显|配图配方|题位|未继承|未兑现|逐题规格|个节点|坏帧|未落位|可回收字段|^字段$|渲染预览|草稿 v\d+|轻量名单|覆盖缺口|原待同步|蓝图满分/gmu;
+      const pattern = /\b(?:mock|replay|live|record|schema|prompt|bloom|seq|itemId|ADMIN_EMAIL|LLM_MODE|E_[A-Z_]+|q_[a-z0-9_]+|kp_[a-z0-9_]+|sec_[a-z0-9_]+|(?:plan|patch|generate|figure|supplement)\.v\d+)\b|[MPC]0\d · |逐字段|同步落盘|写库|仅用于联调|修复环|故意写坏|上游请求|回显|配图配方|题位|未继承|未兑现|逐题规格|个节点|坏帧|未落位|可回收字段|^字段$|渲染预览|草稿 v\d+|轻量名单|覆盖缺口|原待同步|蓝图满分|发布门禁|String must|Number must|Invalid enum|需匹配 \^\[/gmu;
       return [...new Set(document.body.innerText.match(pattern) ?? [])];
     `);
     must(jargon.length === 0, `${fileName} 出现不应展示的内部文字：${jargon.join("、")}`);
@@ -834,6 +835,7 @@ async function expandEditorChanges(page) {
 }
 
 async function main() {
+  const suiteSha256 = suiteDigest();
   const chrome = resolveChrome();
   mkdirSync(EVIDENCE_DIR, { recursive: true });
 
@@ -941,7 +943,7 @@ async function main() {
     must(cookie.startsWith("intentform_session="), "脚本侧没拿到会话 cookie");
 
     // 1) 登录：先验证「未登录直接打开看板会被登录页拦住」，再登录回到原地址。
-    const login = await step("登录优先：未登录打开 /dashboard 显示登录页，登录后回看板", async () => {
+    const login = await step("打开看板时先登录，登录后回到看板", async () => {
       await page.goto(`${webBase}/dashboard`);
       await waitFor(
         async () => (await page.evaluate("return bySelector('input[name=email]') !== null")),
@@ -971,7 +973,7 @@ async function main() {
     });
 
     // 2) 生成
-    const generate = await step("生成（输入需求 → SSE 流式渲染预览）", async () => {
+    const generate = await step("填写出题要求并逐题预览", async () => {
       await page.goto(`${webBase}/`);
       await waitFor(
         async () => (await page.evaluate("return bySelector('#requirement-input') !== null")),
@@ -1316,7 +1318,7 @@ async function main() {
     });
 
     // 3) 先保存草稿，再进编辑器发布
-    const publish = await step("保存草稿 → 编辑器发布（取学生短链 slug）", async () => {
+    const publish = await step("保存草稿、发布并获取学生链接", async () => {
       const { formId, slug } = await saveDraftAndPublishViaEditor(page, webBase);
       const list = await request("GET", "/api/forms", { cookie });
       must(list.status === 200, `读表单列表失败（${String(list.status)}）`);
@@ -1574,7 +1576,7 @@ async function main() {
     //
     // 这一步是省赛 R-02 的界面级证据。VC5 验的是 HTTP 语义，这里验的是
     // 「教师点得到按钮、批完看板自己变了」——少了这一步，批改功能只有接口没有入口。
-    const graded = await step("教师批改简答案并看到分数更新", async () => {
+    const graded = await step("教师批改简答题并看到分数更新", async () => {
       const open = await page.tap('[data-testid^="dash-grade-"]');
       must(open.ok === true, `点不到看板上的批改按钮：${JSON.stringify(open)}`);
       must(open.heightPx >= 44, `批改按钮触控高度只有 ${String(open.heightPx)}px（应 ≥44px）`);
@@ -1765,7 +1767,7 @@ async function main() {
     // 这一步的命题只有两个：**追问是服务端真的判出来的**（不是前端写死的三连问），
     // 以及**跳过是真的能生成**（澄清是帮忙，不是关卡）。补答如何拼进需求由 VC8 负责，
     // 这里只看"问得到、看得见、跳得掉"。
-    const clarify = await step("意图澄清：含糊需求 → 追问 → 跳过生成", async () => {
+    const clarify = await step("要求不明确时，跳过追问并生成测验", async () => {
       await page.goto(`${webBase}/`);
       await waitFor(
         async () => (await page.evaluate("return bySelector('#requirement-input') !== null")),
@@ -1831,7 +1833,7 @@ async function main() {
     // 生成页点出来（选问卷 → 蓝图 → mock 问卷脚本 → 发布），再走完收集页闭环。
     // 三处口径在这里被断死：①问卷字段不带答案/分值；②成功卡片与看板都不出现分数
     // （0.2 #5 的 `0/0` 与"均分 0"）；③CSV 能导出回收的答案。
-    const surveyCollection = await step("收集页闭环：生成问卷 → 填写 → 回收看板与 CSV", async () => {
+    const surveyCollection = await step("生成并填写问卷，核对统计与导出结果", async () => {
       await page.viewport(DESKTOP_VIEWPORT);
       await page.goto(`${webBase}/`);
       await waitFor(
@@ -2182,7 +2184,7 @@ async function main() {
 
     // 14) 跳过蓝图直生成（A-02 的「先看蓝图」开关）：
     // 关掉开关后点「生成表单」应**直接出字段流**，不出现蓝图卡、时间线也不演 plan。
-    const directGenerate = await step("跳过蓝图直生成：关掉开关后不出现蓝图卡", async () => {
+    const directGenerate = await step("关闭出题计划后直接生成", async () => {
       await page.viewport(DESKTOP_VIEWPORT);
       await page.goto(`${webBase}/`);
       await waitFor(
@@ -2227,7 +2229,7 @@ async function main() {
     // 手改第 2 题的正确项 → diff 出现「第 2 题 · 答案」→ 保存 → 其它题字节不变；
     // 再用右侧的「只改这道题」输入条跑一次建议，卡片标题写明「仅第 2 题」，采用后
     // 其余题仍不变。答案改动的判分口径由 VC13 负责，这里只验"教师点得到、看得见"。
-    const singleItem = await step("单题编辑：改正确项看 diff，再只改这题跑建议", async () => {
+    const singleItem = await step("修改正确选项、预览改动并只为本题生成建议", async () => {
       await page.viewport(DESKTOP_VIEWPORT);
       await page.goto(`${webBase}/forms/${publish.formId}/edit`);
       await waitFor(
@@ -2397,7 +2399,7 @@ async function main() {
     // 16) 覆盖缺口点击补题（2026-11-03，2026-11-15 改为「增加题目」面板）：
     // 点行上的「增加题目」→ 选中一档 → 编辑页出现「补题」面板 → 模型生成候选题 →
     // 加入草稿并保存；再从另一个知识点走手动路径，确认模板题带上了知识点与层级。
-    const supplement = await step("覆盖缺口点击补题：模型生成 + 手动模板", async () => {
+    const supplement = await step("为未考查的内容补题，分别试用自动生成和手动添加", async () => {
       await page.viewport(DESKTOP_VIEWPORT);
       await page.goto(`${webBase}/dashboard/${publish.formId}`);
       await waitFor(
@@ -2594,7 +2596,7 @@ async function main() {
     // 18) 模型设置（2026-11-03）：四个模式、端点、模型名与 Key 都在网页里改。
     // 服务进程实际切到 replay 再切回 mock；Key 提交后只以 hasApiKey 出现，
     // 输入框会被清空——「不回显」是这条步骤的核心断言。
-    const llmSettings = await step("模型设置：网页切换模式并填 Key，保存后不回显", async () => {
+    const llmSettings = await step("切换生成方式并确认保存后不显示密钥", async () => {
       await page.viewport(DESKTOP_VIEWPORT);
       await page.goto(`${webBase}/settings`);
       await waitFor(
@@ -2681,7 +2683,7 @@ async function main() {
     // 19) 参考试卷与难度编辑（P24）。mock 模式没有模型，`styleNotes` 只如实写
     // 「收到 N 字，不解析原文」；这一步验的是参考卷 → 规划 → 回执的数据链路，
     // 以及「改难度 → 题型和同步」的配平，不冒充模型提炼质量（那由真实录像与 eval 负责）。
-    const referenceStep = await step("参考试卷：粘贴后蓝图出现参考回执，难度分布可编辑", async () => {
+    const referenceStep = await step("导入参考卷并调整出题计划中的难度分布", async () => {
       await page.viewport(DESKTOP_VIEWPORT);
       await page.goto(`${webBase}/`);
       await waitFor(
@@ -3025,7 +3027,7 @@ async function main() {
 
     // 22) AI 学科配图生产闭环：缺图批量面板 → 生成预览 → 图内中文标注 → 确定性重渲染
     // → 采用合成 PNG & 配方跨会话恢复 → 不支持重画保留原图 → 手机/暗色/打印/Word 双嵌图 & 零 CSP 报错。
-    const aiFigureStep = await step("AI 学科配图：批量缺图 → 标注重绘 → 配方恢复 → 发布双图与零 CSP", async () => {
+    const aiFigureStep = await step("批量配图、标注重绘、恢复绘图设置并发布两张图", async () => {
       const cspViolationsBefore = cspViolations.length;
       const consoleErrorsBefore = consoleErrors.length;
 
@@ -3590,7 +3592,7 @@ async function main() {
       };
     });
 
-    const itemBlueprintStep = await step("逐题蓝图：补全规格、自洽门禁、逐题兑现与材料状态", async () => {
+    const itemBlueprintStep = await step("补全逐题设置，核对题型、分值和配图", async () => {
       const cspViolationsBefore = cspViolations.length;
       const consoleErrorsBefore = consoleErrors.length;
       await page.viewport(DESKTOP_VIEWPORT);
@@ -4129,7 +4131,54 @@ async function main() {
       return {practiceDetached:true, staleClarificationDropped:true, stalePlanDropped:true, resetClearsPlan:true};
     });
 
-    const replayFigure = await step("零 Key 实录回放：求顶点题出图、发布、手机交卷与双格式导出", async () => {
+    const scoringPlan = await step("按题型分配分值、定位过长的解题步骤并核对手机排版", async () => {
+      const requestText = "数学《二次函数》测验，单选题两道，每题三分，填空题两道，每题四分，解答题一道，每题十一分。";
+      await page.viewport(MOBILE_VIEWPORT);
+      await page.goto(webBase + "/");
+      await waitFor(() => page.evaluate("return !!bySelector('#requirement-input')"), "打开出题页");
+      must((await page.evaluate(`return setValue('#requirement-input', ${JSON.stringify(requestText)});`)).ok, "填写分题型要求");
+      must((await page.tap('[data-testid="generate-start"]')).ok, "开始规划题目");
+      await waitFor(() => page.evaluate("return byTestId('plan-total-score')?.value === '25'"), "题型小计相加应为 25 分");
+      must((await page.tap('[data-testid="plan-items-add"]')).ok, "按原要求分配分值");
+      await waitFor(() => page.evaluate("return document.querySelectorAll('[data-testid=plan-item]').length === 5"), "按计划列出五题");
+      const values = await page.evaluate(`
+        return Array.from(document.querySelectorAll('[data-testid=plan-item] input[aria-label$="题分值"]'), el=>Number(el.value));
+      `);
+      must(values.join(",") === "3,3,4,4,11", "分题型分值被改写 " + values.join(","));
+      must(await page.evaluate("return !byTestId('plan-differences')"), "符合原要求时误报差异");
+      const selector = '[aria-label="第 2 题解题步骤"]';
+      must((await page.evaluate(`return setValue(${JSON.stringify(selector)}, '列式'.repeat(61));`)).ok, "填写过长步骤");
+      await waitFor(() => page.evaluate(`return byTestId("plan-confirm").disabled &&
+        byTestId("plan-issues").innerText.includes("第 2 题：解题步骤最多 120 个字") &&
+        !/String must|Number must|Expected |需匹配/.test(byTestId("plan-card").innerText);`), "用中文指出超长题号和上限");
+      const widths = [320, 360, 430, 768, DESKTOP_VIEWPORT.width, MOBILE_VIEWPORT.width];
+      for (const width of widths) {
+        await page.viewport(width === DESKTOP_VIEWPORT.width ? DESKTOP_VIEWPORT : {...MOBILE_VIEWPORT, width});
+        const sizes = await page.evaluate(`
+          const card = byTestId("plan-card");
+          const rect = card.getBoundingClientRect();
+          const visible = Array.from(card.querySelectorAll('input,button,select')).filter(el => el.offsetWidth > 0);
+          const outside = visible.filter(el => el.getBoundingClientRect().right > rect.right + 1 ||
+            el.getBoundingClientRect().left < rect.left - 1 || (el.tagName === 'SELECT' && el.clientWidth < 65));
+          const overflow = [...card.querySelectorAll('[data-testid=plan-item]')].some(el=>el.scrollWidth > el.clientWidth+1);
+          return { width:innerWidth, pageWidth:document.documentElement.scrollWidth, cardWidth:card.clientWidth, overflow,
+            contentWidth:card.scrollWidth, outside:outside.map(el=>el.getAttribute("aria-label") ?? el.tagName) };
+        `);
+        must(sizes.width === width && sizes.pageWidth <= width && sizes.contentWidth <= sizes.cardWidth + 1 &&
+          !sizes.overflow && !sizes.outside.length, "出题计划的内容超出可用宽度 " + JSON.stringify(sizes));
+      }
+      await page.evaluate(`byTestId("plan-item").scrollIntoView({block:"center"});`);
+      detailScreenshots.push(await page.screenshot("detail-mobile-plan.png",'[data-testid="plan-item"]'));
+      await page.evaluate(`byTestId("plan-issues").scrollIntoView({block:"center"});`);
+      detailScreenshots.push(await page.screenshot("detail-plan-errors.png",'[data-testid="plan-issues"]'));
+      await page.evaluate(`return setValue(${JSON.stringify(selector)}, '根据顶点和开口方向判断函数的最小值');`);
+      await waitFor(() => page.evaluate("return !byTestId('plan-issues').innerText.includes('最多 120 个字')"), "改正后撤下旧提示");
+      await page.viewport(DESKTOP_VIEWPORT);
+      return { count:values.length, total:values.reduce((sum,n)=>sum+n,0), exactScores:true,
+        lengthWarning:true, correctionClearsWarning:true, fitsPhone:true, checkedWidths:widths.length };
+    });
+
+    const replayFigure = await step("回放已有记录，验证顶点题出图、发布、手机交卷与双格式导出", async () => {
       const modeChange = await request("POST", "/api/settings/llm", {
         cookie,
         json: { mode: "replay", baseUrl: env.LLM_BASE_URL, model: env.LLM_CHAT_MODEL, apiKey: "" },
@@ -4245,6 +4294,9 @@ async function main() {
       multipleBlanks,
       practice,
       requirementChange,
+      scoringPlan,
+      completedAt: new Date().toISOString(),
+      suiteSha256,
       dashboard,
       graded,
       steps,
