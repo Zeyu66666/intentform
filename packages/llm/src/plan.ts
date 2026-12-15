@@ -21,6 +21,8 @@ import {
   type DifficultyLevel,
   type FormBlueprint,
   type FormKind,
+  type FieldType,
+  requestedStructure,
 } from "@intentform/schema";
 
 import type { LlmRuntimeConfig } from "./config.ts";
@@ -521,7 +523,7 @@ export async function planFormWithMeta(
   // mock 不调模型，也不用生成脚本那几条"字段行"——蓝图有自己的确定性实现。
   if (deps.source === undefined && deps.config.mode === "mock") {
     return {
-      blueprint: withKind(mockBlueprint(options.requirement, options.reference), options.kind),
+      blueprint: mockBlueprint(options.requirement, options.reference, options.kind),
       promptVersion: PLAN_PROMPT_VERSION,
     };
   }
@@ -638,44 +640,45 @@ export async function planForm(deps: PlanDeps, options: PlanOptions): Promise<Fo
 /**
  * mock 模式的确定性蓝图：从需求里能读出什么就用什么，读不出给默认值。
  *
- * 它**不是**模型输出，界面会标「内置假数据」；写在这里是为了让没有 Key 的机器
+ * 它使用本地规则，界面会标「离线演示」；写在这里是为了让没有 Key 的机器
  * 也能把两阶段跑通（回放模式则走录像，不经过这里）。
  *
  * 参考卷只记录「收到了多少字」：离线模式没有模型，声称解析了原文就是伪造结论。
  * 这段 styleNotes 的作用是让回执链路（参考卷 → 蓝图 → 界面）在浏览器闭环里可验。
  */
-export function mockBlueprint(requirement: string, reference?: string): FormBlueprint {
-  const kind = inferFormKind(requirement);
-  const countMatch = /(\d+)\s*(?:道|题)/u.exec(requirement);
-  const totalCount = Math.min(LIMITS.fieldsMax, Math.max(1, Number(countMatch?.[1] ?? 5)));
-
-  const types: ReadonlyArray<readonly [string, RegExp]> = [
+export function mockBlueprint(requirement: string, reference?: string, kind = inferFormKind(requirement)): FormBlueprint {
+  const request = requestedStructure(requirement);
+  const types: ReadonlyArray<readonly [Exclude<FieldType, "section">, RegExp]> = [
     ["single", /单选|单项选择/u],
     ["multi", /多选|多项选择/u],
     ["fill", /填空/u],
-    ["number", /数值|计算/u],
+    ["number", /数值|计算题/u],
     ["short", /简答|问答|论述/u],
     ["scale", /量表/u],
   ];
-  const named = types.filter(([, pattern]) => pattern.test(requirement));
-  const typeMix: Record<string, number> = {};
-  if (named.length === 0) {
-    typeMix[kind === "survey" ? "short" : "single"] = totalCount;
-  } else {
-    const per = Math.floor(totalCount / named.length);
-    let rest = totalCount - per * named.length;
-    for (const [name] of named) {
-      typeMix[name] = per + (rest > 0 ? 1 : 0);
-      rest = Math.max(0, rest - 1);
-    }
+  const named = types.filter(([type, pattern]) => request.counts[type] !== undefined || pattern.test(requirement))
+    .map(([type]) => type);
+  const specified = Object.values(request.counts).reduce((sum, count) => sum + count, 0);
+  const unspecified = named.filter(type => request.counts[type] === undefined);
+  const estimate = unspecified.length === 0 && specified > 0 ? specified : Math.max(5, specified + unspecified.length);
+  const totalCount = Math.min(LIMITS.fieldsMax, request.totalCount ?? estimate);
+  // 先保留明示题数，只将剩余题量分给未指定的题型。冲突时以总题量为准，页面提示教师核对。
+  const typeMix: Partial<Record<FieldType, number>> = {};
+  let remaining = totalCount;
+  for (const type of named) {
+    const n = Math.min(request.counts[type] ?? 0, remaining);
+    if (n > 0) typeMix[type] = n;
+    remaining -= n;
   }
-
-  const totalMatch = /(?:总分|满分|共)\s*(\d+)\s*分/u.exec(requirement);
-  const perItem = /每题\s*(\d+)\s*分/u.exec(requirement);
-  const totalScore =
-    kind === "survey"
-      ? 0
-      : Number(totalMatch?.[1] ?? (perItem === null ? totalCount * 5 : Number(perItem[1]) * totalCount));
+  const other: FieldType = kind === "survey" ? "short" : "single";
+  const recipients: readonly FieldType[] = unspecified.length ? unspecified : [other];
+  for (const [index, type] of recipients.entries()) {
+    const count = Math.ceil(remaining / (recipients.length - index));
+    if (count > 0) typeMix[type] = (typeMix[type] ?? 0) + count;
+    remaining -= count;
+  }
+  const totalScore = kind === "survey" ? 0 : Math.min(LIMITS.scoreMax * LIMITS.fieldsMax,
+    request.totalScore ?? totalCount * Math.min(LIMITS.scoreMax, request.perItem ?? 5));
 
   // mock 的知识点：书名号里的章节名 + 稳定 id（同名同 id，便于与题目对齐）。
   const knowledgePoints = [...requirement.matchAll(/《([^》]{1,20})》/gu)]

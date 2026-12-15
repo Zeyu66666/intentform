@@ -197,6 +197,31 @@ describe("planForm", () => {
     expect(first.totalScore).toBe(20);
   });
 
+  it.each([
+    ["2 道单选，填空、数值和简答各 1 道，共 25 分", 5, {single:2, fill:1, number:1, short:1}, 25],
+    ["出 6 道题：4 道单选、2 道填空，共 30 分", 6, {single:4,fill:2}, 30],
+    ["共8题，填空题2道，单选、多选，每题4分", 8, {single:3,multi:3,fill:2}, 32],
+    ["单选题三道，简答题两道，每题六分", 5, {single:3,short:2}, 30],
+    ["共4题，3道单选、4道填空", 4, {single:3,fill:1}, 20],
+  ] as const)("按题型保留明确的数量 %s", async (requirement, count, mix, score) => {
+    const plan = await planForm({config:MOCK_CONFIG},{requirement});
+    expect(plan.totalCount).toBe(count);
+    expect(plan.typeMix).toEqual(mix);
+    expect(plan.totalScore).toBe(score);
+    expect(parseBlueprint(plan).ok).toBe(true);
+  });
+
+  it("按教师选择的问卷或测验生成相应计划", async () => {
+    const requirement = "课程反馈，2 道单选，1 道简答题，共 15 分";
+    const quiz = await planForm({config:MOCK_CONFIG},{requirement,kind:"quiz"});
+    const survey = await planForm({config:MOCK_CONFIG},{requirement,kind:"survey"});
+    expect(quiz.totalScore).toBe(15);
+    expect(quiz.difficultyMix).toBeDefined();
+    expect(survey.totalScore).toBe(0);
+    expect(survey.title).toBe("课程反馈问卷");
+    expect(survey.difficultyMix).toBeUndefined();
+  });
+
   it("mock 带参考卷：styleNotes 如实只说「收到」，不回显原文", async () => {
     const blueprint = await planForm(
       { config: MOCK_CONFIG },
