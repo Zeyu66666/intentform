@@ -375,20 +375,22 @@ const FILL_REGISTRY: FillRegistry = {
     </fieldset>
   ),
   fill: (plan) => {
-    const id = `${plan.id}-answer`;
+    const count = plan.blankCount ?? 1;
     return (
       <div className="mt-2 flex flex-col gap-1">
-        <label htmlFor={id} className="text-xs text-muted">
-          按空序依次填写，用「／」分隔
-        </label>
-        <input
-          id={id}
-          name={plan.id}
-          type="text"
-          maxLength={plan.control.maxLength}
-          placeholder="在此作答"
-          className="w-full rounded-sm border border-line bg-surface px-2 py-1 text-sm"
-        />
+        {Array.from({ length: count }, (_, i) => (
+          <label className="flex items-center gap-2 text-sm text-muted" key={i}>
+            <span className={count === 1 ? "sr-only" : "shrink-0"}>{count === 1 ? "作答" : `第 ${i + 1} 空`}</span>
+            <input
+              id={i === 0 ? `${plan.id}-answer` : `${plan.id}-answer-${i + 1}`}
+              name={plan.id}
+              type="text"
+              maxLength={plan.control.maxLength}
+              placeholder="在此作答"
+              className="min-w-0 flex-1 rounded-sm border border-line bg-surface px-2 py-1 text-sm"
+            />
+          </label>
+        ))}
       </div>
     );
   },

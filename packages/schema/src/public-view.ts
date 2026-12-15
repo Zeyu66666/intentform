@@ -43,7 +43,8 @@ type StripTeacherMeta<T> = DistributiveOmit<
 
 export type PublicSingleField = StripTeacherMeta<SingleField>;
 export type PublicMultiField = StripTeacherMeta<MultiField>;
-export type PublicFillField = StripTeacherMeta<FillField>;
+/** 作答框个数只用于排版，不传每空的内容、长度、判分方式或格式提示。 */
+export type PublicFillField = StripTeacherMeta<FillField> & { readonly blankCount?: number };
 export type PublicNumberField = StripTeacherMeta<NumberField>;
 export type PublicShortField = StripTeacherMeta<ShortField>;
 export type PublicScaleField = StripTeacherMeta<ScaleField>;
@@ -125,6 +126,7 @@ function projectItem(item: FormItem): PublicFormItem {
       return {
         id: item.id,
         type: "fill",
+        ...(item.answer?.length ? { blankCount: item.answer.length } : {}),
         title: item.title,
         required: item.required,
         ...projectImage(item),

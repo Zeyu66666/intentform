@@ -17,8 +17,7 @@ import { QuestionImage } from "../render/QuestionImage";
 import { optionLetter } from "../render/choice";
 import { TYPE_LABELS } from "../render/FieldRegistry";
 import { toFillRenderPlan, type FillOption, type FillPlanOf, type FillRenderPlan } from "../render/fill-plan";
-import { choiceValues, stringValue, type AnswerAction, type AnswerState } from "./answers";
-import { BLANK_INPUT_PLACEHOLDER, splitBlanks } from "./submit";
+import { choiceValues, selectedValues, stringValue, type AnswerAction, type AnswerState } from "./answers";
 
 export interface StudentFieldProps {
   readonly item: PublicFormItem;
@@ -30,7 +29,7 @@ export interface StudentFieldProps {
 
 const CARD_BASE = "rounded-md border bg-surface p-2";
 const INPUT_BASE =
-  "mt-2 w-full rounded-sm border border-line bg-surface p-2 text-base text-ink focus:outline-none focus:ring-1 focus:ring-accent";
+  "w-full rounded-sm border border-line bg-surface p-2 text-base text-ink focus:outline-none focus:ring-1 focus:ring-accent";
 
 export function StudentField({ item, answers, invalid, dispatch }: StudentFieldProps): JSX.Element {
   const plan = toFillRenderPlan(item);
@@ -111,15 +110,13 @@ function renderControl(
         />
       );
     case "fill":
-      // 空位数量在公开视图里拿不到（`answer` 被剥了），所以是"一个多行输入 + ／ 分隔"：
-      // 提交时按全角 ／ 切开，服务端按下标逐个比（两边同一口径，见 `submit.ts`）。
       return <BlankInput plan={plan} answers={answers} dispatch={dispatch} />;
     case "short":
       return <ShortInput plan={plan} answers={answers} dispatch={dispatch} />;
     case "number":
       return (
         <input
-          className={INPUT_BASE}
+          className={`${INPUT_BASE} mt-2`}
           type="number"
           inputMode="decimal"
           step="any"
@@ -202,30 +199,37 @@ function BlankInput({
   readonly answers: AnswerState;
   readonly dispatch: (action: AnswerAction) => void;
 }): JSX.Element {
-  const raw = stringValue(answers, plan.id);
-  const filledBlanks = raw.includes("／") ? splitBlanks(raw).filter(Boolean).length : 0;
-
-  return (
-    <>
+  const count = plan.blankCount ?? 1;
+  if (count === 1) {
+    return (
       <textarea
-        className={INPUT_BASE}
+        className={`${INPUT_BASE} mt-2`}
         rows={2}
-        // 填不了 200 字以上：与服务端字段上限一致，避免"能写进去但提交被拒"。
         maxLength={plan.control.maxLength}
-        // 分隔符提示放 `placeholder` 而不是下面再挂一行说明：多空填空本来就窄，
-        // 说明文字会和「已填 N 个空」抢同一行。文案来源是 `submit.ts` 的常量，有测试钉着。
-        placeholder={BLANK_INPUT_PLACEHOLDER}
+        placeholder="在此作答"
         aria-label={`${plan.title}（作答）`}
         data-testid={`fill-${plan.id}`}
-        value={raw}
-        onChange={(event) => {
-          dispatch({ type: "type", fieldId: plan.id, value: event.target.value });
-        }}
+        value={stringValue(answers, plan.id)}
+        onChange={event => dispatch({ type: "type", fieldId: plan.id, value: event.target.value })}
       />
-      {filledBlanks === 0 ? null : (
-        <p className="m-0 mt-1 text-xs text-muted">{`已填 ${String(filledBlanks)} 个空`}</p>
-      )}
-    </>
+    );
+  }
+  const parts = selectedValues(answers, plan.id);
+  return (
+    <div className="mt-2 flex flex-col gap-2">
+      {Array.from({ length: count }, (_, position) => (
+        <label key={position} className="flex items-center gap-2 text-sm text-muted">
+          <span className="shrink-0">{`第 ${position + 1} 空`}</span>
+          <input
+            className={`${INPUT_BASE} min-h-[44px] min-w-0 flex-1`}
+            maxLength={plan.control.maxLength}
+            data-testid={`fill-${plan.id}-blank-${position + 1}`}
+            value={parts[position] ?? ""}
+            onChange={event => dispatch({ type: "blank", fieldId: plan.id, count, position, value: event.target.value })}
+          />
+        </label>
+      ))}
+    </div>
   );
 }
 
@@ -243,7 +247,7 @@ function ShortInput({
   return (
     <>
       <textarea
-        className={INPUT_BASE}
+        className={`${INPUT_BASE} mt-2`}
         rows={4}
         maxLength={plan.control.maxLength}
         aria-label={`${plan.title}（作答）`}
@@ -284,7 +288,7 @@ function ScaleChoices({
     return (
       <>
         <input
-          className={INPUT_BASE}
+          className={`${INPUT_BASE} mt-2`}
           type="number"
           inputMode="numeric"
           min={min}

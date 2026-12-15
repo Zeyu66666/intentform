@@ -84,6 +84,7 @@ export type FillRenderPlan =
     })
   | (PlanBase & {
       readonly type: "fill";
+      readonly blankCount?: number;
       readonly control: { readonly kind: "text"; readonly maxLength: number; readonly multiline: false };
     })
   | (PlanBase & {
@@ -138,8 +139,8 @@ export function toFillRenderPlan(item: PublicFormItem): FillRenderPlan {
       };
 
     case "fill":
-      // 填空题可能有多个空，学生侧先给单行输入（多空作答属于 I4 的答题契约）。
       return {
+        ...(item.blankCount === undefined ? {} : { blankCount: item.blankCount }),
         id: item.id,
         type: item.type,
         title: item.title,

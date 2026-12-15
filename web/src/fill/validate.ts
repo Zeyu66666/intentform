@@ -34,7 +34,10 @@ export function collectMissingRequired(
   for (const item of items) {
     if (!isAnswerable(item)) continue;
     position += 1;
-    if (item.required && !isAnswered(answers[item.id])) {
+    const value = answers[item.id];
+    const incomplete = item.type === "fill" && item.blankCount !== undefined && item.blankCount > 1 &&
+      (value === undefined || typeof value === "string" || value.length !== item.blankCount || value.some(part => !part.trim()));
+    if (item.required && (incomplete || !isAnswered(value))) {
       missing.push({ fieldId: item.id, position, title: item.title });
     }
   }

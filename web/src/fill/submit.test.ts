@@ -9,7 +9,6 @@ import {
 
 import { EMPTY_ANSWERS, type AnswerState } from "./answers";
 import {
-  BLANK_INPUT_PLACEHOLDER,
   BLANK_SEPARATOR,
   beginSubmit,
   buildSubmitRequest,
@@ -33,11 +32,10 @@ describe("splitBlanks", () => {
     expect(splitBlanks("1/2")).toEqual(["1/2"]);
   });
 
-  it("输入框提示同时说到全角「／」与半角 `/` 两种分隔符", () => {
-    // 判分侧两种都收（I4 联调对齐），提示只写一种会让敲另一种的学生以为写坏了。
-    expect(BLANK_INPUT_PLACEHOLDER).toContain(BLANK_SEPARATOR);
-    expect(BLANK_INPUT_PLACEHOLDER).toContain("/");
-    expect(BLANK_INPUT_PLACEHOLDER).not.toBe(BLANK_SEPARATOR);
+  it("已知只有一空时，不拆开分数或原文中的斜杠", () => {
+    const items = [{ type: "fill" as const, blankCount: 1, id: "q01", title: "回答", required: true }];
+    expect(toWireAnswers(items, { q01: " 甲／乙 " })).toEqual({ q01: ["甲／乙"] });
+    expect(toWireAnswers(items, { q01: " 1/2 " })).toEqual({ q01: ["1/2"] });
   });
 });
 

@@ -44,19 +44,7 @@ import { collectMissingRequired, type MissingField } from "./validate";
  */
 export const BLANK_SEPARATOR = "／";
 
-/**
- * 多空填空题输入框的 `placeholder`，也是"分隔符怎么写"的唯一提示来源。
- *
- * 两件事必须同时说清：
- *   1. **全角「／」是推荐写法**，也是前端 `splitBlanks()` 唯一切的东西；
- *   2. 服务端在判分侧**同时认半角 `/`**（I4 联调后双方对齐的口径），所以提示里
- *      两种都写出来——只说全角会让敲半角 `/` 的学生以为写坏了。
- *
- * 放在 `.ts` 而不是直接写在 `.tsx` 里，是因为 vitest 只收 `.ts`：提示文案属于
- * 契约的一部分（学生看到的话），要能被 `submit.test.ts` 钉住。
- */
-export const BLANK_INPUT_PLACEHOLDER = `多个空用 ${BLANK_SEPARATOR} 或 / 分隔，按空位顺序填写`;
-
+/** 旧版只有一个输入框，兼容之前的多空答案。 */
 /** 一个元素 = 一个空。首尾空白先 trim：服务端按 trim 后比对。 */
 export function splitBlanks(text: string): readonly string[] {
   return text.split(BLANK_SEPARATOR).map((part) => part.trim());
@@ -80,13 +68,15 @@ export function toWireAnswers(
     if (!isAnswered(value)) continue;
 
     if (item.type === "fill") {
-      // 填空题界面是一个多行输入，交上去要按空位切开；服务端按下标逐个比。
-      if (typeof value === "string") {
+      // 新版逐空输入框中，分数、比以及文本中的斜杠均属于当前空。
+      if (typeof value === "string" && item.blankCount === 1) {
+        wire[item.id] = [value.trim()];
+      } else if (typeof value === "string") {
         wire[item.id] = value.includes("/") && !value.includes(BLANK_SEPARATOR)
           ? value.trim()
           : [...splitBlanks(value)];
       } else {
-        wire[item.id] = [...value];
+        wire[item.id] = value.map(part => part.trim());
       }
       continue;
     }

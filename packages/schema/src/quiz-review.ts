@@ -74,7 +74,7 @@ function checkFill(item: Fill, report: Report): void {
   if (examples.some((m) => item.answer?.some((a) => compact(a) !== "" && compact(a) === compact(m[1] ?? "")))) {
     report("answerExample", "格式示例与标准答案相同，可能泄题", "移除示例中的答案，只指定单位和输入格式");
   }
-  if (item.answer.join("／").length > LIMITS.fillInputMax || item.answer.some((a) =>
+  if (item.answer.some(part => part.length > LIMITS.fillInputMax) || item.answer.some((a) =>
     /分情况|当.{1,30}时.{1,40}当|(?:时|则).{1,60}[；;].{1,40}(?:时|则)|\\begin\{cases\}/u.test(a))) {
     report("longFill", "分段或长文本答案难以逐字匹配", "保留分类推理，最终只问确定的数值、比或区间");
   }

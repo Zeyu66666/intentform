@@ -744,6 +744,16 @@ function must(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+async function fillBlanksOnPage(page, item) {
+  for (const [index, value] of item.answer.entries()) {
+    const id = item.answer.length > 1 ? `fill-${item.id}-blank-${index + 1}` : `fill-${item.id}`;
+    const filled = await page.evaluate(
+      `return setValue('[data-testid="${id}"]', ${JSON.stringify(value)});`,
+    );
+    must(filled.ok && filled.value === value, `填空题 ${item.id} 第 ${index + 1} 空回读不一致`);
+  }
+}
+
 async function answerQuizOnPage(page, items) {
   // 全部答对：这样看板上的那一行分数是个确定的数字，能被断死。
   //
@@ -785,13 +795,8 @@ async function answerQuizOnPage(page, items) {
       must(filled.value === value, `数字题 ${item.id} 的 value 回读不一致：${String(filled.value)}`);
       touched.push({ id: item.id, kind: "number", value });
     } else if (item.type === "fill" && Array.isArray(item.answer)) {
-      const value = item.answer.join("／");
-      const filled = await page.evaluate(
-        `return setValue('[data-testid="fill-${item.id}"]', ${JSON.stringify(value)});`,
-      );
-      must(filled.ok === true, `填空题 ${item.id} 没填进去：${JSON.stringify(filled)}`);
-      must(filled.value === value, `填空题 ${item.id} 的 value 回读不一致`);
-      touched.push({ id: item.id, kind: "fill", value });
+      await fillBlanksOnPage(page, item);
+      touched.push({ id: item.id, kind: "fill", value: item.answer.join("／") });
     } else if (item.type === "short") {
       const filled = await page.evaluate(
         `return setValue('[data-testid="fill-${item.id}"]', "浏览器闭环脚本填写");`,
@@ -2058,10 +2063,7 @@ async function main() {
           must(filled.ok === true, `数字题 ${item.id} 没填进去`);
           answered += 1;
         } else if (item.type === "fill" && Array.isArray(item.answer)) {
-          const filled = await page.evaluate(
-            `return setValue('[data-testid="fill-${item.id}"]', ${JSON.stringify(item.answer.join("／"))});`,
-          );
-          must(filled.ok === true, `填空题 ${item.id} 没填进去`);
+          await fillBlanksOnPage(page, item);
           answered += 1;
         } else if (item.type === "short") {
           const filled = await page.evaluate(
