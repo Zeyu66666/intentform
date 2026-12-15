@@ -1442,7 +1442,7 @@ const POSITIVE_FIGURE_RULES: readonly FigureRule[] = [
   {
     pattern: /(?:指数|对数).{0,16}(?:图[像象]|曲线|渐近线)/u,
     templateHint: "M03",
-    reason: "指对数函数图像适合自动生成函数曲线图",
+    reason: "可画出指数函数或对数函数的曲线",
   },
   {
     pattern:
@@ -1480,7 +1480,7 @@ const NEGATIVE_NON_VISUAL_RULES: readonly { readonly pattern: RegExp; readonly r
   {
     pattern:
       /定义域|值域|因式分解|解方程|解不等式|不等式的解集|基本不等式|对数运算|指数运算|幂运算|恒等变换|化简求值|矩阵|行列式/u,
-    reason: "纯代数/方程不等式/定义域值域题，无需自动配图",
+    reason: "这类题通常可以直接列式求解",
   },
 ];
 
@@ -1512,7 +1512,7 @@ function assessTextFigureEligibility(text: string): TextAssessment {
       eligible: true,
       explicitCue: true,
       ...(matched?.templateHint === undefined ? {} : { templateHint: matched.templateHint }),
-      reason: matched?.reason ?? "包含显式图示或图像表达，适合自动配图",
+      reason: matched?.reason ?? "题目要求看图或作图",
     };
   }
 
@@ -1539,7 +1539,7 @@ function assessTextFigureEligibility(text: string): TextAssessment {
 
   return {
     eligible: false,
-    reason: "纯文字或代数计算类内容，无需自动配图",
+    reason: "通常只需文字或算式",
   };
 }
 
@@ -1568,12 +1568,14 @@ export function assessBlueprintFigureEligibility(
         reason: "问卷类表单无需自动学科配图",
       };
     }
-    const textResult = assessTextFigureEligibility(`${kp.name} ${kp.id}`);
+    const textResult = assessTextFigureEligibility(kp.name);
     const override = planByKp.get(kp.id);
     const recommended = textResult.eligible;
     const enabled = override === undefined ? recommended : override.enabled;
     const templateHint = override?.templateHint ?? textResult.templateHint;
-    const reason = override?.reason ?? textResult.reason;
+    // 旧计划可能保存着模型给出的编号或过期说明。重新按当前考点解释建议。
+    const reason = recommended === enabled ? textResult.reason :
+      enabled ? "生成题目后，将尝试为这个考点配图" : "这个考点的题目不会自动配图";
     return {
       knowledgePoint: kp.id,
       name: kp.name,
@@ -1627,7 +1629,7 @@ export function assessItemFigureEligibility(
   if (explicitPlan !== undefined && !explicitPlan.enabled) {
     return {
       eligible: false,
-      reason: explicitPlan.reason ?? "蓝图已关闭该考点的自动配图",
+      reason: "这个考点已关闭自动配图",
     };
   }
 
@@ -1654,7 +1656,7 @@ export function assessItemFigureEligibility(
     return {
       eligible: true,
       ...(templateHint === undefined ? {} : { templateHint }),
-      reason: "蓝图逐题材料要求需要配图",
+      reason: "这道题的材料要求中指定了配图",
     };
   }
 
@@ -1664,7 +1666,7 @@ export function assessItemFigureEligibility(
     return {
       eligible: true,
       ...(templateHint === undefined ? {} : { templateHint }),
-      reason: explicitPlan.reason ?? "蓝图已显式启用该考点的自动配图",
+      reason: "这个考点已开启自动配图",
     };
   }
 

@@ -679,12 +679,14 @@ export function BlueprintCard({
                     </span>
                     <span
                       className={`rounded-sm border px-1 py-0 text-[11px] ${
-                        entry.recommended
+                        entry.enabled
                           ? "border-accent text-accent"
                           : "border-line text-muted"
                       }`}
                     >
-                      {entry.recommended ? "建议配图" : "无需配图"}
+                      {entry.enabled !== entry.recommended
+                        ? entry.enabled ? "已开启配图" : "已关闭配图"
+                        : entry.recommended ? "建议配图" : "无需配图"}
                     </span>
                   </div>
                   <p className="m-0 mt-0.5 text-[11px] text-muted">{entry.reason}</p>

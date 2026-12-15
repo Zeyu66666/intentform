@@ -79,6 +79,21 @@ describe("BlueprintCard 的知识点标签", () => {
     expect(markup).not.toContain('value="scale"');
   });
 
+  it("旧配图计划不显示内部说明，开关和文字一致，保留教师写的学科名称", () => {
+    const blueprint: FormBlueprint = {
+      title:"示例",kind:"quiz",sections:[{title:"全卷",count:2}], totalCount:2,typeMix:{single:2},totalScore:10,
+      knowledgePoints:[{id:"kp_optic",name:"凸透镜"},{id:"kp_eng",name:"Mock interviews"}],
+      figurePlan:[{knowledgePoint:"kp_optic",enabled:false,reason:"蓝图已显式启用该考点的自动配图"},
+        {knowledgePoint:"kp_eng",enabled:true,reason:"使用 CUSTOM 原语，模板 M08"}],
+    };
+    const html = renderToStaticMarkup(createElement(BlueprintCard,{blueprint,onConfirm:()=>undefined,
+      onSkip:()=>undefined,onChange:()=>undefined}));
+    expect(html).toContain("Mock interviews");
+    expect(html).toContain("已关闭配图");
+    expect(html).toContain("已开启配图");
+    expect(html).not.toMatch(/蓝图|显式|CUSTOM|M08|无需配图/u);
+  });
+
   it("渲染自动配图计划区块：区分建议配图与无需配图考点，且不暴露内部知识点 id", () => {
     const blueprint = {
       title: "高三综合小测",

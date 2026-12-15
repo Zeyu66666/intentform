@@ -16,13 +16,11 @@ import {
   FIELD_TYPES,
   LIMITS,
   QUOTA_TYPES,
-  assessBlueprintFigureEligibility,
   defaultItemSpecs,
   requestedItemScore,
   type RequestedStructure,
   expectedTypesOfSection,
   isAutoGradedType,
-  type BlueprintFigurePlanItem,
   type BlueprintItemSpec,
   type BlueprintQuota,
   type Clarification,
@@ -391,8 +389,14 @@ export function transitionBlueprintKind(
 }
 
 export function withKnowledgeName(blueprint: FormBlueprint, index: number, name: string): FormBlueprint {
+  const previous = blueprint.knowledgePoints[index];
+  if (!previous || previous.name === name) return blueprint;
   return {
     ...blueprint,
+    ...(blueprint.figurePlan && {
+      figurePlan: blueprint.figurePlan.map(entry => entry.knowledgePoint === previous.id
+        ? {knowledgePoint:entry.knowledgePoint, enabled:entry.enabled} : entry),
+    }),
     knowledgePoints: blueprint.knowledgePoints.map((point, at) => (at === index ? { ...point, name } : point)),
   };
 }
@@ -476,16 +480,11 @@ export function withFigurePlanEnabled(
   if (blueprint.knowledgePoints.every((point) => point.id !== knowledgePoint)) {
     return blueprint;
   }
-  const assessed = assessBlueprintFigureEligibility(blueprint);
-  const nextPlan: BlueprintFigurePlanItem[] = assessed.items.map((item) => {
-    const nextEnabled = item.knowledgePoint === knowledgePoint ? enabled : item.enabled;
-    return {
-      knowledgePoint: item.knowledgePoint,
-      enabled: nextEnabled,
-      ...(item.templateHint === undefined ? {} : { templateHint: item.templateHint }),
-      ...(item.reason.trim() === "" ? {} : { reason: item.reason }),
-    };
-  });
+  // 默认不建议配图仍允许具体题目的“如图所示”触发绘图。只有点过的考点才写入手动选择。
+  const plan = blueprint.figurePlan ?? [];
+  const nextPlan = plan.some(entry => entry.knowledgePoint === knowledgePoint)
+    ? plan.map(entry => entry.knowledgePoint === knowledgePoint ? { ...entry, enabled } : entry)
+    : [...plan, { knowledgePoint, enabled }];
   return {
     ...blueprint,
     figurePlan: nextPlan,

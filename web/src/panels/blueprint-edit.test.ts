@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { blueprintIssues, parseBlueprint, planDifferences, requestedStructure, type FormBlueprint } from "@intentform/schema";
+import { assessBlueprintFigureEligibility, assessItemFigureEligibility, blueprintIssues, parseBlueprint, planDifferences, requestedStructure, type FormBlueprint } from "@intentform/schema";
 
 import {
   addItemSpecs,
@@ -350,6 +350,15 @@ describe("难度分布编辑", () => {
 });
 
 describe("自动配图计划编辑（#5）", () => {
+  it("更名后保留教师手动开关，重新判断图形和说明", () => {
+    const plan = {...BASE,figurePlan:[{knowledgePoint:"kp_vertex",enabled:false,templateHint:"M01",reason:"二次函数图像"}]};
+    const renamed = withKnowledgeName(plan,0,"凸透镜成像");
+    const item = assessBlueprintFigureEligibility(renamed).items[0];
+    expect(item).toMatchObject({enabled:false,templateHint:"P05"});
+    expect(item?.reason).not.toContain("二次函数");
+    expect(renamed.figurePlan).toEqual([{knowledgePoint:"kp_vertex",enabled:false}]);
+    expect(withKnowledgeName(plan,0,plan.knowledgePoints[0]?.name ?? "")).toEqual(plan);
+  });
   it("切换考点自动配图开关写入 figurePlan，且删改知识点保持引用一致", () => {
     const bp: FormBlueprint = {
       ...BASE,
@@ -362,7 +371,14 @@ describe("自动配图计划编辑（#5）", () => {
     const toggled = withFigurePlanEnabled(bp, "kp_solid", false);
     expectValid(toggled);
     expect(toggled.figurePlan?.find((e) => e.knowledgePoint === "kp_solid")?.enabled).toBe(false);
-    expect(toggled.figurePlan?.find((e) => e.knowledgePoint === "kp_complex")?.enabled).toBe(false);
+    // 未点过的考点保留自动判断。默认不建议配图，不代表教师明确禁止后续看图题配图。
+    expect(assessBlueprintFigureEligibility(toggled).items[1]?.enabled).toBe(false);
+    expect(toggled.figurePlan?.find((e) => e.knowledgePoint === "kp_complex")).toBeUndefined();
+    const question = {id:"q02",type:"fill",title:"如图所示，点 A 对应的复数是？",knowledgePoint:"kp_complex",
+      required:true,score:5} as const;
+    expect(assessItemFigureEligibility(question,toggled).eligible).toBe(true);
+    const renamedTopic = withKnowledgeName(toggled, 1, "三角形");
+    expect(assessBlueprintFigureEligibility(renamedTopic).items[1]).toMatchObject({enabled:true,templateHint:"M06"});
 
     const renamed = withKnowledgeId(toggled, 0, "kp_solid_2");
     expectValid(renamed);
