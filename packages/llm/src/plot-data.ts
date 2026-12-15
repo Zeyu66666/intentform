@@ -1,6 +1,6 @@
 /** 题面与教师意图中的明确作图条件都应核对，绝不从选择题的干扰项补值。 */
 import {
-  explicitMotionType, parseQuadratic, parseMotion, piecewisePlot, plotMismatch, samePieces, samePoints,
+  explicitMotionType, opticalConditions, parseQuadratic, parseMotion, piecewisePlot, plotMismatch, samePieces, samePoints,
   type FigureSpec, type PlotMismatch,
 } from "@intentform/schema";
 
@@ -8,6 +8,7 @@ export { motionPlot, MOTION_GRAPH_PATTERN, quadraticPlot } from "@intentform/sch
 
 export function conflictingPlots(stem: string, intent?: string): boolean {
   if (!intent) return false;
+  if (/入射角|折射率|反射|折射/u.test(stem + intent) && opticalConditions(stem,intent).conflict) return true;
   const pieces = piecewisePlot(stem);
   const provided = piecewisePlot(intent);
   if (pieces && provided && !samePieces(pieces.segments, provided.segments)) return true;

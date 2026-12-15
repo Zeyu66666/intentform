@@ -43,7 +43,7 @@ import {
   p03FigureSpecSchema,
   p04FigureSpecSchema,
   p05FigureSpecSchema,
-  p06FigureSpecSchema,
+  opticalPlot,
   p08FigureSpecSchema,
   p09FigureSpecSchema,
   protectFigureAnswer,
@@ -74,7 +74,6 @@ import {
   type P03FigureSpec,
   type P04FigureSpec,
   type P05FigureSpec,
-  type P06FigureSpec,
   type P08FigureSpec,
   type P09FigureSpec,
 } from "@intentform/schema";
@@ -630,7 +629,7 @@ const P08_PATTERN = /磁场|磁感线|条形磁铁|通电直导线|通电导线|
 const P07_PATTERN = MOTION_GRAPH_PATTERN;
 const P05_PRIMARY_PATTERN = /凸透镜|凹透镜|薄透镜/u;
 const P06_PATTERN =
-  /光的?反射|光的?折射|反射与折射|反射定律|折射定律|入射角|折射角|折射率|全反射|平面镜反射/u;
+  /光的?反射|光的?折射|反射与折射|反射定律|折射定律|入射角|折射角|折射率|全反射|平面镜反射|折射光[线路]|反射光[线路]|入射光线?与(?:分?界面|法线)/u;
 const P05_SECONDARY_PATTERN = /焦距|成像光路|光路图|物距|像距/u;
 const P03_PATTERN = /斜面|倾角|受力分析|滑块|摩擦力|支持力/u;
 
@@ -1578,60 +1577,6 @@ function buildMockP05(text: string): ReadyFigurePlanResult {
     status: "ready",
     spec,
     alt: `${lensName}成像光路示意图（焦距 f=${String(focalLength)}，物距 u=${String(objectDistance)}）`,
-    legend: [],
-    source: "mock",
-    promptVersion: FIGURE_PROMPT_VERSION,
-  };
-}
-
-function buildMockP06(text: string): ReadyFigurePlanResult {
-  const hasRefl = /反射/u.test(text);
-  const hasRefr = /折射/u.test(text);
-  let phenomenon: "reflection" | "refraction" | "both" =
-    hasRefl && hasRefr ? "both" : hasRefl && !/全反射/u.test(text) ? "reflection" : "refraction";
-
-  const angleMatch =
-    /入射角\s*(?:为|是|=)?\s*(\d+(?:\.\d+)?)\s*(?:°|度)?/u.exec(text) ??
-    /(\d+(?:\.\d+)?)\s*(?:°|度)/u.exec(text);
-  const rawAngle = angleMatch?.[1] === undefined ? 45 : Number(angleMatch[1]);
-  let incidentAngleDeg = clamp(Number.isFinite(rawAngle) ? roundTo(rawAngle, 1) : 45, 5, 85);
-
-  const fromDense = /从玻璃.*空气|玻璃射向空气|从水.*空气|水射向空气|水中射向空气/u.test(text);
-  const isGlass = /玻璃/u.test(text);
-  const n1 = fromDense ? (isGlass ? 1.5 : 1.33) : 1.0;
-  const n2 = fromDense ? 1.0 : isGlass ? 1.5 : 1.33;
-  const medium1Label = fromDense ? (isGlass ? "glass" : "water") : "air";
-  const medium2Label = fromDense ? "air" : isGlass ? "glass" : "water";
-
-  const sinRefracted = (n1 / n2) * Math.sin((incidentAngleDeg * Math.PI) / 180);
-  if (phenomenon === "refraction" && sinRefracted >= 0.999) {
-    if (/全反射/u.test(text)) {
-      phenomenon = "reflection";
-    } else {
-      const maxSafeDeg = Math.floor((Math.asin(Math.min(0.85, (n2 / n1) * 0.85)) * 180) / Math.PI);
-      incidentAngleDeg = clamp(maxSafeDeg, 5, 85);
-    }
-  }
-
-  const spec: P06FigureSpec = p06FigureSpecSchema.parse({
-    templateId: "P06",
-    phenomenon,
-    incidentAngleDeg,
-    n1,
-    n2,
-    medium1Label,
-    medium2Label,
-    showNormal: true,
-    showAngles: true,
-  });
-
-  const phenoName =
-    phenomenon === "both" ? "反射与折射" : phenomenon === "reflection" ? "反射" : "折射";
-  return {
-    ok: true,
-    status: "ready",
-    spec,
-    alt: `光线以 ${String(incidentAngleDeg)}° 入射角在两种介质界面发生${phenoName}的光路示意图`,
     legend: [],
     source: "mock",
     promptVersion: FIGURE_PROMPT_VERSION,
@@ -2655,7 +2600,7 @@ function buildMockCustom(text: string): ReadyFigurePlanResult {
   }
 }
 
-function buildMockByTemplateId(templateId: Exclude<FigureAnyTemplateId, "M01" | "P07">, fullText: string): ReadyFigurePlanResult {
+function buildMockByTemplateId(templateId: Exclude<FigureAnyTemplateId, "M01" | "P06" | "P07">, fullText: string): ReadyFigurePlanResult {
   switch (templateId) {
     case "M02":
       return buildMockM02(fullText);
@@ -2681,8 +2626,6 @@ function buildMockByTemplateId(templateId: Exclude<FigureAnyTemplateId, "M01" | 
       return buildMockP04(fullText);
     case "P05":
       return buildMockP05(fullText);
-    case "P06":
-      return buildMockP06(fullText);
     case "P08":
       return buildMockP08(fullText);
     case "P09":
@@ -2787,6 +2730,18 @@ function mockFigurePlan(input: FigurePromptInput): FigurePlanResult {
   }
 
   const templateId = detectMockTemplateId(primaryText);
+  if (templateId === "P06") {
+    const spec = opticalPlot(input.stem, input.intent);
+    if (!spec) return {
+      ok:true, status:"clarify", source:"mock", promptVersion:FIGURE_PROMPT_VERSION,
+      question:"请核对入射角（5° 到 85°），并说明光从哪种介质射向哪种介质，或给出两侧的折射率。",
+      hints:[],
+    };
+    return {
+      ok:true,status:"ready",source:"mock",promptVersion:FIGURE_PROMPT_VERSION,spec,
+      alt:"光线与两种介质分界面的示意图",legend:[],
+    };
+  }
   if (templateId === "M01" || templateId === "P07") {
     const spec = templateId === "M01"
       ? quadraticPlot(input.stem, input.intent ?? "")

@@ -68,6 +68,7 @@ export function plotGuidance(issue: PlotMismatch): string {
     case "spec.segments": return prefix + "逐段核对斜率、截距、定义域和端点的空心或实心标记。";
     case "spec.xMin": return prefix + "扩大坐标范围，让每段图像的端点都能看见。";
     case "spec.graphType": return prefix + "核对纵轴表示位置还是速度。";
+    case "spec.optics": return prefix + "核对光的入射角和两侧介质的折射率。";
     case "spec.points": return prefix + "核对每个时刻的数值和折点顺序。";
     case "spec.valueUnit": return prefix + "核对横轴和纵轴的单位。";
     case "spec": return prefix + "核对二次项系数、一次项系数和常数项。";
