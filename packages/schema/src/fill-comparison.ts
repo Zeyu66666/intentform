@@ -1,7 +1,7 @@
 import { LIMITS } from "./constants.ts";
 
 /** 缺省沿用旧版文本与数学记法比较。其余模式只对快照中明确指定的空生效。 */
-export const FILL_MODES = ["text", "decimal", "signedDecimal", "rational", "radical", "quantity", "ratio", "simplestRatio"] as const;
+export const FILL_MODES = ["text", "decimal", "signedDecimal", "rational", "reducedRational", "radical", "simplestRadical", "quantity", "ratio", "simplestRatio"] as const;
 export type FillMode = (typeof FILL_MODES)[number];
 
 export const FILL_MODE_LABELS: Readonly<Record<FillMode, string>> = {
@@ -9,7 +9,9 @@ export const FILL_MODE_LABELS: Readonly<Record<FillMode, string>> = {
   decimal: "数值相等，单位相同",
   signedDecimal: "数值相等，必须带正负号",
   rational: "等值分数或小数",
+  reducedRational: "整数、小数或最简分数",
   radical: "等值实数根式",
+  simplestRadical: "最简二次根式",
   quantity: "允许常用单位换算",
   ratio: "等值整数比",
   simplestRatio: "最简整数比",
@@ -59,6 +61,13 @@ export function withinDecimalTolerance(expected: number, input: string, toleranc
   return (diff < 0n ? -diff : diff) <= scaled(limit, exp);
 }
 
+function coprime(left: bigint, right: bigint): boolean {
+  let a = left < 0n ? -left : left;
+  let b = right;
+  while (b !== 0n) [a,b] = [b,a % b];
+  return a === 1n;
+}
+
 function ratio(input: string, simplest: boolean): readonly [bigint, bigint] | undefined {
   if (input.length > LIMITS.numericInputMax) return undefined;
   const match = /^(\d+)\s*[:：∶]\s*(\d+)$/u.exec(plain(input));
@@ -66,12 +75,7 @@ function ratio(input: string, simplest: boolean): readonly [bigint, bigint] | un
   const left = BigInt(match[1]);
   const right = BigInt(match[2]);
   if (right === 0n) return undefined;
-  if (simplest) {
-    let a = left;
-    let b = right;
-    while (b !== 0n) [a, b] = [b, a % b];
-    if (a !== 1n) return undefined;
-  }
+  if (simplest && !coprime(left,right)) return undefined;
   return [left, right];
 }
 
@@ -91,6 +95,37 @@ function rational(input: string): Rational | undefined {
   if (!dec || dec.unit) return undefined;
   return dec.exponent >= 0 ? { n: scaled(dec, 0), d: 1n }
     : { n: dec.value, d: 10n ** BigInt(-dec.exponent) };
+}
+
+/** 允许整数、小数和既约分数，分母为正，拒绝未约分和保留 /1 的写法。 */
+function reducedRational(input: string): Rational | undefined {
+  const value = rational(input);
+  if (!value) return undefined;
+  const text = plain(input);
+  if (/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/u.test(text)) return value;
+  if (!/^(?:[+-]?\d+\s*\/\s*\d+|[+-]?\\(?:d|t)?frac\{-?\d+\}\{\d+\})$/u.test(text) ||
+      /^[+-]\\(?:d|t)?frac\{-/u.test(text) || value.d <= 1n || !coprime(value.n, value.d)) return undefined;
+  return value;
+}
+
+/** 只判一个实根号。根号内不能留平方因子，根号外的有理系数须约尽。 */
+function simplestRadical(input: string): Rational | undefined {
+  if (input.length > LIMITS.numericInputMax) return undefined;
+  const raw = plain(input).replace(/\\(?:,|;| )/gu, " ");
+  if (/\d\s+\d/u.test(raw)) return undefined;
+  const text = raw.replace(/\s/gu, "")
+    .replace(/\\sqrt\{(\d+)\}|sqrt\((\d+)\)/gu, (_all, tex: string, ascii: string) => "√" + (tex ?? ascii))
+    .replace(/^([+-]?)\\(?:d|t)?frac\{(\d*)√(\d+)\}\{(\d+)\}$/u,"$1$2√$3/$4")
+    .replace(/^([+-]?)\\(?:d|t)?frac\{(\d+)\}\{(\d+)\}√/u,"$1$2/$3√");
+  const root = /^([+-]?)(\d*)(?:\/(\d+))?√(\d+)(?:\/(\d+))?$/u.exec(text);
+  if (!root || (root[3] && (!root[2] || root[5]))) return undefined;
+  const n = BigInt(root[2] || "1"), d = BigInt(root[3] ?? root[5] ?? "1");
+  const radicand = Number(root[4]);
+  if (!n || !d || (d === 1n && (root[3] || root[5])) || !coprime(n,d) || radicand < 2 || radicand > LIMITS.simplifiedRadicandMax) return undefined;
+  for (let i = 2; i*i <= radicand; i++) {
+    if (radicand % (i*i) === 0) return undefined;
+  }
+  return { n: (root[1] === "-" ? -1n : 1n) * n*n * BigInt(radicand), d:d*d };
 }
 
 /** 仅处理一个实数平方根及有理系数。比较带符号的平方，不进行近似求值或脚本执行。 */
@@ -160,8 +195,10 @@ export function compareExplicitFill(
 ): boolean {
   switch (mode) {
     case "rational":
+    case "reducedRational":
+    case "simplestRadical":
     case "radical": {
-      const parse = mode === "rational" ? rational : signedSquare;
+      const parse = { rational, reducedRational, simplestRadical, radical:signedSquare }[mode];
       const a = parse(expected);
       const b = parse(input);
       return !!a && !!b && a.n * b.d === b.n * a.d;

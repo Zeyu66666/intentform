@@ -88,6 +88,8 @@ export const LIMITS = {
   optionTextMax: 200,
   /** 精确数值运算的单个输入上限，避免无界大整数。 */
   numericInputMax: 500,
+  /** 最简根式只对有界正整数做平方因子检查，超出范围不猜测。 */
+  simplifiedRadicandMax: 1_000_000,
   linearSegmentsMax: 4,
   linearSlopeMax: 20,
   plotXMax: 50,

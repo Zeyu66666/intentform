@@ -60,3 +60,25 @@ it("分数的斜线不是分隔符，文本模式、换算和最简比分开比�
   expect(suggestFillModes("计算结果可用分数或小数",["1/2"])).toEqual(["rational"]);
   expect(suggestFillModes("比分为 ____",["1:2"])).toEqual(["text"]);
 });
+
+it("最简根式允许不同键盘记法，拒绝平方因子、未约尽系数和超界数", () => {
+  const value = "2\\sqrt{3}";
+  for (const input of ["2√3", "$2\\,\\sqrt{3}$", "2 sqrt(3)"]) {
+    expect(compareExplicitFill(value,input,"simplestRadical")).toBe(true);
+  }
+  for (const input of ["√12","2√3/1","3.4641","4√3/2","-2√3","1/2√3/2","√-1","√0"]) {
+    expect(compareExplicitFill(value,input,"simplestRadical")).toBe(false);
+  }
+  expect(compareExplicitFill("23√2","2 3√2","simplestRadical")).toBe(false);
+  expect(compareExplicitFill("√1000001","√1000001","simplestRadical")).toBe(false);
+  expect(compareExplicitFill("√12",value,"radical")).toBe(true);
+  expect(compareExplicitFill("-√2/2","-\\frac{1}{2}\\sqrt{2}","simplestRadical")).toBe(true);
+  expect(compareExplicitFill("√2/2","\\frac{\\sqrt{2}}{2}","simplestRadical")).toBe(true);
+});
+it("小数或最简分数与普通等值分数是不同要求", () => {
+  for (const s of ["418/5","83.60","\\frac{418}{5}"]) expect(compareExplicitFill("83.6",s,"reducedRational")).toBe(true);
+  for (const s of ["836/10","-418/-5","836e-1","0/0"]) expect(compareExplicitFill("83.6",s,"reducedRational")).toBe(false);
+  expect(compareExplicitFill("83.6","836/10","rational")).toBe(true);
+  expect(compareExplicitFill("-0.5","-1/2","reducedRational")).toBe(true);
+  expect(compareExplicitFill("1","1/1","reducedRational")).toBe(false);
+});
