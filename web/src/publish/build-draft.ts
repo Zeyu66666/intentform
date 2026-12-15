@@ -300,6 +300,7 @@ function toWireItem(item: FormItem, kind: FormKind): WireItem {
         required: item.required,
         ...scoredExtras(item, kind),
         ...(quiz && item.answer !== undefined ? { answer: [...item.answer] } : {}),
+        ...(quiz && item.fillModes !== undefined ? { fillModes: [...item.fillModes] } : {}),
       };
     case "number":
       return {

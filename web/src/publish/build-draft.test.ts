@@ -507,3 +507,14 @@ describe("formatGateErrors", () => {
     );
   });
 });
+
+it("教师选择的逐空判分模式随草稿通过接口校验，仅用于测验", () => {
+  const field = { ...FILL, answer: ["8","2:3"], fillModes: ["decimal","ratio"] } as const;
+  const built = buildPublishDraft([field], "两空", "quiz");
+  if (!built.ok) throw new Error(built.message);
+  const wire = createFormRequestSchema.parse(built.request);
+  expect(wire.schema.items[0]).toMatchObject({ answer: ["8","2:3"], fillModes: ["decimal","ratio"] });
+  const survey = buildPublishDraft([field], "问卷", "survey");
+  if (!survey.ok) throw new Error(survey.message);
+  expect(survey.request.schema.items[0]).not.toHaveProperty("fillModes");
+});
