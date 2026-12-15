@@ -12,10 +12,18 @@ type Props = {
   readonly onChange: (spec: P07FigureSpec) => void;
 };
 
-const ACTION = "min-h-[36px] rounded-sm border border-line bg-surface px-2 text-xs text-ink hover:border-accent disabled:opacity-40";
+const ACTION = "min-h-[36px] rounded-sm border border-line bg-surface px-1 text-xs sm:px-2 text-ink hover:border-accent disabled:opacity-40";
 const fmt = (n: number): string => String(Number(n.toPrecision(6)));
 
-interface Drag { readonly index: number; readonly id: number; readonly view: MotionViewport }
+interface Drag {
+  readonly index: number;
+  readonly id: number;
+  readonly view: MotionViewport;
+  readonly inverse: DOMMatrixReadOnly;
+  readonly start: DOMPointReadOnly;
+  readonly t: number;
+  readonly v: number;
+}
 
 function MotionCanvas({ spec, disabled, onChange }: Props): JSX.Element {
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -24,18 +32,17 @@ function MotionCanvas({ spec, disabled, onChange }: Props): JSX.Element {
   const y = (v: number): number => 16 + 142 * (view.yMax - v)/(view.yMax - view.yMin);
   const move = (e: PointerEvent<SVGSVGElement>): void => {
     if (disabled || !drag || e.pointerId !== drag.id) return;
-    const transform = e.currentTarget.getScreenCTM();
-    if (!transform) return;
-    const cursor = new DOMPoint(e.clientX, e.clientY).matrixTransform(transform.inverse());
-    const t = (cursor.x - 35) / 336 * view.tMax;
-    const v = view.yMax - (cursor.y - 16) / 142 * (view.yMax-view.yMin);
+    // 按下时固定坐标系。手指按在触摸热区边缘时，折点也只移动实际拖过的距离。
+    const cursor = new DOMPoint(e.clientX, e.clientY).matrixTransform(drag.inverse);
+    const t = drag.t + (cursor.x - drag.start.x) / 336 * view.tMax;
+    const v = drag.v - (cursor.y - drag.start.y) / 142 * (view.yMax - view.yMin);
     onChange({ ...spec, points: dragMotionPoint(spec.points, drag.index, t, v) });
   };
   const end = (e: PointerEvent<SVGSVGElement>): void => {
     if (drag?.id === e.pointerId) setDrag(null);
   };
   return (
-    <svg className="block max-h-60 w-full select-none rounded-sm border border-line bg-bg"
+    <svg className="block max-h-60 w-full touch-none select-none rounded-sm border border-line bg-bg"
       viewBox="0 0 400 184" role="img" aria-label="运动图草稿，可拖动折点或修改下方数据"
       onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}
       data-testid="motion-editor-canvas">
@@ -45,15 +52,19 @@ function MotionCanvas({ spec, disabled, onChange }: Props): JSX.Element {
       <polyline points={spec.points.map(([t,v]) => `${x(t)},${y(v)}`).join(" ")}
         stroke="currentColor" strokeWidth="1.7" fill="none" />
       {spec.points.map(([t,v], index) => (
-        <g key={`point-${t}`} transform={`translate(${x(t)},${y(v)})`}>
+        <g key={`point-${spec.points.length}-${index}`} transform={`translate(${x(t)},${y(v)})`}>
           <circle r="5" className="fill-accent stroke-surface" strokeWidth="1.5" />
           <text x="8" y={y(v) < 30 ? 15 : -8} fontSize="11" fill="currentColor">{index+1}</text>
-          <circle r="13" fill="transparent" className="touch-none cursor-grab active:cursor-grabbing"
+          <circle r="19" fill="transparent" className="cursor-grab active:cursor-grabbing"
             data-testid={`motion-point-${index}`}
             onPointerDown={e => {
               if (disabled || drag || !e.isPrimary) return;
-              e.currentTarget.ownerSVGElement?.setPointerCapture(e.pointerId);
-              setDrag({ index, id: e.pointerId, view });
+              const svg = e.currentTarget.ownerSVGElement;
+              const inverse = svg?.getScreenCTM()?.inverse();
+              if (!svg || !inverse) return;
+              svg.setPointerCapture(e.pointerId);
+              const start = new DOMPoint(e.clientX, e.clientY).matrixTransform(inverse);
+              setDrag({ index, id: e.pointerId, view, inverse, start, t, v });
             }}>
             <title>{`${t}, ${v}`}</title>
           </circle>
@@ -72,7 +83,7 @@ export function MotionEditor({ spec, onChange, disabled, locked }: Props): JSX.E
   }
   return (
     <div className="grid min-w-0 gap-2" data-testid="figure-controls-p07">
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 [&>label:first-child]:col-span-2 sm:[&>label:first-child]:col-span-1">
         <SelectParamInput<P07FigureSpec["graphType"]> label="图像类型" value={spec.graphType}
           options={[{value:"x-t",label:"位置 x-t"},{value:"v-t",label:"速度 v-t"}]}
           testId="figure-param-graph-type" disabled={disabled}
@@ -87,7 +98,7 @@ export function MotionEditor({ spec, onChange, disabled, locked }: Props): JSX.E
       {spec.points.map(([t,v], i) => {
         const inserted = insertMotionPoint(spec.points,i);
         return (
-          <div key={`row-${spec.points.length}-${i}`} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto] items-end gap-2">
+          <div key={`row-${spec.points.length}-${i}`} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto] items-end gap-1 sm:gap-2">
             <NumberParamInput label={`${i+1} · 时间`} value={t} min={0} max={LIMITS.motionTimeMax} step={0.1}
               testId={`motion-t-${i}`} disabled={disabled} onCommit={n => changePoint(i,0,n)} />
             <NumberParamInput label={velocity ? "速度" : "位置"} value={v} min={-LIMITS.motionValueMax}

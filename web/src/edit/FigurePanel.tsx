@@ -647,6 +647,9 @@ function ReadyCandidateView({
         ) : null}
       </div>
 
+      {/* 操作中才出现的提示放在控件下方，避免拖动时把整个画布推离指针。 */}
+      <FigureTweakFields stem={stem} spec={draftSpec} disabled={busy} onChange={onChangeSpec} />
+
       {mismatch && (
         <p className="m-0 text-sm text-danger" role="alert" data-testid="figure-mismatch">
           {mismatch.message}，{mismatch.repair}
@@ -657,8 +660,6 @@ function ReadyCandidateView({
           {candidate.warnings.join("；")}
         </p>
       ) : null}
-
-      <FigureTweakFields stem={stem} spec={draftSpec} disabled={busy} onChange={onChangeSpec} />
 
       {locked ? (
         <p className="m-0 text-xs text-muted" data-testid="figure-protection">

@@ -27,6 +27,7 @@
  * 退出码：0 = 全绿；1 = 某步断言失败（会打印失败的那一步与原因）；2 = 找不到浏览器。
  */
 
+import { checkEditableFigures } from "./browser-figure-checks.mjs";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
@@ -794,6 +795,14 @@ async function answerQuizOnPage(page, items) {
   }
 
   return touched;
+}
+
+async function expandEditorChanges(page) {
+  await waitFor(() => page.evaluate("return byTestId('edit-toggle-changes')?.disabled === false;"), "有可查看的改动");
+  if (!await page.evaluate("return byTestId('edit-toggle-changes').getAttribute('aria-expanded') === 'true';")) {
+    must((await page.tap('[data-testid=edit-toggle-changes]')).ok,"展开改动清单");
+  }
+  await waitFor(() => page.evaluate("return byTestId('edit-changes')?.getBoundingClientRect().height > 0;"),"改动列表可见");
 }
 
 async function main() {
@@ -2186,6 +2195,7 @@ async function main() {
         .slice(0, targetIndex + 1)
         .filter((item) => item.type !== "section").length;
       const expectedWhere = `第 ${String(targetOrdinal)} 题 · 答案`;
+      await expandEditorChanges(page);
       const diffText = await waitFor(
         async () => {
           const text = await page.evaluate(
@@ -2349,6 +2359,7 @@ async function main() {
 
       const adopted = await page.tap('[data-testid="edit-supplement-adopt"]');
       must(adopted.ok === true, `点不到「加入草稿」：${JSON.stringify(adopted)}`);
+      await expandEditorChanges(page);
       const diffText = await waitFor(
         async () => {
           const text = await page.evaluate(
@@ -2413,6 +2424,7 @@ async function main() {
       );
       const manual = await page.tap('[data-testid="edit-supplement-manual"]');
       must(manual.ok === true, `点不到「手动填写这题」：${JSON.stringify(manual)}`);
+      await expandEditorChanges(page);
       await waitFor(
         async () => (await page.evaluate("var el = byTestId('edit-changes'); return el !== null && el.textContent.indexOf('新增') >= 0;")),
         "手动补题后 diff 出现新增题目",
@@ -3086,6 +3098,9 @@ async function main() {
         10_000,
       );
 
+      const editorChecks = await checkEditableFigures({
+        page, must, waitFor, artifacts, desktop:DESKTOP_VIEWPORT, mobile:MOBILE_VIEWPORT,
+      });
       const intentText = "二次函数 y=(x-2)^2+3，标出顶点与对称轴";
       const intentSet = await page.evaluate(
         `return setValue('[data-testid="figure-intent"]', ${JSON.stringify(intentText)});`,
@@ -3438,6 +3453,7 @@ async function main() {
 
       return {
         batchPreviewWidth,
+        editorChecks,
         initialPreviewWidth,
         rerenderPreviewWidth,
         assetId: aiAssetId,
