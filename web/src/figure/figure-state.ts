@@ -10,6 +10,7 @@
 import {
   assertNever,
   protectFigureAnswer,
+  plotMismatch,
   type FigureAnnotation,
   type FigureGenerateResponse,
   type FigureLegendItem,
@@ -41,6 +42,7 @@ export type FigurePhase =
       readonly draftAnnotations: readonly FigureAnnotation[];
       readonly rerendering: boolean;
       readonly adopting: boolean;
+      readonly keepDifference?: boolean;
       readonly adoptError: string | null;
       readonly staleNotice: string | null;
     }
@@ -325,6 +327,7 @@ export function updateDraftSpec(state: FigureMachineState, draftSpec: FigureSpec
     phase: {
       ...state.phase,
       draftSpec,
+      keepDifference: false,
       adoptError: null,
     },
   };
@@ -396,6 +399,14 @@ export function hasUnrenderedChanges(phase: ReadyPhase, stem = ""): boolean {
   return JSON.stringify(spec) !== JSON.stringify(phase.candidate.spec);
 }
 
+/** 允许教师有意保留错例，但只对刚核对过的这张预览生效。 */
+export function setKeepDifference(state: FigureMachineState, keepDifference: boolean): FigureMachineState {
+  const { phase, stem } = state;
+  if (phase.status !== "ready" || phase.rerendering || phase.adopting ||
+      hasUnrenderedChanges(phase, stem) || !plotMismatch(stem, phase.candidate.spec)) return state;
+  return { ...state, phase: { ...phase, keepDifference } };
+}
+
 export function startAdopting(
   state: FigureMachineState,
 ): { readonly state: FigureMachineState; readonly requestId: number } | null {
@@ -403,6 +414,7 @@ export function startAdopting(
     return null;
   }
   if (hasUnrenderedChanges(state.phase, state.stem)) return null;
+  if (!state.phase.keepDifference && plotMismatch(state.stem, state.phase.candidate.spec)) return null;
   const requestId = state.requestId + 1;
   return {
     requestId,

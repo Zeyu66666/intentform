@@ -106,6 +106,8 @@ it("编辑时直接指出题干和曲线不符", () => {
     currentImage:null,onImage:()=>undefined,batchCandidate:makeCandidate(),
   }));
   expect(html).toContain("figure-mismatch");
+  expect(html).toMatch(/data-testid="figure-adopt"[^>]* disabled=""/u);
+  expect(html).toContain("保留这处差异");
 });
 
 it("无界分段函数只提示教师核对定义域和端点，不显示给模型的指令", () => {

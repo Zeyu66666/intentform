@@ -37,6 +37,7 @@ import {
   restoreFigureRecipe,
   effectiveFigureDraft,
   hasUnrenderedChanges,
+  setKeepDifference,
   startAdopting,
   startFigureRequest,
   syncFigureContext,
@@ -579,6 +580,11 @@ export function FigurePanel({
           }}
           onRerender={requestRerender}
           onAdopt={handleAdopt}
+          onKeepDifference={(checked) => {
+            const next = setKeepDifference(machineRef.current, checked);
+            machineRef.current = next;
+            setMachine(next);
+          }}
           onDiscard={() => {
             onDiscardBatch?.();
             const next = discardFigure(machineRef.current);
@@ -601,6 +607,7 @@ function ReadyCandidateView({
   onChangeAnnotations,
   onRerender,
   onAdopt,
+  onKeepDifference,
   onDiscard,
 }: {
   readonly stem: string;
@@ -610,6 +617,7 @@ function ReadyCandidateView({
   readonly onChangeAnnotations: (annotations: readonly FigureAnnotation[]) => void;
   readonly onRerender: () => void;
   readonly onAdopt: () => void;
+  readonly onKeepDifference: (checked: boolean) => void;
   readonly onDiscard: () => void;
 }): JSX.Element {
   const {
@@ -701,7 +709,19 @@ function ReadyCandidateView({
           {plotGuidance(mismatch)}
         </p>
       )}
-      {!mismatch && candidate.warnings.length > 0 ? (
+      {mismatch && !needsPreview && specValidation.ok && (
+        <label className="flex min-h-9 cursor-pointer items-center gap-2 text-sm text-ink">
+          <input
+            type="checkbox"
+            data-testid="figure-keep-difference"
+            disabled={busy}
+            checked={phase.keepDifference ?? false}
+            onChange={event => onKeepDifference(event.target.checked)}
+          />
+          我已核对，需要保留这处差异
+        </label>
+      )}
+      {!mismatch && !needsPreview && candidate.warnings.length > 0 ? (
         <p className="m-0 text-xs text-muted" data-testid="figure-warnings">
           {candidate.warnings.map(figureWarning).join("；")}
         </p>
@@ -770,7 +790,7 @@ function ReadyCandidateView({
           type="button"
           data-testid="figure-adopt"
           className={PRIMARY_BUTTON}
-          disabled={busy || needsPreview || !specValidation.ok}
+          disabled={busy || needsPreview || !specValidation.ok || (!!mismatch && !phase.keepDifference)}
           onClick={onAdopt}
         >
           {adopting ? "正在保存图片…" : needsPreview ? "请先更新预览" : "采用配图"}

@@ -47,6 +47,17 @@ function makeReady(templateId: "M01" | "M08" = "M01"): Extract<PreviewFigureResp
   };
 }
 
+it("自动预览发现图中角度与原题不同时，不把它当作可直接保存的图片", async () => {
+  const result = await runAutoPreviewFigures({
+    items:[{id:"optic",type:"fill",title:"光从空气进入水中，入射角 40°。",required:true}],
+    previewFigure:async () => ({ok:true,data:{
+      ...makeReady(), templateId:"P06",
+      spec:{templateId:"P06",phenomenon:"refraction",incidentAngleDeg:60,n1:1,n2:1.33},
+    }}),
+  });
+  expect(result.entries.optic).toMatchObject({status:"failed", message:expect.stringContaining("入射角")});
+});
+
 describe("auto-preview（生成后自动并行配图）", () => {
   it("题干引用的图片优先于可选图，null 图片仍算缺图，显式拒图优先", () => {
     const items = Array.from({ length: 7 }, (_, index) => ({

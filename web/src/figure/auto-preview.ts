@@ -11,6 +11,8 @@ import {
   assertNever,
   assessItemFigureEligibility,
   materialRequiresFigure,
+  plotMismatch,
+  plotGuidance,
   stemReferencesFigure,
   resolveBlueprintItemBindings,
   type BlueprintItemSpec,
@@ -179,6 +181,7 @@ export function figureContentSignatureOf(
  */
 export function mapPreviewFigureOutcome(
   outcome: ApiResult<PreviewFigureResponse>,
+  stem: string,
   keepUnsupportedAsFailed = false,
   contentSignature?: string,
 ): PreviewFigureEntry | null {
@@ -192,8 +195,11 @@ export function mapPreviewFigureOutcome(
   }
   const data = outcome.data;
   switch (data.status) {
-    case "ready":
+    case "ready": {
+      const mismatch = plotMismatch(stem, data.spec);
+      if (mismatch) return { status: "failed", message: plotGuidance(mismatch), ...sigPart };
       return { status: "ready", candidate: data, ...sigPart };
+    }
     case "unsupported":
       return keepUnsupportedAsFailed ? { status: "failed", message: data.reason, ...sigPart } : null;
     case "clarify":
@@ -257,7 +263,7 @@ export async function runAutoPreviewFigures(
       try {
         const outcome = await options.previewFigure(buildPreviewFigureRequest(item, itemSpec), options.signal);
         if (isAborted() || !isSignatureCurrent(item.id, contentSignature)) continue;
-        mapped = mapPreviewFigureOutcome(outcome, false, contentSignature);
+        mapped = mapPreviewFigureOutcome(outcome, item.title, false, contentSignature);
       } catch {
         if (isAborted() || !isSignatureCurrent(item.id, contentSignature)) continue;
         mapped = {

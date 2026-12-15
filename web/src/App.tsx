@@ -983,7 +983,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
           ) {
             return;
           }
-          const mapped = mapPreviewFigureOutcome(outcome, true, contentSignature);
+          const mapped = mapPreviewFigureOutcome(outcome, currentItem.title, true, contentSignature);
           updatePreviewFigures((current) => {
             if (current[itemId]?.status === "removed") return current;
             if (mapped === null) {

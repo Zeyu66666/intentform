@@ -18,6 +18,7 @@ import {
   loadFigureCandidate,
   receiveFigureOutcome,
   restoreFigureRecipe,
+  setKeepDifference,
   startAdopting,
   startFigureRequest,
   syncFigureContext,
@@ -67,6 +68,30 @@ const READY_RESPONSE: Extract<FigureGenerateResponse, { readonly status: "ready"
   source: "mock",
   promptVersion: "fig-v1",
 };
+
+it("重绘完成也不能把与题面角度不同的预览直接采用", () => {
+  const initial = createInitialFigureState("q1", "光从玻璃射向空气，入射角为 41.8°。");
+  const spec: FigureSpec = { templateId:"P06", phenomenon:"both", incidentAngleDeg:41.8, n1:1.5, n2:1 };
+  const candidate = { ...READY_RESPONSE, templateId:spec.templateId, spec };
+  const ready = loadFigureCandidate(initial, candidate);
+  expect(startAdopting(ready)).not.toBeNull();
+  const wrong = { ...spec, incidentAngleDeg:55 };
+  const req = startFigureRequest(updateDraftSpec(ready,wrong),"","rerender");
+  const redrawn = receiveFigureOutcome(req.state,req.requestId,{
+    ok:true, data:{...candidate,spec:wrong},
+  });
+  expect(startAdopting(redrawn)).toBeNull();
+  const checked = setKeepDifference(redrawn,true);
+  expect(startAdopting(checked)).not.toBeNull();
+  expect(startAdopting(setKeepDifference(checked,false))).toBeNull();
+  expect(startAdopting(loadFigureCandidate(checked, {...candidate,spec:wrong}))).toBeNull();
+  const changed = updateDraftSpec(checked,spec);
+  expect(startAdopting(updateDraftSpec(changed,wrong))).toBeNull();
+  const rereq = startFigureRequest(checked,"","rerender");
+  expect(startAdopting(receiveFigureOutcome(rereq.state,rereq.requestId,{
+    ok:true,data:{...candidate,spec:wrong},
+  }))).toBeNull();
+});
 
 describe("figure-state 状态机与竞态保护", () => {
   it("初始状态为 idle，且处理 ready / clarify / unsupported 三种成功响应", () => {

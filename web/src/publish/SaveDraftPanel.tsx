@@ -18,6 +18,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   FIGURE_ENGINE_VERSION,
+  plotMismatch,
   LIMITS,
   type BlueprintItemSpec,
   type CreateFormRequest,
@@ -125,7 +126,7 @@ function isFigureEntryMatchingField(
   field: FormItem,
   itemSpec?: BlueprintItemSpec,
 ): boolean {
-  if (entry.status !== "ready") return false;
+  if (entry.status !== "ready" || plotMismatch(field.title,entry.candidate.spec)) return false;
   if (entry.contentSignature === undefined) return true;
   return entry.contentSignature === figureContentSignatureOf(field, itemSpec);
 }

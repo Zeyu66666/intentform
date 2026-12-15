@@ -183,6 +183,24 @@ describe("persistPreviewFigures（#5 保存草稿自动上传落盘）", () => {
     },
   };
 
+  it("保存前重查旧预览图，签名一致也不自动上传与二次项系数矛盾的图", async () => {
+    const item: FormItem = {id:"q_1",type:"short",title:"画出 y=-x² 的图像",required:true,score:5,maxLength:200};
+    let requests = 0;
+    const result = await persistPreviewFigures({
+      created:CREATED,fields:[item],
+      previewFigures:{q_1:{...READY,contentSignature:figureContentSignatureOf(item)}},
+      api:{
+        createForm: async () => ({ok:true,data:CREATED}),
+        uploadAsset: async () => { requests++; throw new Error("不应上传"); },
+        patchForm: async () => { requests++; throw new Error("不应修改草稿"); },
+      },
+      rasterize: async () => { requests++; throw new Error("不应转换图片"); },
+    });
+    expect(requests).toBe(0);
+    expect(result.uploadedCount).toBe(0);
+    expect(result.saved).toBe(CREATED);
+  });
+
   it("依次上传保留的预览图并合并一条 patchForm(setImage ops) + saveFigureRecipe；单题失败不阻断草稿保存", async () => {
     const patchCalls: PatchFormRequest[] = [];
     const recipeCalls: string[] = [];
