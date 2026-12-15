@@ -59,9 +59,9 @@ export function readableMessage(message: string): string {
   }
   if (/搜索端点|SEARCH_API/iu.test(message)) return "请在「模型设置」中检查搜索服务地址和密钥。";
   if (/ADMIN_EMAIL/u.test(message)) return "仅管理员可修改设置，请联系管理员。";
-  if (/^未知字段/u.test(message)) return "有些题目已变更，请刷新页面后重新检查作答内容。";
-  if (/^缺少必答项/u.test(message)) return "还有必答题未完成，请检查后再提交。";
-  if (/^多选题答案有重复选项/u.test(message)) return "多选题有重复选择，请重新勾选。";
+  if (message.startsWith("未知字段")) return "有些题目已变更，请刷新页面后重新检查作答内容。";
+  if (message.startsWith("缺少必答项")) return "还有必答题未完成，请检查后再提交。";
+  if (message.startsWith("多选题答案有重复选项")) return "多选题有重复选择，请重新勾选。";
   if (/\b(?:Origin|CSRF)\b|请求头/iu.test(message)) return "请从原链接重新打开页面，再试一次。";
   if (/请求体超过/u.test(message)) return "内容过多，请缩短文字或压缩图片后再试。";
   if (/^蓝图不合法|请求品类/u.test(message)) return "出题计划与本次要求不符，请检查题型和分值后重新生成计划。";
