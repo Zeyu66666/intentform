@@ -7,26 +7,51 @@
  * - 学生收集页 `/f/:slug` 与登录页不走这层，学生匿名可填。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Component, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { TeacherIdentity } from "@intentform/schema";
 
-import { App } from "./App";
 import { createHttpClient } from "./api/http";
 import { readRuntimeMode } from "./api/runtime";
 import { createTeacherApi } from "./api/teacher";
 import { LoginPage } from "./auth/LoginPage";
-import { DashboardPage } from "./dashboard/DashboardPage";
-import { EditorPage } from "./edit/EditorPage";
-import { StudentPage } from "./fill/StudentPage";
 import { Link } from "./Link";
-import { PrintPage } from "./print/PrintPage";
 import { createRuntimeModeCoordinator } from "./settings/runtime-sync";
-import { SettingsPage } from "./settings/SettingsPage";
 import { LOGIN_PATH, parseRoute, routeToPath } from "./router";
 import { AppHeader } from "./shell/AppHeader";
 import { ThemeToggle } from "./theme/ThemeToggle";
 import { useRoutePath, navigate } from "./useRoute";
+
+// 按页面加载。学生填写问卷时不需要教师编辑器、绘图工具或 Word 导出代码。
+const App = lazy(() => import("./App").then(module => ({ default: module.App })));
+const DashboardPage = lazy(() => import("./dashboard/DashboardPage").then(module => ({ default: module.DashboardPage })));
+const EditorPage = lazy(() => import("./edit/EditorPage").then(module => ({ default: module.EditorPage })));
+const StudentPage = lazy(() => import("./fill/StudentPage").then(module => ({ default: module.StudentPage })));
+const PrintPage = lazy(() => import("./print/PrintPage").then(module => ({ default: module.PrintPage })));
+const SettingsPage = lazy(() => import("./settings/SettingsPage").then(module => ({ default: module.SettingsPage })));
+
+class PageBoundary extends Component<{ readonly children: JSX.Element }, { failed: boolean }> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError(): { failed: true } {
+    return { failed: true };
+  }
+
+  override render(): JSX.Element {
+    if (!this.state.failed) {
+      const fallback = <p className="mx-auto w-full max-w-6xl p-3 text-sm text-muted" role="status">正在打开页面…</p>;
+      return <Suspense fallback={fallback}>{this.props.children}</Suspense>;
+    }
+    return (
+      <main className="mx-auto max-w-2xl p-4" role="alert">
+        <p>页面未能打开，请检查网络后重新加载。</p>
+        <button type="button" className="rounded-md bg-accent px-3 py-2 text-white" onClick={() => window.location.reload()}>
+          重新加载
+        </button>
+      </main>
+    );
+  }
+}
 
 type AuthState =
   | { readonly status: "loading" }
@@ -36,6 +61,7 @@ type AuthState =
 export function RouteView(): JSX.Element {
   const pathname = useRoutePath();
   const route = parseRoute(pathname);
+  const student = route.name === "fill";
   const api = useMemo(() => createTeacherApi(createHttpClient()), []);
   const [auth, setAuth] = useState<AuthState>({ status: "loading" });
   const [loggingOut, setLoggingOut] = useState(false);
@@ -66,10 +92,11 @@ export function RouteView(): JSX.Element {
   );
 
   useEffect(() => {
-    void runtimeCoordinator.loadHealthz();
-  }, [runtimeCoordinator]);
+    if (!student) void runtimeCoordinator.loadHealthz();
+  }, [runtimeCoordinator, student]);
 
   useEffect(() => {
+    if (student) return;
     let cancelled = false;
     void api.me().then((outcome) => {
       if (cancelled) return;
@@ -78,7 +105,7 @@ export function RouteView(): JSX.Element {
     return () => {
       cancelled = true;
     };
-  }, [api]);
+  }, [api, student]);
 
   const logout = (): void => {
     if (loggingOut) return;
@@ -91,13 +118,13 @@ export function RouteView(): JSX.Element {
   };
 
   if (route.name === "fill") {
-    return <StudentPage slug={route.slug} />;
+    return <PageBoundary key={route.slug}><StudentPage slug={route.slug} /></PageBoundary>;
   }
 
   if (route.name === "notFound") {
     return (
       <PageShell>
-        <NotFound path={route.path} />
+        <NotFound />
       </PageShell>
     );
   }
@@ -152,19 +179,21 @@ export function RouteView(): JSX.Element {
           </p>
         </main>
       ) : (
-        <div className={fillsViewport ? "flex min-h-0 flex-1 flex-col" : "min-h-0 flex-1"}>
-          {route.name === "generate" ? <App runtimeMode={runtimeMode} /> : null}
-          {route.name === "dashboard" ? <DashboardPage formId={route.formId} /> : null}
-          {route.name === "edit" ? <EditorPage key={route.formId} formId={route.formId} /> : null}
-          {route.name === "print" ? <PrintPage formId={route.formId} /> : null}
-          {route.name === "settings" ? (
-            <SettingsPage
-              onRuntimeModeChange={handleRuntimeModeChange}
-              onLoadLlmSettings={runtimeCoordinator.loadSettings}
-              onSaveLlmSettings={runtimeCoordinator.saveSettings}
-            />
-          ) : null}
-        </div>
+        <PageBoundary key={route.name}>
+          <div className={fillsViewport ? "flex min-h-0 flex-1 flex-col" : "min-h-0 flex-1"}>
+            {route.name === "generate" ? <App runtimeMode={runtimeMode} /> : null}
+            {route.name === "dashboard" ? <DashboardPage formId={route.formId} /> : null}
+            {route.name === "edit" ? <EditorPage key={route.formId} formId={route.formId} /> : null}
+            {route.name === "print" ? <PrintPage key={route.formId} formId={route.formId} /> : null}
+            {route.name === "settings" ? (
+              <SettingsPage
+                onRuntimeModeChange={handleRuntimeModeChange}
+                onLoadLlmSettings={runtimeCoordinator.loadSettings}
+                onSaveLlmSettings={runtimeCoordinator.saveSettings}
+              />
+            ) : null}
+          </div>
+        </PageBoundary>
       )}
     </div>
   );
@@ -179,11 +208,11 @@ function PageShell({ children }: { readonly children: JSX.Element }): JSX.Elemen
   );
 }
 
-function NotFound({ path }: { readonly path: string }): JSX.Element {
+function NotFound(): JSX.Element {
   return (
     <main className="mx-auto w-full max-w-2xl px-2 py-3">
       <h1 className="m-0 text-lg font-semibold text-ink">页面不存在</h1>
-      <p className="m-0 mt-1 text-sm text-muted">{`没有找到 ${path}`}</p>
+      <p className="m-0 mt-1 text-sm text-muted">请检查链接是否完整。</p>
       <p className="m-0 mt-2 text-sm">
         <Link href={routeToPath({ name: "generate" })} className="text-accent underline">
           回到生成页
