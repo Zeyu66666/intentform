@@ -1,7 +1,7 @@
 import { useState } from "react";
 import {
   compareExplicitFill, compareFillAnswer, FILL_MODES, FILL_MODE_LABELS,
-  fillModeCorrection, suggestFillModes, type FillMode,
+  fillInstructionsByBlank, fillModeCorrection, suggestFillModes, type FillMode,
 } from "@intentform/schema";
 
 interface Props {
@@ -35,6 +35,7 @@ function TryAnswer({ value, mode, index }: {
 }
 
 export function FillModeFields({ stem, blanks, modes, onChange }: Props): JSX.Element {
+  const instructions = fillInstructionsByBlank(stem, blanks.length);
   const suggestions = suggestFillModes(stem, blanks);
   const choose = (index: number, selected: FillMode): void => {
     onChange(blanks.map((_, n) => index === n ? selected : modes?.[n] ?? "text"));
@@ -43,7 +44,7 @@ export function FillModeFields({ stem, blanks, modes, onChange }: Props): JSX.El
     <div className="grid min-w-0 gap-1">
       {blanks.map((blank, i) => {
         const mode = modes?.[i] ?? "text";
-        const conflict = fillModeCorrection(stem, blank, mode);
+        const conflict = fillModeCorrection(instructions[i] ?? stem, blank, mode);
         const suggestion = conflict?.mode ?? suggestions[i];
         const invalid = mode !== "text" && !compareExplicitFill(blank, blank, mode);
         return (

@@ -2,7 +2,7 @@ import { auditRubric } from "./rubric.ts";
 import { materialRequiresFigure, stemReferencesFigure, type BlueprintItemBinding } from "./blueprint.ts";
 import { assertNever, LIMITS } from "./constants.ts";
 import { compareExplicitFill } from "./fill-comparison.ts";
-import { fillModeCorrection, suggestFillModes } from "./fill-suggestion.ts";
+import { fillInstructionsByBlank, fillModeCorrection, suggestFillModes } from "./fill-suggestion.ts";
 import { checkSubjectData } from "./subject-check.ts";
 import { parseQuadratic } from "./plot-data.ts";
 import type { FormItem, FormSchema } from "./types.ts";
@@ -83,10 +83,11 @@ function checkFill(item: Fill, report: Report): void {
   if (invalid || (item.fillModes && item.fillModes.length !== item.answer.length)) {
     report("fillMode", "答案与逐空判分方式不符", "检查每空的格式和判分方式");
   }
+  const instructions = fillInstructionsByBlank(item.title, item.answer.length);
   const modes = suggestFillModes(item.title, item.answer);
   const reported = new Set<string>();
   for (const [i,mode] of (item.fillModes ?? []).entries()) {
-    const conflict = fillModeCorrection(item.title,item.answer[i] ?? "",mode);
+    const conflict = fillModeCorrection(instructions[i] ?? item.title, item.answer[i] ?? "", mode);
     if (conflict && !reported.has(conflict.reason)) {
       report("formatConflict", "第 " + (i+1) + " 空，" + conflict.reason, "按每空书写要求核对判分，或在题干明确允许的等值写法");
       reported.add(conflict.reason);
@@ -95,7 +96,7 @@ function checkFill(item: Fill, report: Report): void {
   const strict = item.answer.findIndex((a, i) =>
     (item.fillModes?.[i] ?? "text") === "text" && (
       modes[i] !== "text" ||
-      (!/保留|小数点后|精确到|有效数字|最简|带[正负符]|必须写|按.{0,4}格式|不允许|不得|禁止/u.test(item.title) &&
+      (!/保留|小数点后|精确到|有效数字|最简|带[正负符]|必须写|按.{0,4}格式|不允许|不得|禁止/u.test(instructions[i] ?? item.title) &&
         (compareExplicitFill(a, a, "ratio") || (/[.a-zA-Z]/u.test(a) && compareExplicitFill(a, a, "decimal"))))));
   if (strict >= 0) {
     report("strictNumeric", "第 " + (strict + 1) + " 空按文本匹配，等值写法可能失分", "指明精度与单位，允许等值时选用相应判分方式");
@@ -103,8 +104,10 @@ function checkFill(item: Fill, report: Report): void {
   if (item.fillModes?.some((mode, i) => mode !== "text" && mode !== "signedDecimal" && modes[i] === "signedDecimal" && /^[\s$]*\+/u.test(item.answer?.[i] ?? ""))) {
     report("signFormat", "题干要求正负号，当前判分可能接受缺少正号的答案", "需要显式正负号的空改用带符号数值判分");
   }
-  if (/保留.{0,5}位小数|小数点后.{1,4}位|有效数字/u.test(item.title) && item.fillModes?.some(m => m !== "text")) {
-    report("precisionFormat", "数值等价判分不检查小数位数或有效数字", "若精度也计分，检查标准答案位数并切换为文本判分");
+  const precision = item.fillModes?.findIndex((mode, i) =>
+    mode !== "text" && /保留.{0,5}位小数|小数点后.{1,4}位|有效数字/u.test(instructions[i] ?? item.title));
+  if (precision !== undefined && precision >= 0) {
+    report("precisionFormat", `第 ${precision + 1} 空的判分方式不检查小数位数或有效数字`, "若精度也计分，检查标准答案位数并切换为文本判分");
   }
 }
 
