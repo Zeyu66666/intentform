@@ -36,6 +36,9 @@ describe("浏览器验收公开记录", () => {
   it.each([
     ["漏项", r => { r.steps.pop(); }],
     ["顺序不同", r => { r.steps.reverse(); }],
+    ["缺少光学保护", r => { delete r.aiFigure.editorChecks.opticalProtection; }],
+    ["忽略图文差异", r => { r.aiFigure.editorChecks.reviewMismatch = false; }],
+    ["夹带原始图文", r => { r.aiFigure.editorChecks.stem = "local-only"; }],
     ["未通过", r => { r.steps[2].ok = false; }],
     ["耗时异常", r => { r.steps[1].durationMs = -1; }],
     ["缺少学生换版核对", r => { delete r.studentConflict; }],

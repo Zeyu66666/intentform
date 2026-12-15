@@ -862,6 +862,8 @@ async function main() {
     LLM_API_KEY: "",
     LLM_CHAT_MODEL: "deepseek-chat",
     LLM_REPLAY_SPEED: "instant",
+    // 同一离线账号在一分钟内连续检查多道配图与旧记录。只调整这次临时服务。
+    RATE_SUGGEST_PER_MIN: "20",
     ADMIN_EMAIL: "teacher@example.com",
     LLM_BASE_URL: "https://api.example.com/v1",
     ARGON2_MEMORY_KIB: "8192",
@@ -4195,13 +4197,17 @@ async function main() {
       await waitFor(async () => page.evaluate("return byTestId('edit-item-q1-vertex') !== null"), "演示卷编辑器", 20_000);
       must((await page.tap('[data-testid="edit-item-q1-vertex"]')).ok, "无法选中求顶点题");
       must((await page.tap('[data-testid="figure-generate"]')).ok, "无法生成回放候选图");
-      await waitFor(async () => page.evaluate(`
-        var source = byTestId('figure-source');
-        var img = byTestId('figure-preview-img');
+      const replayStatus = await waitFor(async () => page.evaluate(`
+        const issue = byTestId('figure-error') || byTestId('figure-clarify') || byTestId('figure-unsupported');
+        if (issue) return {ok:false, reason:issue.innerText.slice(0,160)};
+        const source = byTestId('figure-source');
+        const img = byTestId('figure-preview-img');
         return source !== null && source.textContent.trim() === '回放' &&
           img !== null && img.complete && img.naturalWidth > 0 &&
-          byTestId('figure-legend') === null && byTestId('figure-annotation-overlay-0') === null;
+          byTestId('figure-legend') === null && byTestId('figure-annotation-overlay-0') === null
+          ? {ok:true} : null;
       `), "回放图加载且没有答案图例或标注", 20_000);
+      must(replayStatus.ok, "回放配图未生成，" + replayStatus.reason);
       artifacts.push(await page.screenshot(nextArtifactName("replay-figure-candidate")));
 
       must((await page.tap('[data-testid="figure-adopt"]')).ok, "无法采用回放图");

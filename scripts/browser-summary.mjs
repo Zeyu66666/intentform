@@ -61,6 +61,12 @@ function publicResult(report) {
       result[section][name] = actual;
     }
   }
+  const editor = report.aiFigure?.editorChecks;
+  result.aiFigure.editorChecks = {};
+  for (const key of ["localTrial","protectedVertex","splitAndRender","touchDrag","opticalProtection","reviewMismatch"]) {
+    if (editor?.[key] !== true) throw new Error("缺少绘图与试判核对 " + key);
+    result.aiFigure.editorChecks[key] = true;
+  }
   return result;
 }
 

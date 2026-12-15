@@ -1,4 +1,4 @@
-/** 在同一个隔离的 mock 教师草稿中，核对试判、答案保护和三种可编辑图。 */
+/** 在同一个隔离的 mock 教师草稿中，核对试判、答案保护和四种可编辑图。 */
 export async function checkEditableFigures({ page, must, waitFor, artifacts, desktop, mobile }) {
   const tap = async (id) => {
     const target = await page.tap(`[data-testid="${id}"]`);
@@ -58,6 +58,47 @@ export async function checkEditableFigures({ page, must, waitFor, artifacts, des
   await check("!byTestId('figure-adopt').disabled && !byTestId('figure-source')","分段函数重绘后才能采用");
   await capture("figure-controls-m02","qa-piecewise");
 
+  // 检查实际送往图片的 SVG，不把教师可见的调参输入框当成学生读到的内容。
+  const opticalImage = async () => page.evaluate(`
+    const img = byTestId("figure-preview-img");
+    const svg = decodeURIComponent(img.src.slice(img.src.indexOf(",")+1));
+    const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
+    return {labels:doc.documentElement.textContent, alt:img.alt,
+      shaded:svg.includes('url(#p06-dense-hatch)'), arrows:doc.querySelectorAll('polygon').length};
+  `);
+  await generate("光从玻璃射向空气，入射角为 41.8°，求折射角。","p06");
+  await check("byTestId('figure-incident-only') && !byTestId('figure-param-phenomenon') && byTestId('figure-param-incident-angle').validity.valid",
+    "仅入射光线和有效的小数角度");
+  const near = await opticalImage();
+  must(near.arrows === 1 && near.labels.includes("41.8°") && near.labels.includes("玻璃") && near.labels.includes("空气") &&
+    !/全反射|θ2=|θ1'|临界角/u.test(near.labels + near.alt),"接近临界角时只标入射条件");
+  await capture("figure-preview-paper","qa-optical-angle");
+  await put("figure-param-incident-angle","55");
+  await check("byTestId('figure-mismatch')?.textContent.includes('入射角') && byTestId('figure-adopt').disabled",
+    "角度变化时提示教师核对题干");
+  must(await page.evaluate("return !byTestId('figure-rerender').disabled"),"只画入射图时跨过临界角仍可预览");
+  await tap("figure-rerender");
+  await check("byTestId('figure-keep-difference') && !byTestId('figure-rerender').disabled && byTestId('figure-adopt').disabled",
+    "重绘后的错误角度不能直接采用");
+  await capture("figure-mismatch","qa-optical-review");
+  await tap("figure-keep-difference");
+  await check("!byTestId('figure-adopt').disabled","教师可有意保留错例");
+  await put("figure-param-incident-angle","41.8");
+  await check("!byTestId('figure-mismatch') && byTestId('figure-adopt').disabled","恢复原角度也需要重新绘制");
+  await tap("figure-rerender");
+  await check("!byTestId('figure-adopt').disabled && !byTestId('figure-keep-difference')","恢复后可采用");
+  await generate("光从玻璃射向空气，入射角为 60°，判断是否发生全反射。","p06");
+  const total = await opticalImage();
+  must(total.arrows === 1 && total.labels.includes("60°") && !/全反射|临界角|θ2=|θ1'/u.test(total.labels + total.alt),
+    "全反射题保留入射角，隐藏结论");
+  await generate("光从玻璃射向空气，入射角 30°，折射角 60°，求玻璃的折射率。","p06");
+  await check("byTestId('figure-param-n1').validity.valid && byTestId('figure-param-n2').validity.valid",
+    "折射率输入允许精确值");
+  const index = await opticalImage();
+  must(!index.shaded && index.arrows === 2 && index.labels.includes("θ2=60°") &&
+    !/n[12]=|1\.5|1\.73/u.test(index.labels + index.alt),"求折射率时去掉数字和光密阴影");
+  await capture("figure-preview-paper","qa-optical-index");
+
   await page.cdp.send("Emulation.setTouchEmulationEnabled",{enabled:true});
   await page.viewport(mobile);
   await generate("速度—时间图像为依次连接 (0 s,4 m/s)、(2 s,12 m/s)、(6 s,-4 m/s) 的折线，求全程位移与路程。","p07");
@@ -92,5 +133,5 @@ export async function checkEditableFigures({ page, must, waitFor, artifacts, des
   // 继续检验普通配图的手动标注及跨版本配方。此处对称轴已直接给出，所求为 5。
   await put("edit-stem","已知二次函数 $y=(x-2)^2+3$，对称轴为 $x=2$。填写 $x=3$ 时函数值与 1 的和。");
   await check("!byTestId('figure-ready')","清除过期折线");
-  return { localTrial:true, protectedVertex:true, splitAndRender:true, touchDrag:true };
+  return { localTrial:true, protectedVertex:true, splitAndRender:true, touchDrag:true, opticalProtection:true, reviewMismatch:true };
 }
