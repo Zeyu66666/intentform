@@ -48,10 +48,17 @@ export async function checkEditableFigures({ page, must, waitFor, artifacts, des
   await put("edit-stem","计算结果为____，只允许填写分数。");
   await put("edit-answer-fill","1/2");
   await selectMode("rational");
-  await check("byTestId('suggest-fill-1')?.textContent.includes('文本')","只接受分数时提醒收紧判分");
+  await check("byTestId('suggest-fill-1')?.textContent.includes('只收分数')","只接受分数时提醒收紧判分");
   await tap("suggest-fill-1");
   await trial("0.5","判错");
   await trial("1/2","判对");
+  await trial("2/4","判对");
+  await put("edit-stem","计算结果为____，请写成最简分数。");
+  await check("byTestId('suggest-fill-1')?.textContent.includes('只收最简分数')","需要约分时给出单独的判分方式");
+  await tap("suggest-fill-1");
+  await trial("2/4","判错");
+  await trial("0.5","判错");
+  await trial("1／2","判对");
   await put("edit-stem","计算位移为____，正号不能省略。");
   await put("edit-answer-fill","+2 m");
   await selectMode("decimal");

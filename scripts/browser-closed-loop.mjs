@@ -3844,8 +3844,8 @@ async function main() {
         meta: { title, version: 1, kind: "quiz", totalScore: 6, objectives: [] },
         items: [
           { id: "intro", type: "section", title: "计算" },
-          { id: "fraction", type: "fill", title: "写出 3 除以 6 的值和 4 比 6 的最简整数比。",
-            required: true, score: 6, answer: ["1/2", "2:3"], fillModes: ["rational", "simplestRatio"],
+          { id: "fraction", type: "fill", title: "用分数写出 3 除以 6 的值，再写出 4 比 6 的最简整数比。",
+            required: true, score: 6, answer: ["1/2", "2:3"], fillModes: ["fraction", "simplestRatio"],
             explanation: "教师用约分说明" },
         ],
       };
