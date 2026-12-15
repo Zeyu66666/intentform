@@ -1,3 +1,4 @@
+import { auditRubric } from "./rubric.ts";
 import { materialRequiresFigure, stemReferencesFigure, type BlueprintItemBinding } from "./blueprint.ts";
 import { assertNever, LIMITS } from "./constants.ts";
 import { compareExplicitFill } from "./fill-comparison.ts";
@@ -12,7 +13,7 @@ export type QuizIssueKind =
   | "multiCount" | "blankCount" | "answerExample" | "longFill" | "fillMode"
   | "strictNumeric" | "missingFigure" | "missingTable" | "rubricTotal"
   | "calculationConflict" | "accelerationScope" | "signFormat" | "precisionFormat" | "choicePrefix" | "missingData"
-  | "missingRubric" | "guidedChallenge" | "missingExplanation";
+  | "rubricGroup" | "missingRubric" | "guidedChallenge" | "missingExplanation";
 
 export interface QuizIssue {
   readonly kind: QuizIssueKind;
@@ -99,19 +100,6 @@ function checkFill(item: Fill, report: Report): void {
   }
 }
 
-/** 只计算明确列出的分步分数，排除总分、小计、扣分和上限说明。 */
-export function rubricPoints(explanation: string): readonly number[] {
-  const marker = /(?:评分(?:要点|细则|标准|建议|依据)?|给分点|赋分)[】\s*]*[：:]/u.exec(explanation);
-  const tail = marker ? explanation.slice(marker.index + marker[0].length) : explanation;
-  const points: number[] = [];
-  for (const match of tail.matchAll(/(\d+(?:\.\d+)?)\s*分(?!钟|之|米|贝|段|类|析|别|子|母|解|布)/gu)) {
-    const prefix = tail.slice(Math.max(0, (match.index ?? 0) - 12), match.index).replace(/\s+/gu, "");
-    if (/(?:共|总分|合计|小计|满分|本题|总计|最多|最高|至多|至少|扣|每[个项步问点]|各|其余|累计|上限)(?:为|给|得|可得|[：:(（]){0,2}$/u.test(prefix)) continue;
-    points.push(Number(match[1]));
-  }
-  return points;
-}
-
 export function storedReviewBindings(schema: FormSchema): ReadonlyMap<string, BlueprintItemBinding> {
   const specs = new Map(schema.meta.reviewPlan?.map(row => [row.itemId, row.spec]));
   const bindings = new Map<string, BlueprintItemBinding>();
@@ -192,11 +180,17 @@ export function reviewQuizItems(
       case "number": break;
       case "short": {
         if (!explanation || !item.score) break;
-        const points = rubricPoints(explanation);
+        const { points, conflicts } = auditRubric(explanation);
+        const first = conflicts[0];
+        const alternatives = /另解|解法二|方法二|每[个项步问点]|各\s*\d+\s*分/u.test(explanation);
+        if (first && !alternatives) {
+          report("rubricGroup", "分组标为 " + first.subtotal + " 分，识别到的子项合计 " + first.children + " 分",
+            "核对该组各小项与小计，明确每项分值或替代给分条件");
+        }
         const sum = points.reduce((a, b) => a + b, 0);
         if (!points.length) {
           report("missingRubric", "未识别到分步给分点", "列出每个得分点及分值");
-        } else if (Math.abs(sum - item.score) > 1e-8 && !/另解|解法二|方法二|每[个项步问点]|各\s*\d+\s*分/u.test(explanation)) {
+        } else if (Math.abs(sum - item.score) > 1e-8 && !alternatives) {
           report("rubricTotal", "识别到的评分点合计 " + Number(sum.toFixed(2)) + " 分，本题 " + item.score + " 分", "按本题分值重新分配评分点，避免重复计分");
         }
         break;

@@ -77,3 +77,20 @@ describe("真实题目复查", () => {
     expect(issues({ ...fill, title: "计算结果只填数值", answer: ["8"] })).toContain("strictNumeric");
   });
 });
+
+describe("评分点分组", () => {
+  const circuit = "评分要点：方案与模型（3分）：电路连接正确（1分）；电表接法正确（1分）；公式正确（1分）。量程与测量范围论证（3分）：估算（1分）；量程（1分）；控制条件（1分）。边界处理（2分）：风险（1分）；措施（1分）。";
+  it("电路实卷分组只有 8 分，子项错分仍然提醒", () => {
+    expect(rubricPoints(circuit)).toEqual([3,3,2]);
+    expect(issues({ ...short, explanation:circuit })).toEqual([]);
+    const wrong = circuit.replace("量程（1分）","量程（2分）");
+    expect(issues({ ...short, explanation:wrong })).toEqual(["rubricGroup"]);
+    expect(issues({ ...short, explanation:circuit+"书写规范（1分）。" })).toEqual(["rubricTotal"]);
+  });
+  it("数学复测标题与正文重复、混排小数、分组只列小计", () => {
+    const steps = [3,2,1,1,1].map(n => `步骤说明（${n}分）：论证得${n}分`).join("；");
+    expect(rubricPoints("评分要点："+steps)).toEqual([3,2,1,1,1]);
+    expect(rubricPoints("建模 3 分。**论证 (2 分)**：条件（0.5分）、结论（1.5分）。验证（3分）：验算取值范围。共计8分")).toEqual([3,2,3]);
+    expect(issues({ ...short, explanation:steps.replace("得3分","得1分") })).toEqual(["rubricGroup"]);
+  });
+});
