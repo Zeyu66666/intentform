@@ -147,7 +147,7 @@ describe("CLI 参数解析与配置解析", () => {
     expect(mockCfg.baseUrl).toBe(DEFAULT_BASE_URL);
     expect(mockCfg.model).toBe(DEFAULT_MODEL);
     expect(mockCfg.apiKey).toBeNull();
-    expect(mockCfg.promptVersion).toBe("figure.v3");
+    expect(mockCfg.promptVersion).toBe("figure.v4");
 
     expect(() => resolveFigureEvalConfig("live", {})).toThrow();
 
@@ -375,7 +375,7 @@ describe("eval/run-figure.mjs --mode mock 全量 36 题 + 4 探针冒烟", () =>
       });
 
       expect(report.meta.mode).toBe("mock");
-      expect(report.meta.promptVersion).toBe("figure.v3");
+      expect(report.meta.promptVersion).toBe("figure.v4");
       expect(report.meta.evaluatedItemCount).toBe(36);
       expect(report.meta.probeCount).toBe(4);
 

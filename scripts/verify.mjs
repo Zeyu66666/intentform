@@ -3934,8 +3934,8 @@ async function vc27ZeroKeyFigureReplayLoop() {
       `VC27 q1-vertex 应返回 ready，实际 ${firstLine(firstFig.text)}`,
     );
     must(
-      firstFig.json?.source === "replay",
-      `VC27 q1-vertex source 应为 replay，实际 ${String(firstFig.json?.source)}`,
+      firstFig.json?.source === "replay" && firstFig.json?.promptVersion === "figure.v3",
+      `VC27 应如实返回历史回放版本，实际 ${String(firstFig.json?.source)} / ${String(firstFig.json?.promptVersion)}`,
     );
     must(
       firstFig.json?.spec?.templateId === "M01" && firstFig.json?.templateId === "M01",

@@ -85,6 +85,7 @@ export const LEGACY_PROMPT_VERSIONS: Readonly<Record<string, readonly string[]>>
   "generate.v9": ["generate.v8", "generate.v7"],
   "generate.v8": ["generate.v7"],
   "plan.v4": ["plan.v3"],
+  "figure.v4": ["figure.v3"],
 };
 
 /** 返回回放读取时按优先级尝试的提示词版本列表（当前版本优先，随后兼容旧版本）。 */

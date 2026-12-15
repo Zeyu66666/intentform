@@ -1,7 +1,7 @@
 /**
- * P51 AI 学科配图 `@intentform/llm` 单测（`figure.v3`：全量 24 类标准模板 + CUSTOM 长尾组合图 + `annotations`）：
+ * P51 AI 学科配图 `@intentform/llm` 单测（`figure.v4`：全量 24 类标准模板 + CUSTOM 长尾组合图 + `annotations`）：
  *
- * 1. 系统提示词 `figure.v3` 覆盖全部 24 类标准模板、CUSTOM 10 类原语、18 类器件、坐标与 `annotations` 规范；
+ * 1. 系统提示词 `figure.v4` 覆盖全部 24 类标准模板、CUSTOM 10 类原语、18 类器件、坐标与 `annotations` 规范；
  * 2. mock 全量 24 类模板（M01–M08、P01–P09、C01–C07）确定性识别、歧义消解与防答案泄露；
  * 3. mock 长尾组合场景（数学/物理/化学 + 显式 CUSTOM）确定性生成合法 `CUSTOM` spec + 中文 `annotations`；
  * 4. 保留验证既有 M01/M06/P03/P05 细节、clarify 与 unsupported；
@@ -192,11 +192,11 @@ const CUSTOM_LONG_TAIL_CASES: readonly {
   },
 ];
 
-describe("figure.v3 系统提示词覆盖全量 24 类模板、CUSTOM 长尾原语与 annotations", () => {
-  it("FIGURE_PROMPT_VERSION 为 figure.v3，提示词包含全部 24 类 templateId、CUSTOM 原语/器件与核心学科禁区", () => {
-    expect(FIGURE_PROMPT_VERSION).toBe("figure.v3");
+describe("figure.v4 系统提示词覆盖全量 24 类模板、CUSTOM 长尾原语与 annotations", () => {
+  it("FIGURE_PROMPT_VERSION 为 figure.v4，提示词包含全部 24 类 templateId、CUSTOM 原语/器件与核心学科禁区", () => {
+    expect(FIGURE_PROMPT_VERSION).toBe("figure.v4");
     const prompt = buildFigureSystemPrompt();
-    expect(prompt).toContain("figure.v3");
+    expect(prompt).toContain("figure.v4");
     for (const id of FIGURE_TEMPLATE_IDS) {
       expect(prompt).toContain(id);
     }
@@ -226,6 +226,8 @@ describe("figure.v3 系统提示词覆盖全量 24 类模板、CUSTOM 长尾原�
     expect(prompt).toContain("玻璃棒引流");
     expect(prompt).toContain("bottom_in_top_out");
     expect(prompt).toContain("全反射");
+    expect(prompt).not.toContain("0.999");
+    expect(prompt).toContain("incidentOnly");
   });
 });
 
@@ -241,7 +243,7 @@ describe("mock 全量 24 类模板确定性提取与歧义消解", () => {
       expect(result.ok).toBe(true);
       expect(result.status).toBe("ready");
       expect(result.source).toBe("mock");
-      expect(result.promptVersion).toBe("figure.v3");
+      expect(result.promptVersion).toBe("figure.v4");
       if (result.status !== "ready") {
         throw new Error(`expected ready for ${item.templateId}`);
       }
@@ -300,7 +302,7 @@ describe("mock 全量 24 类模板确定性提取与歧义消解", () => {
       expect(result.ok).toBe(true);
       expect(result.status).toBe("ready");
       expect(result.source).toBe("mock");
-      expect(result.promptVersion).toBe("figure.v3");
+      expect(result.promptVersion).toBe("figure.v4");
       if (result.status !== "ready" || result.spec.templateId !== "CUSTOM") {
         throw new Error(`expected CUSTOM ready for ${item.label}`);
       }
@@ -788,7 +790,7 @@ describe("修复环收敛与安全降级", () => {
 });
 
 describe("record → replay 临时目录双段往返与 checkFixtures", () => {
-  it("record 落盘 figure.v3 夹具（含 annotations），断网无 Key 的 replay 精确回放，且通过 checkFixtures 自检", async () => {
+  it("record 落盘 figure.v4 夹具（含 annotations），断网无 Key 的 replay 精确回放，且通过 checkFixtures 自检", async () => {
     expect(MAX_FIXTURES).toBe(24);
     const fixtureDir = await makeTempDir();
     const input: FigurePromptInput = {
@@ -851,7 +853,7 @@ describe("record → replay 临时目录双段往返与 checkFixtures", () => {
     expect(replayed.legend).toEqual(recorded.legend);
     expect(replayed.annotations).toEqual(recorded.annotations);
 
-    // checkFixtures 必须识别并放行 figure.v3 合法录像
+    // checkFixtures 必须识别并放行 figure.v4 合法录像
     const report = await checkFixtures(fixtureDir);
     expect(report.ok).toBe(true);
     expect(report.fixtures).toHaveLength(1);
@@ -874,6 +876,35 @@ describe("record → replay 临时目录双段往返与 checkFixtures", () => {
     if (!(caught instanceof LlmError)) throw new Error("expected LlmError");
     expect(caught.code).toBe("llm_config");
     expect(caught.message).toContain("回放");
+  });
+
+  it("历史配图先按旧版本读出，新增记录始终优先，明确标注实际版本", async () => {
+    const fixtureDir = await makeTempDir();
+    const config = resolveLlmRuntimeConfig("replay", { LLM_REPLAY_SPEED:"instant" }, {fixtureDir});
+    const input = {stem:"演示两种绘图记录的读取顺序"};
+    const requirement = figureReplayRequirement(input);
+    for (const promptVersion of ["figure.v3", "figure.v4"]) {
+      const key = {requirement, model:config.model, promptVersion, schemaVersion:SCHEMA_VERSION};
+      const chunks = [{d:JSON.stringify({status:"clarify",question:"请补充入射角",hints:["入射角为 30°"]}),dt:1}];
+      await writeFixture(fixtureDir,replayKey(key),chunks,createFixtureMeta(chunks,{
+        ...key,upstream:"local-stub:127.0.0.1:54321",recordedAt:new Date(),usage:{promptTokens:10,completionTokens:20},
+      }));
+      expect(await generateFigurePlan({config,input})).toMatchObject({source:"replay",status:"clarify",promptVersion});
+    }
+  });
+
+  it("题设角度与配图不同时给出修复要求，重绘后隐藏待求的折射角", async () => {
+    const captured: (readonly ChatMessage[])[] = [];
+    const payload = (angle: number) => JSON.stringify({status:"ready",spec:{templateId:"P06",phenomenon:"both",
+      incidentAngleDeg:angle,n1:1,n2:1.5},alt:"答案提示",legend:[]});
+    const output = await generateFigurePlan({config:mockConfig,
+      input:{stem:"光从空气射入玻璃，入射角 30°，求折射角。"},
+      deltaSource:scriptedSource([payload(45),payload(30)],captured),
+    });
+    expect(captured).toHaveLength(2);
+    expect(captured[1]?.at(-1)?.content).toContain("spec.optics");
+    expect(output).toMatchObject({status:"ready",spec:{incidentAngleDeg:30,incidentOnly:true},legend:[],annotations:[]});
+    if (output.status === "ready") expect(output.alt).not.toContain("答案提示");
   });
 
   it("checkFixtures 拦截损坏的 figure.* 录像（如 a=0 语义违规）", async () => {

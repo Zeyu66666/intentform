@@ -1,5 +1,5 @@
 /**
- * P51 AI 学科配图结构化提取、修复环与四模式统一管线（全量 24 类数理化标准模板 + CUSTOM 长尾组合图，`figure.v3`）。
+ * P51 AI 学科配图结构化提取、修复环与四模式统一管线（全量 24 类数理化标准模板 + CUSTOM 长尾组合图，`figure.v4`）。
  *
  * 硬约束：
  * 1. **零泄漏防线**：`FigurePromptInput` 结构上仅接受 `stem` / `options` / `intent`，
@@ -8,7 +8,7 @@
  * 2. **防直接标答案**：题目要求判断方向/结论（如 `P08` 判断磁场方向/磁极/小磁针偏转、原电池正负极/电子流向）时，
  *    通过 `hideFieldDirection: true` 等参数隐藏待求结论，不在 `spec`、`alt`、`legend` 或 `annotations` 中泄露答案。
  * 3. **四模式统一**：`mock` / `live` / `record` / `replay` 共用一致的返回契约 `FigurePlanResult`；
- *    `live` / `record` / `replay` 复用 `DeltaSource` 与 `replayKey`（`promptVersion: "figure.v3"`）；
+ *    `live` / `record` / `replay` 复用 `DeltaSource` 与 `replayKey`（`promptVersion: "figure.v4"`）；
  *    `replay` 未命中必须显式抛 `LlmError("llm_config")`，绝不静默回落 `mock`。
  * 4. **有限修复环**：首次模型输出未通过 JSON / Zod / `validateFigureSpec` 校验时，
  *    最多进行 2 轮把具体错误码与 `repair` 提示回喂模型的修复；2 轮后仍不合法则安全降级
@@ -94,7 +94,7 @@ import {
 } from "./sources.ts";
 
 /** 配图提取提示词版本，进 `replayKey` 与响应元数据。 */
-export const FIGURE_PROMPT_VERSION = "figure.v3";
+export const FIGURE_PROMPT_VERSION = "figure.v4";
 
 /** 修复环最大轮次（不含首次请求，总计最多 1 + 2 = 3 次上游调用）。 */
 export const MAX_FIGURE_REPAIR_ROUNDS = 2;
@@ -210,7 +210,7 @@ function neutralizeClosingTag(text: string, tagName: string): string {
 }
 
 /**
- * 构造 `figure.v3` 的确定性回放键需求原文（同时作为发给模型的 user 消息内容）。
+ * 构造 `figure.v4` 的确定性回放键需求原文（同时作为发给模型的 user 消息内容）。
  *
  * 刻意只读取 `stem` / `options` / `intent` 三个字段，即使调用方在运行时传入更宽对象，
  * `answer` / `explanation` / 学生作答也绝不会进入消息体或回放键。
@@ -244,6 +244,7 @@ export function buildFigureSystemPrompt(promptVersion: string = FIGURE_PROMPT_VE
     "- **严禁泄露答案或解析**：配图仅呈现题目已知条件，不得在 `spec`、`alt`、`legend` 或 `annotations` 中直接标出待求答案/解题结论/待判方向；若物理/数学题目要求判断磁场方向、磁极或小磁针偏转方向（P08），必须设置 `hideFieldDirection: true`。",
     "",
     "标注与语言规范（必须遵守）：",
+    "- 追问、建议、图片说明须让教师直接看懂，写明缺少的题设条件，禁止输出内部模板编号、英文属性名或错误代码。",
     "- `spec` 内部所有文字标签（如顶点、力符号、器件、化学式、短标注）只能使用简短英文/数学/化学符号（例如 A, B, C, D, F, F', 2F, G, N, f, T, R1, L1, O, θ, H2O, NaOH），不要在 `spec` 内写中文长句。",
     "- **高中试卷黑白极简印刷风（必须遵守）**：配图须符合高考/中考试卷的克制黑白线稿风格。`legend` 默认输出空数组 `[]`；**默认不输出 `annotations`**（省略或 `[]`），禁止添加“三棱锥 P-ABC”、“底面 ABC”、物体名称、题目条件复述或底部图例说明等冗余中文文字。",
     "- M08 立体几何只留顶点字母（如 P, A, B, C, A1），不使用花哨高亮（`highlightEdges` 默认省略，仅题目明确强调某条棱时使用）；M01–M05 数学函数图保持简洁纯净（仅黑白坐标轴与曲线），**不要默认开启** `piTicks`/`showExtrema`/`showVertex`/`showRoots`/`showYIntercept`/`showAxisOfSymmetry`/`showFoci`/`showVertices`/`showAsymptote`/`highlightPoints`（均设为 `false` 或省略），仅当题干明确要求标出对称轴/顶点/焦点/准线/π刻度/极值/特定点时才开启对应选项。",
@@ -270,7 +271,7 @@ export function buildFigureSystemPrompt(promptVersion: string = FIGURE_PROMPT_VE
     "- P03（斜面与受力分析）：必填 angleDeg∈[10,70], forces:[{label,direction,customAngleDeg?,magnitude?,dashed?}](1–6个,label唯一；direction=\"custom\" 必给 customAngleDeg∈[-180,180])；可选 blockLabel,showAngleLabel,showFrictionSurface,showAxes。",
     "- P04（杠杆与定/动滑轮）：必填 mechanism:\"lever\"|\"fixed_pulley\"|\"movable_pulley\"；lever 必填 leftArm,rightArm∈[0.5,10]；可选 leftForceLabel,rightForceLabel,fulcrumLabel,tiltDeg,showArms,loadLabel,pullAngleDeg。",
     "- P05（薄透镜成像光路）：必填 lensType:\"convex\"|\"concave\", focalLength∈[1,8], objectDistance∈[0.4,20], objectHeight∈[0.4,3](cm 超界请等比例缩放)；禁区：凸透镜且 showImage!==false 时必满足 |objectDistance-focalLength|>=0.05；可选 showRays,showFocalPoints,show2F,showImage,objectLabel,imageLabel。",
-    "- P06（反射与折射）：必填 phenomenon:\"reflection\"|\"refraction\"|\"both\", incidentAngleDeg∈[5,85], n1,n2∈[1,2.5]；禁区：refraction 模式严禁全反射，必满足 (n1/n2)*sin(incidentAngleDeg)<0.999；可选 medium1Label,medium2Label,showNormal,showAngles。",
+    "- P06（反射与折射）：必填 phenomenon:\"reflection\"|\"refraction\"|\"both\", incidentAngleDeg∈[5,85], n1,n2∈[1,2.5]；按光的传播顺序填写 n1 和 n2。入射角相对法线测量，给出与界面夹角时取余角。不能取用选项中的数值或改变题设。若 (n1/n2)*sin(入射角)>1，保留原始数值并用 both 表示全反射，等于1时光线沿界面传播。题目要求判断是否全反射、作出射线或求折射角时设 incidentOnly:true，要求折射率时设 hideIndices:true。medium1Label、medium2Label 使用空气、水、玻璃等中文名称。条件冲突或不足时追问。",
     "- P07（运动图像）：必填 graphType:\"x-t\"|\"v-t\", points:[[t,val],...](2–8点,t∈[0,1000]严格递增)；可选 timeUnit,valueUnit,seriesLabel,showArea,annotateSegments。",
     "- P08（磁场方向）：必填 source:\"bar_magnet\"|\"straight_wire\"|\"solenoid\"；straight_wire 必填 currentDir:\"up\"|\"down\"|\"into\"|\"out\"；可选 orientation,polarity:\"NS\"|\"SN\",showCompass,showFieldLines,hideFieldDirection（判断磁场方向/磁极题目必须设 hideFieldDirection:true 防泄露答案）。",
     "- P09（液体压强与浮力）：必填 liquidLevel∈[0.3,0.9], objectState:\"floating\"|\"suspended\"|\"sinking\"|\"submerged_tethered\"；可选 liquidLabel,objectLabel,forces(\"G\"|\"F_buoy\"|\"N\"|\"T\"不重复), depthMarkers[{label,depthRatio∈[0.05,0.98]}](label唯一)。",
@@ -2816,8 +2817,9 @@ async function collectDeltaText(
   messages: readonly ChatMessage[],
   clock: Clock,
   signal: AbortSignal | undefined,
-): Promise<string> {
+): Promise<{ readonly text: string; readonly promptVersion: string }> {
   let text = "";
+  let promptVersion: string = FIGURE_PROMPT_VERSION;
   for await (const delta of source.stream({
     requirement,
     startedAt: clock(),
@@ -2825,16 +2827,16 @@ async function collectDeltaText(
     messages,
     ...(signal === undefined ? {} : { signal }),
   })) {
-    if (delta.kind === "content") {
-      text += delta.delta;
-    }
+    if (source.label === "replay" && delta.kind === "meta") promptVersion = delta.promptVersion;
+    if (delta.kind === "content") text += delta.delta;
   }
-  return text;
+  return { text, promptVersion };
 }
 
 function toFigurePlanResult(
   payload: FigureModelPayload,
   source: FigurePlanSource,
+  promptVersion: string,
 ): FigurePlanResult {
   switch (payload.status) {
     case "ready":
@@ -2848,7 +2850,7 @@ function toFigurePlanResult(
           ? { annotations: payload.annotations }
           : {}),
         source,
-        promptVersion: FIGURE_PROMPT_VERSION,
+        promptVersion,
       };
     case "clarify":
       return {
@@ -2857,7 +2859,7 @@ function toFigurePlanResult(
         question: usableFigureHint(payload.question) ? payload.question : DRAWING_QUESTION,
         hints: payload.hints.filter(usableFigureHint),
         source,
-        promptVersion: FIGURE_PROMPT_VERSION,
+        promptVersion,
       };
     case "unsupported":
       return {
@@ -2866,7 +2868,7 @@ function toFigurePlanResult(
         reason: usableFigureHint(payload.reason) ? payload.reason : "暂时无法绘制这种图。",
         suggestion: usableFigureHint(payload.suggestion) ? payload.suggestion : UPLOAD_SUGGESTION,
         source,
-        promptVersion: FIGURE_PROMPT_VERSION,
+        promptVersion,
       };
     default:
       return assertNever(payload);
@@ -2877,7 +2879,7 @@ function toFigurePlanResult(
  * 为一道题生成 AI 学科配图结构化方案（`ready` / `clarify` / `unsupported`）。
  *
  * - `mock`（未注入 `deltaSource`）：确定性提取全部 24 类数理化标准模板或 `CUSTOM` 长尾组合图参数，或返回 `clarify`/`unsupported`；
- * - `replay`：复用 `DeltaSource` + `replayKey`（`figure.v3`），未命中抛 `LlmError("llm_config")`；
+ * - `replay`：复用 `DeltaSource` + `replayKey`（当前 `figure.v4`，兼容旧 `figure.v3`），未命中抛 `LlmError("llm_config")`；
  * - `live` / `record`：首次返回非法时最多执行 2 轮带具体错误与 `repair` 的回喂修复，
  *   仍不合法则安全降级为 `clarify` 而不抛 500。
  */
@@ -2899,7 +2901,9 @@ export async function generateFigurePlan(
   if (source.label !== "replay" && conflictingPlots(options.input.stem, options.input.intent)) {
     return {
       ok: true, status: "clarify", source: source.label, promptVersion: FIGURE_PROMPT_VERSION,
-      question: "题干与配图要求的数据不一致，请确认函数、折点和坐标轴单位。",
+      question: /折射|入射角|反射/u.test(options.input.stem)
+        ? "题干与配图要求不一致，请核对两侧介质、折射率和入射角。"
+        : "题干与配图要求的数据不一致，请确认函数、折点和坐标轴单位。",
       hints: ["保留与题干相符的条件后再生成"],
     };
   }
@@ -2907,11 +2911,13 @@ export async function generateFigurePlan(
   const baseMessages = buildFigureMessages(options.input, FIGURE_PROMPT_VERSION);
 
   let messages: readonly ChatMessage[] = baseMessages;
+  let usedVersion: string = FIGURE_PROMPT_VERSION;
   const maxRepairRounds = source.label === "replay" ? 0 : MAX_FIGURE_REPAIR_ROUNDS;
   let previousIssues: readonly string[] | undefined;
 
   for (let round = 0; round <= maxRepairRounds; round += 1) {
-    const rawText = await collectDeltaText(source, requirement, messages, clock, options.signal);
+    const {text:rawText, promptVersion} = await collectDeltaText(source, requirement, messages, clock, options.signal);
+    usedVersion = promptVersion;
     const modelResult = parseFigureModelPayload(rawText);
     const mismatch = modelResult.ok && modelResult.payload.status === "ready"
       ? checkRequestedPlot(options.input, modelResult.payload.spec)
@@ -2920,7 +2926,7 @@ export async function generateFigurePlan(
       ? { ok: false, issues: [mismatch] }
       : modelResult;
     if (parsed.ok) {
-      const plan = toFigurePlanResult(parsed.payload, source.label);
+      const plan = toFigurePlanResult(parsed.payload, source.label, usedVersion);
       return plan.status === "ready"
         ? { ...plan, ...protectFigureAnswer(options.input.stem, plan.spec) }
         : plan;
@@ -2946,6 +2952,6 @@ export async function generateFigurePlan(
     question: DRAWING_QUESTION,
     hints: DEFAULT_CLARIFY_HINTS,
     source: source.label,
-    promptVersion: FIGURE_PROMPT_VERSION,
+    promptVersion: usedVersion,
   };
 }
