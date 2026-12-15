@@ -48,6 +48,16 @@ function makeReady(templateId: "M01" | "M08" = "M01"): Extract<PreviewFigureResp
 }
 
 describe("auto-preview（生成后自动并行配图）", () => {
+  it("题干引用的图片优先于可选图，null 图片仍算缺图，显式拒图优先", () => {
+    const items = Array.from({ length: 7 }, (_, index) => ({
+      type: "fill" as const, required: true, id: "img" + index,
+      title: index === 6 ? "如图所示，求电流" : "二次函数开口方向", image: null,
+    }));
+    const selected = selectAutoPreviewFigureItems(items);
+    expect(selected).toHaveLength(6);
+    expect(selected.at(-1)?.id).toBe("img6");
+    expect(selectAutoPreviewFigureItems([{ ...items[0]!, title: "二次函数无需配图" }])).toEqual([]);
+  });
   it("按 assessItemFigureEligibility 过滤纯代数计算题、遵循蓝图关闭开关并限制最多 6 题", () => {
     const blueprint: FormBlueprint = {
       title: "高三数学",

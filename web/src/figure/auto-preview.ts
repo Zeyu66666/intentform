@@ -10,6 +10,8 @@ import {
   LIMITS,
   assertNever,
   assessItemFigureEligibility,
+  materialRequiresFigure,
+  stemReferencesFigure,
   resolveBlueprintItemBindings,
   type BlueprintItemSpec,
   type FormBlueprint,
@@ -80,12 +82,12 @@ export function selectAutoPreviewFigureItems(
 ): readonly FormItem[] {
   const hasPerItemBlueprint = (blueprint?.items?.length ?? 0) > 0;
   const bindings = resolveBlueprintItemBindings(items, blueprint, options);
-  const selected: FormItem[] = [];
+  const required: FormItem[] = [];
+  const optional: FormItem[] = [];
   for (const item of items) {
     if (item.type === "section") continue;
-    if (selected.length >= MAX_AUTO_PREVIEW_FIGURES) break;
     if (item.type === "scale") continue;
-    if (item.image !== undefined) continue;
+    if (item.image) continue;
     if (item.title.trim() === "") continue;
     const binding = bindings.get(item.id);
     if (hasPerItemBlueprint && (binding === undefined || !binding.matched)) continue;
@@ -96,9 +98,13 @@ export function selectAutoPreviewFigureItems(
       matchedSpec,
     );
     if (!eligibility.eligible) continue;
-    selected.push(item);
+    const queue = stemReferencesFigure(item.title) || materialRequiresFigure(matchedSpec?.material)
+      ? required : optional;
+    queue.push(item);
   }
-  return selected;
+  // 配额有限，先给明确引用图形的题预留名额。最终按卷面顺序出队。
+  const chosen = new Set([...required, ...optional].slice(0, MAX_AUTO_PREVIEW_FIGURES));
+  return items.filter((item) => chosen.has(item));
 }
 
 /** 构造免落库配图预览请求（严格零答案、零解析；仅规格与当前题型/主考点一致时透传 `material` 为 `intent`）。 */

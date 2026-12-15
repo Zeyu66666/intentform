@@ -1229,7 +1229,7 @@ const MATERIAL_EXPLICIT_NO_FIGURE_PATTERN =
 const MATERIAL_FIGURE_PATTERN =
   /配图|图形|函数图|几何图|结构图|线框图|矢量图|曲线图|函数曲线|变化曲线|折线图|柱状图|条形图|饼图|散点图|统计图|直方图|分布图|趋势图|走势图|对比图|图表/u;
 /** 题干显式引用图形的词（供教师预览核对材料状态）。 */
-const STEM_FIGURE_REFERENCE_PATTERN = /如图所示|如图|见图|下图|右图|左图|图中/u;
+const STEM_FIGURE_REFERENCE_PATTERN = /如图|见图|下图|右图|左图|图中|图[像象形]如[下右左]|(?:根据|观察|由|读出)图[一二三四五六七八九十甲乙丙丁\d]|图\s*[一二三四五六七八九十甲乙丙丁\d]\s*(?:中|为|所示)/u;
 
 /** 蓝图材料要求是否明确需要配图（显式拒图指令优先，混合纯文字与图表描述时按图表 cue 识别）。 */
 export function materialRequiresFigure(material: string | undefined): boolean {
@@ -1310,7 +1310,7 @@ const POSITIVE_FIGURE_RULES: readonly FigureRule[] = [
     reason: "杠杆与滑轮适合自动生成力学装置图",
   },
   {
-    pattern: /\b[vxsat]-[t]\b|运动图[像象]|速度-时间|位移-时间|加速度-时间/iu,
+    pattern: /\b[vxs]\s*[-—–−]\s*t\b|运动图[像象]|(?:速度|位移|位置)\s*[-—–−]\s*时间/iu,
     templateHint: "P07",
     reason: "运动图像题适合自动生成坐标系运动图",
   },
@@ -1556,6 +1556,10 @@ export function assessItemFigureEligibility(
     };
   }
 
+  if (MATERIAL_EXPLICIT_NO_FIGURE_PATTERN.test(itemSpec?.material ?? "") ||
+      MATERIAL_EXPLICIT_NO_FIGURE_PATTERN.test(item.title)) {
+    return { eligible: false, reason: "本题明确要求不配图" };
+  }
   const stemResult = assessTextFigureEligibility(item.title);
   // 1) 显式作图/看图/图像指令最优先（前提：蓝图未显式关闭该考点）
   if (stemResult.explicitCue === true) {

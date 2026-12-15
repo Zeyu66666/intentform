@@ -74,7 +74,7 @@ export interface RunFigureBatchSummary {
 }
 
 /**
- * 统计当前草稿中 `type !== "section"` 且 `image === undefined` 的缺图题目，保留真实题号顺序。
+ * 统计当前草稿中 `type !== "section"` 且 未附图片 的缺图题目，保留真实题号顺序。
  */
 export function findMissingFigureItems(items: readonly FormItem[]): readonly MissingFigureItem[] {
   const missing: MissingFigureItem[] = [];
@@ -83,7 +83,7 @@ export function findMissingFigureItems(items: readonly FormItem[]): readonly Mis
   for (const item of items) {
     if (item.type === "section") continue;
     ordinal += 1;
-    if (item.image !== undefined) continue;
+    if (item.image) continue;
 
     const eligibility = assessItemFigureEligibility(item);
     missing.push({

@@ -278,7 +278,7 @@ export function assessPreviewMaterialStatus(
       if (previewFigure?.status === "loading") {
         return { tone: "pending", label: "材料：配图生成中（未继承偏离蓝图材料）", needsFigureAction: false };
       }
-      if (item.image !== undefined || previewFigure?.status === "ready") {
+      if (Boolean(item.image) || previewFigure?.status === "ready") {
         return {
           tone: "info",
           label: "材料：已配图（未继承偏离蓝图材料，请教师复核）",
@@ -299,7 +299,7 @@ export function assessPreviewMaterialStatus(
       };
     }
     if (!stemNeedFigure) return null;
-    if (item.image !== undefined || previewFigure?.status === "ready") {
+    if (Boolean(item.image) || previewFigure?.status === "ready") {
       return { tone: "ok", label: "材料：已配图", needsFigureAction: false };
     }
     if (previewFigure?.status === "loading") {
@@ -312,7 +312,7 @@ export function assessPreviewMaterialStatus(
   }
   const requiresFigure = materialRequiresFigure(spec?.material) || stemNeedFigure;
   if (requiresFigure) {
-    if (item.image !== undefined || previewFigure?.status === "ready") {
+    if (Boolean(item.image) || previewFigure?.status === "ready") {
       return { tone: "ok", label: "材料：已配图", needsFigureAction: false };
     }
     if (previewFigure?.status === "loading") {
