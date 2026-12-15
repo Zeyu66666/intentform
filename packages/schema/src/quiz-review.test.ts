@@ -48,3 +48,32 @@ describe("教师审题", () => {
     expect(issues({ ...fill, title: "根据下表计算" })).toContain("missingTable");
   });
 });
+
+describe("真实题目复查", () => {
+  const base = { id: "phy", type: "single", required: true,
+    title: "物体初速度为 8 m/s，2 s 末速度为 2 m/s。则在这 2 s 内物体的加速度（ ）",
+    options: [{ id: "a", text: "-3" }, { id: "b", text: "+3" }] } as const;
+  it("仅给初末速度不能当成恒加速，平均与匀变速两种改法均可", () => {
+    expect(issues(base)).toEqual(["accelerationScope"]);
+    for (const title of ["物体做匀减速直线运动。" + base.title, base.title.replace("加速度","平均加速度")]) {
+      expect(issues({ ...base, title })).toEqual([]);
+    }
+  });
+  it("简化为同一二次函数后只提醒一次，不混淆符号或含参题", () => {
+    const flags = reviewQuizItems(["$y=x^2-2x-3$", "$y=(x-1)^2-4$", "$y=-(x-1)^2-4$", "$y=x^2-2x-3m$"]
+      .map((title,i) => ({ ...base, title, id: "tmp"+i })));
+    expect([...flags.keys()]).toEqual(["tmp1"]);
+    expect(flags.get("tmp1")?.[0]?.kind).toBe("repeatedFunction");
+  });
+  it.each([["$\\frac{1}{2}$","0.5"],["√8","2√2"],["72 km/h","20 m/s"]])("干扰项 %s 与 %s 等值", (x,y) => {
+    const item = { ...base, title: "计算下式的值", options: [{ id: "a", text: x }, { id: "b", text: y }] };
+    expect(issues(item)).toContain("duplicateChoice");
+    expect(issues({ ...item, title: "下列哪项是最简形式" })).toEqual([]);
+  });
+  it("评分标题允许空白和强调，识别格式、正号和精度与判分冲突", () => {
+    expect(rubricPoints("共计8分。**评分要点** ：建模（3 分），论证（5 分），总分：8 分")).toEqual([3,5]);
+    expect(issues({ ...fill, title: "位移必须带正负号，路程带单位", fillModes: ["decimal","decimal"] })).toContain("signFormat");
+    expect(issues({ ...fill, title: "均保留两位小数", fillModes: ["decimal","decimal"] })).toContain("precisionFormat");
+    expect(issues({ ...fill, title: "计算结果只填数值", answer: ["8"] })).toContain("strictNumeric");
+  });
+});

@@ -1,6 +1,8 @@
 import { materialRequiresFigure, stemReferencesFigure, type BlueprintItemBinding } from "./blueprint.ts";
 import { assertNever, LIMITS } from "./constants.ts";
 import { compareExplicitFill } from "./fill-comparison.ts";
+import { suggestFillModes } from "./fill-suggestion.ts";
+import { parseQuadratic } from "./plot-data.ts";
 import type { FormItem, FormSchema } from "./types.ts";
 
 /** 审题只向教师提供可核查的证据，不代替独立解题或更改已有发布门禁。 */
@@ -8,6 +10,7 @@ export type QuizIssueKind =
   | "duplicateStem" | "repeatedFunction" | "duplicateChoice" | "multiCredit"
   | "multiCount" | "blankCount" | "answerExample" | "longFill" | "fillMode"
   | "strictNumeric" | "missingFigure" | "missingTable" | "rubricTotal"
+  | "accelerationScope" | "signFormat" | "precisionFormat" | "choicePrefix" | "missingData"
   | "missingRubric" | "guidedChallenge" | "missingExplanation";
 
 export interface QuizIssue {
@@ -30,13 +33,19 @@ function compact(value: string): string {
 }
 
 function checkChoices(item: Choice, report: Report): void {
+  if (item.options.some(o => /^[A-H][、.．]\s*\D/u.test(o.text.trim()))) {
+    report("choicePrefix", "选项自带字母，排版后可能出现双重编号", "去掉选项文字开头的编号");
+  }
+  const allowEquivalent = !/最简|精确到|保留|有效数字|化简|等值|表示法|规范|形式|科学[记计]数/u.test(item.title);
   const choices = item.options.map((o) =>
     o.text.trim().replace(/^[A-H][、.．]\s*/u, "").replace(/[。；]$/u, "").trim(),
   );
   for (const [i, text] of choices.entries()) {
     const duplicate = choices.findIndex((other, j) => j < i && (
       other.replaceAll("$", "").replace(/\s+/gu, " ") === text.replaceAll("$", "").replace(/\s+/gu, " ") ||
-      compareExplicitFill(text, other, "decimal")
+      (allowEquivalent && (compareExplicitFill(text, other, "decimal") ||
+        compareExplicitFill(text, other, "rational") || compareExplicitFill(text, other, "radical") ||
+        compareExplicitFill(text, other, "quantity")))
     ));
     if (duplicate >= 0) {
       report("duplicateChoice", "第 " + (duplicate + 1) + "、" + (i + 1) + " 项文字或数值相同",
@@ -72,23 +81,31 @@ function checkFill(item: Fill, report: Report): void {
   if (invalid || (item.fillModes && item.fillModes.length !== item.answer.length)) {
     report("fillMode", "答案与逐空判分方式不符", "检查每空的格式和判分方式");
   }
-  if (!/保留|小数点后|精确到|有效数字|最简|带[正负符]|必须写|按.{0,4}格式/u.test(item.title)) {
-    const strict = item.answer.findIndex((a, i) =>
-      (item.fillModes?.[i] ?? "text") === "text" &&
-      (compareExplicitFill(a, a, "ratio") || (/[.a-zA-Z]/u.test(a) && compareExplicitFill(a, a, "decimal"))));
-    if (strict >= 0) {
-      report("strictNumeric", "第 " + (strict + 1) + " 空按文本匹配，等值写法可能失分", "指明精度与单位，允许等值时选用数值或比值判分");
-    }
+  const modes = suggestFillModes(item.title, item.answer);
+  const strict = item.answer.findIndex((a, i) =>
+    (item.fillModes?.[i] ?? "text") === "text" && (
+      modes[i] !== "text" ||
+      (!/保留|小数点后|精确到|有效数字|最简|带[正负符]|必须写|按.{0,4}格式|不允许|不得|禁止/u.test(item.title) &&
+        (compareExplicitFill(a, a, "ratio") || (/[.a-zA-Z]/u.test(a) && compareExplicitFill(a, a, "decimal"))))));
+  if (strict >= 0) {
+    report("strictNumeric", "第 " + (strict + 1) + " 空按文本匹配，等值写法可能失分", "指明精度与单位，允许等值时选用相应判分方式");
+  }
+  if (item.fillModes?.some((mode, i) => mode !== "text" && mode !== "signedDecimal" && modes[i] === "signedDecimal")) {
+    report("signFormat", "题干要求正负号，当前判分可能接受缺少正号的答案", "需要显式正负号的空改用带符号数值判分");
+  }
+  if (/保留.{0,5}位小数|小数点后.{1,4}位|有效数字/u.test(item.title) && item.fillModes?.some(m => m !== "text")) {
+    report("precisionFormat", "数值等价判分不检查小数位数或有效数字", "若精度也计分，检查标准答案位数并切换为文本判分");
   }
 }
 
 /** 只计算明确列出的分步分数，排除总分、小计、扣分和上限说明。 */
 export function rubricPoints(explanation: string): readonly number[] {
-  const tail = explanation.split(/(?:评分(?:要点|细则|标准)?|给分点|赋分)[：:]/u).at(-1) ?? "";
+  const marker = /(?:评分(?:要点|细则|标准|建议|依据)?|给分点|赋分)[】\s*]*[：:]/u.exec(explanation);
+  const tail = marker ? explanation.slice(marker.index + marker[0].length) : explanation;
   const points: number[] = [];
   for (const match of tail.matchAll(/(\d+(?:\.\d+)?)\s*分(?!钟|之|米|贝|段|类|析|别|子|母|解|布)/gu)) {
     const prefix = tail.slice(Math.max(0, (match.index ?? 0) - 12), match.index).replace(/\s+/gu, "");
-    if (/(?:共|总分|合计|小计|满分|本题|总计|最多|最高|至多|至少|扣|每[个项步问点]|各|其余|累计|上限)(?:为|给|得|可得|[：:(（])?$/u.test(prefix)) continue;
+    if (/(?:共|总分|合计|小计|满分|本题|总计|最多|最高|至多|至少|扣|每[个项步问点]|各|其余|累计|上限)(?:为|给|得|可得|[：:(（]){0,2}$/u.test(prefix)) continue;
     points.push(Number(match[1]));
   }
   return points;
@@ -127,7 +144,9 @@ export function reviewQuizItems(
     const report: Report = (kind, evidence, correction) => issues.push({ kind, evidence, correction });
     const stem = compact(item.title).replace(/^(?:第\d+题[.、：:]?|\d+[.、．](?!\d))/u, "");
     const prior = titles.get(stem);
-    const formula = /(?:y|f\(x\))=([+-]?(?:\d+(?:\.\d+)?)?x(?:\^2|\^\{2\}|²)(?:[+-](?:\d+(?:\.\d+)?)?x)?(?:[+-]\d+(?:\.\d+)?)?)(?![+*/^a-z0-9.-])/u.exec(stem)?.[1];
+    const quadratic = parseQuadratic(item.title);
+    // 展开顶点式。只合并机器舍入噪声，避免把带参数的表达式截断成同一函数。
+    const formula = quadratic && [quadratic.a, quadratic.b, quadratic.c].map(n => n.toPrecision(14)).join(",");
     if (prior !== undefined && stem.length > 6) {
       report("duplicateStem", "与第 " + prior + " 题题干相同", "更换情境和关键设问，避免同卷重复");
     } else if (formula && functions.has(formula)) {
@@ -143,9 +162,18 @@ export function reviewQuizItems(
       !/[|｜\t]|\d\s*(?:[,，、;；]\s*|\s+)[+-]?\d/u.test(item.title)) {
       report("missingTable", "题干引用了表格，未识别到数据行", "把完整表格数据和单位写入题干");
     }
+    if (/加速度/u.test(stem) && /速度(?:为|是|从|由|在)|初速度|末速度|v[_₀₁₂0-9]/u.test(stem) &&
+        /(?:内|段|过程|此时|物体|物块|汽车|小车|质点|则|求|这时|运动)(?:的)?加速度/u.test(stem) &&
+        !/平均加速度|匀(?:加速|减速|变速)|加速度(?:大小)?(?:不变|恒|保持)|恒(?:定)?加速度|直线段|斜率|速度.{0,8}(?:均匀|线性)|能否确定|是否能|无法确定/u.test(stem)) {
+      report("accelerationScope", "仅凭两个时刻的速度只能确定平均加速度", "明确求平均加速度，或补充匀变速条件");
+    }
+    if (!hasFigure && /(?:下列|以下|如下|根据|阅读|结合)(?:的)?(?:实验记录|材料|数据|统计结果)/u.test(stem) &&
+        !/[0-9０-９]|[：:][^。]{8,}/u.test(stem) && !("options" in item)) {
+      report("missingData", "题干指向材料，未识别到具体数据或正文", "补上可独立阅读的材料与必要条件");
+    }
     if (spec?.difficulty === "advanced" && (
       item.bloom === "remember" || item.bloom === "understand" ||
-      /(?:选择|选用|确定).{0,12}(?:模型|方法|思路|路径).{0,6}(?:如|例如)|先.{1,28}再.{1,28}最后/u.test(item.title))) {
+      /(?:选择|选用|确定).{0,12}(?:模型|方法|思路|路径).{0,6}(?:如|例如)|(?:提示|建议|不妨|可先)[：:，、\s]*(?:利用|使用|考虑|画出|采用|求出|设|从)|先.{1,28}再.{1,28}最后/u.test(item.title))) {
       report("guidedChallenge", "压轴题可能已提示关键路径，请检查最短解", "把策略选择或分类标准留给学生，去掉方法提示并保留必要条件");
     }
     const explanation = item.explanation?.trim() ?? "";
