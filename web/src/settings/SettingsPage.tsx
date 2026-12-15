@@ -115,6 +115,17 @@ export function SettingsPage({
   const modelFetchSeqRef = useRef(0);
   const comboboxRef = useRef<HTMLDivElement | null>(null);
 
+  const invalidateModels = useCallback((): void => {
+    // 切换模式、端点或凭据时，旧请求即使最后完成也不能写回当前列表。
+    modelFetchSeqRef.current += 1;
+    setModelsLoading(false);
+    setAvailableModels([]);
+    setDropdownOpen(false);
+    setFilterActive(false);
+    setActiveOptionIndex(-1);
+    setModelsError(null);
+  }, []);
+
   const fetchModels = useCallback(
     (
       request: LlmModelsRequest,
@@ -167,6 +178,7 @@ export function SettingsPage({
     let cancelled = false;
     const applySettings = (settings: LlmSettingsResponse): void => {
       setLoad({ status: "ready", settings });
+      invalidateModels();
       setMode(settings.mode);
       setBaseUrl(settings.baseUrl);
       setModel(settings.model);
@@ -202,7 +214,7 @@ export function SettingsPage({
     return () => {
       cancelled = true;
     };
-  }, [loadLlmSettings, fetchModels]);
+  }, [loadLlmSettings, fetchModels, invalidateModels]);
 
   if (load.status === "loading") {
     return <main className={PAGE}><p className="text-sm text-muted">正在读取模型设置…</p></main>;
@@ -239,6 +251,7 @@ export function SettingsPage({
         return;
       }
       setLoad({ status: "ready", settings: outcome.data });
+      invalidateModels();
       setMode(outcome.data.mode);
       setBaseUrl(outcome.data.baseUrl);
       setModel(outcome.data.model);
@@ -300,6 +313,7 @@ export function SettingsPage({
             value={mode}
             disabled={!canEdit || busy}
             onChange={(event) => {
+              invalidateModels();
               setMode(event.target.value as LlmModeName);
               setNotice(null);
             }}
@@ -320,9 +334,7 @@ export function SettingsPage({
             placeholder="https://api.deepseek.com/v1"
             onChange={(event) => {
               setBaseUrl(event.target.value);
-              setAvailableModels([]);
-              setDropdownOpen(false);
-              setModelsError(null);
+              invalidateModels();
               setNotice(null);
             }}
           />
@@ -500,7 +512,7 @@ export function SettingsPage({
             placeholder={load.settings.hasApiKey ? "已配置；留空保持不变" : "未配置；live/record 需要"}
             onChange={(event) => {
               setApiKey(event.target.value);
-              setModelsError(null);
+              invalidateModels();
               setNotice(null);
             }}
           />
