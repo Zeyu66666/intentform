@@ -9,6 +9,7 @@
  * `explanation` 键，也包括它们的取值。
  */
 
+import { formForDisplay } from "./display.ts";
 import type { FormKind } from "./constants.ts";
 import type {
   ChoiceOption,
@@ -193,8 +194,9 @@ function projectMeta(meta: FormMeta): PublicFormMeta {
  * 那是生成端的责任（prompt 与校验都禁止），本函数不负责猜。
  */
 export function publicView(form: FormSchema): PublicForm {
+  const display = formForDisplay(form);
   return {
-    meta: projectMeta(form.meta),
-    items: form.items.map(projectItem),
+    meta: projectMeta(display.meta),
+    items: display.items.map(projectItem),
   };
 }

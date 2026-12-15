@@ -1,0 +1,80 @@
+/**
+ * 旧演示工具曾把运行标记写进卷面。只在展示副本上处理明确可识别的旧模板，
+ * 不改数据库、回放文件、学生作答、题目编号或评分依据。
+ */
+import type { FormItem, FormSchema } from "./types.ts";
+
+const OLD_SECTION_NOTE = "mock 模式输出，仅用于联调";
+const OLD_EXPLANATION = "mock：这道题的解析由演示脚本写入";
+const OLD_PLACEHOLDER = "mock：补题脚本生成的占位题";
+const SAMPLE_STEMS = new Map([
+  ["q_single", "示例单选题："],
+  ["q_repair_demo", "示例单选题（故意写坏）："],
+  ["q_verify_demo", "示例核对题："],
+  ["q_fill", "示例填空题："],
+  ["q_number", "示例数值题："],
+  ["q_short", "示例简答题："],
+]);
+
+const REGENERATED_STEMS = new Set([
+  "你对本节掌握程度如何？",
+  "你希望重点复习哪些内容？",
+  "请写出你的核心疑问 ____。",
+  "你本周预计投入多少分钟复习？",
+  "请为当前难度评分",
+  "请简述你的建议",
+  "设 $f(x)=x^2-2x+3$，则 $f(1)$ 的值为",
+  "关于函数 $g(x)=x^2-4$，下列说法正确的是",
+  "若 $2x+1=7$，则 $x=$ ____。",
+  "求 $3^2+4^2$ 的算术平方根。",
+  "自评掌握度",
+  "已知二次函数 $f(x)=x^2-2ax+1$，试讨论其在区间 $[0,2]$ 上的最小值。",
+]);
+
+function isDemoSection(item: FormItem): boolean {
+  return item.type === "section" && (item.id === "sec_main" || item.id === "sec_survey")
+    && item.description === OLD_SECTION_NOTE;
+}
+
+export function itemForDisplay(item: FormItem, inDemo = false): FormItem {
+  if (isDemoSection(item) && item.type === "section") {
+    const title = /^模拟(?:表单|问卷)：/u.test(item.title)
+      ? item.id === "sec_main" ? "基础练习" : "课程反馈"
+      : item.title;
+    return { ...item, title, description: "本页使用演示题目。" };
+  }
+  const explanation = "explanation" in item ? item.explanation : undefined;
+  const prefix = SAMPLE_STEMS.get(item.id);
+  const sample = prefix !== undefined && item.title.startsWith(prefix);
+  let title = item.title;
+  if (sample || inDemo || explanation === OLD_EXPLANATION) {
+    title = title.replace(/(?:（mock 改写）)+$/u, "");
+    if (sample && title.length > prefix.length) title = title.slice(prefix.length);
+  }
+  // 旧版离线换题的固定前缀，同时要求命中当时的题干，保留普通教学文字。
+  const oldStem = /（(?:重生成|补齐)）：(.+)$/u.exec(title)?.[1];
+  if (oldStem && REGENERATED_STEMS.has(oldStem)) title = oldStem;
+  if (explanation === OLD_PLACEHOLDER && /（(?:remember|understand|apply|analyze|evaluate|create)）练习$/u.test(title)) {
+    title = "演示练习（题干待补充）";
+  }
+  const updated = title && title !== item.title ? { ...item, title } : item;
+  if (!("explanation" in updated)) return updated;
+  if (explanation === OLD_EXPLANATION || explanation === OLD_PLACEHOLDER) {
+    return { ...updated, explanation: "这是一道演示题，暂无解析。" };
+  }
+  if (item.id === "q_repair_demo" && explanation === "bloom 与答案都是错的，用来演示修复环。") {
+    return { ...updated, explanation: "这是一道演示题，暂无解析。" };
+  }
+  if (item.id === "q_verify_demo" && explanation === "故意写错为 7 以验证独立核对") {
+    return { ...updated, explanation: "这道演示题的答案可能有误，请与老师核对。" };
+  }
+  return updated;
+}
+
+export function formForDisplay(schema: FormSchema): FormSchema {
+  const section = schema.items.find(isDemoSection);
+  const items = schema.items.map(item => itemForDisplay(item, section !== undefined));
+  if (items.every((item, index) => item === schema.items[index])) return schema;
+  const title = section && section.title === schema.meta.title ? itemForDisplay(section).title : schema.meta.title;
+  return { ...schema, meta: { ...schema.meta, title }, items };
+}

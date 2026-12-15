@@ -1,0 +1,43 @@
+import { describe, expect, it } from "vitest";
+import { formForDisplay, itemForDisplay } from "./display.ts";
+import { publicView } from "./public-view.ts";
+import { formSchema, type FormItem } from "./types.ts";
+
+const sample: FormItem = {
+  id: "q_single", type: "single", required: true, score: 5,
+  title: "示例单选题：$2+2$ 等于几？（mock 改写）（mock 改写）",
+  options: [{ id: "a", text: "3" }, { id: "b", text: "4" }], answer: "b",
+  explanation: "mock：这道题的解析由演示脚本写入",
+};
+
+describe("旧演示卷显示", () => {
+  it("教师、打印与学生看到同一题干，原卷、答案与编号不变", () => {
+    const title = "模拟表单：旧需求节选";
+    const form = formSchema.parse({
+      meta: { title, version: 1, totalScore: 5, kind: "quiz", objectives: [] },
+      items: [{ type: "section", id: "sec_main", title, description: "mock 模式输出，仅用于联调" }, sample],
+    });
+    const before = JSON.stringify(form);
+    const display = formForDisplay(form);
+    expect(display.meta.title).toBe("基础练习");
+    expect(display.items[1]).toMatchObject({ id: "q_single", title: "$2+2$ 等于几？", answer: "b" });
+    expect(display.items[0]).toMatchObject({ description: "本页使用演示题目。" });
+    const student = publicView(form);
+    expect(student.items[1]?.title).toBe(display.items[1]?.title);
+    expect(JSON.stringify(student)).not.toMatch(/mock|联调|answer|explanation|旧需求/u);
+    expect(formForDisplay(display)).toBe(display);
+    expect(JSON.stringify(form)).toBe(before);
+  });
+
+  it("不全局改写教师的编程题、引用或选项", () => {
+    const item = { ...sample, id: "lesson", title: "软件测试中解释（mock 改写）", explanation: "mock 是什么？" };
+    expect(itemForDisplay(item)).toBe(item);
+    expect(itemForDisplay({ ...item, title: "模拟实验（补齐）：解释数据" }).title).toBe("模拟实验（补齐）：解释数据");
+  });
+
+  it("旧演示修复和换题标记均不进入题面", () => {
+    expect(itemForDisplay({ ...sample, id: "q_repair_demo", title: "示例单选题（故意写坏）：计算乘积" }).title).toBe("计算乘积");
+    expect(itemForDisplay({ ...sample, title: "第 2 题 · kp_general（重生成）：若 $2x+1=7$，则 $x=$ ____。" }).title)
+      .toBe("若 $2x+1=7$，则 $x=$ ____。");
+  });
+});

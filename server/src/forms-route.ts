@@ -15,6 +15,7 @@
 import {
   applyPatch,
   createFormRequestSchema,
+  formForDisplay,
   formSchema,
   isFormKind,
   patchFormPayloadOf,
@@ -317,7 +318,7 @@ export async function handleGetForm(ctx: RouteContext): Promise<void> {
     form: toFormSummary(form, findFormDerivation(ctx.db, form.id)),
     version: toVersionSummary(version),
     // 教师看自己的卷子带答案，这是设计的：只有 /f/:slug 才走 publicView。
-    schema: schema.data,
+    schema: formForDisplay(schema.data),
     redoAvailable: redoDepth(ctx.db, form.id) > 0,
   };
   sendJson(ctx.res, 200, response);
@@ -523,7 +524,7 @@ export async function handlePatchForm(ctx: RouteContext): Promise<void> {
       ok: true,
       form: toFormSummary(form, derivedFrom),
       version: toVersionSummary(base.version),
-      schema: base.schema,
+      schema: formForDisplay(base.schema),
       changes: [],
       issues: patchIssues(base.schema),
     };
@@ -564,7 +565,7 @@ export async function handlePatchForm(ctx: RouteContext): Promise<void> {
     ok: true,
     form: toFormSummary(refreshed, derivedFrom),
     version: toVersionSummary(appended),
-    schema: applied.schema,
+    schema: formForDisplay(applied.schema),
     changes: applied.changes,
     issues: patchIssues(applied.schema),
   };
@@ -622,7 +623,7 @@ export async function handleUndoDraft(ctx: RouteContext): Promise<void> {
       ok: true,
       form: toFormSummary(form, derivedFrom),
       version: toVersionSummary(current.version),
-      schema: current.schema,
+      schema: formForDisplay(current.schema),
       undone: false,
       redoAvailable: redoDepth(ctx.db, form.id) > 0,
     };
@@ -646,7 +647,7 @@ export async function handleUndoDraft(ctx: RouteContext): Promise<void> {
     ok: true,
     form: toFormSummary(refreshed, derivedFrom),
     version: toVersionSummary(parent.version),
-    schema: parent.schema,
+    schema: formForDisplay(parent.schema),
     undone: true,
     redoAvailable: redoDepth(ctx.db, form.id) > 0,
   };
@@ -689,7 +690,7 @@ export async function handleRedoDraft(ctx: RouteContext): Promise<void> {
       ok: true,
       form: toFormSummary(form, derivedFrom),
       version: toVersionSummary(current.version),
-      schema: current.schema,
+      schema: formForDisplay(current.schema),
       redone: false,
       redoAvailable: false,
     };
@@ -704,7 +705,7 @@ export async function handleRedoDraft(ctx: RouteContext): Promise<void> {
       ok: true,
       form: toFormSummary(form, derivedFrom),
       version: toVersionSummary(current.version),
-      schema: current.schema,
+      schema: formForDisplay(current.schema),
       redone: false,
       redoAvailable: false,
     };
@@ -723,7 +724,7 @@ export async function handleRedoDraft(ctx: RouteContext): Promise<void> {
     ok: true,
     form: toFormSummary(refreshed, derivedFrom),
     version: toVersionSummary(target.version),
-    schema: target.schema,
+    schema: formForDisplay(target.schema),
     redone: true,
     redoAvailable: redoDepth(ctx.db, form.id) > 0,
   };

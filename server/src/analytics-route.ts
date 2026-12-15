@@ -17,6 +17,7 @@ import {
   compareMasteryMatrices,
   coverageMatrixOf,
   objectiveLabel,
+  formForDisplay,
   formSchema,
   redactRosterLabel,
   type BloomLevel,
@@ -104,7 +105,7 @@ function resolveAnalyticsVersion(
     sendApiError(ctx.res, "internal", "版本快照损坏");
     return undefined;
   }
-  return { versionId: version.id, versionN: version.n, schema: schema.data };
+  return { versionId: version.id, versionN: version.n, schema: formForDisplay(schema.data) };
 }
 
 /**

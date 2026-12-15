@@ -11,6 +11,7 @@
  * 本模块只是纯函数，不做开关判断——开关属于路由与展示策略。
  */
 
+import { formForDisplay } from "@intentform/schema";
 import type { FormItem, FormSchema, SubmitReviewItem } from "@intentform/schema";
 
 import { isJudgeableItem, judgeItem, type AnswerValue } from "./grading.ts";
@@ -81,7 +82,7 @@ export function buildSubmitReview(
   answers: Readonly<Record<string, AnswerValue>>,
 ): readonly SubmitReviewItem[] {
   const review: SubmitReviewItem[] = [];
-  for (const item of schema.items) {
+  for (const item of formForDisplay(schema).items) {
     if (item.type === "section") continue;
     const value = answers[item.id];
     const explanation = "explanation" in item ? item.explanation : undefined;
