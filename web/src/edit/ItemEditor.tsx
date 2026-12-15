@@ -172,8 +172,8 @@ function buildItemFromDraft(item: FormItem, draft: ItemDraft): FormItem | null {
     }
     case "fill": {
       if (draft.answer?.type !== "fill") return null;
-      const blanks = draft.answer.blanks.map((b) => b.trim()).filter((b) => b !== "");
-      if (blanks.length === 0) return null;
+      const blanks = draft.answer.blanks.map((b) => b.trim());
+      if (blanks.length === 0 || blanks.some(blank => !blank)) return null;
       return { type: "fill", ...common, answer: blanks, ...fillModePayload(draft.answer.fillModes) };
     }
     case "number": {
@@ -464,6 +464,7 @@ export function ItemEditor({
             }}
           />
           <FillModeFields
+            stem={draft.stem}
             blanks={answer.blanks}
             modes={answer.fillModes}
             onChange={(fillModes) => handleAnswerChange({ ...answer, fillModes })}

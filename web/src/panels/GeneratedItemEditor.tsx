@@ -514,6 +514,7 @@ export function GeneratedItemEditor({
             />
           </label>
           <FillModeFields
+            stem={draft.title}
             blanks={fillLines(draft.fill)}
             modes={draft.fillModes}
             onChange={(fillModes) => update({ ...draft, fillModes })}

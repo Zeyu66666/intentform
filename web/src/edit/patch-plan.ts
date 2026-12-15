@@ -18,6 +18,8 @@
 
 import {
   LIMITS,
+  FILL_MODE_LABELS,
+  compareExplicitFill,
   applyPatch,
   formItemSchema,
   type AnswerPayload,
@@ -539,6 +541,15 @@ export function planPatch(state: EditState): PatchPlan {
         case "fill":
           if (payload.answer.length === 0 || payload.answer.some((blank) => blank.trim() === "")) {
             return reject("invalid-input", `${question}的填空答案不能有空`);
+          }
+          if (payload.fillModes && payload.fillModes.length !== payload.answer.length) {
+            return reject("invalid-input", `${question}的判分方式必须和答案逐空对应`);
+          }
+          for (const [index, mode] of (payload.fillModes ?? []).entries()) {
+            const value = payload.answer[index] ?? "";
+            if (mode !== "text" && !compareExplicitFill(value, value, mode)) {
+              return reject("invalid-input", `${question}第 ${index + 1} 空答案不符合「${FILL_MODE_LABELS[mode]}」`);
+            }
           }
           break;
         case "number": {
