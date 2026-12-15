@@ -30,11 +30,11 @@ import {
   type P04FigureSpec,
   type P05FigureSpec,
   type P06FigureSpec,
-  type P07FigureSpec,
   type P08FigureSpec,
   type P09FigureSpec,
 } from "@intentform/schema";
 
+import { MotionEditor } from "./MotionEditor";
 import { NumberParamInput, CheckboxParamInput, TextParamInput, SelectParamInput,
   type SelectOption } from "./FigureInputs";
 
@@ -112,11 +112,6 @@ const P06_PHENOMENA: readonly SelectOption<P06FigureSpec["phenomenon"]>[] = [
   { value: "reflection", label: "反射" },
   { value: "refraction", label: "折射" },
   { value: "both", label: "反射与折射" },
-];
-
-const P07_GRAPH_TYPES: readonly SelectOption<P07FigureSpec["graphType"]>[] = [
-  { value: "x-t", label: "位移-时间 (x-t)" },
-  { value: "v-t", label: "速度-时间 (v-t)" },
 ];
 
 const P08_SOURCES: readonly SelectOption<P08FigureSpec["source"]>[] = [
@@ -850,36 +845,7 @@ export function FigureTweakFields({ spec, disabled, onChange }: FigureTweakField
       );
 
     case "P07":
-      return (
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" data-testid="figure-controls-p07">
-          <SelectParamInput
-            label="图像类型"
-            value={spec.graphType}
-            options={P07_GRAPH_TYPES}
-            testId="figure-param-graph-type"
-            disabled={disabled}
-            onChange={(graphType) => onChange({ ...spec, graphType })}
-          />
-          <div className="flex items-end">
-            <CheckboxParamInput
-              label="显示面积阴影"
-              checked={spec.showArea === true}
-              testId="figure-param-show-area"
-              disabled={disabled}
-              onChange={(showArea) => onChange({ ...spec, showArea })}
-            />
-          </div>
-          <div className="flex items-end">
-            <CheckboxParamInput
-              label="分段标注"
-              checked={spec.annotateSegments === true}
-              testId="figure-param-annotate-segments"
-              disabled={disabled}
-              onChange={(annotateSegments) => onChange({ ...spec, annotateSegments })}
-            />
-          </div>
-        </div>
-      );
+      return <MotionEditor spec={spec} disabled={disabled} onChange={onChange} />;
 
     case "P08":
       return (
