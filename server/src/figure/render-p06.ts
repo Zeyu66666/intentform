@@ -108,8 +108,9 @@ export function renderP06(spec: Readonly<P06FigureSpec>): FigureRenderOutput {
   const botH = BOX_BOTTOM - INTERFACE_Y;
 
   // 1. 两种介质填充与光密介质斜线纹（黑白打印亦可清晰区分）
-  const medium1Denser = !spec.hideIndices && spec.n1 > spec.n2 + 1e-6;
-  const medium2Denser = !spec.hideIndices && spec.n2 > spec.n1 + 1e-6;
+  const hideIndices = spec.hideIndices || spec.schematicRefraction;
+  const medium1Denser = !hideIndices && spec.n1 > spec.n2 + 1e-6;
+  const medium2Denser = !hideIndices && spec.n2 > spec.n1 + 1e-6;
 
   body.push(
     `<rect x="${fmt(BOX_LEFT)}" y="${fmt(BOX_TOP)}" width="${fmt(boxW)}" height="${fmt(topH)}" fill="${medium1Denser ? FIGURE_COLORS.accentFill : FIGURE_COLORS.white}"/>`,
@@ -123,7 +124,7 @@ export function renderP06(spec: Readonly<P06FigureSpec>): FigureRenderOutput {
   body.push(
     `<rect x="${fmt(BOX_LEFT)}" y="${fmt(INTERFACE_Y)}" width="${fmt(boxW)}" height="${fmt(botH)}" fill="${medium2Denser ? FIGURE_COLORS.accentFill : FIGURE_COLORS.surface}"/>`,
   );
-  if (!spec.hideIndices && (medium2Denser || !medium1Denser)) {
+  if (!hideIndices && (medium2Denser || !medium1Denser)) {
     body.push(
       `<rect x="${fmt(BOX_LEFT)}" y="${fmt(INTERFACE_Y)}" width="${fmt(boxW)}" height="${fmt(botH)}" fill="url(#p06-dense-hatch)" opacity="${medium2Denser ? "0.6" : "0.3"}"/>`,
     );
@@ -136,11 +137,11 @@ export function renderP06(spec: Readonly<P06FigureSpec>): FigureRenderOutput {
   body.push(svgLine(BOX_LEFT, INTERFACE_Y, BOX_RIGHT, INTERFACE_Y, { stroke: FIGURE_COLORS.ink, strokeWidth: 2.2 }));
 
   // 介质标签
-  const protectedLabel = !!spec.incidentOnly || !!spec.hideIndices || spec.showAngles === false;
+  const protectedLabel = !!spec.incidentOnly || !!hideIndices || spec.showAngles === false;
   const m1Name = mediumName(spec.medium1Label, "介质 1",protectedLabel);
   const m2Name = mediumName(spec.medium2Label, "介质 2",protectedLabel);
   body.push(
-    svgText(BOX_LEFT + 12, BOX_TOP + 18, spec.hideIndices ? m1Name : `${m1Name} (n1${indexText(spec.n1)})`, {
+    svgText(BOX_LEFT + 12, BOX_TOP + 18, hideIndices ? m1Name : `${m1Name} (n1${indexText(spec.n1)})`, {
       fontSize: 12,
       fontWeight: "600",
       fill: FIGURE_COLORS.ink,
@@ -149,7 +150,7 @@ export function renderP06(spec: Readonly<P06FigureSpec>): FigureRenderOutput {
     }),
   );
   body.push(
-    svgText(BOX_LEFT + 12, BOX_BOTTOM - 16, spec.hideIndices ? m2Name : `${m2Name} (n2${indexText(spec.n2)})`, {
+    svgText(BOX_LEFT + 12, BOX_BOTTOM - 16, hideIndices ? m2Name : `${m2Name} (n2${indexText(spec.n2)})`, {
       fontSize: 12,
       fontWeight: "600",
       fill: FIGURE_COLORS.ink,
@@ -195,7 +196,12 @@ export function renderP06(spec: Readonly<P06FigureSpec>): FigureRenderOutput {
   const wantRefraction = !spec.incidentOnly && (spec.phenomenon === "refraction" || spec.phenomenon === "both");
   const refractedAngleDeg = wantRefraction ? refractionAngle(spec) : undefined;
 
-  if (wantRefraction) {
+  if (wantRefraction && spec.schematicRefraction && refractedAngleDeg !== undefined) {
+    body.push(svgText(BOX_RIGHT - 12, BOX_BOTTOM - 16, "折射方向示意", {
+      fontSize:12, fontWeight:"600", fill:FIGURE_COLORS.muted, anchor:"end", halo:true,
+    }));
+  }
+  if (wantRefraction && (!spec.schematicRefraction || refractedAngleDeg !== undefined)) {
     if (refractedAngleDeg === undefined) {
       const criticalDeg = (Math.asin(clamp(spec.n2 / spec.n1, 0, 1)) * 180) / Math.PI;
       warnings.push(
@@ -291,7 +297,7 @@ export function renderP06(spec: Readonly<P06FigureSpec>): FigureRenderOutput {
     }
 
     // 折射角 θ2（右下象限，下法线到折射光线逆时针）
-    if (refractedAngleDeg !== undefined) {
+    if (refractedAngleDeg !== undefined && !spec.schematicRefraction) {
       const theta2Rad = (refractedAngleDeg * Math.PI) / 180;
       const rRefr = 42;
       const refrArcStart: Point2D = { x: HIT_X, y: INTERFACE_Y + rRefr };

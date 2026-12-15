@@ -44,6 +44,7 @@ import {
   p04FigureSpecSchema,
   p05FigureSpecSchema,
   opticalPlot,
+  missingExactRefraction,
   p08FigureSpecSchema,
   p09FigureSpecSchema,
   protectFigureAnswer,
@@ -2732,6 +2733,11 @@ function mockFigurePlan(input: FigurePromptInput): FigurePlanResult {
 
   const templateId = detectMockTemplateId(primaryText);
   if (templateId === "P06") {
+    if (missingExactRefraction(input.stem,input.intent)) return {
+      ok:true, status:"clarify", source:"mock", promptVersion:FIGURE_PROMPT_VERSION,
+      question:"要精确画出折射光线，请补充折射角，或给出两侧介质的折射率。",
+      hints:[],
+    };
     const spec = opticalPlot(input.stem, input.intent);
     if (!spec) return {
       ok:true, status:"clarify", source:"mock", promptVersion:FIGURE_PROMPT_VERSION,

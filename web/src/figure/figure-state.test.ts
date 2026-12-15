@@ -69,8 +69,16 @@ const READY_RESPONSE: Extract<FigureGenerateResponse, { readonly status: "ready"
   promptVersion: "fig-v1",
 };
 
-it("重绘完成也不能把与题面角度不同的预览直接采用", () => {
+it("旧预览带有题干没给的玻璃折射率时要先重绘", () => {
   const initial = createInitialFigureState("q1", "光从玻璃射向空气，入射角为 41.8°。");
+  const spec: FigureSpec = { templateId:"P06", phenomenon:"both", incidentAngleDeg:41.8, n1:1.5, n2:1 };
+  const ready = loadFigureCandidate(initial,{...READY_RESPONSE,templateId:spec.templateId,spec});
+  expect(startAdopting(ready)).toBeNull();
+  expect(startAdopting(setKeepDifference(ready,true))).toBeNull();
+});
+
+it("重绘完成也不能把与题面角度不同的预览直接采用", () => {
+  const initial = createInitialFigureState("q1", "光从玻璃射向空气，入射角为 41.8°，玻璃折射率为 1.5。");
   const spec: FigureSpec = { templateId:"P06", phenomenon:"both", incidentAngleDeg:41.8, n1:1.5, n2:1 };
   const candidate = { ...READY_RESPONSE, templateId:spec.templateId, spec };
   const ready = loadFigureCandidate(initial, candidate);

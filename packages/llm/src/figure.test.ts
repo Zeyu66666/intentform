@@ -251,7 +251,9 @@ describe("mock 全量 24 类模板确定性提取与歧义消解", () => {
       expect(validateFigureSpec(result.spec)).toEqual({ ok: true });
       expect(result.alt.trim().length).toBeGreaterThan(0);
       expect(result.legend).toEqual([]);
-      expect(result.annotations).toBeUndefined();
+      if (item.templateId === "P06") {
+        expect(result).toMatchObject({annotations:[],spec:{hideIndices:true,schematicRefraction:true}});
+      } else expect(result.annotations).toBeUndefined();
     }
   });
 

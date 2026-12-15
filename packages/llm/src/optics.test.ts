@@ -74,6 +74,21 @@ describe("光路图与题干一致", () => {
     expect(await draw(stem)).toMatchObject({status:"clarify"});
   });
 
+  it.each(["请标明折射角的度数","精确绘制完整光路图","按比例画出折射光路"])("精确光路缺少折射率时先问老师 %s",async task => {
+    const stem = "光从空气射入玻璃，入射角 45°，"+task;
+    expect(await draw(stem)).toMatchObject({status:"clarify",question:expect.stringContaining("折射率")});
+    expect(await draw(stem,"玻璃折射率为1.5")).toMatchObject({status:"ready",spec:{n2:1.5}});
+  });
+
+  it("折射率未给全时清理完整光路的数值标注和说明",async () => {
+    const stem = "光从空气射向玻璃，入射角为 45°，画出反射与折射完整光路。";
+    expect(await draw(stem)).toMatchObject({status:"ready",alt:expect.stringContaining("示意"),
+      legend:[],spec:{phenomenon:"both",hideIndices:true,schematicRefraction:true}});
+    const exact = await draw(stem+"已知玻璃折射率为1.5。");
+    if (exact.status !== "ready") throw new Error("应能按题干绘制");
+    expect(exact.spec).not.toHaveProperty("schematicRefraction");
+  });
+
   it("明确介质名不能颠倒，新旧图可用中文或英文", () => {
     const stem = "光从玻璃射入空气，入射角 42°。";
     const spec = {templateId:"P06",incidentAngleDeg:42,phenomenon:"both",n1:1.5,n2:1} as const;

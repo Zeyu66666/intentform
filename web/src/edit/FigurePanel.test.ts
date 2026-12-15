@@ -124,6 +124,20 @@ it("无界分段函数只提示教师核对定义域和端点，不显示给模�
   expect(html).not.toMatch(/extendsLeft|extendsRight|xStart=|xEnd=/u);
 });
 
+it("只示意折射方向时，老师不会看到题干没有给出的介质参数", () => {
+  const html = renderToStaticMarkup(createElement(FigurePanel,{
+    formId:"frm",baseVersionId:"ver",itemId:"q01",stem:"光从空气射向玻璃，入射角 45°，画出反射与折射光路。",api:DUMMY_API,
+    currentImage:null,onImage:()=>undefined,batchCandidate:makeCandidate({
+      templateId:"P06",spec:{templateId:"P06",incidentAngleDeg:45,phenomenon:"both",n1:1,n2:1.5,
+        hideIndices:true,schematicRefraction:true},
+    }),
+  }));
+  expect(html).toContain("只示意折射方向");
+  expect(html).not.toContain("figure-param-n1");
+  expect(html).not.toContain("figure-param-n2");
+  expect(html).toContain("figure-param-incident-angle");
+});
+
 it("只画入射条件时，不在光学现象栏误写折射，允许小数角度和精确折射率", () => {
   const html = renderToStaticMarkup(createElement(FigurePanel,{
     formId:"frm",baseVersionId:"ver",itemId:"q01",stem:"光从玻璃射向空气，入射角 41.8°，判断是否发生全反射。",api:DUMMY_API,

@@ -726,7 +726,7 @@ export function FigureTweakFields({ spec, stem = "", disabled, onChange }: Figur
             disabled={disabled}
             onCommit={(incidentAngleDeg) => onChange({ ...spec, incidentAngleDeg })}
           />
-          {!(spec.incidentOnly && spec.hideIndices) && (
+          {!spec.schematicRefraction && !(spec.incidentOnly && spec.hideIndices) && (
             <>
               <NumberParamInput
                 label="折射率 n₁"

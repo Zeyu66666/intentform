@@ -106,3 +106,12 @@ export function knownOpticalIndices(data: OpticalConditions): boolean {
   const known = (value?: number, medium?: string) => value !== undefined || medium === "空气" || medium === "真空";
   return !data.conflict && known(data.n1,data.medium1Label) && known(data.n2,data.medium2Label);
 }
+
+/** 定性光路可以示意方向。精确作图必须有折射角，或足够按折射定律计算的数据。 */
+export function missingExactRefraction(stem: string, intent = ""): boolean {
+  const text = normalized(stem) + "。" + normalized(intent);
+  if (!/(?:折射|光路|透射)/u.test(text) ||
+      !/(?:精确|按比例)(?:绘制|作|画|绘)|(?:标注|标明|标出|显示|给出)(?:实际|准确|具体)?折射角(?:的)?(?:度数|大小|数值)?/u.test(text)) return false;
+  const given = opticalConditions(stem,intent);
+  return given.refractedAngleDeg === undefined && !knownOpticalIndices(given);
+}

@@ -1,6 +1,6 @@
 /** 题面与教师意图中的明确作图条件都应核对，绝不从选择题的干扰项补值。 */
 import {
-  asksRefractiveIndex, explicitMotionType, knownOpticalIndices, opticalConditions, parseQuadratic, parseMotion, piecewisePlot, plotMismatch, samePieces, samePoints,
+  asksRefractiveIndex, missingExactRefraction, explicitMotionType, knownOpticalIndices, opticalConditions, parseQuadratic, parseMotion, piecewisePlot, plotMismatch, samePieces, samePoints,
   type FigureSpec, type PlotMismatch,
 } from "@intentform/schema";
 
@@ -33,7 +33,7 @@ export function checkRequestedPlot(
   input: { readonly stem: string; readonly intent?: string | undefined },
   spec: Readonly<FigureSpec>,
 ): PlotMismatch | undefined {
-  if (spec.templateId === "P06" && asksRefractiveIndex(input.stem)) {
+  if (spec.templateId === "P06" && (asksRefractiveIndex(input.stem) || missingExactRefraction(input.stem,input.intent))) {
     const data = opticalConditions(input.stem,input.intent);
     if (data.refractedAngleDeg === undefined && !knownOpticalIndices(data)) {
       return {code:"E_FIG_DATA_MISMATCH", path:"spec.refraction",

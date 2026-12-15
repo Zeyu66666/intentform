@@ -323,6 +323,41 @@ describe("物理新增 7 类确定性 SVG 渲染器（P01 / P02 / P04 / P06 / P0
       },
     );
 
+    it.each(["从空气射向玻璃","由空气进入水中"])("只给介质时标出方向示意，保留入射角和法线 · %s", direction => {
+      const stem = "光"+direction+"，入射角 45°，画出反射与折射光路。";
+      const spec = {templateId:"P06",phenomenon:"both",incidentAngleDeg:45,n1:1,n2:1.5,
+        medium1Label:"空气",medium2Label:direction.includes("水")?"水":"玻璃"} as const;
+      const safe = protectFigureAnswer(stem,spec);
+      if (safe?.spec.templateId !== "P06") throw new Error("应区分示意光路和按给定数值计算的光路");
+      expect(safe).toMatchObject({legend:[],annotations:[],spec:{hideIndices:true,schematicRefraction:true}});
+      const out = renderP06(safe.spec);
+      expect(out.svg).toContain("θ1=45°");
+      expect(out.svg).toContain("折射方向示意");
+      expect((out.svg.match(/<polygon/gu) ?? [])).toHaveLength(3);
+      expect(out.svg + safe.alt).not.toMatch(/θ2=|n[12]=|全反射|临界角|1\.5<|fill="url\(#p06-dense/u);
+      expect(protectFigureAnswer(stem,safe.spec)).toEqual(safe);
+    });
+
+    it("玻璃折射率未知时不能凭经验在图上断言全反射", () => {
+      const stem = "光从玻璃射向空气，入射角为 42°，画出光路图。";
+      const spec = {templateId:"P06",phenomenon:"both",incidentAngleDeg:42,n1:1.5,n2:1} as const;
+      const safe = protectFigureAnswer(stem,spec);
+      if (safe?.spec.templateId !== "P06") throw new Error("不能推断全反射");
+      const out = renderP06(safe.spec);
+      expect((out.svg.match(/<polygon/gu) ?? [])).toHaveLength(1);
+      expect(out.svg+out.warnings.join("")).not.toMatch(/全反射|临界角|θ2=|n[12]=/u);
+    });
+
+    it("给出两个角可以标折射角，不能额外写出由此得到的折射率", () => {
+      const stem = "光从空气进入玻璃，入射角 45°，折射角 30°，画出光路。";
+      const spec = {templateId:"P06",phenomenon:"both",incidentAngleDeg:45,n1:1,n2:Math.SQRT2} as const;
+      const figure = protectFigureAnswer(stem,spec);
+      if (figure?.spec.templateId !== "P06") throw new Error("应隐藏未给出的折射率");
+      const out = renderP06(figure.spec);
+      expect(out.svg).toContain("θ2=30°");
+      expect(out.svg).not.toMatch(/n[12]=|折射方向示意/u);
+    });
+
     it("求折射率时保留给定光路，隐藏结果数字和暗示光密介质的阴影", () => {
       const spec = {templateId:"P06",phenomenon:"both",incidentAngleDeg:30,n1:1.5,n2:1} as const;
       const safe = protectFigureAnswer("如图，光从介质 A 射入空气，请计算介质 A 的折射率。",spec);
