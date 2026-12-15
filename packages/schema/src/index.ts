@@ -36,6 +36,7 @@ export * from "./remediation.ts";
 export * from "./classroom.ts";
 export * from "./figure.ts";
 export * from "./plot-data.ts";
+export * from "./motion.ts";
 export * from "./api.ts";
 export * from "./patch.ts";
 export * from "./json-patch.ts";

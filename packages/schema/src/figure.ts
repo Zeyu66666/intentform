@@ -15,7 +15,7 @@
 
 import { z } from "zod";
 
-import { assertNever } from "./constants.ts";
+import { assertNever, LIMITS } from "./constants.ts";
 
 /* --------------------------------- 模板清单与元信息 --------------------------------- */
 
@@ -516,9 +516,10 @@ export const p07FigureSpecSchema = z.object({
   timeUnit: z.string().trim().min(1).max(8).optional(),
   valueUnit: z.string().trim().min(1).max(10).optional(),
   points: z
-    .array(z.tuple([z.number().finite().min(0).max(1000), z.number().finite().min(-1000).max(1000)]))
-    .min(2)
-    .max(8),
+    .array(z.tuple([z.number().finite().min(0).max(LIMITS.motionTimeMax),
+      z.number().finite().min(-LIMITS.motionValueMax).max(LIMITS.motionValueMax)]))
+    .min(LIMITS.motionPointsMin)
+    .max(LIMITS.motionPointsMax),
   seriesLabel: z.string().trim().min(1).max(16).optional(),
   showArea: z.boolean().optional(),
   annotateSegments: z.boolean().optional(),
