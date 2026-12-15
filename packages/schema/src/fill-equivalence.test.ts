@@ -1,5 +1,5 @@
 import { it, expect } from "vitest";
-import { compareExplicitFill, compareFillAnswer, suggestFillModes, type FillMode } from "./index.ts";
+import { fillModeCorrection, suggestLegacyFillModes, compareExplicitFill, compareFillAnswer, suggestFillModes, type FillMode } from "./index.ts";
 
 const cases: readonly [Exclude<FillMode,"text">,string,string,string][] = [
   ["signedDecimal","+7 m","+7.0 m","7 m"],
@@ -81,4 +81,18 @@ it("小数或最简分数与普通等值分数是不同要求", () => {
   expect(compareExplicitFill("83.6","836/10","rational")).toBe(true);
   expect(compareExplicitFill("-0.5","-1/2","reducedRational")).toBe(true);
   expect(compareExplicitFill("1","1/1","reducedRational")).toBe(false);
+});
+
+it("新卷和教师建议都尊重明确格式，旧录像保留原建议", () => {
+  const title = "计算长度，结果写成最简二次根式";
+  expect(suggestLegacyFillModes(title,["2√3"])).toEqual(["radical"]);
+  expect(suggestFillModes(title,["2√3"])).toEqual(["simplestRadical"]);
+  expect(suggestFillModes(title,["√12"])).toEqual(["text"]);
+  expect(suggestFillModes("计算结果写成小数或最简分数",["83.6"])).toEqual(["reducedRational"]);
+  const physics = "位移与路程的单位均为 m，位移必须带正负号";
+  expect(fillModeCorrection(physics,"-2 m","quantity")?.mode).toBe("signedDecimal");
+  expect(fillModeCorrection(physics,"14 m","quantity")?.mode).toBe("decimal");
+  expect(fillModeCorrection("速度单位为 m/s，允许换算","4 m/s","quantity")).toBeUndefined();
+  expect(fillModeCorrection("速度单位为 m/s，不允许换算","4 m/s","quantity")?.mode).toBe("decimal");
+  expect(fillModeCorrection("写出数值和单位","0.48 A","quantity")).toBeUndefined();
 });

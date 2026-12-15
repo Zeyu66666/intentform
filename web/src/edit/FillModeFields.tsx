@@ -1,7 +1,7 @@
 import { useState } from "react";
 import {
   compareExplicitFill, compareFillAnswer, FILL_MODES, FILL_MODE_LABELS,
-  suggestFillModes, type FillMode,
+  fillModeCorrection, suggestFillModes, type FillMode,
 } from "@intentform/schema";
 
 interface Props {
@@ -43,7 +43,8 @@ export function FillModeFields({ stem, blanks, modes, onChange }: Props): JSX.El
     <div className="grid min-w-0 gap-1">
       {blanks.map((blank, i) => {
         const mode = modes?.[i] ?? "text";
-        const suggestion = suggestions[i];
+        const conflict = fillModeCorrection(stem, blank, mode);
+        const suggestion = conflict?.mode ?? suggestions[i];
         const invalid = mode !== "text" && !compareExplicitFill(blank, blank, mode);
         return (
           <div key={`${i}-${blank}`} className="flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted">
@@ -62,7 +63,8 @@ export function FillModeFields({ stem, blanks, modes, onChange }: Props): JSX.El
               {FILL_MODES.map((key) => <option key={key} value={key}>{FILL_MODE_LABELS[key]}</option>)}
             </select>
             {invalid && <span className="w-full text-danger">请检查第 {i + 1} 空的答案格式或切换判分方式</span>}
-            {mode === "text" && suggestion && suggestion !== "text" && (
+            {conflict && <span className="w-full text-ink">{conflict.reason}</span>}
+            {(mode === "text" || conflict) && suggestion && suggestion !== mode && (
               <button type="button" className="min-h-[36px] text-accent hover:underline"
                 data-testid={`suggest-fill-${i + 1}`} onClick={() => choose(i, suggestion)}>
                 采用建议 · {FILL_MODE_LABELS[suggestion]}

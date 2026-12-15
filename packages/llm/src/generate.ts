@@ -17,7 +17,7 @@ import {
   assertNever,
   compareWithBlueprint,
   formItemSchema,
-  suggestFillModes,
+  suggestLegacyFillModes,
   formatVerifySummary,
   inferFormKind,
   serializeDisputePayload,
@@ -176,7 +176,7 @@ export function reconcileGeneratedItemConsistency(
     return { status: "conflict", note: "推导结论与逐空判分方式不符，请同时复查答案与格式" };
   }
   if (promptMajor(version) < 10 || item.fillModes || !item.answer) return result;
-  const fillModes = suggestFillModes(item.title, item.answer);
+  const fillModes = suggestLegacyFillModes(item.title, item.answer);
   if (fillModes.every(mode => mode === "text")) return result;
   return { ...result, node: { ...item, fillModes } };
 }

@@ -94,3 +94,15 @@ describe("评分点分组", () => {
     expect(issues({ ...short, explanation:steps.replace("得3分","得1分") })).toEqual(["rubricGroup"]);
   });
 });
+
+it("对既有样卷只报告格式冲突，不追溯改变判分", () => {
+  for (const [title,value,mode] of [
+    ["计算 AC = ____，结果化为最简根式","2\\sqrt{3}","radical"],
+    ["求均值 ____，写成小数或最简分数","83.6","rational"],
+    ["速度单位为 m/s，速度为 ____，须带单位","4 m/s","quantity"],
+  ] as const) {
+    const item = { ...fill, title, answer:[value], fillModes:[mode] };
+    expect(issues(item)).toEqual(["formatConflict"]);
+    expect(item.fillModes).toEqual([mode]);
+  }
+});

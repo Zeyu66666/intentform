@@ -2,7 +2,7 @@ import { auditRubric } from "./rubric.ts";
 import { materialRequiresFigure, stemReferencesFigure, type BlueprintItemBinding } from "./blueprint.ts";
 import { assertNever, LIMITS } from "./constants.ts";
 import { compareExplicitFill } from "./fill-comparison.ts";
-import { suggestFillModes } from "./fill-suggestion.ts";
+import { fillModeCorrection, suggestFillModes } from "./fill-suggestion.ts";
 import { checkSubjectData } from "./subject-check.ts";
 import { parseQuadratic } from "./plot-data.ts";
 import type { FormItem, FormSchema } from "./types.ts";
@@ -11,7 +11,7 @@ import type { FormItem, FormSchema } from "./types.ts";
 export type QuizIssueKind =
   | "duplicateStem" | "repeatedFunction" | "duplicateChoice" | "multiCredit"
   | "multiCount" | "blankCount" | "answerExample" | "longFill" | "fillMode"
-  | "strictNumeric" | "missingFigure" | "missingTable" | "rubricTotal"
+  | "formatConflict" | "strictNumeric" | "missingFigure" | "missingTable" | "rubricTotal"
   | "calculationConflict" | "accelerationScope" | "signFormat" | "precisionFormat" | "choicePrefix" | "missingData"
   | "rubricGroup" | "missingRubric" | "guidedChallenge" | "missingExplanation";
 
@@ -84,6 +84,14 @@ function checkFill(item: Fill, report: Report): void {
     report("fillMode", "答案与逐空判分方式不符", "检查每空的格式和判分方式");
   }
   const modes = suggestFillModes(item.title, item.answer);
+  const reported = new Set<string>();
+  for (const [i,mode] of (item.fillModes ?? []).entries()) {
+    const conflict = fillModeCorrection(item.title,item.answer[i] ?? "",mode);
+    if (conflict && !reported.has(conflict.reason)) {
+      report("formatConflict", "第 " + (i+1) + " 空，" + conflict.reason, "按每空书写要求核对判分，或在题干明确允许的等值写法");
+      reported.add(conflict.reason);
+    }
+  }
   const strict = item.answer.findIndex((a, i) =>
     (item.fillModes?.[i] ?? "text") === "text" && (
       modes[i] !== "text" ||
