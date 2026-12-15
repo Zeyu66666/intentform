@@ -237,7 +237,8 @@ describe("配图取消", () => {
     const { signal } = controller;
     await apiFor(jsonResponse({}), calls).generateFigure("form", { itemId: "q_1", baseVersionId: "v_1" }, signal);
     await apiFor(jsonResponse({}), calls).uploadAsset("form", new File(["abc"], "img.png"), signal);
-    expect(calls).toHaveLength(2);
+    await apiFor(jsonResponse({}), calls).previewFigure({ itemId: "q_1", stem: "绘制图像" }, signal);
+    expect(calls).toHaveLength(3);
     controller.abort();
     for (const call of calls) {
       expect(call.init.signal).toBe(signal);
@@ -256,4 +257,27 @@ describe("配图取消", () => {
     expect(result.ok).toBe(false);
     expect(calls).toHaveLength(0);
   });
+});
+
+it("同题绘图设置按操作顺序写入，首笔失败不阻塞后续，其他题独立", async () => {
+  const calls: string[] = [];
+  let finish = (): void => { throw new Error("尚未发送"); };
+  const api = createTeacherApi(createHttpClient({ fetchImpl: async (url, init) => {
+    calls.push(`${init?.method} ${String(url).split("/").at(-1)}`);
+    if (calls.length === 1) return new Promise<Response>(resolve => {
+      finish = () => resolve(jsonResponse({}, 500));
+    });
+    return jsonResponse({ ok: true });
+  } }));
+  const first = api.saveFigureRecipe("form", "one", {
+    assetId: "image", alt: "", legend: [], spec: { templateId: "M01", a: 1, b: 0, c: 0, xMin: -2, xMax: 2,
+      showAxisOfSymmetry: false, showRoots: false, showVertex: false, showYIntercept: false },
+  });
+  const second = api.deleteFigureRecipe("form", "one");
+  await api.deleteFigureRecipe("form", "two");
+  expect(calls).toEqual(["PUT one", "DELETE two"]);
+  finish();
+  expect((await first).ok).toBe(false);
+  expect((await second).ok).toBe(true);
+  expect(calls).toEqual(["PUT one", "DELETE two", "DELETE one"]);
 });

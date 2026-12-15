@@ -23,6 +23,7 @@ import {
 
 import { describeFailure } from "../api/failures";
 import type { ApiResult } from "../api/http";
+import { figureInputIssue } from "./figure-input";
 import type { ReadyFigureCandidate } from "./figure-state";
 
 export const MAX_AUTO_PREVIEW_FIGURES = 6 as const;
@@ -43,7 +44,7 @@ export interface AutoPreviewProgress {
 export interface RunAutoPreviewOptions {
   readonly items: readonly FormItem[];
   readonly itemSpecsById?: ReadonlyMap<string, BlueprintItemSpec> | undefined;
-  readonly previewFigure: (request: PreviewFigureRequest) => Promise<ApiResult<PreviewFigureResponse>>;
+  readonly previewFigure: (request: PreviewFigureRequest, signal?: AbortSignal) => Promise<ApiResult<PreviewFigureResponse>>;
   readonly signal?: AbortSignal;
   readonly concurrency?: number;
   /** 返回该题当前最新的题干/选项内容签名；不匹配时跳过请求或丢弃晚到响应，防旧题干配图串台。 */
@@ -88,7 +89,7 @@ export function selectAutoPreviewFigureItems(
     if (item.type === "section") continue;
     if (item.type === "scale") continue;
     if (item.image) continue;
-    if (item.title.trim() === "") continue;
+    if (figureInputIssue(item.title, "options" in item ? item.options : undefined)) continue;
     const binding = bindings.get(item.id);
     if (hasPerItemBlueprint && (binding === undefined || !binding.matched)) continue;
     const matchedSpec = binding?.spec;
@@ -254,7 +255,7 @@ export async function runAutoPreviewFigures(
 
       let mapped: PreviewFigureEntry | null;
       try {
-        const outcome = await options.previewFigure(buildPreviewFigureRequest(item, itemSpec));
+        const outcome = await options.previewFigure(buildPreviewFigureRequest(item, itemSpec), options.signal);
         if (isAborted() || !isSignatureCurrent(item.id, contentSignature)) continue;
         mapped = mapPreviewFigureOutcome(outcome, false, contentSignature);
       } catch {

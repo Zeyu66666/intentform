@@ -268,11 +268,22 @@ export interface TeacherApi {
   /** 生成页免落库学科配图预览（#5）：严禁传入答案或解析。 */
   readonly previewFigure: (
     request: PreviewFigureRequest,
+    signal?: AbortSignal,
   ) => Promise<ApiResult<PreviewFigureResponse>>;
 }
 
 export function createTeacherApi(client: HttpClient): TeacherApi {
   const assetApi = createAssetApi(client);
+  // 同题连续保存或移除设置时，后一笔必须等前一笔结束。其他题可以同时保存。
+  const writes = new Map<string, Promise<unknown>>();
+  function orderRecipeWrite<T>(path: string, write: () => Promise<T>): Promise<T> {
+    const previous = writes.get(path);
+    const pending = previous ? previous.then(write, write) : write();
+    writes.set(path, pending);
+    return pending.finally(() => {
+      if (writes.get(path) === pending) writes.delete(path);
+    });
+  }
   return {
     login: (request) =>
       client.request<LoginResponse>(API_PATHS.login, { method: "POST", body: request, csrf: true }),
@@ -335,17 +346,21 @@ export function createTeacherApi(client: HttpClient): TeacherApi {
       }),
     listFigureRecipes: (formId) =>
       client.request<ListFigureRecipesResponse>(API_PATHS.formFigureRecipes(formId)),
-    saveFigureRecipe: (formId, itemId, request) =>
-      client.request<SaveFigureRecipeResponse>(API_PATHS.formFigureRecipe(formId, itemId), {
+    saveFigureRecipe: (formId, itemId, request) => {
+      const path = API_PATHS.formFigureRecipe(formId, itemId);
+      return orderRecipeWrite(path, () => client.request<SaveFigureRecipeResponse>(path, {
         method: "PUT",
         body: request,
         csrf: true,
-      }),
-    deleteFigureRecipe: (formId, itemId) =>
-      client.request<{ readonly ok: true }>(API_PATHS.formFigureRecipe(formId, itemId), {
+      }));
+    },
+    deleteFigureRecipe: (formId, itemId) => {
+      const path = API_PATHS.formFigureRecipe(formId, itemId);
+      return orderRecipeWrite(path, () => client.request<{ readonly ok: true }>(path, {
         method: "DELETE",
         csrf: true,
-      }),
+      }));
+    },
     getForm: (formId, versionId) => client.request<FormDetailResponse>(API_PATHS.form(formId, versionId)),
     getSettings: (formId) => client.request<FormSettingsResponse>(API_PATHS.formSettings(formId)),
     updateSettings: (formId, request) =>
@@ -436,9 +451,10 @@ export function createTeacherApi(client: HttpClient): TeacherApi {
         ...(options?.signal === undefined ? {} : { signal: options.signal }),
       });
     },
-    previewFigure: (request) =>
+    previewFigure: (request, signal) =>
       client.request<PreviewFigureResponse>(API_PATHS.previewFigure, {
         method: "POST",
+        ...(signal ? { signal } : {}),
         body: request,
         csrf: true,
       }),

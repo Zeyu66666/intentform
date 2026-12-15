@@ -56,6 +56,7 @@ import {
   selectAutoPreviewFigureItems,
   type PreviewFigureEntry,
 } from "./figure/auto-preview";
+import { figureInputIssue } from "./figure/figure-input";
 import { BlueprintCard } from "./panels/BlueprintCard";
 import {
   resolveRetryAction,
@@ -248,6 +249,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   const autoFigureTriggeredEpochRef = useRef(-1);
   const autoFigurePromiseRef = useRef<Promise<unknown> | null>(null);
   const singleFigureTokenRef = useRef<Map<string, number>>(new Map());
+  const previewRequests = useRef(new Map<string, AbortController>());
   const singleFigurePromisesRef = useRef<Set<Promise<unknown>>>(new Set());
   /** P1-5 / P1-8：按题防串台序号、同步补齐在途锁与客户端取消控制器。 */
   const regenerateTokenRef = useRef<Map<string, number>>(new Map());
@@ -362,6 +364,8 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       }
       regenerateAbortMapRef.current.clear();
       pendingRewritePromisesRef.current.clear();
+      for (const request of previewRequests.current.values()) request.abort();
+      previewRequests.current.clear();
       singleFigurePromisesRef.current.clear();
     };
   }, []);
@@ -468,6 +472,8 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
     rewriteTokenRef.current.clear();
     pendingRewritePromisesRef.current.clear();
     singleFigureTokenRef.current.clear();
+    for (const request of previewRequests.current.values()) request.abort();
+    previewRequests.current.clear();
     singleFigurePromisesRef.current.clear();
     backfilledItemsRef.current = [];
     setSaved(null);
@@ -864,6 +870,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       previewFigure: api.previewFigure,
       signal: controller.signal,
       getCurrentContentSignature: (itemId) => {
+        if (singleFigureTokenRef.current.get(itemId) !== batchTokens.get(itemId)) return undefined;
         const current = latestItemsRef.current.get(itemId);
         if (current === undefined) return undefined;
         return figureContentSignatureOf(current, latestItemSpecsByIdRef.current.get(itemId));
@@ -922,6 +929,8 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       const itemId = item.id;
       const epoch = generationEpochRef.current;
       const token = (singleFigureTokenRef.current.get(itemId) ?? 0) + 1;
+      previewRequests.current.get(itemId)?.abort();
+      previewRequests.current.delete(itemId);
       singleFigureTokenRef.current.set(itemId, token);
       const itemSpec = latestItemSpecsByIdRef.current.get(itemId);
       const contentSignature = figureContentSignatureOf(item, itemSpec);
@@ -931,8 +940,15 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
         [itemId]: { status: "loading", contentSignature },
       }));
 
+      const issue = figureInputIssue(item.title, "options" in item ? item.options : undefined);
+      if (issue) {
+        updatePreviewFigures(current => ({ ...current, [itemId]: { status: "failed", message: issue, contentSignature } }));
+        return;
+      }
+      const controller = new AbortController();
+      previewRequests.current.set(itemId, controller);
       const singlePromise = api
-        .previewFigure(buildPreviewFigureRequest(item, itemSpec))
+        .previewFigure(buildPreviewFigureRequest(item, itemSpec), controller.signal)
         .then((outcome) => {
           if (
             !aliveRef.current ||
@@ -961,6 +977,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
           });
         })
         .finally(() => {
+          if (previewRequests.current.get(itemId) === controller) previewRequests.current.delete(itemId);
           singleFigurePromisesRef.current.delete(singlePromise);
         });
       singleFigurePromisesRef.current.add(singlePromise);
@@ -972,6 +989,8 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   const handleRemoveFigure = useCallback(
     (itemId: string): void => {
       const token = (singleFigureTokenRef.current.get(itemId) ?? 0) + 1;
+      previewRequests.current.get(itemId)?.abort();
+      previewRequests.current.delete(itemId);
       singleFigureTokenRef.current.set(itemId, token);
       updatePreviewFigures((current) => ({ ...current, [itemId]: { status: "removed" } }));
     },
@@ -1152,6 +1171,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
             ...current,
             [itemId]: answerSignatureOfItem(regenerated),
           }));
+          previewRequests.current.get(itemId)?.abort();
           singleFigureTokenRef.current.set(
             itemId,
             (singleFigureTokenRef.current.get(itemId) ?? 0) + 1,
@@ -1630,6 +1650,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
                 figureContentSignatureOf(previous, previousSpec) !==
                   figureContentSignatureOf(item, nextSpec)
               ) {
+                previewRequests.current.get(item.id)?.abort();
                 singleFigureTokenRef.current.set(
                   item.id,
                   (singleFigureTokenRef.current.get(item.id) ?? 0) + 1,
