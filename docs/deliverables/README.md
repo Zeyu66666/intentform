@@ -2,7 +2,7 @@
 
 [PDF 阅读版](作品介绍-意卷IntentForm.pdf) · [Word 可编辑版](作品介绍-意卷IntentForm.docx)
 
-本次用 Word 导出 14 页 A4，已逐页检查。第 5 章说明本机复现方式，第 6 章列出自动化检查、在线出卷和配图结果，第 8 章展示演示表单。第 9 章中的发表、获奖和项目来源需本人核实。对话节选与完整导出的区别见[开发记录](../prompt-log/INDEX.md)。
+本次用 Word 导出 14 页 A4，已逐页检查。第 5 章说明本机复现方式，第 6 章列出自动化检查、在线出卷和配图结果，第 8 章展示演示表单。第 9 章中的发表、获奖和项目来源需本人核实。第 9 章的开发记录可对照[重构会话全文与截图](../prompt-log/README.md)。
 
 <!-- metrics:start -->
 - 最新指标事实源（`docs/evidence/metrics.json`，更新于 2026-12-15）：156 个测试文件 / 2415 条用例，HTTP 闭环 VC1–VC33（33/33），由 `node scripts/metrics.mjs --sync` 自动同步；`build_intro_v3.py` 生成 `作品介绍-意卷IntentForm.docx` 时直接读取该文件。
