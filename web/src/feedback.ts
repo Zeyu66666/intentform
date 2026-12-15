@@ -45,8 +45,15 @@ export function progressSummary(summary: string): string {
     if (summary.includes("replay")) return "正在读取已保存的生成记录。";
     return summary.includes("record") ? "正在生成题目并保存记录。" : "正在生成题目。";
   }
+  const validation = /^校验完成：(\d+) 个节点通过，(\d+) 行失败$/u.exec(summary);
+  if (validation) {
+    return validation[2] === "0"
+      ? `题目和分节共 ${validation[1]} 项，均通过初次检查。`
+      : `初次检查时有 ${validation[2]} 项未通过。`;
+  }
   return summary.replace(/^蓝图已确认：/u, "已确认出题计划 · ").replace(/^蓝图共/u, "计划共")
-    .replace(/校验完成：(\d+) 个节点通过，(\d+) 行失败/u, "已检查题目和分节，$1 项通过，$2 项需修正。")
+    .replace(/已按 (\d+) 批并行生成以缩短耗时/u, "正在分 $1 批生成。")
+    .replace(/尚有 (\d+) 题未落位，正在单独补齐该批剩余题目…/u, "缺少 $1 题，正在补齐…")
     .replace(/未落位/gu, "尚未生成").replace(/输出被截断/gu, "内容过长").replace(/请求波动/gu, "连接中断");
 }
 

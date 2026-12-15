@@ -18,6 +18,21 @@ describe("生成过程用教师可读的文字说明问题", () => {
     expect(progressSummary("回放说明：本机录制的是 generate.v7")).toContain("以前保存的结果");
     expect(progressSummary("按 record 模式开始生成")).toContain("保存记录");
   });
+  it("首次检查与最终结果分开，按实际修复的条目数统计", () => {
+    const markup = renderToStaticMarkup(createElement(TimelinePanel, { state: {
+      ...initialGenerateState, status: "done",
+      terminal: { kind: "done", seq: 6, versionId: "preview", stats: { fields: 2, errors: 0, repairs: 2, ms: 600 } },
+      fieldErrors: [{seq: 1, index: 0, id: "sample", raw: "", codes: ["E_SCORE_SUM"], resolvedBySeq: 3}],
+      thinking: [{seq: 2, kind: "summary", delta: "校验完成：0 个节点通过，2 行失败"}],
+      repairs: [{seq: 4, id: "sample", round: 1, status: "fixed", codesBefore: ["E_SCORE_SUM"], codesAfter: []}],
+    } }));
+    expect(markup).toContain("初次检查时有 2 项未通过");
+    expect(markup).toContain("已修复 2 项");
+    expect(markup).not.toMatch(/请|题目分值之和|修复 2 轮|仍有|需修正/u);
+    expect(progressSummary("校验完成：7 个节点通过，0 行失败")).toBe("题目和分节共 7 项，均通过初次检查。");
+    expect(progressSummary("蓝图共 8 题，已按 3 批并行生成以缩短耗时")).toBe("计划共 8 题，正在分 3 批生成。");
+  });
+
   it("未命中时说明两种选择，不把原始诊断信息直接交给教师", () => {
     const text = generationFailure("llm_config", "回放未命中，请用 LLM_MODE=mock 或 record");
     expect(text).toContain("离线演示");

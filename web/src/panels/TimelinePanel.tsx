@@ -90,8 +90,10 @@ export function TimelinePanel({
 
         {timeline.stats === null ? null : (
           <p className="mt-2 mb-0 text-xs text-muted">
-            生成 {state.fields.filter(field => field.node.type !== "section").length} 题 · 未通过检查 {timeline.stats.errors} 项 · 修复{" "}
-            {timeline.stats.repairs} 轮 · 共用时 {formatMs(timeline.stats.ms)}
+            已生成 {state.fields.filter(field => field.node.type !== "section").length} 题
+            {timeline.stats.repairs > 0 && ` · 已修复 ${timeline.stats.repairs} 项`}
+            {timeline.stats.errors > 0 && ` · 仍有 ${timeline.stats.errors} 项未通过检查`}
+            {" · 用时 "}{formatMs(timeline.stats.ms)}
           </p>
         )}
 

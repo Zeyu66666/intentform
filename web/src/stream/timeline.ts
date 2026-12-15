@@ -64,7 +64,7 @@ export interface TimelineRepairItem {
   readonly id: string;
   readonly round: 1 | 2;
   readonly status: "fixed" | "failed";
-  /** 显示修复轮次、问题和结果。 */
+  /** 只有仍需教师处理的问题才显示操作建议。 */
   readonly text: string;
 }
 
@@ -139,10 +139,12 @@ export function formatMs(ms: number): string {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
-export function repairText(entry: RepairEntry): string {
-  const describe = (codes: readonly ErrorCode[]): string => codes.map(code => QUESTION_ISSUE[code]).join("，");
-  const outcome = entry.status === "fixed" ? "已修复" : `仍需处理 · ${describe(entry.codesAfter)}`;
-  return `第 ${entry.round} 轮 · ${describe(entry.codesBefore)} → ${outcome}`;
+export function repairText(entry: RepairEntry, retried = false): string {
+  const prefix = `第 ${entry.round} 轮`;
+  if (entry.status === "fixed") return `${prefix} · 已修复`;
+  if (retried) return `${prefix} · 未完全修复，已再次尝试`;
+  const remaining = entry.codesAfter.map(code => QUESTION_ISSUE[code]).join("，");
+  return `${prefix} · ${remaining || "请检查题目内容"}`;
 }
 
 function errorItem(entry: FieldErrorEntry): TimelineErrorItem {
@@ -151,7 +153,7 @@ function errorItem(entry: FieldErrorEntry): TimelineErrorItem {
     index: entry.index,
     id: entry.id === "" ? `#${entry.index}` : entry.id,
     codes: entry.codes,
-    hints: entry.codes.map((code) => QUESTION_ISSUE[code]),
+    hints: entry.resolvedBySeq === null ? entry.codes.map(code => QUESTION_ISSUE[code]) : [],
     resolved: entry.resolvedBySeq !== null,
   };
 }
@@ -251,13 +253,14 @@ export function buildTimeline(state: GenerateState): Timeline {
 
   for (const entry of state.fieldErrors) at(entry.seq).errors.push(errorItem(entry));
 
+  const retryIds = new Set(state.repairs.filter(entry => entry.round === 2).map(entry => entry.id));
   for (const entry of state.repairs) {
     at(entry.seq).repairs.push({
       seq: entry.seq,
       id: entry.id,
       round: entry.round,
       status: entry.status,
-      text: repairText(entry),
+      text: repairText(entry, entry.round === 1 && retryIds.has(entry.id)),
     });
   }
 
@@ -318,7 +321,9 @@ export function buildTimeline(state: GenerateState): Timeline {
       stage.summaries.length > 0 ||
       stage.reasoning !== "" ||
       stage.fields.length > 0 ||
-      stage.errors.length > 0,
+      stage.errors.length > 0 ||
+      stage.repairs.length > 0 ||
+      stage.usages.length > 0,
   );
 
   const lastMark = marks[marks.length - 1];

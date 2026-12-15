@@ -90,18 +90,18 @@ describe("buildTimeline", () => {
     expect(generate?.fields[1]?.tMs).toBe(1_740);
   });
 
-  it("field_error 带 ERROR_HINTS 文案而不是裸码，且标记已解决", () => {
+  it("已解决的问题保留原始记录，去掉过期的操作提示", () => {
     const generate = timeline.stages[2];
     const [error] = generate?.errors ?? [];
     expect(error?.codes).toEqual(["E_ANSWER_MISSING"]);
-    expect(error?.hints[0]).toContain("请补全答案并检查允许误差");
+    expect(error?.hints).toEqual([]);
     expect(error?.resolved).toBe(true);
     expect(error?.id).toBe("q-axis");
   });
 
-  it("repair 显示「第 N 轮：E_X → 已修复」", () => {
+  it("修复结果无需教师再次修改", () => {
     const generate = timeline.stages[2];
-    expect(generate?.repairs[0]?.text).toBe("第 1 轮 · 请补全答案并检查允许误差 → 已修复");
+    expect(generate?.repairs[0]?.text).toBe("第 1 轮 · 已修复");
   });
 
   it("usage 挂到对应阶段", () => {
@@ -212,7 +212,21 @@ describe("repairText", () => {
         codesAfter: ["E_OPTIONS_INVALID"],
         status: "failed",
       }),
-    ).toBe("第 2 轮 · 请补全答案并检查允许误差 → 仍需处理 · 请填写 2 至 8 个互不重复的选项");
+    ).toBe("第 2 轮 · 请填写 2 至 8 个互不重复的选项");
+  });
+
+  it("再次尝试后只在最后一轮给出处理建议", () => {
+    const timeline = buildTimeline({
+      ...initialGenerateState,
+      repairs: [
+        { seq: 1, id: "first", round: 1, status: "failed", codesBefore: ["E_SCORE_SUM", "E_OPTIONS_INVALID"], codesAfter: ["E_SCORE_SUM"] },
+        { seq: 2, id: "other", round: 1, status: "failed", codesBefore: ["E_ANSWER_MISSING"], codesAfter: ["E_ANSWER_MISSING"] },
+        { seq: 3, id: "first", round: 2, status: "fixed", codesBefore: ["E_SCORE_SUM"], codesAfter: [] },
+      ],
+    });
+    expect(timeline.stages[0]?.repairs.map(entry => entry.text)).toEqual([
+      "第 1 轮 · 未完全修复，已再次尝试", "第 1 轮 · 请补全答案并检查允许误差", "第 2 轮 · 已修复",
+    ]);
   });
 });
 

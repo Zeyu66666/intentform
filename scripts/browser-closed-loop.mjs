@@ -1175,7 +1175,8 @@ async function main() {
         "var el = byTestId('data-source'); return el === null ? '' : el.textContent.trim();",
       );
       const timeline = await page.text();
-      must(timeline.includes("已修复"), "时间线里没有修复记录（mock 必然有一次）");
+      must(timeline.includes("已修复 1 项"), "生成进度没有正确统计已修复的题目");
+      must(!timeline.includes("请重新选择这道题考查的能力"), "已修复后仍提示教师手动修改");
       // R-06 的界面级证据：时间线里必须真的出现 plan 阶段与蓝图摘要。
       must(timeline.includes("已确认出题计划"), "时间线里没有蓝图摘要（plan 阶段没发生）");
 
