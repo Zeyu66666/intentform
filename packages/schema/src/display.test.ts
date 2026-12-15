@@ -35,6 +35,29 @@ describe("旧演示卷显示", () => {
     expect(itemForDisplay({ ...item, title: "模拟实验（补齐）：解释数据" }).title).toBe("模拟实验（补齐）：解释数据");
   });
 
+  it("同卷中的自编题保留原文，旧分节和问卷恢复正文", () => {
+    const section = { type: "section", id: "sec_survey", title: "第二次反馈（mock 改写）（mock 改写）",
+      description: "mock 模式输出，仅用于联调" };
+    const custom = { id: "lesson", type: "short", title: "软件测试中解释（mock 改写）", required: true };
+    const form = formSchema.parse({
+      meta: { title: "软件测试", kind: "survey", version: 1, objectives: [] },
+      items: [section, custom, { ...custom, id: "s_suggest", title: "还有什么建议？（mock 改写）" }],
+    });
+    const display = formForDisplay(form);
+    expect(display.items.map(item => item.title)).toEqual(["第二次反馈", custom.title, "还有什么建议？"]);
+    expect(publicView(form).items.map(item => item.title)).toEqual(display.items.map(item => item.title));
+    expect(display.items[1]).toBe(form.items[1]);
+    expect(formForDisplay(display)).toBe(display);
+  });
+
+  it("旧换题与改题叠加时清除两种标记，未套用模板的标题保持原样", () => {
+    const original = "若 $2x+1=7$，则 $x=$ ____。";
+    const lesson = { ...sample, id: "lesson", explanation: "请验算。", title: "函数（补齐）：" + original + "（mock 改写）" };
+    expect(itemForDisplay(lesson).title).toBe(original);
+    const own = { ...lesson, title: "软件测试（补齐）：解释（mock 改写）" };
+    expect(itemForDisplay(own)).toBe(own);
+  });
+
   it("旧演示修复和换题标记均不进入题面", () => {
     expect(itemForDisplay({ ...sample, id: "q_repair_demo", title: "示例单选题（故意写坏）：计算乘积" }).title).toBe("计算乘积");
     expect(itemForDisplay({ ...sample, title: "第 2 题 · kp_general（重生成）：若 $2x+1=7$，则 $x=$ ____。" }).title)

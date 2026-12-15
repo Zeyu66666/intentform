@@ -503,16 +503,19 @@ export async function handlePatchForm(ctx: RouteContext): Promise<void> {
 
   // 两种请求形状在这里归一：受限 op 直接过 applyPatch；RFC 6902 先翻译回受限 op。
   // 翻译失败不写库、不产生版本，错误定位到具体第几条 JSON Patch。
+  // 以编辑页实际显示的正文为新草稿起点。修改或删除旧演示说明后也不让旧标题复现。
+  // 只在有实际改动时追加版本，历史版本及发布内容保持不变。
+  const editable = formForDisplay(base.schema);
   const payload = patchFormPayloadOf(parsed.data);
   let ops: readonly PatchOp[];
   if (payload.kind === "json-patch") {
-    const translated = translateJsonPatch(base.schema, payload.ops);
+    const translated = translateJsonPatch(editable, payload.ops);
     if (!translated.ok) {
       const first = translated.errors[0];
       sendApiError(
         ctx.res,
         "bad_request",
-        `通用 Patch 未通过校验：${first?.message ?? "无法翻译为受限改动"}`,
+        `未能应用修改。${first?.message ?? "请检查修改内容"}`,
       );
       return;
     }
@@ -525,7 +528,7 @@ export async function handlePatchForm(ctx: RouteContext): Promise<void> {
     return;
   }
 
-  const applied = applyPatch(base.schema, ops);
+  const applied = applyPatch(editable, ops);
   if (!applied.ok) {
     sendApiError(ctx.res, "bad_request", applied.errors[0]?.message ?? "修改未保存，请检查题目内容");
     return;
@@ -561,11 +564,12 @@ export async function handlePatchForm(ctx: RouteContext): Promise<void> {
   // 新改动绕过的旧版本重新拨回来，历史看起来像分叉。
   clearRedo(ctx.db, form.id);
   setDraftVersion(ctx.db, form.id, appended.id, now);
-  if (parsed.data.title !== undefined && parsed.data.title !== form.title) {
+  const nextTitle = parsed.data.title ?? demoTitleForDisplay(form.title, base.schema);
+  if (nextTitle !== form.title) {
     updateFormTitle(ctx.db, {
       teacherId: form.teacher_id,
       formId: form.id,
-      title: parsed.data.title,
+      title: nextTitle,
       updatedAt: now,
     });
   }

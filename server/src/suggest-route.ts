@@ -106,12 +106,13 @@ export async function handleSuggestPatch(ctx: RouteContext): Promise<void> {
   }
   const config = ctx.llm.config;
 
+  // 新建议以编辑页的正文为准，录制与回放仍走同一套原始输入。
+  const editable = config.mode === "mock" || config.mode === "live" ? formForDisplay(schema) : schema;
   let result;
   try {
     result = await suggestPatch({
       config,
-      // 演示改题必须基于教师正在看的正文，旧录像仍按原始输入寻址。
-      schema: config.mode === "mock" ? formForDisplay(schema) : schema,
+      schema: editable,
       instruction: parsed.data.instruction,
       ...(target === undefined ? {} : { targetItemId: target }),
     });
@@ -144,7 +145,7 @@ export async function handleSuggestPatch(ctx: RouteContext): Promise<void> {
   }
 
   // 套用后的表单只用于算 issues，不落库。
-  const applied = applyPatch(schema, result.ops);
+  const applied = applyPatch(editable, result.ops);
   const source: SuggestPatchResponse["source"] = result.source;
   const scope: SuggestScope = target === undefined ? { kind: "form" } : { kind: "item", itemId: target };
   const response: SuggestPatchResponse = {

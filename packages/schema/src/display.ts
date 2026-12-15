@@ -16,6 +16,14 @@ const SAMPLE_STEMS = new Map([
   ["q_short", "示例简答题："],
 ]);
 
+const SURVEY_STEMS = new Map([
+  ["s_feedback", "这次课程最有收获的一点是什么？"],
+  ["s_confidence", "你对本章内容的掌握信心有多大？"],
+  ["s_suggest", "还有什么建议？"],
+]);
+
+const OLD_EDIT = /(?:（mock 改写）)+$/u;
+
 const REGENERATED_STEMS = new Set([
   "你对本节掌握程度如何？",
   "你希望重点复习哪些内容？",
@@ -33,26 +41,29 @@ const REGENERATED_STEMS = new Set([
 
 function isDemoSection(item: FormItem): boolean {
   return item.type === "section" && (item.id === "sec_main" || item.id === "sec_survey")
-    && item.description === OLD_SECTION_NOTE;
+    && (item.description === OLD_SECTION_NOTE ||
+      (item.description === OLD_EXPLANATION && OLD_EDIT.test(item.title)));
 }
 
-export function itemForDisplay(item: FormItem, inDemo = false): FormItem {
+export function itemForDisplay(item: FormItem): FormItem {
+  const clean = item.title.replace(OLD_EDIT, "");
   if (isDemoSection(item) && item.type === "section") {
-    const title = /^模拟(?:表单|问卷)：/u.test(item.title)
+    const title = !clean.trim() || /^模拟(?:表单|问卷)：/u.test(clean)
       ? item.id === "sec_main" ? "基础练习" : "课程反馈"
-      : item.title;
+      : clean;
     return { ...item, title, description: "本页使用演示题目。" };
   }
   const explanation = "explanation" in item ? item.explanation : undefined;
   const prefix = SAMPLE_STEMS.get(item.id);
   const sample = prefix !== undefined && item.title.startsWith(prefix);
   let title = item.title;
-  if (sample || inDemo || explanation === OLD_EXPLANATION) {
-    title = title.replace(/(?:（mock 改写）)+$/u, "");
+  // 同一试卷可以混有演示题与自编题，不能根据其他题的来源删掉教学文字。
+  if (sample || SURVEY_STEMS.get(item.id) === clean || explanation === OLD_EXPLANATION || explanation === OLD_PLACEHOLDER) {
+    title = clean;
     if (sample && title.length > prefix.length) title = title.slice(prefix.length);
   }
   // 旧版离线换题的固定前缀，同时要求命中当时的题干，保留普通教学文字。
-  const oldStem = /（(?:重生成|补齐)）：(.+)$/u.exec(title)?.[1];
+  const oldStem = /（(?:重生成|补齐)）：(.+)$/u.exec(clean)?.[1];
   if (oldStem && REGENERATED_STEMS.has(oldStem)) title = oldStem;
   if (explanation === OLD_PLACEHOLDER && /（(?:remember|understand|apply|analyze|evaluate|create)）练习$/u.test(title)) {
     title = "演示练习（题干待补充）";
@@ -80,8 +91,7 @@ export function demoTitleForDisplay(title: string, schema: FormSchema): string {
 }
 
 export function formForDisplay(schema: FormSchema): FormSchema {
-  const section = schema.items.find(isDemoSection);
-  const items = schema.items.map(item => itemForDisplay(item, section !== undefined));
+  const items = schema.items.map(itemForDisplay);
   if (items.every((item, index) => item === schema.items[index])) return schema;
   const title = demoTitleForDisplay(schema.meta.title, schema);
   return { ...schema, meta: { ...schema.meta, title }, items };

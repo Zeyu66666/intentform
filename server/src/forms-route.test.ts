@@ -102,6 +102,17 @@ describe("GET /api/forms 与详情", () => {
     });
     expect(suggestion.status).toBe(200);
     expect(JSON.stringify(suggestion.json)).not.toMatch(/mock 改写|示例简答题|旧需求/u);
+    const edited = await call<PatchFormResponse>(app, "PATCH", url, {
+      cookie, body: { baseVersionId: old.json.version.id, ops: [
+        { op: "setExplanation", itemId: "sec_main", explanation: "请写出解题步骤。" },
+        { op: "setStem", itemId: "q_short", title: "写出计算步骤。" },
+      ] },
+    });
+    expect(edited.status).toBe(200);
+    expect(edited.json.form.title).toBe("基础练习");
+    expect(edited.json.schema.meta.title).toBe("基础练习");
+    expect(edited.json.schema.items[0]).toMatchObject({ title: "基础练习", description: "请写出解题步骤。" });
+    expect(JSON.stringify(edited.json)).not.toMatch(/mock|示例简答题|旧需求|联调/u);
     const row = app.db.prepare<[string], { schema_json: string }>("SELECT schema_json FROM form_versions WHERE id = ?")
       .get(old.json.version.id);
     expect(row?.schema_json).toContain("mock 改写");
