@@ -1592,6 +1592,9 @@ async function main() {
       );
       must(saveButtons === 1, `批改面板应只有一个保存按钮，实际 ${String(saveButtons)} 个`);
 
+      const countRefreshes = () => page.evaluate(`return performance.getEntriesByType("resource")
+        .filter(entry => entry.name.endsWith("/submissions")).length;`);
+      const refreshesBefore = await countRefreshes();
       const scrollBeforeSave = await page.evaluate(
         "var b = byTestId('grade-save-all'); if (b === null) return -1; b.scrollIntoView({ block: 'center' }); return window.scrollY;",
       );
@@ -1616,13 +1619,27 @@ async function main() {
         `批完之后不应再有待批改提示，实际 ${JSON.stringify(cells)}`,
       );
       // 保存后的刷新不能卸载表格，否则浏览器会把滚动位置丢回页面顶部。
-      const scrollAfterSave = await page.evaluate("return window.scrollY");
+      await waitFor(async () => (await countRefreshes()) > refreshesBefore,
+        "批改后重新读取提交记录", 10_000);
+      const scrollAfterSave = await page.evaluate(`return new Promise(resolve => requestAnimationFrame(() =>
+        requestAnimationFrame(() => resolve(window.scrollY))));`);
       must(
-        scrollBeforeSave < 0 || scrollAfterSave >= scrollBeforeSave - 60,
+        scrollBeforeSave > 0 && Math.abs(scrollAfterSave - scrollBeforeSave) <= 60,
         `保存批改后页面跳回顶部：before=${String(scrollBeforeSave)} after=${String(scrollAfterSave)}`,
       );
       artifacts.push(await page.screenshot("08-graded.png"));
-      return { gradedScore: 4, firstRowCells: cells, answerSeen: answerText.length };
+      must((await page.tap('[data-testid="grade-close"]')).ok, "不能收起已批改的答卷");
+      must((await page.tap('[data-testid^="dash-regrade-"]')).ok, "批改完成后不能重新查看分数");
+      await waitFor(async () => page.evaluate("return document.querySelector('[data-testid^=grade-input]')?.value === '4'"),
+        "重新打开后显示实际保存的分数", 10_000);
+      must((await page.evaluate(`return setValue('[data-testid^="grade-input"]', "3");`)).ok, "改分失败");
+      const previous = await countRefreshes();
+      must((await page.tap('[data-testid="dash-refresh"]')).ok, "无法刷新看板");
+      await waitFor(async () => (await countRefreshes()) > previous, "同一表单刷新完成", 10_000);
+      must(await page.evaluate(`return new Promise(resolve => requestAnimationFrame(() =>
+        requestAnimationFrame(() => resolve(document.querySelector('[data-testid^=grade-input]')?.value === '3'))));`),
+        "刷新后丢失了老师还没有保存的分数");
+      return { gradedScore: 4, firstRowCells: cells, answerSeen: answerText.length, scrollBeforeSave, scrollAfterSave };
     });
 
     // 8) 编辑器 + 一句话改：省赛 R-03 的界面级证据
@@ -2486,6 +2503,7 @@ async function main() {
         "批改面板出现 AI 辅助评分按钮",
         20_000,
       );
+      must((await page.evaluate(`return setValue('[data-testid^="grade-input"]', "1");`)).ok, "填写人工分失败");
       const asked = await page.tap('[data-testid^="grade-ai-"]');
       must(asked.ok === true, `点不到 AI 辅助评分：${JSON.stringify(asked)}`);
       const suggestion = await waitFor(
@@ -2498,6 +2516,14 @@ async function main() {
         "出现 AI 建议分与理由",
         20_000,
       );
+      must(await page.evaluate("return document.querySelector('[data-testid^=grade-input]')?.value === '1'"),
+        "AI 建议覆盖了老师刚填的分数");
+      const proposed = suggestion.match(/建议\s*([0-9.]+)\s*分/u)?.[1];
+      must(proposed !== undefined, "没有看到建议分");
+      if (proposed === "1") await page.evaluate(`return setValue('[data-testid^="grade-input"]', "2");`);
+      must((await page.tap('[data-testid^="grade-apply-"]')).ok, "无法采用建议分");
+      await waitFor(async () => page.evaluate(`return document.querySelector('[data-testid^=grade-input]')?.value === ${JSON.stringify(proposed)}`),
+        "老师确认后才填入建议分", 10_000);
       const saved = await page.evaluate("return document.querySelector('[data-testid=grade-saved]') !== null;");
       must(saved === false, "AI 建议不应自动保存");
       artifacts.push(await page.screenshot(nextArtifactName("ai-grading")));

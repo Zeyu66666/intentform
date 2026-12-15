@@ -88,7 +88,7 @@ type FormsState =
 type SubmissionsState =
   | { readonly status: "idle" }
   | { readonly status: "loading" }
-  | { readonly status: "ready"; readonly data: SubmissionsResponse }
+  | { readonly status: "ready"; readonly data: SubmissionsResponse; readonly refreshFailed?: boolean }
   | { readonly status: "error"; readonly failure: ApiFailure };
 
 export function DashboardPage({ formId }: { readonly formId: string | null }): JSX.Element {
@@ -138,11 +138,13 @@ export function DashboardPage({ formId }: { readonly formId: string | null }): J
     }
     void api.submissions(selectedId).then((outcome) => {
       if (cancelled) return;
-      setSubmissionsState(
-        outcome.ok
-          ? { status: "ready", data: outcome.data }
-          : { status: "error", failure: outcome.failure },
-      );
+      setSubmissionsState(current => {
+        if (outcome.ok) return { status: "ready", data: outcome.data };
+        if (current.status === "ready" && (outcome.failure.status === null || outcome.failure.status >= 500)) {
+          return { ...current, refreshFailed: true };
+        }
+        return { status: "error", failure: outcome.failure };
+      });
     });
     return () => {
       cancelled = true;
@@ -198,14 +200,21 @@ export function DashboardPage({ formId }: { readonly formId: string | null }): J
           />
 
           <SubmissionsSection
-            state={submissionsState}
+            state={loadedSubmissionsFormRef.current === selected.id ? submissionsState : { status: "loading" }}
             form={selected}
             api={api}
             gradingId={gradingId}
             onToggleGrading={(submissionId) => {
               setGradingId((current) => (current === submissionId ? null : submissionId));
             }}
-            onGraded={() => {
+            onGraded={(graded) => {
+              // 先用批改返回的实际分数更新这一行，汇总刷新失败也能继续改分。
+              setSubmissionsState(current => {
+                if (current.status !== "ready") return current;
+                const rows = current.data.rows.map(row =>
+                  row.submissionId === graded.submissionId ? { ...row, ...graded } : row);
+                return { ...current, data: { ...current.data, rows } };
+              });
               setReloadToken((token) => token + 1);
             }}
           />
@@ -215,14 +224,15 @@ export function DashboardPage({ formId }: { readonly formId: string | null }): J
             formId={selected.id}
             api={api}
             rosterStatus={
-              submissionsState.status === "ready" ? submissionsState.data.rosterStatus : undefined
+              loadedSubmissionsFormRef.current === selected.id && submissionsState.status === "ready"
+                ? submissionsState.data.rosterStatus : undefined
             }
             onRosterUpdated={() => {
               setReloadToken((token) => token + 1);
             }}
           />
 
-          <SettingsRow formId={selected.id} kind={selected.kind} api={api} />
+          <SettingsRow key={selected.id} formId={selected.id} kind={selected.kind} api={api} />
         </>
       )}
     </main>
@@ -750,7 +760,7 @@ function SubmissionsSection({
   readonly api: TeacherApi;
   readonly gradingId: string | null;
   readonly onToggleGrading: (submissionId: string) => void;
-  readonly onGraded: () => void;
+  readonly onGraded: (graded: SubmissionRow) => void;
 }): JSX.Element {
   if (state.status === "loading" || state.status === "idle") {
     return <LoadingCard text="正在加载提交记录…" />;
@@ -776,6 +786,9 @@ function SubmissionsSection({
 
   return (
     <div className="mt-3 flex flex-col gap-2">
+      {state.refreshFailed ? (
+        <p role="alert" className="m-0 text-sm text-danger">刷新失败，统计可能还没更新。请检查网络后点击「刷新数据」。</p>
+      ) : null}
       <StatsGrid
         stats={stats}
         rows={rows}
@@ -1116,14 +1129,14 @@ function RecordsCard({
   readonly api: TeacherApi;
   readonly gradingId: string | null;
   readonly onToggleGrading: (submissionId: string) => void;
-  readonly onGraded: () => void;
+  readonly onGraded: (graded: SubmissionRow) => void;
 }): JSX.Element {
   const [redactCsv, setRedactCsv] = useState(false);
   const gradingRow = gradingId === null ? null : (rows.find((row) => row.submissionId === gradingId) ?? null);
   const hasManualItems = shortItems.length > 0;
   const showRosterCol =
     rosterStatus?.enabled === true || rows.some((row) => row.rosterLabel !== undefined);
-  const tableColSpan = (isSurvey ? 1 : 3) + (showRosterCol ? 1 : 0);
+  const tableColSpan = (isSurvey ? 1 : hasManualItems ? 3 : 2) + (showRosterCol ? 1 : 0);
 
   return (
     <section className="rounded-md border border-line bg-surface">
@@ -1186,9 +1199,9 @@ function RecordsCard({
                     <th scope="col" className="px-3 py-2 text-right font-medium">
                       得分
                     </th>
-                    <th scope="col" className="px-3 py-2 text-right font-medium">
+                    {hasManualItems ? <th scope="col" className="px-3 py-2 text-right font-medium">
                       简答
-                    </th>
+                    </th> : null}
                   </>
                 )}
               </tr>
@@ -1223,24 +1236,21 @@ function RecordsCard({
                           <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-ink">
                             {rowScoreText(row)}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2 text-right">
-                            {needsGrading(row) ? (
+                          {hasManualItems ? (
+                            <td className="whitespace-nowrap px-3 py-2 text-right">
                               <button
                                 type="button"
-                                data-testid={`dash-grade-${row.submissionId}`}
+                                data-testid={`${needsGrading(row) ? "dash-grade" : "dash-regrade"}-${row.submissionId}`}
+                                aria-expanded={gradingId === row.submissionId}
                                 className="min-h-[44px] rounded-sm border border-accent px-3 text-sm text-accent transition-colors hover:bg-accent hover:text-white"
                                 onClick={() => {
                                   onToggleGrading(row.submissionId);
                                 }}
                               >
-                                {gradingId === row.submissionId ? "收起批改" : "批改"}
+                                {gradingId === row.submissionId ? "收起批改" : needsGrading(row) ? "批改" : "查看或改分"}
                               </button>
-                            ) : (
-                              <span className="text-xs text-muted">
-                                {pendingLabel(row.pendingScore, hasManualItems)}
-                              </span>
-                            )}
-                          </td>
+                            </td>
+                          ) : null}
                         </>
                       )}
                     </tr>
@@ -1357,16 +1367,4 @@ function stampParts(iso: string): { readonly date: string; readonly time: string
   const space = stamp.indexOf(" ");
   if (space < 0) return { date: stamp, time: "" };
   return { date: stamp.slice(0, space), time: stamp.slice(space + 1) };
-}
-
-/**
- * 批完的标记。
- *
- * 「已批完」只有在**这张表确实有需要人工批改的题**时才有信息量；一份纯客观题的表
- * 每行都挂个「已批完」，等于告诉教师「这里有东西要批、已经批完了」，而实际上从来没有。
- * 省赛 R-02 加人工批改时踩到过这个措辞问题，所以判定改成两段：有简答分值才算「批完」。
- */
-function pendingLabel(pendingScore: number, hasManualItems: boolean): string {
-  if (!hasManualItems) return "";
-  return pendingScore > 0 ? "" : "已批完";
 }
