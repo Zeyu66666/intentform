@@ -12,6 +12,8 @@ import {
   compareFillAnswer,
   fillInstructionsByBlank,
   fractionRule,
+  fractionCandidateAllowed,
+  missingPositiveSign,
   type FillMode,
   parseDisputePayload,
   type AnswerDisputePayload,
@@ -108,12 +110,17 @@ export function disputeAction(item: FormItem, payload: AnswerDisputePayload): Di
   for (const [i, answer] of item.answer.entries()) {
     const candidate = next[i] ?? "";
     const mode = item.fillModes?.[i] ?? "text";
+    const instruction = instructions[i] ?? item.title;
+    if (candidate !== answer && (!fractionCandidateAllowed(instruction,candidate) ||
+        missingPositiveSign(instruction,candidate,instructions.length))) {
+      return { kind: "editFirst", reason: "建议答案可能不符合这空的书写要求，请先核对答案" };
+    }
     if (compareFillAnswer([answer], [candidate], [mode])) {
       modes.push(mode);
     } else if ((mode === "text" || mode === "decimal") && compareExplicitFill(answer, candidate, "rational")) {
-      const instruction = instructions[i] ?? item.title;
       const rule = fractionRule(instruction);
-      if (rule === "precision" || rule === "noFraction" || (!rule && restricted.test(instruction)) ||
+      if (rule === "precision" || rule === "noFraction" || rule === "fractionOnly" || rule === "conflict" ||
+          (!rule && restricted.test(instruction)) ||
           /^[+-]?0\d/u.test(answer.trim()) ||
           (rule === "reducedRational" && !compareExplicitFill(answer,candidate,rule))) {
         return { kind: "editFirst", reason: "题目可能限定了书写格式，请先检查判分方式" };

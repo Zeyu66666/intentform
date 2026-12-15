@@ -261,7 +261,8 @@ describe("applySuggestedAnswer", () => {
 });
 
 describe("等值建议", () => {
-  it.each(["不允许分数","不可写成分数","只接受小数","请不要填写分数","分数不计分","分数形式不得分","保留一位小数，等值分数也视为正确"])(
+  it.each(["不允许分数","不可写成分数","只接受小数","请不要填写分数","分数不计分","分数形式不得分","保留一位小数，等值分数也视为正确",
+    "只接受最简分数","只允许填写分数","只允许写成小数","小数和分数均不可","只能填小数，允许分数"])(
     "老师没有明确放宽格式时，不要放开分数判分 %s", title => {
       const item = {...FILL_ITEM,type:"fill",title:"结果为____，"+title,answer:["0.5"],fillModes:["decimal"]} as const;
       const payload = {verdict:"disagree",itemType:"fill",suggestedAnswer:["1/2"]} as const;
@@ -270,6 +271,14 @@ describe("等值建议", () => {
     },
   );
 
+  it.each([["只接受最简分数","1/2","0.75"],["只接受最简分数","1/2","6/8"],
+    ["不允许填写分数","0.5","3/4"],["允许小数或最简分数","0.5","6/8"],
+    ["正号不可省略","+2","3"]])("数值发生变化也要遵守格式 · %s", (title,answer,candidate) => {
+    const item = { ...FILL_ITEM,type:"fill",title,answer:[answer] } as const;
+    const payload = { verdict:"disagree",itemType:"fill",suggestedAnswer:[candidate] } as const;
+    expect(disputeAction(item,payload).kind).toBe("editFirst");
+    expect(applySuggestedAnswer(item,payload)).toBe(item);
+  });
   it("老师允许小数或最简分数，只能接受已约分的分数", () => {
     const item = {...FILL_ITEM,type:"fill",title:"结果为____，可写成小数或最简分数",answer:["0.5"],fillModes:["decimal"]} as const;
     const payload = {verdict:"disagree",itemType:"fill",suggestedAnswer:["1/2"]} as const;
