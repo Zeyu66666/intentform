@@ -65,10 +65,10 @@ export const LLM_MODES = ["live", "record", "replay", "mock"] as const;
 export type LlmModeName = (typeof LLM_MODES)[number];
 
 export const LLM_MODE_LABELS: Readonly<Record<LlmModeName, string>> = {
-  live: "真实调用（live）",
-  record: "真实调用并录制（record）",
-  replay: "回放录像（replay，不联网）",
-  mock: "内置演示数据（mock，不联网）",
+  live: "在线生成",
+  record: "在线生成并保存记录",
+  replay: "回放已有记录",
+  mock: "离线演示",
 };
 
 /** 上游推理强度（OpenAI 兼容 `reasoning_effort`）；`default` 表示省略该字段，交由模型默认策略。 */
@@ -77,10 +77,10 @@ export const LLM_REASONING_EFFORTS = ["default", "low", "medium", "high"] as con
 export type LlmReasoningEffort = (typeof LLM_REASONING_EFFORTS)[number];
 
 export const LLM_REASONING_EFFORT_LABELS: Readonly<Record<LlmReasoningEffort, string>> = {
-  default: "跟随模型默认（不传）",
-  low: "低（low）",
-  medium: "中（medium · 推荐）",
-  high: "高（high）",
+  default: "使用模型默认设置",
+  low: "低",
+  medium: "中",
+  high: "高",
 };
 
 /** 搜索端点只接受 http/https；空串表示「不配置搜索」。 */

@@ -62,7 +62,7 @@ export function mapLoginOutcome(
   return {
     kind: "failed",
     message: describeFailure(outcome.failure, {
-      notFound: "登录接口不存在（服务端可能没启动）",
+      notFound: "登录服务暂不可用，请稍后再试",
       // 401 不覆盖：服务端给的是"邮箱或密码不正确"这类可读文案，直接显示。
       unauthorized: attemptedEmail === "" ? "请输入邮箱与密码" : outcome.failure.message,
     }),

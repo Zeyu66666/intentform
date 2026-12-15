@@ -141,7 +141,7 @@ export function SettingsPage({
         if (!outcome.ok) {
           if (!options.silentError) {
             setModelsError(
-              describeFailure(outcome.failure, { notFound: "拉取模型接口不存在" }),
+              describeFailure(outcome.failure, { notFound: "暂时无法获取模型列表，请手动输入模型名称" }),
             );
           }
           return;
@@ -153,7 +153,7 @@ export function SettingsPage({
           setActiveOptionIndex(-1);
           setDropdownOpen(outcome.data.models.length > 0);
           if (outcome.data.models.length === 0) {
-            setModelsError("端点返回了空模型列表，请手动输入模型名。");
+            setModelsError("未找到可用模型，请手动输入模型名称。");
           }
         }
       });
@@ -206,7 +206,7 @@ export function SettingsPage({
       }
       const outcome = loaded.outcome;
       if (!outcome.ok) {
-        setLoad({ status: "error", message: describeFailure(outcome.failure, { notFound: "设置接口不存在" }) });
+        setLoad({ status: "error", message: describeFailure(outcome.failure, { notFound: "暂时无法读取或保存设置，请稍后重试" }) });
         return;
       }
       applySettings(outcome.data);
@@ -247,7 +247,7 @@ export function SettingsPage({
       if (!aliveRef.current) return;
       setBusy(false);
       if (!outcome.ok) {
-        setNotice({ tone: "error", text: describeFailure(outcome.failure, { notFound: "设置接口不存在" }) });
+        setNotice({ tone: "error", text: describeFailure(outcome.failure, { notFound: "暂时无法读取或保存设置，请稍后重试" }) });
         return;
       }
       setLoad({ status: "ready", settings: outcome.data });
@@ -259,7 +259,7 @@ export function SettingsPage({
       setSearchBaseUrl(outcome.data.searchBaseUrl);
       setApiKey("");
       setSearchApiKey("");
-      setNotice({ tone: "success", text: "已应用；下一条模型请求立即使用新配置。" });
+      setNotice({ tone: "success", text: "新设置已应用。" });
       if (
         outcome.data.mode === "mock" ||
         outcome.data.mode === "replay" ||
@@ -301,12 +301,12 @@ export function SettingsPage({
     <main className={PAGE}>
       <h1 className="m-0 text-lg font-semibold text-ink">模型设置</h1>
       <p className="m-0 mt-1 text-sm text-muted">
-        只影响当前服务进程，不写 <code>.env</code>；重启后回到启动配置。
+        保存后立即生效，服务重启后恢复原设置。
       </p>
 
       <section className="mt-3 flex flex-col gap-3 rounded-md border border-line bg-surface p-3" data-testid="llm-settings">
         <label className="flex flex-col gap-1 text-sm text-ink">
-          运行模式
+          生成方式
           <select
             data-testid="llm-mode"
             className={INPUT}
@@ -325,7 +325,7 @@ export function SettingsPage({
         </label>
 
         <label className="flex flex-col gap-1 text-sm text-ink">
-          API 端点
+          模型服务地址
           <input
             data-testid="llm-base-url"
             className={INPUT}
@@ -350,7 +350,7 @@ export function SettingsPage({
               disabled={!canEdit || busy || modelsLoading}
               onClick={handleManualFetchModels}
             >
-              {modelsLoading ? "拉取中…" : "拉取模型"}
+              {modelsLoading ? "正在获取…" : "获取列表"}
             </button>
           </div>
           <div className="relative">
@@ -501,7 +501,7 @@ export function SettingsPage({
         </label>
 
         <label className="flex flex-col gap-1 text-sm text-ink">
-          API Key
+          模型密钥（API Key）
           <input
             data-testid="llm-api-key"
             className={INPUT}
@@ -509,7 +509,7 @@ export function SettingsPage({
             autoComplete="off"
             value={apiKey}
             disabled={!canEdit || busy}
-            placeholder={load.settings.hasApiKey ? "已配置；留空保持不变" : "未配置；live/record 需要"}
+            placeholder={load.settings.hasApiKey ? "已设置，留空保留原密钥" : "使用在线生成时需要填写"}
             onChange={(event) => {
               setApiKey(event.target.value);
               invalidateModels();
@@ -517,16 +517,16 @@ export function SettingsPage({
             }}
           />
           <span className="text-xs text-muted">
-            {load.settings.hasApiKey ? "服务端已保存 Key（不会回显）。" : "服务端当前没有 Key。"}
+            {load.settings.hasApiKey ? "已设置模型密钥，页面不会显示原文。" : "尚未设置模型密钥。"}
           </span>
         </label>
 
         <div className="mt-1 border-t border-line pt-3">
-          <h2 className="m-0 text-sm font-semibold text-ink">联网参考搜索（可选）</h2>
+          <h2 className="m-0 text-sm font-semibold text-ink">联网搜索（可选）</h2>
         </div>
 
         <label className="flex flex-col gap-1 text-sm text-ink">
-          搜索端点
+          搜索服务地址
           <input
             data-testid="search-base-url"
             className={INPUT}
@@ -541,7 +541,7 @@ export function SettingsPage({
         </label>
 
         <label className="flex flex-col gap-1 text-sm text-ink">
-          搜索 Key
+          搜索密钥（API Key）
           <input
             data-testid="search-api-key"
             className={INPUT}
@@ -549,20 +549,20 @@ export function SettingsPage({
             autoComplete="off"
             value={searchApiKey}
             disabled={!canEdit || busy}
-            placeholder={load.settings.hasSearchKey ? "已配置；留空保持不变" : "未配置；调用搜索端点需要"}
+            placeholder={load.settings.hasSearchKey ? "已设置，留空保留原密钥" : "启用联网搜索时需要填写"}
             onChange={(event) => {
               setSearchApiKey(event.target.value);
               setNotice(null);
             }}
           />
           <span className="text-xs text-muted">
-            {load.settings.hasSearchKey ? "服务端已保存搜索 Key（不会回显）。" : "服务端当前没有搜索 Key。"}
+            {load.settings.hasSearchKey ? "已设置搜索密钥，页面不会显示原文。" : "尚未设置搜索密钥。"}
           </span>
         </label>
 
         {canEdit ? null : (
           <p className="m-0 text-sm text-danger" role="alert">
-            当前账号没有修改权限；请让服务端管理员在 <code>ADMIN_EMAIL</code> 里加入你的邮箱。
+            仅管理员可修改设置。请联系管理员申请权限。
           </p>
         )}
 
@@ -590,12 +590,12 @@ export function SettingsPage({
       </section>
 
       <section className="mt-3 rounded-md border border-line bg-bg p-3 text-sm text-muted">
-        <h2 className="m-0 text-sm font-semibold text-ink">四种模式是什么</h2>
+        <h2 className="m-0 text-sm font-semibold text-ink">如何选择生成方式</h2>
         <ul className="m-0 mt-1 list-disc pl-5">
-          <li><strong>live</strong>：真实调用上游，花钱、需要 Key。</li>
-          <li><strong>record</strong>：真实调用并把结果录成回放文件。</li>
-          <li><strong>replay</strong>：只读已有录像，不联网；没录到的需求会明确报错。</li>
-          <li><strong>mock</strong>：内置演示数据，不联网，只用于演示链路。</li>
+          <li><strong>在线生成</strong>会将出题要求发给模型服务商，可能产生费用。</li>
+          <li><strong>在线生成并保存记录</strong>同样可能产生费用，生成结果会保存在本机供回放。</li>
+          <li><strong>回放已有记录</strong>不联网。只有与记录匹配的要求才能查看结果。</li>
+          <li><strong>离线演示</strong>使用固定示例，适合熟悉操作，不按要求出新题。</li>
         </ul>
       </section>
     </main>

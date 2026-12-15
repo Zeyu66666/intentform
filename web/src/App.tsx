@@ -134,6 +134,7 @@ type PlanState =
       readonly searchCount: number;
       /** 这次规划是否带了参考卷（回执用；之后改左栏文本不影响它）。 */
       readonly usedReference: boolean;
+      readonly demoReference?: boolean;
       /** 回放命中旧版蓝图录像时的诚实说明。 */
       readonly itemSpecNotice?: string | undefined;
       readonly legacyReplayNotice?: string | undefined;
@@ -389,7 +390,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
             status: "error",
             filename: file.name,
             message: describeFailure(outcome.failure, {
-              notFound: "参考试卷解析接口不存在（服务端版本旧或没启动）",
+              notFound: "暂时无法读取参考卷，请稍后重试",
             }),
           });
           return;
@@ -553,7 +554,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
             setPlan({
               status: "error",
               message: describeFailure(outcome.failure, {
-                notFound: "蓝图接口不存在（服务端版本旧或没启动）",
+                notFound: "暂时无法生成出题计划，请稍后重试或直接生成",
               }),
             });
             return;
@@ -566,6 +567,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
             searchStatus: outcome.data.searchStatus,
             searchCount: outcome.data.searchCount,
             usedReference: trimmedReference !== "",
+            demoReference: runtimeMode === "mock",
             itemSpecNotice: outcome.data.itemSpecNotice,
             ...(outcome.data.legacyReplayNotice === undefined
               ? {}
@@ -597,7 +599,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
         setClarify({
           status: "error",
           message: describeFailure(outcome.failure, {
-            notFound: "澄清接口不存在（服务端版本旧或没启动）",
+            notFound: "暂时无法检查出题要求，请稍后重试或直接生成",
           }),
         });
         return;
@@ -1122,8 +1124,8 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
               [itemId]: {
                 status: "error",
                 message: describeFailure(outcome.failure, {
-                  unauthorized: "请先登录教师账号后再重生成题目",
-                  notFound: "单题重生成接口不存在（请重启服务端）",
+                  unauthorized: "请先登录教师账号，再重新出题",
+                  notFound: "暂时无法重新出题，请稍后重试",
                 }),
               },
             }));
@@ -1237,14 +1239,14 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
             status: "error",
             message: describeFailure(outcome.failure, {
               unauthorized: "请先登录教师账号后再补齐缺题",
-              notFound: "缺题补齐接口不存在（请重启服务端）",
+              notFound: "暂时无法补题，请稍后重试",
             }),
           });
           return;
         }
         const added = outcome.data.items;
         if (added.length === 0) {
-          setBackfillStatus({ status: "error", message: "未返回有效补齐题目，请重试" });
+          setBackfillStatus({ status: "error", message: "未能补上缺少的题目，请重试" });
           return;
         }
         setBackfilledItems((current) => {
@@ -1289,10 +1291,10 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   const retryLabel =
     retryDecision?.action === "restore_plan"
       ? retryDecision.blueprint.kind === "quiz"
-        ? "恢复测验蓝图并确认"
-        : "恢复问卷蓝图并确认"
+        ? "恢复测验计划并确认"
+        : "恢复问卷计划并确认"
       : retryDecision?.action === "replan"
-        ? "按当前品类重新规划"
+        ? "按当前类型重新安排题目"
         : "重试这次生成";
   const retryGeneration = useCallback((): void => {
     const last = lastGenerationRef.current;
@@ -1425,7 +1427,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
           </span>
           {plan.usedReference ? (
             <span data-testid="plan-reference-receipt">
-              参考卷：已用于提炼结构（不复用原题）
+              {plan.demoReference ? "已收到参考卷。离线演示不分析原文。" : "已提供参考卷，用于参考题型和分值安排。"}
             </span>
           ) : null}
         </div>
@@ -1482,7 +1484,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
           }}
           className="w-full rounded-sm bg-accent px-2 py-2 text-sm font-semibold text-white"
         >
-          跳过蓝图，直接生成
+          跳过计划，直接生成
         </button>
       </section>
     ) : (
@@ -1492,10 +1494,11 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   const webSearchDisabled = runtimeMode !== "live";
   const webSearchHint =
     runtimeMode === "live"
-      ? "仅在当前 live 模式生效；服务端还要配置搜索端点与 Key。"
+      ? "请先在「模型设置」填写搜索服务地址和密钥。"
       : runtimeMode === null
-        ? "未读到服务端运行模式：联网参考只在 live 模式可用，暂不可勾选。"
-        : "当前为离线演示模式，联网参考不会生效。";
+        ? "暂时无法确认生成方式，联网搜索不可用。"
+        : runtimeMode === "mock" ? "当前为离线演示模式，联网参考不会生效。"
+          : "仅选择「在线生成」时可使用联网参考。";
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -1659,7 +1662,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
         </section>
 
         <section
-          aria-label="思考时间线"
+          aria-label="生成进度"
           className="min-h-0 min-w-0 overflow-hidden rounded-md border border-line bg-surface"
         >
           <TimelinePanel

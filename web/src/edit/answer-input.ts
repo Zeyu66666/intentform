@@ -312,7 +312,7 @@ export function resolveDisputeRewriteDecision(options: {
     return {
       kind: "fallback",
       explanation: trimmedReason,
-      message: "解析接口暂不可用，已用核对理由替换解析",
+      message: "暂时无法生成新解析，已改用答案核对时的解题步骤",
     };
   }
 
@@ -320,7 +320,7 @@ export function resolveDisputeRewriteDecision(options: {
     kind: "error",
     message: outcome.ok
       ? "未能生成新解析"
-      : describeFailure(outcome.failure, { notFound: "解析重写接口暂不可用" }),
+      : describeFailure(outcome.failure, { notFound: "暂时无法重写解析" }),
   };
 }
 
@@ -342,7 +342,7 @@ export function resolveManualRewriteDecision(options: {
   if (!outcome.ok) {
     return {
       kind: "error",
-      message: describeFailure(outcome.failure, { notFound: "解析重写接口暂不可用" }),
+      message: describeFailure(outcome.failure, { notFound: "暂时无法重写解析" }),
     };
   }
   if (outcome.data.explanation.trim() === "") {

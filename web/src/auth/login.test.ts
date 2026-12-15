@@ -79,7 +79,7 @@ describe("mapLoginOutcome", () => {
       GOOD.email,
     );
     if (state.kind !== "failed") throw new Error("应为 failed");
-    expect(state.message).toContain("登录接口不存在");
+    expect(state.message).toContain("登录服务暂不可用");
   });
 
   it("断网给网络提示", () => {
