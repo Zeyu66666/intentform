@@ -34,12 +34,14 @@ import {
   type P09FigureSpec,
 } from "@intentform/schema";
 
+import { FunctionEditor } from "./FunctionEditor";
 import { MotionEditor } from "./MotionEditor";
 import { NumberParamInput, CheckboxParamInput, TextParamInput, SelectParamInput,
   type SelectOption } from "./FigureInputs";
 
 export interface FigureTweakFieldsProps {
   readonly spec: FigureSpec;
+  readonly stem?: string;
   readonly disabled: boolean;
   readonly onChange: (next: FigureSpec) => void;
 }
@@ -225,117 +227,11 @@ function omitOptionalField<T extends Record<string, unknown>, K extends keyof T>
   return copy;
 }
 
-export function FigureTweakFields({ spec, disabled, onChange }: FigureTweakFieldsProps): JSX.Element {
+export function FigureTweakFields({ spec, stem = "", disabled, onChange }: FigureTweakFieldsProps): JSX.Element {
   switch (spec.templateId) {
     case "M01":
-      return (
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5" data-testid="figure-controls-m01">
-          <NumberParamInput
-            label="a"
-            value={spec.a}
-            min={-10}
-            max={10}
-            step={0.1}
-            testId="figure-param-a"
-            disabled={disabled}
-            onCommit={(a) => onChange({ ...spec, a })}
-          />
-          <NumberParamInput
-            label="b"
-            value={spec.b}
-            min={-20}
-            max={20}
-            step={0.5}
-            testId="figure-param-b"
-            disabled={disabled}
-            onCommit={(b) => onChange({ ...spec, b })}
-          />
-          <NumberParamInput
-            label="c"
-            value={spec.c}
-            min={-20}
-            max={20}
-            step={0.5}
-            testId="figure-param-c"
-            disabled={disabled}
-            onCommit={(c) => onChange({ ...spec, c })}
-          />
-          <NumberParamInput
-            label="xMin"
-            value={spec.xMin}
-            min={-50}
-            max={50}
-            step={1}
-            testId="figure-param-xmin"
-            disabled={disabled}
-            onCommit={(xMin) => onChange({ ...spec, xMin })}
-          />
-          <NumberParamInput
-            label="xMax"
-            value={spec.xMax}
-            min={-50}
-            max={50}
-            step={1}
-            testId="figure-param-xmax"
-            disabled={disabled}
-            onCommit={(xMax) => onChange({ ...spec, xMax })}
-          />
-        </div>
-      );
-
-    case "M02": {
-      const firstSeg = spec.segments[0] ?? {
-        k: 1,
-        b: 0,
-        xStart: spec.xMin,
-        xEnd: spec.xMax,
-      };
-      const restSegs = spec.segments.slice(1);
-      return (
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" data-testid="figure-controls-m02">
-          <NumberParamInput
-            label="xMin"
-            value={spec.xMin}
-            min={-50}
-            max={50}
-            step={1}
-            testId="figure-param-xmin"
-            disabled={disabled}
-            onCommit={(xMin) => onChange({ ...spec, xMin })}
-          />
-          <NumberParamInput
-            label="xMax"
-            value={spec.xMax}
-            min={-50}
-            max={50}
-            step={1}
-            testId="figure-param-xmax"
-            disabled={disabled}
-            onCommit={(xMax) => onChange({ ...spec, xMax })}
-          />
-          <NumberParamInput
-            label="首段斜率 k"
-            value={firstSeg.k}
-            min={-20}
-            max={20}
-            step={0.5}
-            testId="figure-param-seg-k"
-            disabled={disabled}
-            onCommit={(k) => onChange({ ...spec, segments: [{ ...firstSeg, k }, ...restSegs] })}
-          />
-          <NumberParamInput
-            label="首段截距 b"
-            value={firstSeg.b}
-            min={-50}
-            max={50}
-            step={0.5}
-            testId="figure-param-seg-b"
-            disabled={disabled}
-            onCommit={(b) => onChange({ ...spec, segments: [{ ...firstSeg, b }, ...restSegs] })}
-          />
-        </div>
-      );
-    }
+    case "M02":
+      return <FunctionEditor spec={spec} stem={stem} disabled={disabled} onChange={onChange} />;
 
     case "M03": {
       const firstCurve = spec.curves[0] ?? { kind: "exp" as const, base: 2 };

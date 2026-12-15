@@ -508,6 +508,7 @@ export function FigurePanel({
 
       {phase.status === "ready" ? (
         <ReadyCandidateView
+          stem={stem}
           phase={phase}
           onChangeSpec={(spec) => {
             const next = updateDraftSpec(machineRef.current, spec);
@@ -540,6 +541,7 @@ export function FigurePanel({
 type ReadyPhase = Extract<FigureMachineState["phase"], { readonly status: "ready" }>;
 
 function ReadyCandidateView({
+  stem,
   phase,
   onChangeSpec,
   onChangeAlt,
@@ -548,6 +550,7 @@ function ReadyCandidateView({
   onAdopt,
   onDiscard,
 }: {
+  readonly stem: string;
   readonly phase: ReadyPhase;
   readonly onChangeSpec: (spec: FigureSpec) => void;
   readonly onChangeAlt: (alt: string) => void;
@@ -644,7 +647,7 @@ function ReadyCandidateView({
         </p>
       ) : null}
 
-      <FigureTweakFields spec={draftSpec} disabled={busy} onChange={onChangeSpec} />
+      <FigureTweakFields stem={stem} spec={draftSpec} disabled={busy} onChange={onChangeSpec} />
 
       <details
         className="rounded-sm border border-line bg-bg"
