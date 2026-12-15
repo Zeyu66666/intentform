@@ -73,6 +73,35 @@ describe("从教师明确写出的题型和分值核对计划", () => {
   ] as const)("题型小计没有遗漏、重叠或冲突时才合计 %s", (text, score) => {
     expect(requestedStructure(text).totalScore).toBe(score);
   });
+  it.each([
+    "单选三题，共12分，另有简答题",
+    "单选三题，共计12分，其余题为填空题，共5道题",
+    "共五题，单选三题，共12分",
+    "共5题，单选3道，每题2分；简答题共4分",
+    "共8题，单选题共12分，填空题和计算题分值待定",
+  ])("未列全题数时不把小计当满分 %s", text => {
+    const request = requestedStructure(text);
+    expect(request.totalScore).toBeUndefined();
+    expect(request.perItem).toBeUndefined();
+  });
+  it.each([
+    ["单选三题，每题4分，另有简答题", 4],
+    ["共10题，单选6道，每题5分，剩余为填空题", 5],
+    ["共5题，单选3道，每题2分", 2],
+    ["共5题，单选3道，每题2分；简答题共4分", 2],
+  ] as const)("单列一种题型的每题分值不能沿用到全卷 %s", (text, score) => {
+    const request = requestedStructure(text);
+    expect(request.typeScores?.single).toBe(score);
+    expect(request.perItem).toBeUndefined();
+    expect(request.totalScore).toBeUndefined();
+  });
+  it("每道只出现一次的题型可以写括号内分值，多题时保留小计", () => {
+    const request = requestedStructure("单选1题（5分），填空2题（每题5分），简答1题（10分）");
+    expect(request).toMatchObject({typeScores:{single:5,fill:5,short:10}, totalScore:25});
+    expect(requestedStructure("单选4道（12分）；填空题2道（8分）；解答题1道10分").totalScore).toBe(30);
+    expect(requestedStructure("单选1题（5分钟），填空2题（每题5分）").totalScore).toBeUndefined();
+    expect(requestedStructure("单选3道，填空2道。单选共9分，填空共8分").totalScore).toBe(17);
+  });
   it("题型后直接跟每题分值时，不套用到其他题型", () => {
     expect(requestedStructure("共8题，单选题每题3分，填空题每题4分")).toEqual({
       counts:{}, totalCount:8, typeScores:{single:3,fill:4},

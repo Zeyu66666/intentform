@@ -111,9 +111,11 @@ export function requestedStructure(input: string): RequestedStructure {
   const matches = [...text.matchAll(new RegExp("(?:" + [group, leading, trailing].join("|") + ")" + EXACT, "gu"))];
   const parts: string[] = [];
   let end = 0;
-  const localScore = new RegExp("^([,(]?)(每道?题|各|共|合计)[:为]?(" + NUMBER + ")分(?!钟|之)" + EXACT, "u");
+  const localScore = new RegExp("^([,(]?)(每道?题|各|共计?|合计)[:为=]?(" + NUMBER + ")分(?!钟|之)" + EXACT, "u");
+  const plainScore = new RegExp("^\\(?(" + NUMBER + ")分(?!钟|之)" + EXACT, "u");
+  const remainingType = new RegExp(TYPE, "u");
   const marks = text.match(new RegExp("(?:每道?题|各)[:为]?" + NUMBER + "分(?!钟|之)", "gu"))?.length ?? 0;
-  const sums = text.match(new RegExp("(?:共|合计)[:为]?" + NUMBER + "分(?!钟|之)", "gu"))?.length ?? 0;
+  const sums = text.match(new RegExp("(?:共计?|合计)[:为=]?" + NUMBER + "分(?!钟|之)", "gu"))?.length ?? 0;
   for (const [index, match] of matches.entries()) {
     const count = positiveInteger(match[2] ?? match[3] ?? match[6] ?? "");
     const names = match[1] ?? match[4] ?? match[5] ?? "";
@@ -121,28 +123,37 @@ export function requestedStructure(input: string): RequestedStructure {
     parts.push(text.slice(end, start), ",");
     end = start + match[0].length;
     if (!count) continue;
-    const score = localScore.exec(text.slice(end));
+    const rest = text.slice(end);
+    const score = localScore.exec(rest);
+    const plain = !match[1] && plainScore.exec(rest);
     const each = score?.[2] === "各" || score?.[2]?.startsWith("每") === true;
-    const followedByType = index + 1 < matches.length;
-    // “单选三题、填空两题，每题四分”末尾只有一个独立分句，适用于全卷。
-    const local = score && (score[1] !== "," || followedByType || (each ? marks > 1 || subtotals.size > 0 : sums > 1));
-    const amount = local ? positiveInteger(score[3] ?? "") : undefined;
+    // “单选三题、填空两题，每题四分”末尾的一句话可适用于全卷。
+    // 只列了一类，或后面另有未定题数的题型时，不把小计或每题分值扩展到其他题。
+    const oneType = matches.length === 1 && !match[1] && !remainingType.test(text.slice(0, start));
+    const followedByType = index + 1 < matches.length || remainingType.test(rest);
+    const local = score && (score[1] !== "," || oneType || followedByType ||
+      (each ? marks > 1 || subtotals.size > 0 : sums > 1));
+    const amount = local ? positiveInteger(score[3] ?? "") : plain ? positiveInteger(plain[1] ?? "") : undefined;
     if (local) end += score[0].length;
+    else if (plain) end += plain[0].length;
     for (const type of categories(names)) {
       record(quantities, type, count);
       if (!amount) continue;
-      if (each) record(scores, type, amount);
+      if (each || (count === 1 && !match[1])) record(scores, type, amount);
       if (each || !match[1]) record(subtotals, type, each ? count * amount : amount);
     }
   }
   text = parts.join("") + text.slice(end);
-  const scoreOnly = new RegExp("(" + GROUP + "|" + TYPE + ")每道?题[:为=]?(" + NUMBER + ")分(?!钟|之)" + EXACT, "gu");
-  text = text.replace(scoreOnly, (_raw: string, names: string, rawPoints: string) => {
+  const scoreOnly = new RegExp("(" + GROUP + "|" + TYPE + ")(每道?题|共计?|合计)[:为=]?(" + NUMBER + ")分(?!钟|之)" + EXACT, "gu");
+  text = text.replace(scoreOnly, (_raw: string, names: string, qualifier: string, rawPoints: string) => {
     const points = positiveInteger(rawPoints);
-    if (points) for (const type of categories(names)) {
-      record(scores, type, points);
+    const each = qualifier.startsWith("每");
+    const types = [...categories(names)];
+    if (points) for (const type of types) {
       const count = quantities.get(type);
-      if (count) record(subtotals, type, count * points);
+      if (each || (count === 1 && types.length === 1)) record(scores, type, points);
+      if (each && count) record(subtotals, type, count * points);
+      if (!each && types.length === 1) record(subtotals, type, points);
     }
     return ",";
   });
@@ -161,7 +172,7 @@ export function requestedStructure(input: string): RequestedStructure {
     ? unique(text, statedCount)
     : unique(text, "(?:^|[,:;。]|出|做|做个|来个|一份|生成|设计|包含|测验|试卷|问卷|练习)(" + NUMBER + ")" + UNIT + "(?!型|目中)" + EXACT);
   const explicit = "(?:总分|满分)[:为=]?(" + NUMBER + ")(?:分(?!钟|之)|(?=[,;。]|$))" + EXACT;
-  const missingCount = new RegExp(TYPE, "u").test(text) || [...scores.keys()].some(type => !quantities.has(type));
+  const missingCount = remainingType.test(text) || [...scores.keys(), ...subtotals.keys()].some(type => !quantities.has(type));
   const sum = missingCount ? undefined : scoreSum(quantities, subtotals, totalCount);
   const totalScore = new RegExp(explicit, "u").test(text)
     ? unique(text, explicit)

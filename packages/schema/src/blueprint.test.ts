@@ -820,6 +820,7 @@ describe("defaultItemSpecs", () => {
         for (const score of [undefined,0,3,100,101]) {
           const rows = defaultItemSpecs(plan, type => type === "single" ? score : undefined);
           expect(rows.length).toBe(totalCount);
+          if (totalScore >= totalCount) expect(rows.every(row => row.score >= 1)).toBe(true);
           expect(rows.every(row => Number.isInteger(row.score) && row.score >= 0 && row.score <= 100)).toBe(true);
           expect(rows.reduce((sum,row) => sum + row.score,0)).toBe(totalScore);
         }
