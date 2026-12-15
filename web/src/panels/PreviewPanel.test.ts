@@ -163,7 +163,7 @@ describe("PreviewPanel", () => {
       blueprint,
     });
     expect(editDoneMarkup).toContain('data-testid="blueprint-compare"');
-    expect(editDoneMarkup).toContain("蓝图有偏差");
+    expect(editDoneMarkup).toContain("与出题计划不同");
     expect(editDoneMarkup).toContain("border-danger text-danger");
 
     const fillDoneMarkup = render({
@@ -173,7 +173,7 @@ describe("PreviewPanel", () => {
       blueprint,
     });
     expect(fillDoneMarkup).not.toContain('data-testid="blueprint-compare"');
-    expect(fillDoneMarkup).not.toContain("蓝图有偏差");
+    expect(fillDoneMarkup).not.toContain("与出题计划不同");
 
     const streamingMarkup = render({
       mode: "edit",
@@ -420,7 +420,7 @@ describe("PreviewPanel", () => {
       onRegenerateFigure: () => undefined,
     });
     expect(editMarkup).toContain('data-testid="blueprint-item-mismatch-q_fig_need"');
-    expect(editMarkup).toContain("第 1 题与计划不同，分值是 4，规格要求 5");
+    expect(editMarkup).toContain("第 1 题与计划不同，分值是 4，计划为 5");
     expect(editMarkup).toContain('data-testid="preview-material-status-q_fig_need"');
     expect(editMarkup).toContain("材料：待补配图");
     expect(editMarkup).toContain('data-testid="preview-material-generate-q_fig_need"');
@@ -542,7 +542,7 @@ describe("PreviewPanel", () => {
       onRegenerateFigure: () => undefined,
     });
     expect(editMarkup).toContain('data-testid="preview-material-status-q_drifted"');
-    expect(editMarkup).toContain("材料未继承：该题分节/题型/主考点偏离蓝图，已停止继承蓝图材料，请教师复核");
+    expect(editMarkup).toContain("章节、题型或考点与计划不同，未使用原计划中的材料。请检查这道题。");
     expect(editMarkup).not.toContain('data-testid="preview-material-generate-q_drifted"');
     expect(editMarkup).not.toContain("材料：待补配图");
 
@@ -553,11 +553,11 @@ describe("PreviewPanel", () => {
       blueprint,
       onRegenerateFigure: () => undefined,
     });
-    expect(fillMarkup).not.toContain("材料未继承");
+    expect(fillMarkup).not.toContain("未使用原计划中的材料");
     expect(fillMarkup).not.toContain("preview-material-status-");
   });
 
-  it("P1-1：改主考点后隐藏旧签名预览图并提示材料未继承，仅改分值时保留原图", () => {
+  it("P1-1：改主考点后隐藏旧签名预览图并提示未使用原计划中的材料，仅改分值时保留原图", () => {
     const blueprint: FormBlueprint = {
       title: "二次函数测验",
       kind: "quiz",
@@ -629,7 +629,7 @@ describe("PreviewPanel", () => {
       },
     };
 
-    // 1) 改主考点为 kp_em：旧签名图在教师视角与学生视角均被隐藏，教师视角弹出材料未继承提示
+    // 1) 改主考点为 kp_em：旧签名图在教师视角与学生视角均被隐藏，教师视角弹出未使用原计划中的材料提示
     const editedKpFields: readonly FieldEntry[] = [
       { seq: 1, index: 0, node: { id: "sec_1", type: "section", title: "基础" }, tMs: 10 },
       { seq: 2, index: 1, node: { ...originalItem, knowledgePoint: "kp_em" }, tMs: 20 },
@@ -643,7 +643,7 @@ describe("PreviewPanel", () => {
       onRegenerateFigure: () => undefined,
     });
     expect(editAfterKp).not.toContain('data-testid="preview-figure-card-q_kp_edit"');
-    expect(editAfterKp).toContain("材料未继承");
+    expect(editAfterKp).toContain("未使用原计划中的材料");
 
     const fillAfterKp = render({
       mode: "fill",
@@ -653,7 +653,7 @@ describe("PreviewPanel", () => {
       previewFigures: staleFigure,
     });
     expect(fillAfterKp).not.toContain('data-testid="preview-figure-card-q_kp_edit"');
-    expect(fillAfterKp).not.toContain("材料未继承");
+    expect(fillAfterKp).not.toContain("未使用原计划中的材料");
 
     // 2) 仅改分值（5 -> 8）：签名仍然匹配，原配图保留显示
     const editedScoreFields: readonly FieldEntry[] = [

@@ -29,6 +29,7 @@ import {
 import { svgToDataUrl } from "../figure/rasterize";
 import {
   assessPreviewMaterialStatus,
+  planMessage,
   summarizeBlueprintDiff,
   type PreviewMaterialNotice,
 } from "./blueprint-compare";
@@ -94,7 +95,7 @@ export interface PreviewPanelProps {
   readonly previewFigures?: Readonly<Record<string, PreviewFigureEntry>>;
   readonly onRegenerateFigure?: (item: FormItem) => void;
   readonly onRemoveFigure?: (itemId: string) => void;
-  /** N-13 蓝图对照：仅教师视角且生成完成时渲染顶部对照栏。 */
+  /** N-13 计划与实际题目对照：仅教师视角且生成完成时渲染顶部对照栏。 */
   readonly blueprint?: FormBlueprint | null;
 }
 
@@ -248,7 +249,7 @@ export function PreviewPanel({
       {blueprintDiff === null ? null : (
         <section
           data-testid="blueprint-compare"
-          aria-label="蓝图对照"
+          aria-label="计划与实际题目对照"
           className="flex flex-wrap items-center gap-1.5 border-b border-line bg-bg px-2 py-1.5 text-xs"
         >
           <span
@@ -258,7 +259,7 @@ export function PreviewPanel({
                 : "border-danger text-danger"
             }`}
           >
-            {blueprintDiff.isExact ? "蓝图对齐" : "蓝图有偏差"}
+            {blueprintDiff.isExact ? "符合出题计划" : "与出题计划不同"}
           </span>
           {blueprintDiff.items.map((item) => (
             <span
@@ -278,12 +279,12 @@ export function PreviewPanel({
       {!showBackfillBar || missingNumbers === undefined ? null : (
         <section
           data-testid="preview-backfill-bar"
-          aria-label="缺失题目补齐"
+          aria-label="补上缺少的题目"
           className="flex flex-wrap items-center gap-2 border-b border-line bg-bg px-2 py-1.5 text-xs"
         >
           <span className="text-ink">
             {`尚缺第 ${missingNumbers.slice(0, 6).join("、")}${missingNumbers.length > 6 ? " 等" : ""} 题（共 ${String(missingNumbers.length)} 题），已生成的题目已保留`}
-            {collapsedSectionsHint === true ? "（当前分节与蓝图合并，补齐题将追加到卷尾）" : ""}
+            {collapsedSectionsHint === true ? "（已合并章节，补充的题目将放在卷尾）" : ""}
           </span>
           <button
             type="button"
@@ -364,7 +365,7 @@ export function PreviewPanel({
                       data-testid={`blueprint-item-mismatch-${entry.node.id}`}
                       className="mb-1 m-0 rounded-sm border border-danger bg-bg px-2 py-1 text-xs text-danger"
                     >
-                      {`第 ${String(itemMismatch.number)} 题与计划不同，${itemMismatch.reasons.join("；")}`}
+                      {`第 ${String(itemMismatch.number)} 题与计划不同，${itemMismatch.reasons.map(planMessage).join("；")}`}
                     </p>
                   )}
                   {materialNotice === null ? null : (

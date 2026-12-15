@@ -159,7 +159,7 @@ describe("BlueprintCard 的逐题规格", () => {
     );
 
     expect(markup).toContain('data-testid="plan-issues"');
-    expect(markup).toContain("第 2 题：关键动作至少要写清楚学生要做什么");
+    expect(markup).toContain("第 2 题：请写清学生需要完成的步骤");
     expect(markup).toMatch(/data-testid="plan-confirm"[^>]*disabled/u);
   });
 
@@ -317,7 +317,7 @@ it("因逐题分值不符退回整卷结构时解释原因，补全后移除提�
   const render = (value:FormBlueprint) => renderToStaticMarkup(createElement(BlueprintCard,{
     blueprint:value,itemSpecNotice:"逐题规格的分值未通过校验。",onConfirm:()=>undefined,onSkip:()=>undefined,onChange:()=>undefined,
   }));
-  expect(render(blueprint)).toContain("逐题规格的分值未通过校验。可补全");
+  expect(render(blueprint)).toContain("逐题设置的分值有误。可补全");
   expect(render({ ...blueprint,items:[{number:1,section:1,score:5,type:"single",knowledgePoint:"kp",
     difficulty:"basic",action:"求函数值"}] })).not.toContain("plan-item-spec-notice");
 });

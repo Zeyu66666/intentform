@@ -80,7 +80,7 @@ describe("summarizeBlueprintDiff", () => {
     expect(byKey.get("typeMix")?.summary).toContain("单选 -1");
     expect(byKey.get("knowledgePoints")?.ok).toBe(false);
     expect(byKey.get("knowledgePoints")?.summary).toContain("缺 顶点坐标");
-    expect(byKey.get("knowledgePoints")?.summary).toContain("多 kp_other");
+    expect(byKey.get("knowledgePoints")?.summary).toContain("另有 1 个计划外知识点");
   });
 });
 
@@ -128,8 +128,8 @@ describe("summarizeBlueprintDiff · 逐题规格", () => {
     const row = diff.items.find((item) => item.key === "items");
     expect(row?.ok).toBe(false);
     expect(row?.summary).toContain("第 2 题");
-    expect(row?.summary).toContain("q_2");
-    expect(row?.summary).toContain("分值是 8，规格要求 5");
+    expect(row?.summary).not.toContain("q_2");
+    expect(row?.summary).toContain("分值是 8，计划为 5");
   });
 
   it("没有规格的旧蓝图不显示这一行", () => {
@@ -198,7 +198,7 @@ describe("assessPreviewMaterialStatus", () => {
       assessPreviewMaterialStatus(BASE_ITEM, SPEC, undefined, { specMatched: false }),
     ).toEqual({
       tone: "missing",
-      label: "材料未继承：该题分节/题型/主考点偏离蓝图，已停止继承蓝图材料，请教师复核",
+      label: "章节、题型或考点与计划不同，未使用原计划中的材料。请检查这道题。",
       needsFigureAction: false,
     });
 
@@ -211,7 +211,7 @@ describe("assessPreviewMaterialStatus", () => {
       ),
     ).toEqual({
       tone: "info",
-      label: "材料：已配图（未继承偏离蓝图材料，请教师复核）",
+      label: "已配图，未使用原计划中的材料。请检查图与题目是否相符。",
       needsFigureAction: false,
     });
   });

@@ -3656,7 +3656,7 @@ async function main() {
             var mismatch = byTestId('blueprint-item-mismatch-q_short');
             var mat = byTestId('preview-material-status-q_single');
             if (cmp === null || mismatch === null || mat === null) return null;
-            if (!mat.textContent.includes('材料未继承') || !mat.textContent.includes('偏离蓝图')) return null;
+            if (!mat.textContent.includes('未使用原计划中的材料') || !mat.textContent.includes('与计划不同')) return null;
             return {
               compareItems: cmp.textContent.trim(),
               shortMismatch: mismatch.textContent.trim(),
@@ -3666,15 +3666,15 @@ async function main() {
               hasFigureImage: byTestId('preview-figure-image-q_single') !== null
             };
           `)),
-        "教师视角显示逐题兑现、第 5 题偏差与第 1 题偏离蓝图停用材料继承提示",
+        "教师视角显示逐题兑现、第 5 题偏差与第 1 题与计划不同停用材料继承提示",
         15_000,
       );
       must(
-        teacherPreview.compareItems.includes("未兑现") &&
-          teacherPreview.compareItems.includes("q_single") &&
+        teacherPreview.compareItems.includes("题与计划不同") &&
+          teacherPreview.compareItems.includes("第 1 题") && !teacherPreview.compareItems.includes("q_single") &&
           teacherPreview.shortMismatch.includes("第 5 题") &&
-          teacherPreview.shortMismatch.includes("q_short") &&
-          teacherPreview.materialStatus.includes("材料未继承") &&
+          !teacherPreview.shortMismatch.includes("q_short") && teacherPreview.shortMismatch.includes("与计划不同") &&
+          teacherPreview.materialStatus.includes("未使用原计划中的材料") &&
           teacherPreview.hasGenerateButton === false &&
           teacherPreview.hasFigureCard === false &&
           teacherPreview.hasFigureImage === false,

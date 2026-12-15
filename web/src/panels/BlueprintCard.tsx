@@ -7,6 +7,7 @@
  */
 
 import { useState } from "react";
+import { planMessage } from "./blueprint-compare";
 
 import {
   DIFFICULTY_LABELS,
@@ -81,7 +82,7 @@ export function BlueprintCard({
   const [skeletonHint, setSkeletonHint] = useState(false);
   const [showAllIssues, setShowAllIssues] = useState(false);
   const checked = parseBlueprint(blueprint);
-  const summary = checked.ok ? summarizeBlueprint(checked.blueprint) : checked.message;
+  const summary = checked.ok ? summarizeBlueprint(checked.blueprint) : planMessage(checked.message);
   const valid = checked.ok;
   const issues = blueprintIssues(blueprint);
   const items = blueprint.items ?? [];
@@ -104,11 +105,11 @@ export function BlueprintCard({
     <section
       className="flex flex-col gap-2 rounded-sm border border-accent/40 bg-bg p-2"
       data-testid="plan-card"
-      aria-label="生成前的结构蓝图"
+      aria-label="出题计划"
     >
       <header className="flex items-baseline justify-between gap-1">
-        <h3 className="m-0 text-sm font-semibold text-ink">先确认结构（可以直接改）</h3>
-        <span className="text-xs text-muted">{blueprint.kind === "survey" ? "问卷" : "判分卷"}</span>
+        <h3 className="m-0 text-sm font-semibold text-ink">确认出题计划</h3>
+        <span className="text-xs text-muted">{blueprint.kind === "survey" ? "问卷" : "测验"}</span>
       </header>
 
       <label className="flex flex-col gap-1 text-xs text-muted">
@@ -132,7 +133,7 @@ export function BlueprintCard({
           className="m-0 rounded-sm border border-line bg-surface px-2 py-1 text-xs text-muted"
           data-testid="plan-legacy-replay-notice"
         >
-          {legacyReplayNotice}
+          本次回放来自较早的生成记录，没有保存每道题的设置。
         </p>
       )}
 
@@ -229,7 +230,7 @@ export function BlueprintCard({
         <div className="flex flex-col gap-1" data-testid="plan-items">
           <div className="flex items-baseline justify-between gap-1">
             <span className="text-xs font-medium text-muted">
-              {items.length === 0 ? "逐题规格" : `逐题规格（${String(items.length)} 题）`}
+              {items.length === 0 ? "逐题设置" : `逐题设置（${String(items.length)} 题）`}
             </span>
             {items.length === 0 ? (
               <button
@@ -245,7 +246,7 @@ export function BlueprintCard({
                   onChange(next);
                 }}
               >
-                补全逐题规格
+                生成逐题设置
               </button>
             ) : (
               <div className="flex items-center gap-1">
@@ -282,7 +283,7 @@ export function BlueprintCard({
           </div>
           {skeletonHint && items.length > 0 && blueprint.knowledgePoints.length > 1 ? (
             <p className="m-0 text-xs text-muted" data-testid="plan-items-skeleton-hint">
-              已按总分与默认考点平均分摊初值；多考点试卷请顺手核对每题分值与主考点。
+              已按总分平均分配分值。请核对每道题的分值和考点。
             </p>
           ) : null}
           {(() => {
@@ -293,7 +294,7 @@ export function BlueprintCard({
               (items.length < blueprint.totalCount || (blueprint.typeMix.scale ?? 0) > 0);
             return showReason ? (
               <p className="m-0 text-xs text-muted" data-testid="plan-items-append-reason">
-                {appendBlockReason}
+                {planMessage(appendBlockReason)}
               </p>
             ) : null;
           })()}
@@ -301,7 +302,7 @@ export function BlueprintCard({
             itemSpecNotice ? (
               <p role="status" className="m-0 rounded-sm border-l-2 border-accent bg-surface px-2 py-1 text-sm text-ink"
                 data-testid="plan-item-spec-notice">
-                {itemSpecNotice}{canAddItemSpecs(blueprint) ? "可补全后逐题调整，也可按整卷结构生成。" : "可按整卷结构生成。"}
+                {planMessage(itemSpecNotice)}{canAddItemSpecs(blueprint) ? "可补全后逐题调整，也可按整卷结构生成。" : "可按整卷结构生成。"}
               </p>
             ) : <p className="m-0 text-xs text-muted">可按整卷结构生成，或补全后逐题调整。</p>
           ) : (
@@ -412,8 +413,8 @@ export function BlueprintCard({
                   </div>
                   <input
                     className={INPUT}
-                    aria-label={`第 ${String(item.number)} 题关键动作`}
-                    placeholder="关键动作：学生必须自己完成哪一步"
+                    aria-label={`第 ${String(item.number)} 题解题步骤`}
+                    placeholder="学生需要独立完成哪一步？"
                     value={item.action}
                     onChange={(event) => {
                       onChange(withItemAction(blueprint, index, event.target.value));
@@ -540,7 +541,7 @@ export function BlueprintCard({
                 onChange(addQuota(blueprint));
               }}
             >
-              加指定
+              添加要求
             </button>
           </div>
           {blueprint.knowledgePoints.length === 0 ? (
@@ -631,9 +632,9 @@ export function BlueprintCard({
             );
           })}
           {quotas.length === 0 && blueprint.knowledgePoints.length > 0 ? (
-            <p className="m-0 text-xs text-muted">未指定；所有题只受题型分布约束。</p>
+            <p className="m-0 text-xs text-muted">暂未指定知识点题量。</p>
           ) : null}
-          <p className="m-0 text-xs text-muted">只钉住这里的组合；其余题仍按题型分布自由安排。</p>
+          <p className="m-0 text-xs text-muted">其余题目按上方的题型分布安排。</p>
         </div>
       )}
 
@@ -690,7 +691,7 @@ export function BlueprintCard({
           {visibleIssues.map((issue, index) => (
             // 同一个 `items` 路径下可能有多条跨字段错误，key 必须带上序号，否则 React 会重复。
             <li key={`${issue.path}#${String(index)}`} className="m-0 text-xs text-danger">
-              {issue.message}
+              {planMessage(issue.message)}
             </li>
           ))}
           {issues.length > 6 ? (
@@ -726,7 +727,7 @@ export function BlueprintCard({
           data-testid="plan-skip"
           className="w-full rounded-sm border border-line px-2 py-1 text-xs text-muted hover:border-accent hover:text-accent"
         >
-          跳过蓝图，直接生成
+          跳过计划，直接生成
         </button>
       </div>
     </section>
