@@ -8,6 +8,7 @@
  *   node scripts/metrics.mjs --check  # 只读快检：校验 metrics.json、两份 README 及作品介绍 DOCX/PDF 上下文指标、文件头/体积与时间戳鲜度
  */
 
+import { checkBrowserReport } from "./browser-summary.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -128,6 +129,12 @@ function parseVerifySummary(output) {
   };
 }
 
+// 浏览器记录单独生成。指标同步只读取已通过的逐步结果，不把脚本里的步骤数当成实测。
+function browserStepCount() {
+  const report = JSON.parse(readFileSync(join(ROOT, "docs/evidence/browser-20261215.json"), "utf8"));
+  return checkBrowserReport(report);
+}
+
 function collectMetrics() {
   const testOutput = runPnpm(["test"]);
   const { testFiles, tests } = parseVitestSummary(testOutput);
@@ -153,6 +160,7 @@ function collectMetrics() {
     tests,
     vcCount,
     vcRange,
+    browserSteps: browserStepCount(),
   };
 }
 
@@ -160,7 +168,7 @@ function validateMetrics(raw) {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
     throw new Error("metrics.json 根节点必须是 JSON 对象");
   }
-  const required = ["generatedAt", "commit", "commitCount", "testFiles", "tests", "vcCount", "vcRange"];
+  const required = ["generatedAt", "commit", "commitCount", "testFiles", "tests", "vcCount", "vcRange", "browserSteps"];
   for (const key of required) {
     if (!Object.hasOwn(raw, key)) {
       throw new Error(`metrics.json 缺少必填字段：${key}`);
@@ -176,7 +184,7 @@ function validateMetrics(raw) {
   if (typeof raw.commit !== "string" || !/^[0-9a-f]{4,40}$/i.test(raw.commit)) {
     throw new Error(`metrics.json commit 格式非法：${String(raw.commit)}`);
   }
-  for (const numKey of ["commitCount", "testFiles", "tests", "vcCount"]) {
+  for (const numKey of ["commitCount", "testFiles", "tests", "vcCount", "browserSteps"]) {
     const val = raw[numKey];
     if (typeof val !== "number" || !Number.isInteger(val) || val <= 0) {
       throw new Error(`metrics.json ${numKey} 必须是正整数，实际：${String(val)}`);
@@ -730,6 +738,7 @@ function checkAll() {
   const metrics = validateMetrics(parsed);
 
   const mismatches = [];
+  if (metrics.browserSteps !== browserStepCount()) mismatches.push("浏览器步骤数不一致");
 
   const rootRaw = readFileSync(ROOT_README_PATH, "utf8");
   const rootExpected = transformRootReadme(rootRaw, metrics);
@@ -744,30 +753,12 @@ function checkAll() {
   }
 
   const requiredPhrases = [
-    [
-      "概览表-自动化工程底盘",
-      `截至${metrics.generatedAt}（历经${String(metrics.commitCount)}次迭代）：${String(metrics.testFiles)}组测试模块共${String(metrics.tests)}条自动化测试全绿；${String(metrics.vcCount)}项端到端核心流程验收全部通过；`,
-    ],
-    [
-      "全书导读-第六章",
-      `真测试与实测成绩单：${String(metrics.tests)}条单元测试、24步真浏览器闭环`,
-    ],
-    [
-      "第五章命令清单",
-      `启动针对服务接口与实时流的${String(metrics.vcCount)}项端到端自动化验收`,
-    ],
-    [
-      "第六章三层检验体系",
-      `底层用${String(metrics.tests)}条高覆盖单元测试把基础代码逻辑焊死，中层用${String(metrics.vcCount)}项自动化验收`,
-    ],
-    [
-      "第六章6.1节统计",
-      `截至${metrics.generatedAt}（累计历经${String(metrics.commitCount)}次迭代），项目已稳定运行${String(metrics.testFiles)}组测试模块、共${String(metrics.tests)}条自动化单元测试`,
-    ],
-    [
-      "第六章浏览器闭环步骤数",
-      "执行了24个连贯步骤",
-    ],
+    ["概览", `截至${metrics.generatedAt}，代码库有${metrics.commitCount}次提交。${metrics.testFiles}个测试文件中的${metrics.tests}项测试通过，${metrics.vcCount}项接口验收通过`],
+    ["全书导读", `${metrics.tests}项自动化测试、${metrics.browserSteps}步浏览器操作`],
+    ["第五章命令清单", `启动针对服务接口与实时流的${metrics.vcCount}项端到端自动化验收`],
+    ["第六章验证范围", `${metrics.tests}项测试检查代码逻辑，${metrics.vcCount}项接口验收检查`],
+    ["第六章6.1节统计", `${metrics.generatedAt}的统计覆盖${metrics.testFiles}个测试文件，共${metrics.tests}项测试`],
+    ["第六章浏览器步骤", `生产版在Chrome中通过${metrics.browserSteps}步自动化操作`],
   ];
 
   if (!existsSync(DELIVERABLES_DOCX_PATH)) {

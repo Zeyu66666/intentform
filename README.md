@@ -21,21 +21,21 @@
 
 ## 产品简介
 
-备课出卷的真实成本不在「出题」，而在「把大纲变成一份结构完整、分值合理、能被机器判分的卷子」。IntentForm 把这段工作压缩成一句话：
+教师先确认题型、分值和考点，生成过程中就能检查每道题。学生通过链接答题，教师可以在原卷上查错、批改和安排练习。
 
 ```
 教师                          系统                          学生
 ────                          ────                          ────
 粘贴课程大纲 / 一句话需求
    │
-   ├─ 缺槽位 → 意图澄清：1–3 条追问
-   ├─ 两阶段蓝图：规划题量 / 题型 / 分值 / 知识点 / 难度四档与可选逐题规格（可参考教师试卷）
+   ├─ 信息不足时先追问
+   ├─ 确认出题计划，检查规划题量 / 题型 / 分值 / 知识点 / 难度四档与可选逐题规格（可参考教师试卷）
    ▼
 流式生成（SSE 逐字段上屏）
    ├─ 逐行 NDJSON 校验（规则 R1–R8）
    ├─ 出错自动修复（最多 2 轮，错误集必须单调减少）
    ▼
-整表门禁 → 保存草稿 → 一键发布 ─────────────→ 手机打开 /f/:slug 作答
+全卷检查 → 保存为草稿 → 发布 ─────────────→ 手机打开 /f/:slug 作答
    ▼                                              │
 客观题自动判分（单/多选、填空、数字题）             ▼
 简答题教师人工批改 ←─────────────────────────── 提交
@@ -43,27 +43,27 @@
 看板：得分分布、每题正确率、覆盖缺口（知识点缺哪一层）、CSV 导出
 ```
 
-产品定位是「意图控制的生成系统」而不是「套壳调用大模型」：需求澄清、结构蓝图、Schema 校验、失败修复四层意图控制全部手写，核心链路的每一行都能讲清为什么。
+出题质量的核查方法和样本边界见[在线出卷对照](docs/evidence/eval/quality-20261215.md)。14 次尝试中 13 份达到 8 题 40 分。新版提示词只做了离线测试，未据此推断真实课堂效果。
 
 ## 核心能力
 
 | 能力 | 说明 |
 |---|---|
-| 流式生成 | SSE 逐字段上屏，生成过程可观察（阶段、思考、逐题、修复、用量），修复环保留原始槽位不重排；失败且可重试时时间线底部按当前品类提供「重试这次生成 / 恢复蓝图并确认 / 按当前品类重新规划」 |
-| 题目配图 | 教师可为任意题目上传 PNG / JPEG / WebP（≤5 MiB）；学生页与打印卷都显示，PNG / JPEG 会嵌进 Word 导出（WebP 导出时跳过）；版本只存资产 id，图片按表单归属鉴权 |
-| AI 学科配图 | 覆盖数学 `M01–M08`、物理 `P01–P09`、化学 `C01–C07` 共 24 类标准模板 + `CUSTOM` 受约束长尾原语引擎（双坐标系、10 种有界原语与 18 类理化器材）；`figure.v3`（最多 2 轮自动修复）+ `svg-engine.v2` 确定性 SVG（`< 2 ms`）+ 词法级净室校验；独立确定性重渲染 `/figure/render`、跨会话配方 `form_figure_recipes`、图内中文避让标注与 CSP 白底 PNG 光栅化（`<= 1 MiB`）；当前草稿缺图清单受控批量 `MAX_FIGURE_BATCH = 5` |
-| 两阶段生成 | 先出结构蓝图（题量/题型/分值/知识点/难度四档，及测验可选逐题规格 `items`：题号/分节/分值/题型/主考点/难度/关键动作与材料/错因/给分点），通过自洽与至少 1 道可自动判分题门禁后再生成整表；可上传 Word / PDF 参考试卷（≤10 MiB，提取文本 ≤20000 字）提炼结构（不复用原题）；生成后按题号与字段 id 量化逐题偏差，分节/题型/主考点错配或任一分节题量漂移时全卷 fail-closed 停用材料继承与自动配图 |
+| 逐题生成 | 逐题显示进度、修复状态和用量。缺题时可补题，教师可针对一道题换题或补写解析。当前使用 `plan.v4`、`generate.v11`、`repair.v3`、`regenerate.v4` 和 `explain.v2` |
+| 题目配图 | 教师可为任意题目上传 PNG / JPEG / WebP（≤5 MiB）；学生页与打印卷都显示，Word 导出时会把 WebP 转成 PNG 后嵌入；版本只存资产 id，图片按表单归属鉴权 |
+| AI 学科配图 | 数学、物理、化学共 24 类标准图和受约束的组合图。`figure.v4` 提取绘图条件，`svg-engine.v6` 生成 SVG。可修改坐标、光路与中文标注，再次绘制无需请求模型。每批最多 5 题 |
+| 两阶段生成 | 先确认出题计划，再生成试题。可上传 Word 或 PDF 参考卷提取文本。题目与计划的分节、题型或主考点不一致时，停止自动沿用原材料和配图，提示教师核对 |
 | 联网参考 | 只有 `live` 模式且教师勾选、且配置了搜索端点与 Key 时，蓝图阶段才调用搜索，结果只取标题/摘要作结构与风格参考；`mock`/`replay`/`record` 零外呼，搜索失败按不联网继续，不阻断规划 |
-| 意图澄清 | 需求缺槽位（场景、题量、分值、题型、知识点）时先追问 1–3 条，补答并入同一条生成链路 |
+| 意图澄清 | 需求缺少信息（场景、题量、分值、题型、知识点）时先追问 1–3 条，补答并入同一条生成链路 |
 | 结构强约束 | Zod Schema + 规则 R1–R8（id 唯一、答案须在选项内、分值合计、LaTeX 可解析、知识点须声明等） |
 | 自动修复环 | 逐行校验出错时只回喂出错字段，最多 2 轮；错误集不减少即终止，不静默重试 |
 | 发布快照 | 版本追加式写入、写后不改；发布 = 指向某个版本；改草稿不影响已发布卷子与历史提交 |
 | 删除表单 | 逻辑删除（写 tombstone，不删版本与提交）：列表、详情、学生短链、提交统计同时下线，重复删除 404 |
 | 受限修改 | 十二种操作（改题干/选项/分值/答案/解析/必答/教学标注/字数上限/配图，加、删、移题等）+ 通用 JSON Patch（落库前翻译回受限 op）+ 撤销/重做；一句话改题先给建议、确认后才落库 |
 | 作答与收集 | 学生手机端零登录作答（页面明确标注匿名边界）；问卷（survey）走收集页闭环，测验（quiz）走自动判分 |
-| 判分与统计 | 客观题服务端判分；简答题一整条提交批量批改（底部一个保存、空分自动跳题）；每题正确率、得分分布、覆盖缺口；CSV 导出 |
+| 判分与统计 | 逐空设置等值分数、最简分数、比、根式、正负号和单位换算。简答题由教师确认分数。提交记录、统计和 CSV 分开列出当前得分与待批分值 |
 | 出卷与回看 | 打印版考卷（可含答案，可切「当前草稿 / 已发布版」，并可下载 Word）；教师可开启「提交后展示答案解析」，答案只随那次提交返回 |
-| 生成页直接编辑 | 蓝图可改题量/题型/分值/知识点并支持逐题规格增量增删（按缺口分节安全插题）及测验/问卷往返切换恢复原测验草稿；生成后的预览卡也能就地改题干、选项、主考点与答案（改主考点自动作废旧配图，仅改分值保留），发布用的就是改过的版本 |
+| 审题与编辑 | 核对评分小计、重复选项和填空格式。对条件明确的二次函数、运动、加权平均数和总体方差题，列出题面验算过程供教师核对。可先试判其他写法，再保存为新版本 |
 | 模型设置 | 登录后可在网页切换 `live` / `record` / `replay` / `mock`、改 API 端点与模型名、填 API Key，并可配置联网参考的搜索端点与搜索 Key；只对当前进程生效，Key 不回显（只回 `hasApiKey` / `hasSearchKey`） |
 | 可复现 | `live` / `record` / `replay` / `mock` 四种模式；默认回放，无需 API Key 即可跑通完整闭环 |
 
@@ -104,7 +104,7 @@ docs              证据、留痕、交付文档
 - Node 24 LTS（`.nvmrc` 固定为 `24`）
 - pnpm 11.24.0（`npm install --global pnpm@11.24.0`）
 
-### 启动
+### 10 分钟复现指南
 
 `pnpm seed` 会重建所指数据库。新开两个终端分别运行后端和前端，在后端终端先指定独立的演示库。
 
@@ -119,6 +119,8 @@ $env:LLM_MODE = "replay"
 pnpm install --frozen-lockfile
 pnpm seed                     # 仅在演示库运行，重建后打印账号与两个学生短链
 pnpm dev:server               # http://127.0.0.1:8787
+
+# 在第二个终端执行
 pnpm dev:web                  # http://127.0.0.1:5173
 ```
 
@@ -171,12 +173,12 @@ LLM_MODE=live LLM_API_KEY=sk-... pnpm dev:server
 | 只看生成效果 | 先登录（未登录打开任何教师页都会先看到登录表单）→ 在首页点一个预置需求（初二数学 / 高一英语 / 高二生物）→ 开始生成。中栏逐字段出现，右栏时间线同步推进 |
 | 改模型模式或填 Key | 登录后点顶栏「模型设置」→ 选模式、填端点/模型名/Key → 保存，下一条模型请求立即生效；重启后回到启动命令注入的配置 |
 | 试联网参考（需要搜索端点 + Key） | 登录 →「模型设置」填搜索端点与搜索 Key → 模式切到 `live` → 生成页勾选「联网参考」→ 蓝图回执显示搜到几条；未配置或离线时回执明确写「未启用」 |
-| 走完整的发布闭环 | 生成完成后点「保存并发布」→ 拿到 `/f/xxxxxxxx` 学生短链 → 手机视口打开作答 → 提交 → 回 `/dashboard` 看这条提交与 CSV |
-| 改一份已发布的表单 | `/dashboard` → 选中表单 →「编辑这份表单的题目与分值」→ 在顶部写一句话（例：把第一题题干改短一点）→「生成改动建议」→ 看人话差异 →「采用并保存」→ 需要时点「撤销上一步」 |
+| 生成并发布测验 | 「生成表单」→ 核对出题计划 →「按这个结构生成」→「保存为草稿」→ 在编辑页点「发布」→ 学生通过链接提交 → 在看板核对统计并导出 CSV |
+| 修改已发布的题目 | 在看板选「编辑题目」。手动修改后点「保存为新草稿」，或点「生成改动建议」查看差异，再点「采用并保存」。重新发布前，学生仍看到原版 |
 | 看问卷收集页 | 首页把表单类型切到「问卷」→ 生成 → 发布 → 学生端填写 → 看板按字段回收统计（不出现平均分、满分；单选/多选/量表附各选项计数与占比） |
 | 删掉一份表单 | `/dashboard` 选中表单 →「删除表单」→ 就地二次确认；列表、学生短链与提交统计一起下线，历史版本与提交仍保留（逻辑删除） |
 | 只玩数据（不看生成） | `pnpm seed` 后登录 → `/dashboard`，已有 2 份表单与 30 条提交 |
-| 10 分钟零 Key 体验 AI 配图 | `pnpm seed` 后启动并登录 → 打开「初二数学 · 二次函数随堂测」编辑页 → 选中第 1 题（`q1-vertex`），「生成 AI 配图」命中 `figure.v3` 实录，求顶点题自动隐藏答案标注 → 采用、保存、发布 → 在学生端、打印页和 Word 中核对同一张图 |
+| 10 分钟零 Key 体验 AI 配图 | `pnpm seed` 后启动并登录 → 打开「初二数学 · 二次函数随堂测」编辑页 → 选中第 1 题（`q1-vertex`），「AI 生成配图」命中 `figure.v3` 实录，求顶点题自动隐藏答案标注 → 采用、保存、发布 → 在学生端、打印页和 Word 中核对同一张图 |
 
 前端路由共七条：`/`（生成页）、`/login`、`/dashboard`（可带表单 id）、`/forms/:id/edit`、`/forms/:id/print`（打印版考卷）、`/settings`（模型设置）、`/f/:slug`（学生收集页）。教师页统一先确认登录；`/f/:slug` 保持匿名可填。
 
@@ -186,7 +188,7 @@ LLM_MODE=live LLM_API_KEY=sk-... pnpm dev:server
 
 | 模式 | 行为 | 需要 Key |
 |---|---|---|
-| `replay`（默认） | 按「规范化需求 + 蓝图指纹 `bp:<16-hex>`（有蓝图时）+ 参考试卷 refHash（有参考卷时）+ 模型 + prompt 版本 + schema 版本」的哈希命中 `fixtures/replays/`，逐 chunk 重放；`plan.v4` / `generate.v8` 对无逐题规格请求受控只读兼容 `plan.v3` / `generate.v7`（带 `items` 时拒绝旧版并校验 `meta.promptVersion`） | 否 |
+| `replay`（默认） | 按「规范化需求 + 蓝图指纹 `bp:<16-hex>`（有蓝图时）+ 参考试卷 refHash（有参考卷时）+ 模型 + prompt 版本 + schema 版本」的哈希命中 `fixtures/replays/`，逐 chunk 重放；`plan.v4` / `generate.v11` 对无逐题规格请求受控只读兼容 `plan.v3` / `generate.v7`（带 `items` 时拒绝旧版并校验 `meta.promptVersion`） | 否 |
 | `mock` | 内置确定性脚本，不出网；含一条故意写坏再被修复的题，用于演示修复环 | 否 |
 | `live` | 真实调用上游模型 | 是（`LLM_API_KEY`） |
 | `record` | 真实调用并把上游 chunk 录成新 fixture（唯一会写 `fixtures/replays/` 的模式） | 是 |
@@ -200,17 +202,17 @@ LLM_MODE=live LLM_API_KEY=sk-... pnpm dev:server
 ## 验证与质量
 
 <!-- metrics:start -->
-> 指标单一事实源：[`docs/evidence/metrics.json`](docs/evidence/metrics.json)（更新于 2026-12-08 · 125 个测试文件 / 1674 条用例 · HTTP 闭环 VC1–VC28，由 `node scripts/metrics.mjs --sync` 同步）。
+> 指标单一事实源：[`docs/evidence/metrics.json`](docs/evidence/metrics.json)（更新于 2026-12-15 · 156 个测试文件 / 2415 条用例 · HTTP 闭环 VC1–VC33，由 `node scripts/metrics.mjs --sync` 同步）。
 <!-- metrics:end -->
 
-> 注：第一阶段（P56）全部五轮审查回归后，当前工作区实跑 `pnpm test` 为 **125 个测试文件 / 1687 条用例**；上方受控指标块、`docs/evidence/metrics.json` 与交付件（DOCX/PDF）保持上次 `metrics.mjs --sync` 同步快照，待后续统一重编交付件时同步刷新。
+> 自动化检查分为代码测试、服务接口和浏览器三部分。浏览器实测见[逐步记录](docs/evidence/browser-20261215.json)。
 
 ```bash
 pnpm install --frozen-lockfile
 pnpm check                      # = lint + typecheck + test
 node scripts/secret-scan.mjs    # 工作区密钥扫描
 node scripts/secret-scan.mjs --history   # 全历史扫描
-pnpm verify                     # = node scripts/verify.mjs，VC1–VC28
+pnpm verify                     # = node scripts/verify.mjs，VC1–VC33
 pnpm replay:canonical           # 规范化回放一致性校验（同需求两次 replay SHA-256 一致）
 node --experimental-strip-types packages/llm/src/check-fixtures.ts  # 24/24 实录回放夹具自检
 node scripts/metrics.mjs --check         # 校验 metrics.json、两份 README 与作品介绍 DOCX/PDF 文本层指标一致
@@ -223,12 +225,12 @@ node --experimental-strip-types eval/run-figure.mjs --mode mock      # 36 题全
 | 命令 | 覆盖范围 |
 |---|---|
 | `pnpm typecheck` | 四个包全量类型检查 |
-| `pnpm test` | 125 个测试文件 / 1674 条用例（oxlint `--deny-warnings`、Vitest） |
-| `node scripts/verify.mjs` | HTTP 语义闭环 VC1–VC28；自起临时服务与临时库，不碰 `data/intentform.db` |
+| `pnpm test` | 156 个测试文件 / 2415 条用例（Vitest） |
+| `node scripts/verify.mjs` | HTTP 语义闭环 VC1–VC33；自起临时服务与临时库，不碰 `data/intentform.db` |
 | `node scripts/replay-canonical.mjs --json` | 规范化回放一致性校验：独立起 `LLM_MODE=replay` 临时服务，两次生成同一预置需求并断言去挥发字段后的规范化 SSE 逐字节与 SHA-256 一致 |
 | `node --experimental-strip-types packages/llm/src/check-fixtures.ts` | 24/24 条真实 `api.deepseek.com` 实录夹具协议与时长核验（覆盖 `plan.v3` / `generate.v7` / `verify.v1` / `patch.v2` / `repair.v1` / `figure.v1–v3`） |
 | `node scripts/metrics.mjs --check` | 快速只读校验 `docs/evidence/metrics.json`、`README.md`、`docs/deliverables/README.md`，以及 `作品介绍-意卷IntentForm.{docx,pdf}` 的上下文指标文本、PDF 文件头/体积与时间戳鲜度（`--sync` 实跑采集并写回） |
-| `node scripts/browser-closed-loop.mjs` | 同源生产构建的 24 步浏览器脚本。第 21 步检查 WebP 转 PNG 后嵌入 Word，第 23 步验证逐题蓝图编辑/偏差与学生端零泄漏，第 24 步检查零 Key 回放图、发布、手机交卷及 PDF／Word 内嵌。历史 22 步截图见 `docs/evidence/` |
+| `node scripts/browser-closed-loop.mjs` | 先执行 `pnpm build:web`。在生产构建上检查 30 步操作，包括手机逐空填写、教师试判、补充光路条件、换版保留、巩固练习和 Word／PDF 导出。默认输出到 `.tmp/browser-evidence` |
 | `node --experimental-strip-types eval/classroom-load.mjs` | 使用临时 SQLite 文件和应用路由，在单进程完成 50 份批次和 1,000 份累计写入，报告看板延迟 |
 | `pnpm eval` | 30 条需求集（28 条可判定需求 + 2 条澄清探针）的整份达标率，报告写入 `eval/runs/<runId>/` 并更新 `eval/runs/latest.json`；`latest.json` 记录最近一次运行，任何模式都会覆盖它（可能指向 mock/replay，不保证是 live） |
 | `node --experimental-strip-types eval/run-figure.mjs --mode mock` | 36 题全科目 AI 配图基准（覆盖全 24 类模板、5 题防泄题/纠错检查）+ 4 条独立澄清/超范围探针（实测 live 报告见 `docs/evidence/figure/g4-live-36-eval-2026-12-01.md`） |
@@ -267,7 +269,12 @@ node --experimental-strip-types eval/run-figure.mjs --mode mock      # 36 题全
 [verify] VC26 G3 长尾原语 CUSTOM、独立重渲染、跨会话配方隔离与图内中文闭环 … 通过
 [verify] VC27 无 Key figure.v3 回放命中、未命中显式报错与学生端零泄漏 … 通过
 [verify] VC28 逐题蓝图与旧回放兼容：非法规格 400、逐题偏差定位到题、plan.v3/generate.v7 只读兼容 … 通过
-[verify] 全部通过（28/28）
+[verify] VC29 逐空填分数与最简比、教师审题依据隔离和正确率 … 通过
+[verify] VC30 更新答案和分值后按答卷原版本批改与统计 … 通过
+[verify] VC31 中文教师表头、真实作答、待批分和原格式兼容 … 通过
+[verify] VC32 保持题号、分值、考点的单题换题与指定位置补题 … 通过
+[verify] VC33 配图与重绘均隐藏所求特征、图例和答案标注 … 通过
+[verify] 全部通过（33/33）
 ```
 
 `pnpm verify` 证明的是 HTTP 语义闭环，不是浏览器里的真实操作；后者归 `browser-closed-loop.mjs`。两条证据链互不替代。
@@ -286,11 +293,16 @@ node --experimental-strip-types eval/run-figure.mjs --mode mock      # 36 题全
 | `POST` | `/api/clarify` | 意图澄清：只回追问，不调模型、不写库，限流 |
 | `POST` | `/api/plan` | 两阶段蓝图：只回结构与可选逐题规格（可带参考试卷与联网参考，命中旧录像附 `legacyReplayNotice`），不写库，限流 |
 | `POST` | `/api/reference/extract` | 参考试卷解析：base64 JSON 上传 DOCX / PDF（≤10 MiB），返回提取文本、字数与截断标记；不调模型、不落盘，限流 |
+| `POST` | `/api/settings/llm/models` | 查询可用模型 |
+| `POST` | `/api/items/rewrite-explanation` | 重写解析 |
+| `POST` | `/api/items/regenerate` | 按指定位置换题或补题 |
+| `POST` | `/api/figure/preview` | 生成配图预览 |
+| `POST` | `/api/forms/:id/remedial-blueprint` | 根据已有测验准备巩固练习 |
 | `POST` | `/api/forms` | 保存草稿（新建） |
 | `GET` | `/api/forms` | 列出当前教师的表单 |
 | `GET` | `/api/forms/:id` | 表单详情（含版本信息）；可带 `?versionId=` 读取指定版本（缺省为当前草稿，打印发布版走这条） |
 | `POST` | `/api/forms/:id/assets` | 上传题目配图（PNG / JPEG / WebP，≤5 MiB），返回 assetId；限流 |
-| `POST` | `/api/forms/:id/figure` | AI 学科配图生成与 `specOverride` 重绘（`figure.v3`，最多 2 轮修复 + `svg-engine.v2` 净室渲染）；隔离 `answer`/`explanation` |
+| `POST` | `/api/forms/:id/figure` | 生成配图或按参数重绘。`figure.v4` 最多修复两轮，`svg-engine.v6` 绘制，不传答案和解析 |
 | `POST` | `/api/forms/:id/figure/render` | 独立确定性重渲染（纯 JSON 路由、不调模型，支持参数微调与图内中文标注合成） |
 | `GET` / `PUT` / `DELETE` | `/api/forms/:id/figure/recipes`（`:itemId`） | 跨会话教师图形配方持久化（坏行安全跳过，学生端 `/f/:slug` 绝对隔离） |
 | `GET` | `/api/assets/:id` | 读取题目配图：已发布表单匿名可读，草稿仅 owner（否则 404） |
@@ -338,11 +350,12 @@ AI 辅助评分（A-23）是**教师侧**的另一个数据出口：只有教师
 | `LLM_API_KEY` | 空 | 仅服务端；`live` / `record` 缺 Key 启动即报错 |
 | `LLM_CHAT_MODEL` | `deepseek-chat` | 生成模型 |
 | `LLM_REASONING_MODEL` | `deepseek-reasoner` | 模板占位：当前代码不读取；思考文本来自 `LLM_CHAT_MODEL` 上游返回的 `reasoning_content` |
-| `LLM_TIMEOUT_MS` | `180000` | 单次上游超时（长卷需要更长的存活时间） |
+| `LLM_TIMEOUT_MS` | `360000` | 单次上游请求的总超时，单位为毫秒 |
+| `LLM_IDLE_TIMEOUT_MS` | `120000` | 等待上游下一段数据的最长时间，单位为毫秒 |
 | `LLM_MAX_TOKENS` | `16384` | 单次输出上限；达到上限会以 `llm_invalid_output` 明确报错，不静默落库 |
-| `LLM_TEMPERATURE` | `0` | 采样温度（可配 0–2）；默认 0，确定性仍靠 record/replay，不靠采样参数 |
+| `LLM_REASONING_EFFORT` | `medium` | 配置模型的推理强度。可用选项以服务商支持范围为准 |
 | `LLM_SEED` | 空 | 上游支持固定 seed 时填写 |
-| `SEARCH_BASE_URL` | 空 | 联网参考搜索端点：`POST {query, limit}` → `{results:[{title,snippet,url}]}`；空 = 不启用；只有 `live` 模式且教师勾选时才外呼 |
+| `SEARCH_BASE_URL` | `https://api.deepseek.com/v1/tools/search` | 搜索服务地址。显式留空时关闭，仅在线生成、教师勾选且配置搜索密钥时请求 |
 | `SEARCH_API_KEY` | 空 | 搜索 Key；只存服务端、响应只回 `hasSearchKey`，不进日志；离线模式零外呼 |
 | `LLM_LOG_VERBOSE` | 空 | `1` 时打印上游事件日志（排查用；模板未列） |
 | `LLM_REPLAY_SPEED` | `instant` | `1x` / `2x` / `instant` |
@@ -396,26 +409,28 @@ AI 辅助评分（A-23）是**教师侧**的另一个数据出口：只有教师
 
 - 改表单支持十二种受限操作、通用 JSON Patch（落库前翻译回受限 op）与撤销/重做；「一句话改题」只给建议，落库仍走同一套操作集。
 - 「一句话改题」的提示词覆盖 11 种 op（含增/删/移题，不含 `setImage`）；通用 JSON Patch 落库前只翻译 8 种字段类 op，结构变更仍必须走受限 op。
-- 版本冲突只有 HTTP 层自动化证据（VC2/VC6），浏览器里没有真实多窗口并发点击的截图证据。
+- Chrome 自动化测试通过另一次接口保存触发冲突，验证教师可保留手动修改、学生可查看原作答。尚未在多台真实设备上同时操作。
 - 打印页的「当前草稿 / 已发布版」切换只有 HTTP 用例与组件代码证据，浏览器闭环尚未覆盖该步。
-- `replay` / `mock` 模式证明的是链路通电与确定性，不证明模型输出质量；模型能力以 `docs/evidence/eval/live-quality-summary-2026-11-12.md` 与 `eval/runs/latest.json` 指向的 live 报告为准（`latest.json` 只是最近一次运行，任何模式都会覆盖它）。
+- 离线演示和回放用于检查流程。模型质量取决于在线生成结果，12 月的出卷对照和 12 月 1 日的配图评测使用不同版本。
 - 浏览器闭环目前只在 Windows + Chrome 156 上验证过；其他平台未取得实测证据。
 - 学生端支持匿名短链作答和名单收卷。开启名单后，请从教师看板逐人私发提交码。名单卷要求个人提交码和页面下发的一次性令牌。重新配置 `SESSION_SECRET` 后应重新发码，本地要跨重启使用同一批提交码时也须设置稳定的密钥。
 - 「提交后展示答案解析」开启后，交过一次的学生可以把答案转给别人；这是该功能的固有代价，所以默认关闭、由教师逐表单开启。
 - 打印版默认打当前草稿；表单已发布时可在打印页显式选择已发布版（未发布时该选项禁用）。
 - 暗色模式会同步覆盖 KaTeX 公式与错误降级文本的颜色；复杂公式仍应在目标浏览器中目视复核。
-- 联网参考依赖教师自备的搜索端点（仓库不绑定任何搜索供应商）：端点不通、结果为空或格式不符时只会降级为不搜索，搜索质量不构成出题质量结论。
+- 联网参考需要可用的搜索服务和密钥。搜索失败时继续生成，不据此判断试题质量。
 - AI 学科配图 24 类画册（48 正向 / 24 反例）与三科打印样卷已完成开发侧逐图与自动化校验，截至当前交付快照尚未引入外部在职中小学数理化教师签字复核，静态审阅材料已保留在 `docs/evidence/figure/` 供线下审阅（详见 [`g4-teacher-cost-and-review-2026-12-01.md`](docs/evidence/figure/g4-teacher-cost-and-review-2026-12-01.md)）。
 - 完整缺口清单以本节为准；交付物、导出与复现说明见 `docs/deliverables/README.md`。
 
 ## 文档与留痕
+
+- [12 月 15 日在线出卷记录](docs/evidence/eval/quality-20261215.md)与[复测索引](docs/evidence/README.md)
 
 - `AGENTS.md` —— 模块边界、类型契约、提交纪律、安全红线（改代码前先读）
 - `docs/evidence/README.md` —— 两种证据的边界、怎么重跑、最近一次运行的 commit 指针
 - `docs/evidence/video-script.md` —— 七段演示视频的录制清单
 - `docs/evidence/video.md` —— 已核验成片及国赛视频登记
 - `docs/evidence/eval/live-quality-summary-2026-11-12.md` —— 历次 live 评测与对比索引（含 2026-10-28 基线与 2026-11-27 全量核对实测 `live-comparison-2026-11-27.md` / `live-repair-2026-11-27.md`）
-- `docs/evidence/figure/` —— AI 学科配图全套实证（[`g4-live-36-eval-2026-12-01.md`](docs/evidence/figure/g4-live-36-eval-2026-12-01.md) 36 题 Live 36/36 + 探针 4/4、[`g3-longtail-eval-2026-11-27.md`](docs/evidence/figure/g3-longtail-eval-2026-11-27.md) 12 题长尾 12/12、[`g4-24-gallery-2026-12-01.html`](docs/evidence/figure/g4-24-gallery-2026-12-01.html) 与 [`g4-sample-gallery-2026-12-01.md`](docs/evidence/figure/g4-sample-gallery-2026-12-01.md) 24 类画册 48 正向 / 24 反例、[`g4-sample-exam-3subjects.pdf`](docs/evidence/figure/g4-sample-exam-3subjects.pdf) / [`.docx`](docs/evidence/figure/g4-sample-exam-3subjects.docx) 三科打印样卷、[`g4-teacher-cost-and-review-2026-12-01.md`](docs/evidence/figure/g4-teacher-cost-and-review-2026-12-01.md) 教师效率实测对照与审阅边界）
-- `docs/prompt-log/` —— 每个迭代的提问记录与 summary（`P00–P56`，总索引见 `docs/prompt-log/INDEX.md`，含被否决的 AI 建议、真实 bug、偏离计划项）
+- `docs/evidence/figure/` —— AI 学科配图全套实证（[`g4-live-36-eval-2026-12-01.md`](docs/evidence/figure/g4-live-36-eval-2026-12-01.md) 36 题 Live 36/36 + 探针 4/4、[`g3-longtail-eval-2026-11-27.md`](docs/evidence/figure/g3-longtail-eval-2026-11-27.md) 12 题长尾 12/12、[`g4-24-gallery-2026-12-01.html`](docs/evidence/figure/g4-24-gallery-2026-12-01.html) 与 [`g4-sample-gallery-2026-12-01.md`](docs/evidence/figure/g4-sample-gallery-2026-12-01.md) 24 类画册 48 正向 / 24 反例、[`g4-sample-exam-3subjects.pdf`](docs/evidence/figure/g4-sample-exam-3subjects.pdf) / [`.docx`](docs/evidence/figure/g4-sample-exam-3subjects.docx) 三科打印样卷、[`g4-teacher-cost-and-review-2026-12-01.md`](docs/evidence/figure/g4-teacher-cost-and-review-2026-12-01.md) 程序实测与手工估计对照与审阅边界）
+- [开发记录](docs/prompt-log/INDEX.md)列出各轮提问、建议、失败与提交，区分回顾整理、对话节选和原始记录。
 - `docs/deliverables/` —— 作品介绍文档（`作品介绍-意卷IntentForm.docx` / `.pdf`，由 `build_intro_v3.py` 读取 `docs/evidence/metrics.json` 动态生成）；PDF 导出与提交口径见该目录 `README.md`
 - `fixtures/replays/README.md` —— 回放文件格式与录制约定
