@@ -71,6 +71,7 @@ export * from "./patch-suggest.ts";
 export * from "./plan.ts";
 export * from "./prompt.ts";
 export * from "./provider.ts";
+export * from "./regenerate-items.ts";
 export * from "./repair.ts";
 export * from "./replay-key.ts";
 export * from "./rewrite-explanation.ts";
