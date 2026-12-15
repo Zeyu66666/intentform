@@ -46,7 +46,7 @@ export function FillModeFields({ stem, blanks, modes, onChange }: Props): JSX.El
         const suggestion = suggestions[i];
         const invalid = mode !== "text" && !compareExplicitFill(blank, blank, mode);
         return (
-          <div key={i} className="flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted">
+          <div key={`${i}-${blank}`} className="flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted">
             第 {i + 1} 空
             <select
               data-testid={`fill-mode-${i + 1}`}

@@ -44,7 +44,7 @@ function MotionCanvas({ spec, disabled, onChange }: Props): JSX.Element {
       <polyline points={spec.points.map(([t,v]) => `${x(t)},${y(v)}`).join(" ")}
         stroke="currentColor" strokeWidth="1.7" fill="none" />
       {spec.points.map(([t,v], index) => (
-        <g key={index} transform={`translate(${x(t)},${y(v)})`}>
+        <g key={`point-${t}`} transform={`translate(${x(t)},${y(v)})`}>
           <circle r="5" className="fill-accent stroke-surface" strokeWidth="1.5" />
           <text x="8" y={y(v) < 30 ? 15 : -8} fontSize="11" fill="currentColor">{index+1}</text>
           <circle r="13" fill="transparent" className="touch-none cursor-grab active:cursor-grabbing"
@@ -86,7 +86,7 @@ export function MotionEditor({ spec, onChange, disabled }: Props): JSX.Element {
       {spec.points.map(([t,v], i) => {
         const inserted = insertMotionPoint(spec.points,i);
         return (
-          <div key={i} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto] items-end gap-2">
+          <div key={`row-${spec.points.length}-${i}`} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto] items-end gap-2">
             <NumberParamInput label={`${i+1} · 时间`} value={t} min={0} max={LIMITS.motionTimeMax} step={0.1}
               testId={`motion-t-${i}`} disabled={disabled} onCommit={n => changePoint(i,0,n)} />
             <NumberParamInput label={velocity ? "速度" : "位置"} value={v} min={-LIMITS.motionValueMax}

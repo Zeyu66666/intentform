@@ -56,7 +56,7 @@ export function plotLabels() {
     text: string, candidates: readonly (readonly [number, number])[], style: TextStyle = {},
   ): boolean {
     const size = style.fontSize ?? 12;
-    const width = [...text].reduce((sum, ch) => sum + (/[^\x00-\x7f]/u.test(ch) ? 1 : 0.61), 0);
+    const width = [...text].reduce((sum, ch) => sum + (ch.charCodeAt(0) > 127 ? 1 : 0.61), 0);
     const w = width * size / 2 + 2;
     const h = size * 0.6 + 1;
     for (const [cx, cy] of candidates) {
