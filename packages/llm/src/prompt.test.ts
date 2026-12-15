@@ -286,3 +286,13 @@ describe("提示词版本选择能力（质量改善）", () => {
     expect(prompt).toContain("：第 2 题");
   });
 });
+
+it("v10 整卷与局部出题明确逐空规则和学科条件，v9 对照不变", () => {
+  for (const scope of ["paper", "items"] as const) {
+    const prompt = buildSystemPrompt("generate.v10", scope);
+    for (const text of ["signedDecimal", "rational", "radical", "quantity", "平均加速度", "逐项复加", "分类依据"]) {
+      expect(prompt).toContain(text);
+      expect(buildSystemPrompt("generate.v9", scope)).not.toContain(text);
+    }
+  }
+});

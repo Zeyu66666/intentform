@@ -349,3 +349,13 @@ describe("regenerateItems", () => {
     expect(result.items[0]?.item.title).toContain("新命制的单选导数题");
   });
 });
+
+it("单题重生成与整卷使用同一数值填空缺省规则", async () => {
+  const result = await regenerateItems(
+    { config: resolveLlmRuntimeConfig("mock", {}, {}) },
+    { mode: "single", requirement: "数学测验", kind: "quiz", targetItemId: "q01", existingItems: [
+      { id: "q01", type: "fill", title: "计算 1+1", answer: ["2"], score: 5, required: true },
+    ] },
+  );
+  expect(result.items[0]?.item).toMatchObject({ type: "fill", fillModes: ["decimal"] });
+});

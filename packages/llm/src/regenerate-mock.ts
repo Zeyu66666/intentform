@@ -1,4 +1,4 @@
-import { assertNever, formItemSchema, type FormItem, type FormKind, type DifficultyLevel } from "@intentform/schema";
+import { assertNever, formItemSchema, type FormKind, type DifficultyLevel } from "@intentform/schema";
 import type { ResolvedRegenerateTarget } from "./regenerate-targets.ts";
 
 function defaultBloomFor(difficulty: DifficultyLevel | undefined): "remember" | "understand" | "apply" | "analyze" | "evaluate" {
@@ -21,7 +21,7 @@ export function mockRegenerateTarget(
   target: ResolvedRegenerateTarget,
   kind: FormKind,
   mode: "single" | "missing",
-): FormItem {
+): ReturnType<typeof formItemSchema.parse> {
   const kpId = target.knowledgePoint ?? "kp_general";
   const kpLabel = target.knowledgePointName ?? kpId;
   const numLabel = target.number === undefined ? "" : `第 ${String(target.number)} 题`;

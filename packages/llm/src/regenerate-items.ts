@@ -37,7 +37,7 @@ import {
 } from "./provider.ts";
 import { validateLine } from "./validate-line.ts";
 
-export const REGENERATE_ITEMS_PROMPT_VERSION = "regenerate.v2";
+export const REGENERATE_ITEMS_PROMPT_VERSION = "regenerate.v3";
 
 export interface RegenerateItemsDeps {
   readonly config: LlmRuntimeConfig;
@@ -273,7 +273,11 @@ export async function regenerateItems(
 
   if (deps.config.mode === "mock") {
     const items: RegeneratedItemEntry[] = targets.map((target) => {
-      const mockItem = mockRegenerateTarget(target, input.kind, input.mode);
+      const reconciled = reconcileGeneratedItemConsistency(
+        mockRegenerateTarget(target, input.kind, input.mode), input.kind, deps.config.promptVersion,
+      );
+      if (reconciled.status === "conflict") throw new LlmError("llm_invalid_output", reconciled.note);
+      const mockItem = reconciled.node;
       if (input.kind === "survey") {
         const violation = surveyFieldViolation(mockItem);
         if (violation !== undefined) {
@@ -401,7 +405,7 @@ export async function regenerateItems(
           }
         }
       }
-      const reconciled = reconcileGeneratedItemConsistency(validated.node, input.kind);
+      const reconciled = reconcileGeneratedItemConsistency(validated.node, input.kind, deps.config.promptVersion);
       if (reconciled.status === "conflict") {
         errors.push(`目标 ${target.id} 解析与答案自相矛盾（${reconciled.note}）`);
         return;

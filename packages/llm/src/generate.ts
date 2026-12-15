@@ -16,6 +16,8 @@ import {
   SCHEMA_VERSION,
   assertNever,
   compareWithBlueprint,
+  formItemSchema,
+  suggestFillModes,
   formatVerifySummary,
   inferFormKind,
   serializeDisputePayload,
@@ -47,6 +49,7 @@ import {
   noopRepairHook,
 } from "./repair.ts";
 import type { FailedLine, RepairHook } from "./repair.ts";
+import { promptMajor } from "./prompt.ts";
 import { replayKey } from "./replay-key.ts";
 import {
   createLiveSource,
@@ -163,7 +166,22 @@ export type GeneratedConsistencyOutcome =
 export function reconcileGeneratedItemConsistency(
   node: GeneratedNode,
   kind: FormKind,
+  version: string,
 ): GeneratedConsistencyOutcome {
+  const result = checkGeneratedAnswer(node, kind);
+  if (kind !== "quiz" || result.status === "conflict" || result.node.type !== "fill") return result;
+  const item = result.node;
+  // 纠偏后的答案也必须满足本题原有判分约束，不能把缺正号的答案放进带符号模式。
+  if (result.status === "corrected" && item.fillModes && !formItemSchema.safeParse(item).success) {
+    return { status: "conflict", note: "推导结论与逐空判分方式不符，请同时复查答案与格式" };
+  }
+  if (promptMajor(version) < 10 || item.fillModes || !item.answer) return result;
+  const fillModes = suggestFillModes(item.title, item.answer);
+  if (fillModes.every(mode => mode === "text")) return result;
+  return { ...result, node: { ...item, fillModes } };
+}
+
+function checkGeneratedAnswer(node: GeneratedNode, kind: FormKind): GeneratedConsistencyOutcome {
   if (kind !== "quiz") return { status: "consistent", node };
   switch (node.type) {
     case "single": {
@@ -264,7 +282,7 @@ export async function* generateForm(
   const source = deps.source ?? resolveSource(deps.config, wallClock);
   const clock = source.label === "replay" ? (): number => 0 : wallClock;
   const startedAt = clock();
-  const repair = deps.repair ?? defaultRepairFor(deps.config);
+  let effectiveVersion = deps.config.promptVersion;
 
   const streamInput: {
     readonly requirement: string;
@@ -327,12 +345,10 @@ export async function* generateForm(
     }
     const outcome = validateLine(raw, { seenIds, kind });
     if (outcome.ok) {
-      let acceptedNode: GeneratedNode = outcome.node;
       // live / record / replay / mock 四模式执行完全一致的自洽规则，杜绝 record 与 replay 结果分叉（#3）。
-      const reconciled = reconcileGeneratedItemConsistency(outcome.node, kind);
+      const reconciled = reconcileGeneratedItemConsistency(outcome.node, kind, effectiveVersion);
       if (reconciled.status === "corrected") {
         logger("info", "reconciled generated answer with explanation", `${outcome.id}: ${reconciled.note}`);
-        acceptedNode = reconciled.node;
       } else if (reconciled.status === "conflict") {
         logger("warn", "rejected self-contradictory generated item", `${outcome.id}: ${reconciled.note}`);
         const failure: FailedLine = {
@@ -347,7 +363,7 @@ export async function* generateForm(
         return { kind: "rejected", failure };
       }
       seenIds.add(outcome.id);
-      const field: AcceptedField = { index: targetIndex, node: acceptedNode };
+      const field: AcceptedField = { index: targetIndex, node: reconciled.node };
       fields.push(field);
       if (explicitSlot === undefined) slot += 1;
       return { kind: "accepted", field };
@@ -485,7 +501,7 @@ export async function* generateForm(
             },
           };
         }
-        const reconciled = reconcileGeneratedItemConsistency(outcome.node, kind);
+        const reconciled = reconcileGeneratedItemConsistency(outcome.node, kind, effectiveVersion);
         if (reconciled.status === "conflict") {
           logger("warn", "rejected self-contradictory generated item", `${outcome.id}: ${reconciled.note}`);
           return {
@@ -705,6 +721,7 @@ export async function* generateForm(
     } else {
       for await (const delta of source.stream(streamInput)) {
         if (delta.kind === "meta") {
+          effectiveVersion = delta.promptVersion;
           // 旧版本录像被兼容读取时如实说明：这次是旧提示词的输出，不含新能力。
           if (delta.promptVersion !== deps.config.promptVersion) {
             logger(
@@ -761,6 +778,7 @@ export async function* generateForm(
 
     if (failures.length > 0) {
       yield { type: "phase", phase: "repair", ts: clock() };
+      const repair = deps.repair ?? defaultRepairFor({ ...deps.config, promptVersion: effectiveVersion });
       let pending = failures.slice();
       for (const round of [1, 2] as const) {
         if (pending.length === 0) break;
@@ -795,7 +813,7 @@ export async function* generateForm(
             replacement === undefined ? undefined : validateLine(replacement, { seenIds, kind });
           const replacementReconciled =
             replacementOutcome !== undefined && replacementOutcome.ok
-              ? reconcileGeneratedItemConsistency(replacementOutcome.node, kind)
+              ? reconcileGeneratedItemConsistency(replacementOutcome.node, kind, effectiveVersion)
               : undefined;
           const parallelTarget = parallelEntryBySlot.get(failure.index);
           const replacementSpecCompliance =

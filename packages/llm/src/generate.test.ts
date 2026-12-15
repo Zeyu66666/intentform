@@ -724,7 +724,7 @@ describe("generateForm · P45 答案独立核对", () => {
   });
 });
 
-describe("generateForm · repair.v1 录制与回放闭环（P48）", () => {
+describe("generateForm · repair.* 录制与回放闭环（P48）", () => {
   it("repairReplayRequirement 对坏行顺序与空白差异具备确定性", () => {
     const lineA = {
       index: 1,
@@ -754,7 +754,7 @@ describe("generateForm · repair.v1 录制与回放闭环（P48）", () => {
     expect(first.startsWith("round=1\n出一份 初二数学测验\n")).toBe(true);
   });
 
-  it("record 写入 generate.v7 + repair.v1，replay 断网无 Key 完整复现 field_error → repair(fixed) → field → done", async () => {
+  it("record 写入 generate.* + repair.*，replay 断网无 Key 完整复现 field_error → repair(fixed) → field → done", async () => {
     const fixtureDir = await makeTempDir();
     const requirement = "出一份初二数学随堂小测（带修复演示）";
 
@@ -830,7 +830,7 @@ describe("generateForm · repair.v1 录制与回放闭环（P48）", () => {
       stats: { fields: 2, errors: 0, repairs: 1 },
     });
 
-    // 确认 fixtureDir 同时录下了 generate.* 与 repair.v1 两条 fixture
+    // 确认 fixtureDir 同时录下了 generate.* 与 repair.* 两条 fixture
     const metaFiles = (await readdir(fixtureDir)).filter((name) => name.endsWith(".meta.json"));
     expect(metaFiles).toHaveLength(2);
     const versions = await Promise.all(
@@ -843,7 +843,7 @@ describe("generateForm · repair.v1 录制与回放闭环（P48）", () => {
     );
     expect(versions.sort()).toEqual([recordConfig.promptVersion, REPAIR_PROMPT_VERSION].sort());
 
-    // 确认配套 generate.* + repair.v1 能通过 checkFixtures
+    // 确认配套 generate.* + repair.* 能通过 checkFixtures
     const checkReport = await checkFixtures(fixtureDir);
     expect(checkReport.ok, checkReport.problems.join("\n")).toBe(true);
 
@@ -883,7 +883,7 @@ describe("generateForm · repair.v1 录制与回放闭环（P48）", () => {
     });
   });
 
-  it("replay 模式下无伴随 repair.v1 时安全返回空数组，不抛 llm_config", async () => {
+  it("replay 模式下无伴随 repair.* 时安全返回空数组，不抛 llm_config", async () => {
     const fixtureDir = await makeTempDir();
     const replayConfig = resolveLlmRuntimeConfig(
       "replay",
@@ -1695,5 +1695,37 @@ describe("多错行的收敛和取消", () => {
     }, { requirement: "数学测验", signal: controller.signal })) events.push(event);
     expect(events.at(-1)).toMatchObject({ type: "error", code: "llm_cancelled" });
     expect(events.filter(e => e.type === "field")).toHaveLength(1);
+  });
+});
+
+describe("逐空判分建议按实际命中的版本执行", () => {
+  const item = {
+    id: "q_fill", type: "fill", title: "计算位移和路程，位移必须带正负号", score: 6,
+    bloom: "apply", knowledgePoint: "kp_motion", answer: ["+7 m","11 m"],
+  };
+  it("整卷与修复都补齐缺省规则，显式 text 仍按教师或模型要求保留", async () => {
+    const raw = [
+      item, { ...item, id: "explicit", fillModes: ["text","text"] }, { ...item, id: "broken", answer: undefined },
+    ].map(i => JSON.stringify(i)).join("\n");
+    const events = await collect({ config: MOCK_CONFIG, source: scriptedSource([raw]),
+      repair: async () => [JSON.stringify({ ...item, id: "broken" })] }, "物理测验");
+    expect(events.filter(e => e.type === "field")).toMatchObject([
+      { node: { fillModes: ["signedDecimal", "decimal"] } },
+      { node: { fillModes: ["text","text"] } },
+      { node: { fillModes: ["signedDecimal", "decimal"] } },
+    ]);
+  });
+  it.each(["generate.v7","generate.v8","generate.v9"])("兼容回放 %s 不得引入新判分", async promptVersion => {
+    const source: DeltaSource = {
+      label: "replay",
+      async *stream(): AsyncGenerator<SourceDelta, void, undefined> {
+        yield { kind: "meta", promptVersion, tMs: 0 };
+        yield { kind: "content", delta: JSON.stringify(item), tMs: 0 };
+      },
+    };
+    const events = await collect({ config: MOCK_CONFIG, source }, "物理测验");
+    const event = events.find(e => e.type === "field");
+    expect(event).toMatchObject({ node: item });
+    expect(event).not.toHaveProperty("node.fillModes");
   });
 });

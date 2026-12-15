@@ -68,7 +68,8 @@ export const DEFAULT_REASONING_EFFORT: LlmReasoningEffort = "medium";
  * 升版是强制的：同一份需求在旧版下生成的输出与新版不同，两者不能共用一个回放键。
  */
 // v9 统一整卷、分批和单题的审题要求，并支持显式逐空判分。
-export const DEFAULT_PROMPT_VERSION = "generate.v9";
+// v10 区分物理量、等价写法和格式限制，验算分步评分与学科条件。
+export const DEFAULT_PROMPT_VERSION = "generate.v10";
 
 /**
  * 回放读取的**兼容版本链**：当前提示词版本 → 允许只读回放的旧版本。
@@ -78,6 +79,7 @@ export const DEFAULT_PROMPT_VERSION = "generate.v9";
  * 生成链路与规划接口据此如实说明「本次按旧录像回放，不含新提示词的能力」。
  */
 export const LEGACY_PROMPT_VERSIONS: Readonly<Record<string, readonly string[]>> = {
+  "generate.v10": ["generate.v9", "generate.v8", "generate.v7"],
   "generate.v9": ["generate.v8", "generate.v7"],
   "generate.v8": ["generate.v7"],
   "plan.v4": ["plan.v3"],
