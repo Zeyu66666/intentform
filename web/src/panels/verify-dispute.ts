@@ -5,6 +5,7 @@
  * 不在前端重复定义争议载荷 schema；题型分支全部穷举 `switch` + `assertNever`。
  */
 
+import { choiceLabel } from "../render/choice";
 import {
   assertNever,
   compareExplicitFill,
@@ -63,26 +64,10 @@ export function extractDisputes(
 /** 把模型建议答案格式化为教师可读文本。 */
 export function formatSuggestedAnswer(item: FormItem, payload: AnswerDisputePayload): string {
   switch (payload.itemType) {
-    case "single": {
-      const option =
-        item.type === "single"
-          ? item.options.find((entry) => entry.id === payload.suggestedAnswer)
-          : undefined;
-      return option === undefined
-        ? payload.suggestedAnswer
-        : `${payload.suggestedAnswer}（${option.text}）`;
-    }
-    case "multi": {
-      if (item.type !== "multi") {
-        return payload.suggestedAnswer.join("、");
-      }
-      return payload.suggestedAnswer
-        .map((id) => {
-          const option = item.options.find((entry) => entry.id === id);
-          return option === undefined ? id : `${id}（${option.text}）`;
-        })
-        .join("、");
-    }
+    case "single":
+      return item.type === "single" ? choiceLabel(item.options, payload.suggestedAnswer) : "题型已更改";
+    case "multi":
+      return item.type === "multi" ? payload.suggestedAnswer.map(id => choiceLabel(item.options, id)).join("、") : "题型已更改";
     case "fill":
       return payload.suggestedAnswer.join("／");
     case "number":

@@ -14,6 +14,7 @@ import type { PublicFormItem } from "@intentform/schema";
 
 import { MathText } from "../render/Latex";
 import { QuestionImage } from "../render/QuestionImage";
+import { optionLetter } from "../render/choice";
 import { TYPE_LABELS } from "../render/FieldRegistry";
 import { toFillRenderPlan, type FillOption, type FillPlanOf, type FillRenderPlan } from "../render/fill-plan";
 import { choiceValues, stringValue, type AnswerAction, type AnswerState } from "./answers";
@@ -154,7 +155,7 @@ function ChoiceList({
 
   return (
     <div className="mt-2 flex flex-col gap-1">
-      {options.map((option) => {
+      {options.map((option, index) => {
         const checked = selected.includes(option.id);
         return (
           <label
@@ -171,7 +172,7 @@ function ChoiceList({
               name={fieldId}
               type={multiple ? "checkbox" : "radio"}
               className="size-4 shrink-0 accent-accent"
-              aria-label={option.text}
+              aria-label={`${optionLetter(index)}. ${option.text}`}
               checked={checked}
               onChange={() => {
                 if (multiple) {
@@ -181,7 +182,8 @@ function ChoiceList({
                 dispatch({ type: "choose", fieldId, value: option.id });
               }}
             />
-            <span>
+            <span className="shrink-0 text-muted">{optionLetter(index)}.</span>
+            <span className="min-w-0 break-words">
               <MathText text={option.text} />
             </span>
           </label>

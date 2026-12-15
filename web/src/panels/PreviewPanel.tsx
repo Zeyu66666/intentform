@@ -731,7 +731,9 @@ function ItemView({
           {...(onExplanationBaselineChange === undefined ? {} : { onExplanationBaselineChange })}
         />
       ) : (
-        <EditField item={item} figureSlot={figureNode} />
+        <EditField item={item} figureSlot={figureNode}
+          objectiveName={"knowledgePoint" in item ? objectives.find(point => point.id === item.knowledgePoint)?.name : undefined}
+        />
       )}
     </div>
   );

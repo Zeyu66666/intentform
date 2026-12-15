@@ -11,7 +11,8 @@
  * 分派处是穷举 `switch` + `assertNever`，没有 `default: return null` 这种静默漏渲染。
  */
 
-import { FILL_MODE_LABELS, type FormItem } from "@intentform/schema";
+import { choiceLabel, optionLetter } from "./choice";
+import { FIELD_TYPE_LABELS, FILL_MODE_LABELS, type FormItem } from "@intentform/schema";
 
 import { BLOOM_LABELS } from "../bloom";
 import { MathText } from "./Latex";
@@ -24,15 +25,7 @@ import {
   type FillRenderPlan,
 } from "./fill-plan";
 
-export const TYPE_LABELS: Record<FormItem["type"], string> = {
-  single: "单选",
-  multi: "多选",
-  fill: "填空",
-  number: "数值",
-  short: "简答",
-  scale: "量表",
-  section: "分节",
-};
+export const TYPE_LABELS = FIELD_TYPE_LABELS;
 
 function assertNever(value: never): never {
   throw new Error(`未处理的题型分支: ${JSON.stringify(value)}`);
@@ -123,7 +116,7 @@ function OptionList({
 }): JSX.Element {
   return (
     <ul className="mt-1 flex list-none flex-col gap-1 p-0">
-      {options.map((option) => {
+      {options.map((option, index) => {
         const correct = answers.includes(option.id);
         return (
           <li
@@ -132,7 +125,7 @@ function OptionList({
               correct ? "bg-bg" : ""
             }`}
           >
-            <span className="mt-[2px] shrink-0 font-mono text-xs text-muted">{option.id}</span>
+            <span className="mt-[2px] shrink-0 font-mono text-xs text-muted">{optionLetter(index)}</span>
             <span className="min-w-0 break-words">
               <MathText text={option.text} />
             </span>
@@ -180,9 +173,7 @@ const EDIT_REGISTRY: {
       <>
         <OptionList options={item.options} answers={[item.answer]} />
         <AnswerLine label="答案">
-          {item.answer}（
-          <MathText text={item.options.find((option) => option.id === item.answer)?.text ?? "选项不存在"} />
-          ）
+          <MathText text={choiceLabel(item.options, item.answer)} />
         </AnswerLine>
       </>
     ),
@@ -192,7 +183,7 @@ const EDIT_REGISTRY: {
     ) : (
       <>
         <OptionList options={item.options} answers={item.answer} />
-        <AnswerLine label="答案">{item.answer.join("、")}</AnswerLine>
+        <AnswerLine label="答案"><MathText text={item.answer.map(id => choiceLabel(item.options, id)).join("、")} /></AnswerLine>
       </>
     ),
   fill: (item) =>
@@ -242,10 +233,12 @@ const EDIT_REGISTRY: {
 
 export function EditField({
   item,
+  objectiveName,
   figureSlot,
 }: {
   readonly item: FormItem;
   readonly figureSlot?: React.ReactNode;
+  readonly objectiveName?: string | undefined;
 }): JSX.Element {
   const meta = metaOf(item);
 
@@ -275,8 +268,7 @@ export function EditField({
         ) : null}
         <div className="ml-auto flex flex-wrap gap-1">
           {meta.score === null ? null : <Badge>{meta.score} 分</Badge>}
-          {/* 布鲁姆层级是教学分析用的内部标注，不摆在每道题的标题旁。 */}
-          {meta.knowledgePoint === null ? null : <Badge>知识点</Badge>}
+          {objectiveName ? <Badge>{objectiveName}</Badge> : null}
         </div>
       </header>
 
@@ -351,11 +343,12 @@ const FILL_REGISTRY: FillRegistry = {
   single: (plan) => (
     <fieldset className="m-0 mt-2 flex flex-col gap-1 border-0 p-0">
       <legend className="sr-only">{plan.title}</legend>
-      {plan.control.options.map((option) => {
+      {plan.control.options.map((option, index) => {
         const id = `${plan.id}-opt-${option.id}`;
         return (
           <label key={option.id} htmlFor={id} className="flex cursor-pointer items-center gap-2 rounded-sm px-1 py-[2px] text-sm hover:bg-bg">
             <input id={id} type="radio" name={plan.id} value={option.id} className="size-[14px] shrink-0" />
+            <span className="shrink-0 text-muted">{optionLetter(index)}.</span>
             <span className="min-w-0 break-words">
               <MathText text={option.text} />
             </span>
@@ -367,11 +360,12 @@ const FILL_REGISTRY: FillRegistry = {
   multi: (plan) => (
     <fieldset className="m-0 mt-2 flex flex-col gap-1 border-0 p-0">
       <legend className="sr-only">{plan.title}</legend>
-      {plan.control.options.map((option) => {
+      {plan.control.options.map((option, index) => {
         const id = `${plan.id}-opt-${option.id}`;
         return (
           <label key={option.id} htmlFor={id} className="flex cursor-pointer items-center gap-2 rounded-sm px-1 py-[2px] text-sm hover:bg-bg">
             <input id={id} type="checkbox" name={plan.id} value={option.id} className="size-[14px] shrink-0" />
+            <span className="shrink-0 text-muted">{optionLetter(index)}.</span>
             <span className="min-w-0 break-words">
               <MathText text={option.text} />
             </span>

@@ -117,9 +117,9 @@ export function toAnswerPayload(draft: AnswerDraft): AnswerPayload {
 export function answerLabel(item: FormItem, payload: AnswerPayload): string {
   const optionText = (id: string): string => {
     if (item.type === "single" || item.type === "multi") {
-      return item.options.find((option) => option.id === id)?.text ?? id;
+      return item.options.find((option) => option.id === id)?.text ?? "选项已不存在";
     }
-    return id;
+    return "题型已更改";
   };
   switch (payload.type) {
     case "single":

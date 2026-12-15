@@ -166,7 +166,7 @@ describe("formatSuggestedAnswer", () => {
         itemType: "single",
         suggestedAnswer: "a",
       }),
-    ).toBe("a（2）");
+    ).toBe("A（2）");
 
     expect(
       formatSuggestedAnswer(SINGLE_ITEM, {
@@ -174,7 +174,7 @@ describe("formatSuggestedAnswer", () => {
         itemType: "single",
         suggestedAnswer: "z",
       }),
-    ).toBe("z");
+    ).toBe("选项已不存在");
 
     expect(
       formatSuggestedAnswer(MULTI_ITEM, {
@@ -182,7 +182,7 @@ describe("formatSuggestedAnswer", () => {
         itemType: "multi",
         suggestedAnswer: ["a", "c"],
       }),
-    ).toBe("a（2）、c（4）");
+    ).toBe("A（2）、C（4）");
 
     expect(
       formatSuggestedAnswer(FILL_ITEM, {

@@ -103,7 +103,7 @@ describe("PreviewPanel", () => {
     });
     expect(markup).toContain("待复核");
     expect(markup).toContain("模型建议答案");
-    expect(markup).toContain("a（正确结论）");
+    expect(markup).toContain("A（正确结论）");
     expect(markup).toContain("经核对选项 a 才是正确结论");
     expect(markup).toContain('data-testid="dispute-accept-q_verify_demo"');
     expect(markup).toContain('data-testid="dispute-keep-q_verify_demo"');

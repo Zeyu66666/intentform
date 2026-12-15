@@ -23,7 +23,7 @@ function optionLabel(item: Extract<FormItem, { type: "single" | "multi" }>, id: 
   const option = item.options.find((candidate) => candidate.id === id);
   // 找不到选项（旧版答案引用了已删除的选项）时原样显示 id：
   // 显示「（未知选项）」会让教师以为学生答了个不存在的东西，而实际是改版后的孤儿引用。
-  return option?.text ?? id;
+  return option?.text ?? "选项已不存在";
 }
 
 /** 标准答案的可读文本；简答/量表没有答案，返回空串。 */

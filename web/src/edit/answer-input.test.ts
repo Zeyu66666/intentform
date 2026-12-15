@@ -176,8 +176,8 @@ describe("answerLabel", () => {
     expect(answerLabel(NUMBER, { type: "number", answer: { value: 3, tolerance: 0 } })).toBe("3");
   });
 
-  it("指向已删选项时退回 id：宁可难看，也不假装选项还在", () => {
-    expect(answerLabel(SINGLE, { type: "single", answer: "z" })).toBe("z");
+  it("指向已删选项时说明原因", () => {
+    expect(answerLabel(SINGLE, { type: "single", answer: "z" })).toBe("选项已不存在");
   });
 });
 
