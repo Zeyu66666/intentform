@@ -69,7 +69,7 @@ export interface BlueprintCardProps {
 }
 
 const INPUT =
-  "min-h-[36px] rounded-sm border border-line bg-surface px-2 text-sm text-ink focus:outline-none focus:ring-1 focus:ring-accent";
+  "min-h-[36px] min-w-0 rounded-sm border border-line bg-surface px-1 text-sm text-ink focus:outline-none focus:ring-1 focus:ring-accent";
 
 export function BlueprintCard({
   requirement = "",
@@ -98,7 +98,7 @@ export function BlueprintCard({
 
   return (
     <section
-      className="flex flex-col gap-2 rounded-sm border border-accent/40 bg-bg p-2"
+      className="flex min-w-0 flex-col gap-2 [overflow-wrap:anywhere] rounded-sm border border-accent/40 bg-bg p-2"
       data-testid="plan-card"
       aria-label="出题计划"
     >
@@ -324,22 +324,36 @@ export function BlueprintCard({
                   className="flex flex-col gap-1 rounded-sm border border-line p-1"
                 >
                   <div className="flex items-center gap-1">
-                    <span className="w-14 shrink-0 text-xs tabular-nums text-muted">
+                    <span className="shrink-0 text-sm font-semibold tabular-nums text-ink">
                       {`第 ${String(item.number)} 题`}
                     </span>
+                    <label className="ml-auto flex items-center gap-1 text-xs text-muted">
+                      <input
+                        className={`${INPUT} w-[52px] text-right tabular-nums`}
+                        aria-label={`第 ${String(item.number)} 题分值`}
+                        inputMode="numeric"
+                        value={String(item.score)}
+                        onChange={(event) => {
+                          onChange(withItemScore(blueprint, index, Number(event.target.value)));
+                        }}
+                      />
+                      分
+                    </label>
                     <button
                       type="button"
                       data-testid={`plan-item-remove-${String(item.number)}`}
                       aria-label={`删除第 ${String(item.number)} 题的设置`}
-                      className="shrink-0 rounded-sm border border-line px-1.5 py-0.5 text-xs text-muted hover:border-danger hover:text-danger"
+                      className="min-h-[36px] shrink-0 rounded-sm border border-line px-1 text-xs text-muted hover:border-danger hover:text-danger"
                       onClick={() => {
                         onChange(removeItemSpec(blueprint, index));
                       }}
                     >
                       删题
                     </button>
+                  </div>
+                  <div className="grid grid-cols-2 items-center gap-1">
                     <select
-                      className={`${INPUT} min-w-0 flex-1`}
+                      className={`${INPUT} w-full`}
                       aria-label={`第 ${String(item.number)} 题题型`}
                       value={item.type}
                       onChange={(event) => {
@@ -352,15 +366,6 @@ export function BlueprintCard({
                         </option>
                       ))}
                     </select>
-                    <input
-                      className={`${INPUT} w-16 text-right tabular-nums`}
-                      aria-label={`第 ${String(item.number)} 题分值`}
-                      inputMode="numeric"
-                      value={String(item.score)}
-                      onChange={(event) => {
-                        onChange(withItemScore(blueprint, index, Number(event.target.value)));
-                      }}
-                    />
                     <select
                       className={INPUT}
                       aria-label={`第 ${String(item.number)} 题分节`}
@@ -381,9 +386,9 @@ export function BlueprintCard({
                       ))}
                     </select>
                   </div>
-                  <div className="flex items-center gap-1">
+                  <div className="grid grid-cols-[minmax(0,1fr)_5.25rem] items-center gap-1">
                     <select
-                      className={`${INPUT} min-w-0 flex-1`}
+                      className={`${INPUT} w-full`}
                       aria-label={`第 ${String(item.number)} 题主考点`}
                       value={item.knowledgePoint}
                       onChange={(event) => {
@@ -426,7 +431,7 @@ export function BlueprintCard({
                     }}
                   />
                   <details>
-                    <summary className="cursor-pointer text-[11px] text-muted">材料 · 错因 · 给分点</summary>
+                    <summary className="cursor-pointer py-1 text-xs text-muted">材料 · 常见错因 · 给分点</summary>
                     <div className="mt-1 flex flex-col gap-1">
                       <input
                         className={INPUT}
