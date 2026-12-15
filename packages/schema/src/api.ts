@@ -340,7 +340,10 @@ export const createFormRequestSchema = z.object({
   source: formVersionSourceSchema.default("generate"),
   /** 可选：本表单由哪份原表单的薄弱点巩固派生（P46）。 */
   derivedFrom: z.string().trim().min(1).max(64).optional(),
-});
+  /** 生成巩固练习所依据的原测验版本，不随原卷重新发布而改变。 */
+  derivedFromVersionId: z.string().trim().min(1).max(64).optional(),
+}).refine(input => input.derivedFromVersionId === undefined || input.derivedFrom !== undefined,
+  { message: "请同时指定原测验和对应的版本。" });
 
 export type CreateFormRequest = z.infer<typeof createFormRequestSchema>;
 

@@ -10,7 +10,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { openDatabase, type Db } from "./index.ts";
+import Database from "better-sqlite3";
+import { migrate, openDatabase, type Db } from "./index.ts";
 import * as formsRepo from "./forms.ts";
 
 const tempDirs: string[] = [];
@@ -59,6 +60,16 @@ describe("openDatabase / migrate", () => {
       "usage_daily",
       "used_submit_tokens",
     ]);
+    db.close();
+  });
+
+  it("旧巩固练习重复迁移后保留原卷关系，原版本未知时不能伪造", () => {
+    const db = new Database(":memory:");
+    db.exec("CREATE TABLE form_derivations (form_id TEXT PRIMARY KEY, derived_from_id TEXT NOT NULL, created_at TEXT NOT NULL)");
+    db.prepare("INSERT INTO form_derivations VALUES (?, ?, ?)").run("practice", "original", "2026-01-01");
+    migrate(db);
+    migrate(db);
+    expect(formsRepo.findPracticeSource(db, "practice")).toEqual({ derived_from_id: "original", source_version_id: null });
     db.close();
   });
 

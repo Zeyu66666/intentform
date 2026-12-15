@@ -90,6 +90,9 @@ export interface DerivedFromComparison {
   readonly sourceFormId: string;
   readonly sourceFormTitle: string;
   readonly sourceVersionN: number;
+  /** 没有原版记录的早期巩固卷仅能与当前发布版本比较。 */
+  readonly sourceVersionUnspecified?: boolean;
+  readonly sourceRepublished?: boolean;
   readonly sourceSubmissionCount: number;
   readonly currentSubmissionCount: number;
   readonly comparisons: readonly KnowledgePointDelta[];

@@ -725,6 +725,21 @@ describe("POST /api/forms · derivedFrom 派生关系（P46）", () => {
     expect(patched.json.form.derivedFrom).toBe(source.form.id);
   });
 
+  it("原卷和版本必须同时匹配，不能混用另一卷的版本", async () => {
+    const { app, cookie } = await boot();
+    const source = await createForm(app, cookie);
+    const other = await createForm(app, cookie);
+    for (const extra of [
+      { derivedFromVersionId: other.version.id },
+      { derivedFrom: source.form.id, derivedFromVersionId: other.version.id },
+    ]) {
+      const result = await call(app, "POST", "/api/forms", { cookie, body: { ...createFormBody("quiz"), ...extra } });
+      expect([400, 404]).toContain(result.status);
+    }
+    const list = await call<ListFormsResponse>(app, "GET", "/api/forms", { cookie });
+    expect(list.json.forms).toHaveLength(2);
+  });
+
   it("derivedFrom 指向他人表单返回 403，指向不存在或已删除表单返回 404", async () => {
     const { app, cookie } = await boot();
     const source = await createForm(app, cookie);

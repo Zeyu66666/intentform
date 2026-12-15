@@ -204,16 +204,22 @@ export async function handleCreateForm(ctx: RouteContext): Promise<void> {
     return;
   }
   const derivedFrom = parsed.data.derivedFrom;
+  let sourceVersionId = parsed.data.derivedFromVersionId;
   if (derivedFrom !== undefined) {
     const sourceForm = findForm(ctx.db, teacher.id, derivedFrom);
     if (sourceForm === undefined) {
       if (findFormOwnerId(ctx.db, derivedFrom) !== undefined) {
         sendApiError(ctx.res, "forbidden", "无权基于他人表单创建巩固卷");
       } else {
-        sendApiError(ctx.res, "not_found", "源表单不存在");
+        sendApiError(ctx.res, "not_found", "找不到原测验。");
       }
       return;
     }
+    if (sourceVersionId !== undefined && !findVersion(ctx.db, sourceForm.id, sourceVersionId)) {
+      sendApiError(ctx.res, "not_found", "原测验中找不到这个版本，请返回看板重新选择。");
+      return;
+    }
+    sourceVersionId ??= sourceForm.published_version_id ?? undefined;
   }
   const now = new Date().toISOString();
   const formId = newId("f");
@@ -241,6 +247,7 @@ export async function handleCreateForm(ctx: RouteContext): Promise<void> {
       createdAt: now,
     },
     derivedFrom,
+    sourceVersionId,
   );
   const form = findForm(ctx.db, teacher.id, formId);
   const version = findVersion(ctx.db, formId, versionId);

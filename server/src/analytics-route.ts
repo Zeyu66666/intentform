@@ -44,7 +44,7 @@ import {
   getCollectionControl,
   listRosterEntries,
 } from "./db/classroom.ts";
-import { findForm, findFormDerivation, findVersion } from "./db/forms.ts";
+import { findForm, findPracticeSource, findVersion } from "./db/forms.ts";
 import type { Db } from "./db/index.ts";
 import { listManualGrades, type SubmissionRow } from "./db/submissions.ts";
 import { submissionsForAnalysis } from "./submission-selection.ts";
@@ -398,7 +398,7 @@ export function masteryMatrixOf(
 
 /**
  * 若当前表单由某原测验派生，且原测验仍归当前教师所有、未删除且已发布，
- * 则按原测验当前发布版聚合掌握率矩阵并返回前后测对比摘要（P46）。
+ * 优先使用创建时记录的版本。历史记录缺少版本时明确标注使用当前发布版。
  */
 function resolveDerivedFromComparison(
   db: Db,
@@ -407,11 +407,12 @@ function resolveDerivedFromComparison(
   currentSubmissionCount: number,
   currentMatrix: MasteryMatrix,
 ): DerivedFromComparison | undefined {
-  const sourceFormId = findFormDerivation(db, formId);
-  if (sourceFormId === undefined) return undefined;
+  const source = findPracticeSource(db, formId);
+  if (!source) return undefined;
+  const sourceFormId = source.derived_from_id;
   const sourceForm = findForm(db, teacherId, sourceFormId);
   if (sourceForm === undefined || sourceForm.published_version_id === null) return undefined;
-  const sourceVersion = findVersion(db, sourceForm.id, sourceForm.published_version_id);
+  const sourceVersion = findVersion(db, sourceForm.id, source.source_version_id ?? sourceForm.published_version_id);
   if (sourceVersion === undefined) return undefined;
   let raw: unknown;
   try {
@@ -428,6 +429,8 @@ function resolveDerivedFromComparison(
     sourceFormId: sourceForm.id,
     sourceFormTitle: demoTitleForDisplay(sourceForm.title, parsed.data),
     sourceVersionN: sourceVersion.n,
+    ...(source.source_version_id === null && { sourceVersionUnspecified: true }),
+    ...(sourceVersion.id !== sourceForm.published_version_id && { sourceRepublished: true }),
     sourceSubmissionCount: sourceRows.length,
     currentSubmissionCount,
     comparisons: compareMasteryMatrices(sourceMatrix, currentMatrix),

@@ -676,6 +676,42 @@ describe("GET /api/forms/:id/submissions · 掌握率矩阵与前后测对比（
     expect(v1Res.json.masteryMatrix?.rows[0]?.overallRate).toBe(1);
   });
 
+  it("原卷重新发布后，巩固练习仍和当时选择的版本比较", async () => {
+    const { app, cookie, quiz } = await boot();
+    await submit(app, quiz, { "q-single": "op2" });
+    const save = async (versionId?: string) => {
+      const created = await call<CreateFormResponse>(app, "POST", "/api/forms", {
+        cookie, body: { title: "巩固练习", kind: "quiz", schema: quizSchema(), derivedFrom: quiz.formId,
+          ...(versionId && { derivedFromVersionId: versionId }) },
+      });
+      expect(created.status).toBe(201);
+      const base = `/api/forms/${created.json.form.id}`;
+      const published = await call(app, "POST", base + "/publish", {
+        cookie, body: { versionId: created.json.version.id },
+      });
+      expect(published.status).toBe(200);
+      return base + "/submissions";
+    };
+    const derivedBefore = await save();
+    const v2 = appendVersion(app.db, {
+      id: "v2_republish", formId: quiz.formId, schemaJson: JSON.stringify(quizSchema()),
+      source: "patch", parentId: quiz.versionId, promptVersion: "test", createdAt: new Date().toISOString(),
+    });
+    await call(app, "POST", `/api/forms/${quiz.formId}/publish`, {
+      cookie, body: { versionId: v2.id },
+    });
+    await submit(app, { ...quiz, versionId: v2.id }, ANSWERS);
+    const derivedAfter = await save(quiz.versionId);
+    for (const url of [derivedBefore, derivedAfter]) {
+      const dash = await call<SubmissionsResponse>(app, "GET", url, { cookie });
+      expect(dash.json.derivedFrom).toMatchObject({ sourceVersionN: 1, sourceSubmissionCount: 1, sourceRepublished: true });
+      expect(dash.json.derivedFrom?.comparisons[0]?.beforeRate).toBe(0);
+    }
+    const current = await call<SubmissionsResponse>(app, "GET", await save(), { cookie });
+    expect(current.json.derivedFrom?.sourceVersionN).toBe(2);
+    expect(current.json.derivedFrom?.comparisons[0]?.beforeRate).toBe(1);
+  });
+
   it("派生巩固卷看板自动计算与原测验的前后测对比 derivedFrom，原卷删除后自动省略", async () => {
     const { app, cookie, quiz: source } = await boot();
     // 原测验：1 份全错（0/20 = 0），1 份单选对（5/20 = 0.25） => kp-a overallRate = 5/40 = 0.125
