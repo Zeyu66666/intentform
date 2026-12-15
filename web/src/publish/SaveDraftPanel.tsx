@@ -49,6 +49,7 @@ import { rasterizeFigureToPng, type RasterizeFigureInput } from "../figure/raste
 import { Link } from "../Link";
 import type { ExplanationSyncStatus } from "../panels/PreviewPanel";
 import { DASHBOARD_PATH, LOGIN_PATH, routeToPath } from "../router";
+import type { PracticeSource } from "../dashboard/remediation";
 import { buildPublishDraft, studentTitle } from "./build-draft";
 
 type DraftOutcome = ReturnType<typeof buildPublishDraft>;
@@ -1016,8 +1017,8 @@ export interface SaveDraftPanelProps {
   readonly waitForPendingPreviewFigures?: () => Promise<PendingPreviewFiguresSnapshot>;
   /** P45 答案独立核对：待复核题数，大于 0 时仅作非阻塞提示。 */
   readonly pendingDisputes?: number;
-  /** P46 补救卷派生来源表单 id。 */
-  readonly derivedFrom?: string | null;
+  /** 用于前后测对比的原卷和对应版本。 */
+  readonly derivedFrom?: PracticeSource | null;
   readonly plannedTotalScore?: number | null;
   /** 本轮生成绑定的蓝图与未修复题位缺口状态：用于落盘与 409 冲突重试时重新核对配图签名。 */
   readonly blueprint?: FormBlueprint | null;

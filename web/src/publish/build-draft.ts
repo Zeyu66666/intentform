@@ -28,6 +28,7 @@ import {
   type SchemaError,
 } from "@intentform/schema";
 
+import type { PracticeSource } from "../dashboard/remediation";
 import { QUESTION_ISSUE } from "../feedback";
 
 /** 列表中的短标题，最多这么多个字符（码点计，emoji 不会被劈成半个）。 */
@@ -365,7 +366,7 @@ export function buildPublishDraft(
   requirementText: string,
   kind: FormKind,
   plannedObjectives: readonly Objective[] = [],
-  derivedFrom?: string,
+  derivedFrom?: PracticeSource,
   preferredTitle?: string,
   blueprint?: FormBlueprint | null,
   hasUnresolvedPositionGap = false,
@@ -396,15 +397,14 @@ export function buildPublishDraft(
     ...(kind === "quiz" ? { totalScore: scoreSum } : {}),
   };
 
-  const trimmedDerivedFrom = derivedFrom?.trim();
+  const sourceId = kind === "quiz" ? derivedFrom?.sourceFormId.trim() : undefined;
+  const versionId = derivedFrom?.sourceVersionId?.trim();
   const request: CreateFormRequest = {
     title: sliceCodePoints(title, DRAFT_TITLE_MAX).trim(),
     kind,
     schema: { meta, items },
     source: "generate",
-    ...(trimmedDerivedFrom !== undefined && trimmedDerivedFrom !== ""
-      ? { derivedFrom: trimmedDerivedFrom }
-      : {}),
+    ...(sourceId && { derivedFrom: sourceId, ...(versionId && { derivedFromVersionId: versionId }) }),
   };
 
   // 与服务端同一套规则、同一个实现：这里过不了，服务端一定也过不了。

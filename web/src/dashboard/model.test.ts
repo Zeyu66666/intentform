@@ -305,9 +305,9 @@ describe("rateBarWidth", () => {
     expect(rateToBarWidth(null)).toBe(0);
     expect(rateToBarWidth(0.6667)).toBe(67);
     expect(formatRateDelta(null)).toBe(NO_RATE_TEXT);
-    expect(formatRateDelta(0.25)).toBe("+25%");
-    expect(formatRateDelta(-0.125)).toBe("-12.5%");
-    expect(formatRateDelta(0)).toBe("0%");
+    expect(formatRateDelta(0.25)).toBe("提高 25 个百分点");
+    expect(formatRateDelta(-0.125)).toBe("下降 12.5 个百分点");
+    expect(formatRateDelta(0)).toBe("持平");
   });
 });
 

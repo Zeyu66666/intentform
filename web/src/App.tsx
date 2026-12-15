@@ -37,7 +37,7 @@ import { describeFailure } from "./api/failures";
 import { createHttpClient, type ApiResult } from "./api/http";
 import { readRuntimeMode } from "./api/runtime";
 import { createTeacherApi } from "./api/teacher";
-import { consumeRemedialHandoff } from "./dashboard/remediation";
+import { consumeRemedialHandoff, type PracticeSource } from "./dashboard/remediation";
 import {
   answerSignatureOfItem,
   isRewriteSnapshotEqual,
@@ -228,7 +228,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   /** 生成蓝图里的知识点，供预览里的「教学标注」下拉使用。 */
   const [objectives, setObjectives] = useState<readonly Objective[]>([]);
   /** P46 补救卷派生来源表单 id 与当前生成所使用的蓝图（N-13 对照用）。 */
-  const [derivedFromFormId, setDerivedFromFormId] = useState<string | null>(null);
+  const [practiceSource, setPracticeSource] = useState<(PracticeSource & { sourceTitle: string }) | null>(null);
   const [activeBlueprint, setActiveBlueprint] = useState<FormBlueprint | null>(null);
 
   /** 组件存活标记、生成轮次与异步请求防串台序号。 */
@@ -439,7 +439,11 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
     if (handoff === null) return;
     setRequirement(handoff.requirement);
     setKind("quiz");
-    setDerivedFromFormId(handoff.sourceFormId);
+    setPracticeSource({
+      sourceFormId: handoff.sourceFormId,
+      sourceTitle: handoff.sourceTitle,
+      ...(handoff.sourceVersionId && { sourceVersionId: handoff.sourceVersionId }),
+    });
     setActiveBlueprint(handoff.blueprint);
     setObjectives(handoff.blueprint.knowledgePoints);
     setClarify({ status: "idle" });
@@ -1529,6 +1533,13 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
           className="flex max-h-full min-h-0 min-w-0 flex-col self-start overflow-y-auto rounded-md border border-line bg-surface"
         >
           <div className="min-w-0">
+            {practiceSource && kind === "quiz" && !saved && (
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm" data-testid="practice-source">
+                <span className="min-w-0 break-words">巩固练习来自《{practiceSource.sourceTitle}》</span>
+                <button type="button" onClick={() => setPracticeSource(null)}
+                  className="min-h-[36px] shrink-0 text-accent">取消关联</button>
+              </div>
+            )}
             <RequirementPanel
               requirement={requirement}
               status={state.status}
@@ -1550,7 +1561,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
                 setWebSearch(false);
                 setVerifyAnswers(false);
                 setObjectives([]);
-                setDerivedFromFormId(null);
+                setPracticeSource(null);
                 setActiveBlueprint(null);
                 setClarify({ status: "idle" });
                 setPlan({ status: "idle" });
@@ -1589,7 +1600,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
               waitForPendingPreviewFigures={waitForPendingPreviewFigures}
               pendingDisputes={disputes.size}
               plannedTotalScore={activeBlueprint?.totalScore ?? null}
-              derivedFrom={derivedFromFormId}
+              derivedFrom={practiceSource}
               blueprint={activeBlueprint}
               hasUnresolvedPositionGap={hasUnresolvedPositionGap}
             />

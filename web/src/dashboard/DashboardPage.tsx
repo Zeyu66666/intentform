@@ -808,7 +808,8 @@ function SubmissionsSection({
       state.data.masteryMatrix !== undefined &&
       state.data.masteryMatrix.rows.length > 0 ? (
         <MasteryCard
-          key={form.id}
+          key={summary.versionId}
+          versionId={summary.versionId}
           formId={form.id}
           formTitle={form.title}
           matrix={state.data.masteryMatrix}

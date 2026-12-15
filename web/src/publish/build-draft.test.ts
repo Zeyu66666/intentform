@@ -474,16 +474,27 @@ describe("契约门禁", () => {
     expect(createFormRequestSchema.safeParse(result.request).success).toBe(true);
   });
 
+  it("保存巩固练习时传回选定的原卷版本，不串进问卷或卷面", () => {
+    const source = { sourceFormId: "original", sourceVersionId: "original-2" };
+    const quiz = buildPublishDraft(QUIZ_FIELDS, REQUIREMENT, "quiz", [], source);
+    const survey = buildPublishDraft(QUIZ_FIELDS, REQUIREMENT, "survey", [], source);
+    if (!quiz.ok || !survey.ok) throw Error("草稿应可保存");
+    expect(quiz.request).toMatchObject({ derivedFrom: "original", derivedFromVersionId: "original-2" });
+    expect(JSON.stringify(quiz.request.schema)).not.toContain("original-2");
+    expect(survey.request).not.toHaveProperty("derivedFromVersionId");
+    expect(survey.request).not.toHaveProperty("derivedFrom");
+  });
+
   it("第 5 参数 derivedFrom 非空时写入 request.derivedFrom 并通过契约校验", () => {
     const withoutDerived = buildPublishDraft(QUIZ_FIELDS, REQUIREMENT, "quiz", []);
     if (!withoutDerived.ok) throw new Error(withoutDerived.message);
     expect(Object.hasOwn(withoutDerived.request, "derivedFrom")).toBe(false);
 
-    const blankDerived = buildPublishDraft(QUIZ_FIELDS, REQUIREMENT, "quiz", [], "   ");
+    const blankDerived = buildPublishDraft(QUIZ_FIELDS, REQUIREMENT, "quiz", [], { sourceFormId: "   " });
     if (!blankDerived.ok) throw new Error(blankDerived.message);
     expect(Object.hasOwn(blankDerived.request, "derivedFrom")).toBe(false);
 
-    const withDerived = buildPublishDraft(QUIZ_FIELDS, REQUIREMENT, "quiz", [], "form-source-1");
+    const withDerived = buildPublishDraft(QUIZ_FIELDS, REQUIREMENT, "quiz", [], { sourceFormId: "form-source-1" });
     if (!withDerived.ok) throw new Error(withDerived.message);
     expect(withDerived.request.derivedFrom).toBe("form-source-1");
     expect(createFormRequestSchema.safeParse(withDerived.request).success).toBe(true);

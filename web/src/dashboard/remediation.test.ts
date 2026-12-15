@@ -18,6 +18,7 @@ import {
   consumeRemedialHandoff,
   defaultWeakTargets,
   masteryTone,
+  practiceRequest,
   saveRemedialHandoff,
   toggleRemedialTarget,
   type StorageLike,
@@ -146,12 +147,21 @@ describe("toggleRemedialTarget", () => {
 });
 
 describe("saveRemedialHandoff / consumeRemedialHandoff", () => {
+  it("选择 8 项时保留全部选择和所看版本，存储失败时报告失败", () => {
+    const targets = Array.from({ length: 8 }, (_, i) => ({ objectiveId: "obj_" + i }));
+    expect(practiceRequest("original", targets)).toEqual({ targets, versionId: "original", totalCount: 8 });
+    const handoff = { sourceFormId: "source", sourceTitle: "原卷", requirement: "出三题", blueprint: VALID_BLUEPRINT, weakSummary: "小结" };
+    expect(saveRemedialHandoff(handoff, null)).toBe(false);
+    expect(saveRemedialHandoff(handoff, { ...makeMemoryStorage(), setItem() { throw Error("无法写入"); } })).toBe(false);
+  });
+
   it("写入后可单次消费并立即清空", () => {
     const storage = makeMemoryStorage();
     saveRemedialHandoff(
       {
         sourceFormId: "form-src",
         sourceTitle: "原测验",
+        sourceVersionId: "ver-original",
         requirement: "针对求根公式出 3 题巩固卷",
         blueprint: VALID_BLUEPRINT,
         weakSummary: "求根公式(40%)",
@@ -162,6 +172,7 @@ describe("saveRemedialHandoff / consumeRemedialHandoff", () => {
     const first = consumeRemedialHandoff(storage);
     expect(first).not.toBeNull();
     expect(first?.sourceFormId).toBe("form-src");
+    expect(first?.sourceVersionId).toBe("ver-original");
     expect(first?.blueprint.title).toBe("二次函数巩固卷");
     expect(consumeRemedialHandoff(storage)).toBeNull();
   });
@@ -215,6 +226,7 @@ describe("MasteryCard & DerivedFromCard SSR", () => {
       createElement(MasteryCard, {
         formId: "form-1",
         formTitle: "期中测验",
+        versionId: "v_exam",
         matrix,
         api: {
           remedialBlueprint: async () => {
@@ -260,6 +272,10 @@ describe("MasteryCard & DerivedFromCard SSR", () => {
     expect(markup).toContain("第一次随堂测");
     expect(markup).toContain("求根公式");
     expect(markup).toContain("40% → 80%");
-    expect(markup).toContain("+40%");
+    expect(markup).toContain("提高 40 个百分点");
+    const render = (options: Partial<DerivedFromComparison>) => renderToStaticMarkup(
+      createElement(DerivedFromCard, { comparison: { ...comparison, ...options } }));
+    expect(render({ sourceVersionUnspecified: true })).toContain("没有保存当时的版本");
+    expect(render({ sourceRepublished: true })).toContain("本次对比使用原测验第 2 版");
   });
 });

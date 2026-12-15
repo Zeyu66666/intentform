@@ -177,12 +177,12 @@ export function ratePercentText(rate: number | null): string {
   return `${String(percent)}%`;
 }
 
-/** 掌握率变化差值 → `+12.5%` / `-5%` / `0%`；`null` → `—`。 */
+/** 两次得分率相减，差值的单位是百分点。 */
 export function formatRateDelta(delta: number | null): string {
   if (delta === null || !Number.isFinite(delta)) return NO_RATE_TEXT;
   const percent = Math.round(delta * 1000) / 10;
-  if (percent > 0) return `+${String(percent)}%`;
-  return `${String(percent)}%`;
+  if (percent === 0) return "持平";
+  return `${percent > 0 ? "提高" : "下降"} ${String(Math.abs(percent))} 个百分点`;
 }
 
 export function collectionRateText(stat: CollectionStat): string {
