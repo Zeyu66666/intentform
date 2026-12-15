@@ -29,6 +29,7 @@ export interface MissingFigureBatchPanelProps {
   readonly missingItems: readonly MissingFigureItem[];
   readonly api: TeacherApi;
   readonly results: BatchResults;
+  readonly revisionOf: (itemId: string) => number;
   readonly onResultsChange: (
     updater: (
       prev: BatchResults,
@@ -67,6 +68,7 @@ export function MissingFigureBatchPanel({
   missingItems,
   api,
   results,
+  revisionOf,
   onResultsChange,
   onSelectItem,
 }: MissingFigureBatchPanelProps): JSX.Element {
@@ -140,6 +142,7 @@ export function MissingFigureBatchPanel({
 
     void runFigureBatch({
       items: targets,
+      revisionOf,
       formId,
       baseVersionId,
       generateFigure: api.generateFigure,

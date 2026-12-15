@@ -23,6 +23,7 @@ import {
   type ItemImage,
 } from "@intentform/schema";
 
+import { figureInputIssue } from "../figure/figure-input";
 import type { TeacherApi } from "../api/teacher";
 import {
   createInitialFigureState,
@@ -141,12 +142,13 @@ export function FigurePanel({
 }: FigurePanelProps): JSX.Element {
   const savedRecipe = receivedRecipe?.assetId === currentImage?.assetId &&
     receivedRecipe?.itemId === itemId ? receivedRecipe : null;
+  const inputIssue = figureInputIssue(stem, options);
   const [intent, setIntent] = useState("");
   const [recipeNotice, setRecipeNotice] = useState<string | null>(null);
   const contextKey = JSON.stringify([formId, baseVersionId, options?.map(o => [o.id,o.text])]);
   const [machine, setMachine] = useState<FigureMachineState>(() => {
     const initial = createInitialFigureState(itemId, stem, contextKey);
-    return batchCandidate !== null && batchCandidate !== undefined
+    return !inputIssue && batchCandidate !== null && batchCandidate !== undefined
       ? loadFigureCandidate(initial, batchCandidate)
       : initial;
   });
@@ -195,12 +197,23 @@ export function FigurePanel({
     if (batchCandidate === loadedBatchRef.current) {
       return;
     }
+    const previous = loadedBatchRef.current;
     loadedBatchRef.current = batchCandidate;
+    // 仅替换上一次未经改动的批量图，保留单题配图和教师在途的调整。
+    const { phase: current, activeRequestId } = machineRef.current;
+    const untouched = current.status === "ready" && current.candidate === previous &&
+      current.draftSpec === previous.spec && current.draftAlt === previous.alt &&
+      current.draftLegend === previous.legend && (current.draftAnnotations === previous.annotations ||
+        (previous.annotations === undefined && !current.draftAnnotations.length));
+    if (activeRequestId !== null || (current.status !== "idle" && !untouched) || inputIssue) {
+      onDiscardBatch?.();
+      return;
+    }
     const next = loadFigureCandidate(machineRef.current, batchCandidate);
     machineRef.current = next;
     setMachine(next);
     setRecipeNotice(null);
-  }, [itemId, batchCandidate]);
+  }, [itemId, batchCandidate, inputIssue, onDiscardBatch]);
 
   const phase = machine.phase;
   const busy =
@@ -213,7 +226,7 @@ export function FigurePanel({
   }, [busy, onBusyChange]);
 
   const requestGenerate = (intentText: string): void => {
-    if (busy) return;
+    if (busy || inputIssue || machineRef.current.activeRequestId !== null) return;
     setRecipeNotice(null);
     onDiscardBatch?.();
     const trimmedIntent = intentText.trim();
@@ -246,6 +259,7 @@ export function FigurePanel({
     if (!validation.ok) return;
 
     setRecipeNotice(null);
+    onDiscardBatch?.();
     const draft = effectiveFigureDraft(stem, currentPhase);
     const trimmedAlt = draft.alt.trim();
     const started = startFigureRequest(machineRef.current, intent.trim(), "rerender");
@@ -272,7 +286,8 @@ export function FigurePanel({
   };
 
   const handleRestoreRecipe = (): void => {
-    if (busy || savedRecipe === null || savedRecipe === undefined) return;
+    if (busy || inputIssue || machineRef.current.activeRequestId !== null || !savedRecipe) return;
+    onDiscardBatch?.();
     setRecipeNotice(null);
     const started = startFigureRequest(machineRef.current, "", "generate");
     machineRef.current = started.state;
@@ -315,6 +330,7 @@ export function FigurePanel({
     setMachine(started.state);
 
     const { candidate } = currentPhase;
+    onDiscardBatch?.();
     const draft = effectiveFigureDraft(stem, currentPhase);
     const validAnnotations = sanitizeAnnotations(draft.annotations);
     const legend = draft.legend;
@@ -429,7 +445,7 @@ export function FigurePanel({
           type="button"
           data-testid="figure-generate"
           className={BUTTON}
-          disabled={busy}
+          disabled={busy || inputIssue !== null}
           onClick={() => {
             requestGenerate(intent);
           }}
@@ -443,7 +459,8 @@ export function FigurePanel({
         )}
       </div>
 
-      {savedRecipeMeta !== null && phase.status !== "ready" && phase.status !== "loading" ? (
+      {inputIssue && <p className="m-0 text-xs text-muted" role="status">{inputIssue}</p>}
+      {!inputIssue && savedRecipeMeta !== null && phase.status !== "ready" && phase.status !== "loading" ? (
         <div
           className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-line bg-bg px-2 py-1.5 text-xs"
           data-testid="figure-saved-recipe"

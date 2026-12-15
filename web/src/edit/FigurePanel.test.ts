@@ -106,3 +106,13 @@ it("编辑时直接指出题干和曲线不符", () => {
   }));
   expect(html).toContain("figure-mismatch");
 });
+
+it("空题干时阻止按旧版生成并提示先填写", () => {
+  const html = renderToStaticMarkup(createElement(FigurePanel, {
+    formId:"frm", baseVersionId:"ver", itemId:"q01", stem:"  ", api:DUMMY_API,
+    currentImage:null, onImage:()=>undefined, batchCandidate:makeCandidate(),
+  }));
+  expect(html).toMatch(/data-testid="figure-generate"[^>]*disabled/u);
+  expect(html).toContain("请先填写题干");
+  expect(html).not.toContain("figure-ready");
+});

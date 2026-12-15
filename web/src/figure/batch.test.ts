@@ -323,3 +323,28 @@ describe("批量配图与当前题目保持一致", () => {
     expect(validBatchResults(results, "f", "v", [])).toEqual({});
   });
 });
+
+it("手动改图后丢弃当前题的迟到配图、跳过尚未开始的题，其他题照常完成", async () => {
+  const revisions = new Map<string, number>();
+  const calls: string[] = [];
+  const summary = await runFigureBatch({
+    items: findMissingFigureItems(makeItems(4)), formId: "f", baseVersionId: "v", concurrency: 1,
+    revisionOf: id => revisions.get(id) ?? 0,
+    generateFigure: async (_, request) => {
+      calls.push(request.itemId);
+      revisions.set("q-1", 1);
+      revisions.set("q-3", 1);
+      return { ok: true, data: makeReady() };
+    },
+  });
+  expect(calls).toEqual(["q-1", "q-4"]);
+  expect(Object.keys(summary.results)).toEqual(["q-4"]);
+});
+
+it("选择题的选项不完整或重复时，批量配图不传旧选项", () => {
+  for (const texts of [["甲"], ["甲", "  "], ["甲", " 甲 "], ["甲", "乙".repeat(201)]]) {
+    const options = texts.map((text, index) => ({ id: String(index), text }));
+    expect(findMissingFigureItems(makeItems(2), { "q-2": { image: null, options } })
+      .map(item => item.itemId)).toEqual(["q-1"]);
+  }
+});

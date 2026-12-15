@@ -15,6 +15,7 @@ import {
 
 import { describeFailure } from "../api/failures";
 import type { ApiResult } from "../api/http";
+import { figureInputIssue } from "./figure-input";
 import type { ReadyFigureCandidate } from "./figure-state";
 
 export const MAX_FIGURE_BATCH = 5 as const;
@@ -88,6 +89,7 @@ export interface RunFigureBatchOptions {
   ) => Promise<ApiResult<FigureGenerateResponse>>;
   readonly signal?: AbortSignal;
   readonly concurrency?: number;
+  readonly revisionOf?: (itemId: string) => number;
   readonly onProgress?: (update: BatchProgressUpdate) => void;
 }
 
@@ -117,10 +119,10 @@ export function findMissingFigureItems(
     if (draft?.image !== undefined ? draft.image : item.image) continue;
     // 即使其他题未填完导致整表暂不能保存，也按当前编辑框的内容判断。
     const stem = draft?.stem ?? item.title;
-    if (!stem.trim() || stem.trim().length > LIMITS.titleMax) continue;
     const current = item.type === "single" || item.type === "multi"
       ? { ...item, title: stem, options: draft?.options ?? item.options }
       : { ...item, title: stem };
+    if (figureInputIssue(stem, "options" in current ? current.options : undefined)) continue;
     const eligibility = assessItemFigureEligibility(current);
     missing.push({
       itemId: item.id,
@@ -192,6 +194,8 @@ export async function runFigureBatch(
   options: RunFigureBatchOptions,
 ): Promise<RunFigureBatchSummary> {
   const queue = options.items.slice(0, MAX_FIGURE_BATCH);
+  const revisions = new Map(queue.map(item => [item.itemId, options.revisionOf?.(item.itemId)]));
+  const current = (id: string): boolean => options.revisionOf?.(id) === revisions.get(id);
   const results: Record<string, BatchItemResult> = {};
   if (queue.length === 0 || options.signal?.aborted === true) {
     return { cancelled: options.signal?.aborted === true, results };
@@ -223,6 +227,7 @@ export async function runFigureBatch(
         return;
       }
 
+      if (!current(item.itemId) || figureInputIssue(item.stem, item.options)) continue;
       options.onProgress?.({ itemId: item.itemId, state: "running" });
 
       let result: BatchItemResult;
@@ -246,6 +251,10 @@ export async function runFigureBatch(
         };
       }
 
+      if (!current(item.itemId)) {
+        options.onProgress?.({ itemId: item.itemId, state: "done" });
+        continue;
+      }
       results[item.itemId] = result;
       options.onProgress?.({ itemId: item.itemId, state: "done", result });
     }

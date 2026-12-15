@@ -109,6 +109,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
   /** 跨会话持久化的单题配图配方（P51），失败时静默降级空表。 */
   const [recipesByItemId, setRecipesByItemId] = useState<Readonly<Record<string, FigureRecipeRecord>>>({});
   /** 批量生成的候选题图（全部留在教师端，采用后清除）。 */
+  const manualFigureRevisions = useRef(new Map<string, number>());
   const [batchResults, setBatchResults] = useState<BatchResults>({});
 
   /**
@@ -381,7 +382,9 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
   const missingFigureItems = findMissingFigureItems(preview.items, edit.drafts);
   const activeResults = validBatchResults(batchResults, formId, edit.baseVersionId, missingFigureItems);
   const selectedBatchResult = selected === null ? undefined : activeResults[selected.id];
+  const revisionOf = (id: string): number => manualFigureRevisions.current.get(id) ?? 0;
   const dropBatchResult = (id: string): void => {
+    manualFigureRevisions.current.set(id, revisionOf(id) + 1);
     setBatchResults(prev => {
       if (!Object.hasOwn(prev, id)) return prev;
       const rest = { ...prev };
@@ -492,6 +495,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
         missingItems={missingFigureItems}
         api={api}
         results={activeResults}
+        revisionOf={revisionOf}
         onResultsChange={setBatchResults}
         onSelectItem={selectAndReveal}
       />
@@ -654,7 +658,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
                 }}
                 onImage={(image) => {
                   update((state) => withImage(state, selected.id, image));
-                  if (image !== null) dropBatchResult(selected.id);
+                  dropBatchResult(selected.id);
                 }}
                 onDiscardBatch={() => { dropBatchResult(selected.id); }}
                 savedRecipe={recipesByItemId[selected.id] ?? null}

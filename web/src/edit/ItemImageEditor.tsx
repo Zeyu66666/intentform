@@ -50,6 +50,7 @@ export function ItemImageEditor({
   onDiscardBatch,
 }: ItemImageEditorProps): JSX.Element {
   const [busy, setBusy] = useState(false);
+  const [uploadRevision, setUploadRevision] = useState(0);
   const [drawing, setDrawing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -67,6 +68,7 @@ export function ItemImageEditor({
 
   const upload = (file: File): void => {
     if (drawing) return;
+    onDiscardBatch?.();
     uploadRef.current?.abort();
     const controller = new AbortController();
     uploadRef.current = controller;
@@ -80,6 +82,7 @@ export function ItemImageEditor({
         setError(outcome.failure.message);
         return;
       }
+      setUploadRevision(value => value + 1);
       onImage({ assetId: outcome.data.assetId, alt: "题目配图" });
     }).catch(() => {
       if (controller.signal.aborted || uploadRef.current !== controller) return;
@@ -115,6 +118,7 @@ export function ItemImageEditor({
             disabled={busy || drawing}
             onClick={() => {
               setError(null);
+              setUploadRevision(value => value + 1);
               onImage(null);
             }}
             className="text-sm text-danger underline underline-offset-2 disabled:opacity-50"
@@ -134,6 +138,7 @@ export function ItemImageEditor({
       {baseVersionId !== undefined && itemId !== undefined ? (
         <fieldset className="m-0 min-w-0 border-0 p-0" disabled={busy}>
           <FigurePanel
+            key={uploadRevision}
             onBusyChange={setDrawing}
             formId={formId}
             baseVersionId={baseVersionId}
