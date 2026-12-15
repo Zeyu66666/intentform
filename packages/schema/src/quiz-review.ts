@@ -2,7 +2,7 @@ import { auditRubric } from "./rubric.ts";
 import { materialRequiresFigure, stemReferencesFigure, type BlueprintItemBinding } from "./blueprint.ts";
 import { assertNever, LIMITS } from "./constants.ts";
 import { compareExplicitFill } from "./fill-comparison.ts";
-import { fillInstructionsByBlank, fillModeCorrection, missingPositiveSign, suggestFillModes } from "./fill-suggestion.ts";
+import { fillInstructionsByBlank, fillModeCorrection, fractionAdvice, missingPositiveSign, suggestFillModes } from "./fill-suggestion.ts";
 import { checkSubjectData } from "./subject-check.ts";
 import { parseQuadratic } from "./plot-data.ts";
 import type { FormItem, FormSchema } from "./types.ts";
@@ -91,6 +91,13 @@ function checkFill(item: Fill, report: Report): void {
     report("signFormat", `题干要求带符号，第 ${[...unsigned].join("、")} 空的标准答案缺少正号`,
       "请核对正方向，在正数前补上 +，再选择必须带正负号的判分方式");
   }
+  const advice = item.answer.map((value, i) =>
+    fractionAdvice(instructions[i] ?? item.title,value,item.fillModes?.[i] ?? "text"));
+  for (const [i,tip] of advice.entries()) {
+    if (!tip) continue;
+    report("formatConflict", "第 " + (i+1) + " 空，" + tip.reason,
+      tip.mode ? "请在这空的判分设置中核对可接受的写法" : "请先统一题干要求，再选择判分方式");
+  }
   const reported = new Set<string>();
   for (const [i,mode] of (item.fillModes ?? []).entries()) {
     const conflict = fillModeCorrection(instructions[i] ?? item.title, item.answer[i] ?? "", mode);
@@ -100,7 +107,7 @@ function checkFill(item: Fill, report: Report): void {
     }
   }
   const strict = item.answer.findIndex((a, i) =>
-    !unsigned.has(i + 1) && (item.fillModes?.[i] ?? "text") === "text" && (
+    !advice[i] && !unsigned.has(i + 1) && (item.fillModes?.[i] ?? "text") === "text" && (
       modes[i] !== "text" ||
       (!/保留|小数点后|精确到|有效数字|最简|带[正负符]|必须写|按.{0,4}格式|不允许|不得|禁止/u.test(instructions[i] ?? item.title) &&
         (compareExplicitFill(a, a, "ratio") || (/[.a-zA-Z]/u.test(a) && compareExplicitFill(a, a, "decimal"))))));
@@ -111,7 +118,7 @@ function checkFill(item: Fill, report: Report): void {
     report("signFormat", "题干要求正负号，当前判分可能接受缺少正号的答案", "需要显式正负号的空改用带符号数值判分");
   }
   const precision = item.fillModes?.findIndex((mode, i) =>
-    mode !== "text" && /保留.{0,5}位小数|小数点后.{1,4}位|有效数字/u.test(instructions[i] ?? item.title));
+    !advice[i] && mode !== "text" && /保留.{0,5}位小数|小数点后.{1,4}位|有效数字/u.test(instructions[i] ?? item.title));
   if (precision !== undefined && precision >= 0) {
     report("precisionFormat", `第 ${precision + 1} 空的判分方式不检查小数位数或有效数字`, "若精度也计分，检查标准答案位数并切换为文本判分");
   }

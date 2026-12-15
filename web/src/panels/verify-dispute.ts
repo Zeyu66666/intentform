@@ -11,6 +11,7 @@ import {
   compareExplicitFill,
   compareFillAnswer,
   fillInstructionsByBlank,
+  fractionRule,
   type FillMode,
   parseDisputePayload,
   type AnswerDisputePayload,
@@ -99,7 +100,7 @@ export function disputeAction(item: FormItem, payload: AnswerDisputePayload): Di
     return { kind:"editFirst", reason:"建议答案的空数与原题不同，请先编辑题目" };
   }
   const instructions = fillInstructionsByBlank(item.title, item.answer.length);
-  const restricted = /保留|精确|舍入|小数(?:点后|形式|位)|有效数字|必须|正负号|正号|带符号|最简|指定格式|科学[计记]数|编号|整数形式|只填整数|用小数|用分数/u;
+  const restricted = /禁止|不得|不允许|不可|不能|不要|不接受|保留|精确|舍入|小数(?:点后|形式|位)|有效数字|必须|正负号|正号|带符号|最简|指定格式|科学[计记]数|编号|整数形式|只填整数|用小数|用分数/u;
   const modes: FillMode[] = [];
   let equivalent = true;
   let widened = false;
@@ -110,10 +111,14 @@ export function disputeAction(item: FormItem, payload: AnswerDisputePayload): Di
     if (compareFillAnswer([answer], [candidate], [mode])) {
       modes.push(mode);
     } else if ((mode === "text" || mode === "decimal") && compareExplicitFill(answer, candidate, "rational")) {
-      if (restricted.test(instructions[i] ?? item.title) || /^[+-]?0\d/u.test(answer.trim())) {
+      const instruction = instructions[i] ?? item.title;
+      const rule = fractionRule(instruction);
+      if (rule === "precision" || rule === "noFraction" || (!rule && restricted.test(instruction)) ||
+          /^[+-]?0\d/u.test(answer.trim()) ||
+          (rule === "reducedRational" && !compareExplicitFill(answer,candidate,rule))) {
         return { kind: "editFirst", reason: "题目可能限定了书写格式，请先检查判分方式" };
       }
-      modes.push("rational");
+      modes.push(rule ?? "rational");
       widened = true;
     } else {
       equivalent = false;

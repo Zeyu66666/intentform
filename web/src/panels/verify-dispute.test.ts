@@ -261,6 +261,21 @@ describe("applySuggestedAnswer", () => {
 });
 
 describe("等值建议", () => {
+  it.each(["不允许分数","不可写成分数","只接受小数","请不要填写分数","分数不计分","分数形式不得分","保留一位小数，等值分数也视为正确"])(
+    "老师没有明确放宽格式时，不要放开分数判分 %s", title => {
+      const item = {...FILL_ITEM,type:"fill",title:"结果为____，"+title,answer:["0.5"],fillModes:["decimal"]} as const;
+      const payload = {verdict:"disagree",itemType:"fill",suggestedAnswer:["1/2"]} as const;
+      expect(disputeAction(item,payload).kind).toBe("editFirst");
+      expect(applySuggestedAnswer(item,payload)).toBe(item);
+    },
+  );
+
+  it("老师允许小数或最简分数，只能接受已约分的分数", () => {
+    const item = {...FILL_ITEM,type:"fill",title:"结果为____，可写成小数或最简分数",answer:["0.5"],fillModes:["decimal"]} as const;
+    const payload = {verdict:"disagree",itemType:"fill",suggestedAnswer:["1/2"]} as const;
+    expect(disputeAction(item,payload)).toEqual({kind:"allowRational",modes:["reducedRational"]});
+    expect(disputeAction(item,{...payload,suggestedAnswer:["2/4"]}).kind).toBe("editFirst");
+  });
   it("另一空的精度要求不会阻止采用等值分数，保留原有严格判分", () => {
     const item = { ...FILL_ITEM, type: "fill", title: "计算 ____、____。第二空保留两位小数",
       answer: ["-2.5", "1.20"], fillModes: ["decimal", "text"] } as const;

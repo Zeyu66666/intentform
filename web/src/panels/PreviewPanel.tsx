@@ -431,7 +431,10 @@ export function PreviewPanel({
                         </p>
                       )}
                       {action?.kind === "allowRational" && (
-                        <p className="m-0 text-sm text-ink">两种写法数值相等。可保留原答案和解析，让相应空接受等值分数或小数。</p>
+                        <p className="m-0 text-sm text-ink">
+                          两种写法数值相等。可保留原答案和解析，让相应空接受等值分数或小数。
+                          {action.modes.includes("reducedRational") && "要求最简分数的空仍需约分。"}
+                        </p>
                       )}
                       {action?.kind === "editFirst" && <p className="m-0 text-sm text-danger">{action.reason}</p>}
                       <div className="flex flex-wrap gap-1">

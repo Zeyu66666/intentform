@@ -5,6 +5,31 @@ import {
 } from "./index.ts";
 
 describe("多空题的书写要求", () => {
+  it("不把明确禁止分数的题目放宽为支持分数，保留旧版逻辑", () => {
+    const title = "计算结果为____，只接受小数，分数不计分";
+    expect(suggestFillModes(title,["0.5"])).not.toContain("rational");
+    const item = {id:"avg",type:"fill",title,required:true,answer:["0.5"],fillModes:["rational"]} as const;
+    expect(reviewQuizItems([item]).get(item.id)?.[0]?.evidence).toContain("题干不接受分数");
+    expect(reviewQuizItems([{...item,fillModes:["decimal"]}]).size).toBe(0);
+  });
+
+  it("统计实卷要求保留一位又允许等值分数，审题不能只提示改成文本", () => {
+    const title = "结果保留到小数点后一位。加权平均数为 ____ 分（只填数值，与小数等值的分数也视为正确）。";
+    const item = {id:"avg",type:"fill",title,required:true,answer:["83.6"],fillModes:["decimal"]} as const;
+    const notices = reviewQuizItems([item]).get(item.id) ?? [];
+    expect(notices).toHaveLength(1);
+    expect(notices[0]?.evidence).toContain("等值分数");
+    expect(notices[0]?.correction).not.toContain("切换为文本");
+    expect(compareFillAnswer(item.answer,["418/5"],item.fillModes)).toBe(false);
+  });
+
+  it("仅在明确允许分数且现有判分不接受时提醒教师，定位到相应一空", () => {
+    const title = "第一空保留一位小数，第二空可写成小数或最简分数。计算 ____、____";
+    const item = {id:"mix",type:"fill",title,required:true,answer:["1.5","0.5"],fillModes:["text","decimal"]} as const;
+    expect(reviewQuizItems([item]).get(item.id)?.[0]?.evidence).toContain("第 2 空");
+    expect(reviewQuizItems([{...item,fillModes:["text","reducedRational"]}]).size).toBe(0);
+  });
+
   it.each([
     "速度为 ____（允许单位换算），位移为 ____（单位为 m）",
     "计算速度和位移。第一空允许单位换算，第二空单位为 m",
