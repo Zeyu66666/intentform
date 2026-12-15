@@ -534,6 +534,13 @@ class Page {
   }
 
   async screenshot(fileName) {
+    // 只检查页面可见文字。题目编号、事件名等仍可用于测试定位，不应成为教师或学生读到的内容。
+    const jargon = await this.evaluate(String.raw`
+      const pattern = /\b(?:mock|replay|live|record|schema|prompt|bloom|seq|itemId|ADMIN_EMAIL|LLM_MODE|E_[A-Z_]+|q_[a-z0-9_]+|kp_[a-z0-9_]+|sec_[a-z0-9_]+|(?:plan|patch|generate|figure|supplement)\.v\d+)\b|[MPC]0\d · |逐字段|同步落盘|写库|仅用于联调|修复环|故意写坏|上游请求|回显|配图配方|题位|未继承|未兑现|逐题规格|个节点|坏帧|未落位|可回收字段|^字段$|渲染预览|草稿 v\d+|轻量名单|覆盖缺口|原待同步|蓝图满分/gmu;
+      return [...new Set(document.body.innerText.match(pattern) ?? [])];
+    `);
+    must(jargon.length === 0, `${fileName} 出现不应展示的内部文字：${jargon.join("、")}`);
+
     const shot = await this.cdp.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
     const target = join(EVIDENCE_DIR, fileName);
     writeFileSync(target, Buffer.from(shot.data, "base64"));
@@ -663,7 +670,7 @@ function nextArtifactName(kind) {
   return `${String(artifacts.length + 1).padStart(2, "0")}-${kind}.png`;
 }
 
-/** 当前草稿版本号（`edit-form-meta` 里的 `v3`），读不到给 null。 */
+/** 当前草稿版本号（`edit-form-meta` 的版本属性），读不到给 null。 */
 async function draftVersionOf(page) {
   return page.evaluate(
     "var el = byTestId('edit-form-meta'); if (el === null) return null; return Number(el.dataset.version);",
@@ -1019,7 +1026,7 @@ async function main() {
       );
 
       // 蓝图不是只读公告：改标题后受控输入必须保留新值，确认按钮仍可用。
-      const editedPlanTitle = "教师改过的蓝图标题";
+      const editedPlanTitle = "二次函数课堂测验";
       const planTyped = await page.evaluate(
         `return setValue('[data-testid=plan-title]', ${JSON.stringify(editedPlanTitle)});`,
       );
@@ -1163,9 +1170,9 @@ async function main() {
         "var el = byTestId('data-source'); return el === null ? '' : el.textContent.trim();",
       );
       const timeline = await page.text();
-      must(timeline.includes("修复") || timeline.includes("repair"), "时间线里没有修复记录（mock 必然有一次）");
+      must(timeline.includes("已修复"), "时间线里没有修复记录（mock 必然有一次）");
       // R-06 的界面级证据：时间线里必须真的出现 plan 阶段与蓝图摘要。
-      must(timeline.includes("蓝图已确认"), "时间线里没有蓝图摘要（plan 阶段没发生）");
+      must(timeline.includes("已确认出题计划"), "时间线里没有蓝图摘要（plan 阶段没发生）");
 
       // 发布前直接改题：点「编辑这题」→ 改题干 → 预览卡立即显示新文案。
       const editButton = await page.evaluate(
@@ -1259,9 +1266,9 @@ async function main() {
             if (field === null) return null;
             var lines = Array.prototype.slice.call(field.querySelectorAll('p'));
             var answer = lines.find(function (p) { return (p.textContent || '').indexOf('答案：') === 0; });
-            return answer !== undefined && (answer.textContent || '').indexOf('b（4）') >= 0 ? true : null;
+            return answer !== undefined && (answer.textContent || '').indexOf('B（4）') >= 0 ? true : null;
           `)),
-        "还原后单选答案行显示纯文本 b（4）",
+        "还原后单选答案行显示纯文本 B（4）",
         10_000,
       );
       return {
@@ -1827,7 +1834,7 @@ async function main() {
           must(hit.ok === true, `点不到 survey 量表 ${item.id}：${JSON.stringify(hit)}`);
         } else if (item.required === true) {
           const filled = await page.evaluate(
-            `return setValue('[data-testid="fill-${item.id}"]', "浏览器闭环 survey 填写");`,
+            `return setValue('[data-testid="fill-${item.id}"]', "我学会了整理实验记录。");`,
           );
           must(filled.ok === true, `survey 字段 ${item.id} 没填进去：${JSON.stringify(filled)}`);
         }
@@ -1871,10 +1878,16 @@ async function main() {
       must(dashboardText.includes("回收记录"), "survey 看板没有「回收记录」标题");
       // CSV 入口在页面上；内容用同一份会话从接口取（headless 下载不便断言）。
       must(await page.evaluate("return byTestId('dash-csv') !== null"), "survey 看板没有 CSV 入口");
+      const exportPath = await page.evaluate("return byTestId('dash-csv').getAttribute('href')");
+      must(exportPath === `/api/forms/${surveyForm.id}/submissions.csv?format=teacher`, "未使用教师版导出");
+      const table = await request("GET", exportPath, { cookie });
+      must(table.status === 200 && table.text.includes("第 1 题 · 这次课程最有收获的一点是什么？"), "教师表格缺少中文问题");
+      must(!/s_feedback|得分|满分|待批改|submission_id/u.test(table.text) &&
+        table.text.includes("我学会了整理实验记录。"), "教师表格内容或问卷列有误");
       const csv = await request("GET", `/api/forms/${surveyForm.id}/submissions.csv`, { cookie });
       must(csv.status === 200, `survey CSV 导出失败（${String(csv.status)}）`);
       must(csv.text.includes("s_feedback"), `survey CSV 缺少回收字段列：${csv.text.slice(0, 200)}`);
-      must(csv.text.includes("浏览器闭环 survey 填写"), "survey CSV 里没有刚提交的答案");
+      must(csv.text.includes("我学会了整理实验记录。"), "survey CSV 里没有刚提交的答案");
       artifacts.push(await page.screenshot("15-survey-dashboard.png"));
       return { formId: surveyForm.id, slug, collectionRows, csvLines: csv.text.split("\r\n").length };
     });
@@ -2124,10 +2137,10 @@ async function main() {
         (await page.evaluate("return byTestId('plan-card')")) === null,
         "关掉「先看蓝图」后不应出现蓝图卡",
       );
-      must(!text.includes("蓝图已确认"), "关掉「先看蓝图」后时间线不应出现蓝图确认（未发生不许演出）");
+      must(!text.includes("已确认出题计划"), "关掉「先看蓝图」后时间线不应出现蓝图确认（未发生不许演出）");
       // 注意用带冒号的那一句：开关的说明文字里也写着「不会出现蓝图对照」，
       // 只搜四个字会把说明文案误当成事件。
-      must(!text.includes("蓝图对照："), "关掉「先看蓝图」后不应出现蓝图对照事件");
+      must(!text.includes("实际出题与计划有差异") && !text.includes("题型、知识点和分节与计划一致"), "关掉「先看蓝图」后不应出现蓝图对照事件");
       artifacts.push(await page.screenshot("19-skip-plan.png"));
       return { planFirst: false, sawPlanCard: false };
     });
@@ -2844,7 +2857,7 @@ async function main() {
       const saved = await page.tap('[data-testid="edit-save"]');
       must(saved.ok === true, `点不到保存：${JSON.stringify(saved)}`);
       await waitFor(
-        async () => (await page.text()).includes("已生成 v"),
+        async () => (await page.text()).includes("已保存第 "),
         "配图随新草稿保存",
         20_000,
       );
@@ -2856,7 +2869,7 @@ async function main() {
       const published = await page.tap('[data-testid="edit-publish"]');
       must(published.ok === true, `点不到发布：${JSON.stringify(published)}`);
       await waitFor(
-        async () => (await page.text()).includes("已发布 v"),
+        async () => (await page.text()).includes("已发布第 "),
         "配图版本发布成功",
         20_000,
       );
@@ -2945,7 +2958,7 @@ async function main() {
       await waitFor(
         async () =>
           (await page.evaluate(
-            "var ed = byTestId('edit-item-editor'); return ed !== null && ed.textContent.indexOf('q_number') >= 0 && byTestId('edit-stem') !== null;",
+            "var ed = byTestId('edit-item-editor'); return ed !== null && byTestId('edit-item-q_number')?.getAttribute('aria-current') === 'true' && byTestId('edit-stem') !== null;",
           )),
         "切到 q_number 编辑面板",
         10_000,
@@ -2969,7 +2982,7 @@ async function main() {
       await waitFor(
         async () =>
           (await page.evaluate(
-            "var ed = byTestId('edit-item-editor'); return ed !== null && ed.textContent.indexOf('q_fill') >= 0;",
+            "var ed = byTestId('edit-item-editor'); return ed !== null && byTestId('edit-item-q_fill')?.getAttribute('aria-current') === 'true';",
           )),
         "切到 q_fill 以验证批量面板跳转",
         10_000,
@@ -3044,9 +3057,9 @@ async function main() {
             var ready = byTestId('missing-figure-ready-count');
             var status = byTestId('missing-figure-status-q_number');
             return ready !== null &&
-              ready.textContent.indexOf('1') >= 0 &&
+              ready.textContent.trim() === '已备好 1 题配图' &&
               status !== null &&
-              status.textContent.trim() === '已出图';
+              status.textContent.trim() === '查看配图';
           `)),
         "批量生成 q_number 状态变为已出图且就绪计数更新",
         20_000,
@@ -3092,7 +3105,7 @@ async function main() {
       await waitFor(
         async () =>
           (await page.evaluate(
-            "var ed = byTestId('edit-item-editor'); return ed !== null && ed.textContent.indexOf('q_fill') >= 0 && byTestId('figure-intent') !== null;",
+            "var ed = byTestId('edit-item-editor'); return ed !== null && byTestId('edit-item-q_fill')?.getAttribute('aria-current') === 'true' && byTestId('figure-intent') !== null;",
           )),
         "切到 q_fill 并渲染配图面板",
         10_000,
@@ -3231,7 +3244,7 @@ async function main() {
       const versionAfterSave = await waitFor(
         async () => {
           const n = await draftVersionOf(page);
-          const hasNotice = (await page.text()).includes("已生成 v");
+          const hasNotice = (await page.text()).includes("已保存第 ");
           return hasNotice && typeof n === "number" && (versionBeforeSave === null || n > versionBeforeSave)
             ? n
             : null;
@@ -3255,7 +3268,7 @@ async function main() {
             var ed = byTestId('edit-item-editor');
             var recipe = byTestId('figure-saved-recipe');
             var img = byTestId(${JSON.stringify(`question-image-${aiAssetId}`)});
-            return ed !== null && ed.textContent.indexOf('q_fill') >= 0 && recipe !== null && img !== null;
+            return ed !== null && byTestId('edit-item-q_fill')?.getAttribute('aria-current') === 'true' && recipe !== null && img !== null;
           `)),
         "刷新后 q_fill 仍展示上次配方提示与已保存配图",
         20_000,
@@ -3329,7 +3342,7 @@ async function main() {
       const publishTap = await page.tap('[data-testid="edit-publish"]');
       must(publishTap.ok === true, `点不到编辑器「发布」：${JSON.stringify(publishTap)}`);
       await waitFor(
-        async () => (await page.text()).includes("已发布 v"),
+        async () => (await page.text()).includes("已发布第 "),
         "含 AI 配图的新版本发布成功",
         20_000,
       );
@@ -3517,7 +3530,7 @@ async function main() {
         };
       `);
       must(
-        initialGuard.disabled === true && initialGuard.issuesText.includes("关键动作"),
+        initialGuard.disabled === true && initialGuard.issuesText.includes("第 1 题：请写清学生需要完成的步骤"),
         `关键动作留空时应点名提示并禁用确认按钮：${JSON.stringify(initialGuard)}`,
       );
 
@@ -3530,7 +3543,7 @@ async function main() {
         "分点写出一份课堂建议并说明依据",
       ];
       for (let i = 0; i < actions.length; i += 1) {
-        const selector = `[aria-label="第 ${String(i + 1)} 题关键动作"]`;
+        const selector = `[aria-label="第 ${String(i + 1)} 题解题步骤"]`;
         const filled = await page.evaluate(
           `return setValue(${JSON.stringify(selector)}, ${JSON.stringify(actions[i])});`,
         );
