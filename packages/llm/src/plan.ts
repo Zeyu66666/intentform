@@ -663,20 +663,27 @@ export function mockBlueprint(requirement: string, reference?: string, kind = in
     ["multi", /多选|多项选择/u],
     ["fill", /填空/u],
     ["number", /数值|计算题/u],
-    ["short", /简答|问答|论述/u],
+    ["short", /简答|解答题|问答|论述/u],
     ["scale", /量表/u],
   ];
-  const named = types.filter(([type, pattern]) => request.counts[type] !== undefined || pattern.test(requirement))
+  const counts = { ...request.counts };
+  if (request.choices) {
+    // 未指定选择题的细分时，先用单选补足，保留已明确的多选题量。
+    const left = request.choices.count - (counts.single ?? 0) - (counts.multi ?? 0);
+    if (left > 0 && counts.single === undefined) counts.single = left;
+    else if (left > 0 && counts.multi === undefined) counts.multi = left;
+  }
+  const named = types.filter(([type, pattern]) => counts[type] !== undefined || pattern.test(requirement))
     .map(([type]) => type);
-  const specified = Object.values(request.counts).reduce((sum, count) => sum + count, 0);
-  const unspecified = named.filter(type => request.counts[type] === undefined);
+  const specified = Object.values(counts).reduce((sum, count) => sum + count, 0);
+  const unspecified = named.filter(type => counts[type] === undefined);
   const estimate = unspecified.length === 0 && specified > 0 ? specified : Math.max(5, specified + unspecified.length);
   const totalCount = Math.min(LIMITS.fieldsMax, request.totalCount ?? estimate);
   // 先保留明示题数，只将剩余题量分给未指定的题型。冲突时以总题量为准，页面提示教师核对。
   const typeMix: Partial<Record<FieldType, number>> = {};
   let remaining = totalCount;
   for (const type of named) {
-    const n = Math.min(request.counts[type] ?? 0, remaining);
+    const n = Math.min(counts[type] ?? 0, remaining);
     if (n > 0) typeMix[type] = n;
     remaining -= n;
   }

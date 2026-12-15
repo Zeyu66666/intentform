@@ -229,6 +229,12 @@ describe("planForm", () => {
     ["出 6 道题：4 道单选、2 道填空，共 30 分", 6, {single:4,fill:2}, 30],
     ["共8题，填空题2道，单选、多选，每题4分", 8, {single:3,multi:3,fill:2}, 32],
     ["单选题三道，简答题两道，每题六分", 5, {single:3,short:2}, 30],
+    ["单选4题，每题3分；填空2题，每题4分", 6, {single:4,fill:2}, 20],
+    ["选择题共8道，每题5分，解答题2道各15分", 10, {single:8,short:2}, 70],
+    ["选择题共8道，其中多选3道，另有简答2道，满分70分", 10, {single:5,multi:3,short:2}, 70],
+    ["共10题，选择题8道，其中单选6题各3分，多选2题各4分，简答2题各15分", 10, {single:6,multi:2,short:2}, 56],
+    ["单选4题共12分，填空2题共8分", 6, {single:4,fill:2}, 20],
+    ["一共二十二道题，单选八道，多选四道，填空四道，解答题六道，满分一百五十分", 22, {single:8,multi:4,fill:4,short:6}, 150],
     ["共4题，3道单选、4道填空", 4, {single:3,fill:1}, 20],
   ] as const)("按题型保留明确的数量 %s", async (requirement, count, mix, score) => {
     const plan = await planForm({config:MOCK_CONFIG},{requirement});
