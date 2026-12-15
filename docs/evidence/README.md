@@ -1,44 +1,49 @@
-# 复现证据（I5 最小浏览器闭环）
+# 意卷复现与验收记录
 
-这个目录回答评审唯一需要机器核验的问题：**在我说的那个提交上，一条完整的链能不能跑起来。**
+## 2026 年 12 月 15 日复测
 
-一条链 = 教师说一句需求 → 流式生成卷子 → 保存草稿 → 编辑器发布 → 学生扫短链在手机上填 → 判分 → 教师看板看见这条提交。
+教师输入要求、确认出题计划、保存草稿并发布。学生打开链接答题后，教师可以批改简答题、查看统计和安排巩固练习。
 
-## 两种证据，不要混用
+| 复核内容 | 记录 | 范围 |
+|---|---|---|
+| 代码与接口 | [统计版本和数量](metrics.json) | 156 个测试文件，2415 项测试。HTTP 验收 VC1–VC33 全部通过，覆盖逐空判分、按答卷版本统计、换题和绘图等 |
+| 浏览器 | [30 步操作及耗时](browser-20261215.json) | Windows 上用 Chrome 打开生产构建。包含改题、换版保留、逐空填写、巩固练习和导出。内容安全策略违规 0 次 |
+| 在线出卷 | [六份计划和十四次出卷](eval/quality-20261215.md) | 13 份完整，1 份缺题。78 道客观题中 72 道与产品再次作答一致。正确性与难度仍需独立评定 |
+| 离线配图 | [12 月 15 日摘要](figure/offline-20261215.json) | figure.v4、svg-engine.v6，数学、物理、化学各 12 题。36 题均通过，隐藏待求量或保留指定实验错误 5/5，补充条件与超范围检查另计 4/4 |
+| 历史在线配图 | [12 月 1 日逐题结果](figure/g4-live-36-eval-2026-12-01.md) | figure.v3、svg-engine.v2，首轮 26/36，修复后 36/36。离线复查不能证明新版模型效果 |
+| 失败与复测 | [运行记录](../prompt-log/checks-20261215.md) | 对照未通过的检查和后续运行，列出本地日志文件的摘要 |
 
-| 证据 | 在哪 | 能证明什么 | 不能证明什么 |
-|---|---|---|---|
-| `node scripts/verify.mjs`（VC1–VC28） | 本仓库，随时可跑 | 在没有浏览器的情况下，HTTP 语义层面的闭环成立：快照隔离、版本冲突拒绝、学生端零泄漏、生成→发布→提交→看板的数据一致、简答待批与教师批改后的终分、逐题正确率的分母与零提交口径、缺槽位追问与补答在事件流里的落点、蓝图自洽与 plan 阶段只在有蓝图时出现、覆盖矩阵实际计数与空单元格、收集页问卷的回收统计与 CSV、答案解析开关的默认关闭与开启后回看、单题建议只落在目标题且答案改动进新版本、历史提交仍按自己的快照判分、通用 JSON Patch 越界不写库且撤销后可按 LIFO 重做、补题按知识点×层级回候选且不写库、AI 辅助评分默认关闭且只回建议不落分、模型运行设置登录后可改且 Key 只回 `hasApiKey`、删除表单后列表/详情/学生短链/提交统计同时下线且重复删除 404，以及答案核对（VC20）、错题巩固（VC21）、课堂收卷控制（VC22）、实录录像复现（VC23）、数理化配图与配方（VC24–VC27）、逐题蓝图与旧回放只读兼容（VC28） | 不能证明界面能用、按钮点了有反应 |
-| `node scripts/browser-closed-loop.mjs` | 本仓库，需要 Chrome 或 Edge | 本目录保留历史 22 步静态截图（至 `35-image-question.png`）与后续里程碑基线；当前脚本为 **24 步真 Chrome 全闭环**：第 21 步检查 WebP→PNG 嵌入 Word，第 23 步验证逐题蓝图编辑/blur 去空白/偏差定位与学生端零泄漏，第 24 步检查零 Key 回放出图、发布、手机交卷及 PDF／Word 导出（已在隔离 `EVIDENCE_DIR` 实测全绿且全局 `cspViolations === 0`） | 默认运行会覆盖本目录截图文件；隔离校验请传入临时 `EVIDENCE_DIR` |
-| `node --experimental-strip-types eval/classroom-load.mjs` | 单进程与临时 SQLite 文件 | 50 份同时发起的处理任务、千份写入一致性和看板读取延迟 | [实测与口径](eval/classroom-load-2026-12-04.md) |
+浏览器检查使用固定演示题、手写题和已有记录回放。生产构建由临时服务提供，浏览器报告完成于北京时间 23:29:24，脚本与摘要一起提交到 `890974b`。以下画面已核对，未附临时学生链接或登录资料。
 
-`verify.mjs` 里跑的是**服务端真逻辑**（真 SQLite、真 HTTP、真判分），不是打桩。
-`browser-closed-loop.mjs` 里生成步骤强制 `LLM_MODE=mock`：mock 是内置脚本 + 一条故意写坏再修复的题，
-**不调用任何模型**。这样截图每次一致，但也就意味着——它证明的是"链路通电"，不是"模型答得好"。
-需要后者时看 `fixtures/replays/` 的三条回放（`LLM_MODE=replay`，同样不调模型）与《计划 v3.0》§7 的 live 说明。
+- [教师逐题设置](mobile-plan-20261215.png)、[修改建议](suggest-20261215.png)、[折射方向示意图](optical-sketch-20261215.png)
+- [学生填分数与比](mobile-fill-20261215.png)、[试卷更新提示](student-update-20261215.png)
+- [每题正确率](results-20261215.png)、[巩固练习对比](practice-comparison-20261215.png)。每组只有一份演示答卷，不能据此推断教学效果。
 
-评委要快速看 live 结论、token 与对抗输入结果，可直接打开 [`eval/live-quality-summary-2026-11-12.md`](eval/live-quality-summary-2026-11-12.md)。它把历史 30 条需求评测和本轮 7 次 live 调用分开列出，不把 replay/mock 数字混进模型质量结论。
+## 不调用模型的复核命令
 
-从 R-08 起，浏览器脚本会先构建 `web/dist`，再用 `NODE_ENV=production` 的同源 Node 服务托管页面与 `/assets/*`；启动浏览器前先断言首页响应头含 `script-src 'self'`、`style-src-attr 'unsafe-inline'`，且没有 `script-src 'unsafe-inline'`。开发期 Vite 不使用这条严格 CSP。
+在仓库根目录使用 Node.js 24 和 pnpm 11.24.0。安装依赖后即可在本机检查。
 
-## 怎么跑
-
-```bash
-pnpm install                      # 一次性
-node scripts/verify.mjs           # 期望：VC1..VC28 全部通过，exit 0
-node scripts/browser-closed-loop.mjs   # 期望：每步截图进本目录 + stdout 打 JSON 摘要
+```sh
+pnpm install --frozen-lockfile
+pnpm check
+pnpm verify
+pnpm replay:canonical
+node --experimental-strip-types packages/llm/src/check-fixtures.ts
+node eval/quality-audit.mjs
+node --experimental-strip-types eval/run-figure.mjs --mode mock --out-json .tmp/figure-check.json --out-md .tmp/figure-check.md
+node scripts/browser-closed-loop.mjs
+node scripts/metrics.mjs --check
 ```
 
-`browser-closed-loop.mjs` 用 `CHROME_PATH` 指定浏览器；未设置时按 Windows 常见路径探测，
-找不到会 `exit 2` 并列出找过的路径（不猜、不静默跳过截图）。
+浏览器脚本会构建前端，默认将截图、试卷和打印文件放入 `.tmp/browser-evidence`。可用 `EVIDENCE_DIR` 改到其他临时目录，`CHROME_PATH` 指定浏览器。浏览器未找到时退出码为 2。请勿直接公开整份日志或截图目录。
 
-## 证据与版本对应
+`pnpm replay:canonical` 本轮两次回放的规范化结果相同，共 19 个事件、6011 字节。另有 24 份历史回放记录通过检查。[单进程负载记录](eval/classroom-load-2026-12-04.md)与[历史模型评测](eval/live-quality-summary-2026-11-12.md)保留各自的测试范围。
 
-截图文件名前缀是步骤序号，同一次运行内连号。**每次改动可观察行为后必须重跑并覆盖截图**，
-旧截图不与新代码混放；`README.md` 末尾的「最近一次运行」必须与 `git log -1` 对得上，
-对不上就是证据过期（《计划 v3.0》§8 风险表第 1 条）。
+## 2026 年 11 月的历史截图与说明
 
-## 最近一次运行
+下文保留旧界面的按钮、步骤和当时发现的问题，方便追踪改动。当前版本以本页上方的验收摘要为准。
+
+### 11 月 15 日的运行
 
 | 项 | 值 |
 |---|---|
@@ -238,7 +243,9 @@ R-08 的 CSP 响应头断言已进入闭环脚本；受限 Windows 环境下 Chr
 总分比 items 少 5 分。改前改后都能"自洽"，只有学生对不上账——正是浏览器闭环
 （学生页显示 20/20，而服务端判分按 25）把它照出来的。
 
-## 这份证据还差什么（诚实口径）
+### 当时的验证缺口
+
+以下描述仅适用于早期版本。12 月的浏览器检查已覆盖教师保存冲突与学生换版，并加入已有配图记录回放。
 
 1. **版本冲突只有 HTTP 级证据（VC2/VC6），没有浏览器级证据。** `PATCH /api/forms/:id` 与
    `baseVersionId` 乐观锁已由 R-03 落地，VC6 也证明了旧基线会 409；但**编辑器里的 409 分支**
