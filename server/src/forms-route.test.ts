@@ -11,6 +11,7 @@ import type {
   CreateFormResponse,
   DeleteFormResponse,
   FormDetailResponse,
+  FormSchema,
   ListFormsResponse,
   PatchFormResponse,
   PublishResponse,
@@ -71,6 +72,41 @@ describe("POST /api/forms", () => {
 });
 
 describe("GET /api/forms 与详情", () => {
+  it("旧演示模板在列表、详情和改动建议中使用相同正文，保留教师同名卷与原始版本", async () => {
+    const { app, cookie } = await boot();
+    const title = "模拟表单：旧需求";
+    const schema: FormSchema = {
+      meta: { title, kind: "quiz", version: 1, totalScore: 5, objectives: [] },
+      items: [
+        { type: "section", id: "sec_main", title: title + "节选", description: "mock 模式输出，仅用于联调" },
+        { type: "short", id: "q_short", title: "示例简答题：请说明计算方法（mock 改写）",
+          required: true, maxLength: 100, score: 5 },
+      ],
+    };
+    const create = (items: typeof schema.items) => call<CreateFormResponse>(app, "POST", "/api/forms", {
+      cookie, body: { title, kind: "quiz", schema: { ...schema, items } },
+    });
+    const old = await create(schema.items);
+    expect(old.status).toBe(201);
+    const own = await create(schema.items.map(item => item.type === "section"
+      ? { ...item, description: "软件测试中的 mock" } : item));
+    const list = await call<ListFormsResponse>(app, "GET", "/api/forms", { cookie });
+    expect(list.json.forms.find(form => form.id === old.json.form.id)?.title).toBe("基础练习");
+    expect(list.json.forms.find(form => form.id === own.json.form.id)?.title).toBe(title);
+    const url = `/api/forms/${old.json.form.id}`;
+    const detail = await call<FormDetailResponse>(app, "GET", url, { cookie });
+    expect(detail.json.schema.meta.title).toBe("基础练习");
+    expect(detail.json.form.title).toBe("基础练习");
+    const suggestion = await call(app, "POST", url + "/suggest", {
+      cookie, body: { baseVersionId: old.json.version.id, instruction: "修改题干" },
+    });
+    expect(suggestion.status).toBe(200);
+    expect(JSON.stringify(suggestion.json)).not.toMatch(/mock 改写|示例简答题|旧需求/u);
+    const row = app.db.prepare<[string], { schema_json: string }>("SELECT schema_json FROM form_versions WHERE id = ?")
+      .get(old.json.version.id);
+    expect(row?.schema_json).toContain("mock 改写");
+  });
+
   it("只列出自己的表单，详情带完整 schema（含答案）", async () => {
     const { app, cookie } = await boot();
     const created = await createForm(app, cookie);

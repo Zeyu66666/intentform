@@ -14,6 +14,8 @@
 
 import {
   applyPatch,
+  formForDisplay,
+  formSchema,
   ITEM_SCOPE_PATCH_OPS_SET,
   suggestPatchRequestSchema,
   validateForm,
@@ -53,8 +55,12 @@ function readSchema(ctx: RouteContext, formId: string, versionId: string): FormS
     sendApiError(ctx.res, "internal", "版本快照损坏");
     return undefined;
   }
-  // 存进去时是校验过的，这里只做类型收口，不重复跑规则。
-  return raw as FormSchema;
+  const parsed = formSchema.safeParse(raw);
+  if (!parsed.success) {
+    sendApiError(ctx.res, "internal", "版本快照损坏");
+    return undefined;
+  }
+  return parsed.data;
 }
 
 export async function handleSuggestPatch(ctx: RouteContext): Promise<void> {
@@ -104,7 +110,8 @@ export async function handleSuggestPatch(ctx: RouteContext): Promise<void> {
   try {
     result = await suggestPatch({
       config,
-      schema,
+      // 演示改题必须基于教师正在看的正文，旧录像仍按原始输入寻址。
+      schema: config.mode === "mock" ? formForDisplay(schema) : schema,
       instruction: parsed.data.instruction,
       ...(target === undefined ? {} : { targetItemId: target }),
     });
@@ -125,10 +132,12 @@ export async function handleSuggestPatch(ctx: RouteContext): Promise<void> {
     );
     if (stray.length > 0) {
       const index = schema.items.findIndex((item) => item.id === target);
+      const place = schema.items[index]?.type === "section" ? "当前分节"
+        : `第 ${schema.items.slice(0, index + 1).filter(item => item.type !== "section").length} 题`;
       sendApiError(
         ctx.res,
         "unprocessable",
-        `这句要求会改到别的题，已拦下（当前只允许改第 ${String(index + 1)} 题）`,
+        `这句要求会改到别的题，已拦下（当前只允许改${place}）`,
       );
       return;
     }

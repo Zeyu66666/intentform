@@ -71,10 +71,18 @@ export function itemForDisplay(item: FormItem, inDemo = false): FormItem {
   return updated;
 }
 
+/** 列表中的旧卷名可能是当时分节标题的截断版本。还需匹配旧模板说明，避免改写教师同名内容。 */
+export function demoTitleForDisplay(title: string, schema: FormSchema): string {
+  if (!/^模拟(?:表单|问卷)：/u.test(title)) return title;
+  const section = schema.items.find(isDemoSection);
+  if (!section || !section.title.startsWith(title)) return title;
+  return itemForDisplay(section).title;
+}
+
 export function formForDisplay(schema: FormSchema): FormSchema {
   const section = schema.items.find(isDemoSection);
   const items = schema.items.map(item => itemForDisplay(item, section !== undefined));
   if (items.every((item, index) => item === schema.items[index])) return schema;
-  const title = section && section.title === schema.meta.title ? itemForDisplay(section).title : schema.meta.title;
+  const title = demoTitleForDisplay(schema.meta.title, schema);
   return { ...schema, meta: { ...schema.meta, title }, items };
 }

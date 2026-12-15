@@ -15,6 +15,7 @@
 import {
   applyPatch,
   createFormRequestSchema,
+  demoTitleForDisplay,
   formForDisplay,
   formSchema,
   isFormKind,
@@ -96,12 +97,25 @@ function toVersionSource(value: string): FormVersionSource {
   throw new Error(`数据库里的 form_versions.source 非法：${value}`);
 }
 
-function toFormSummary(row: FormRow, derivedFrom?: string): FormSummary {
+/** 只对疑似旧演示卷取回草稿核对来源，普通列表不读取题目。 */
+function summaryTitle(ctx: RouteContext, row: FormRow): string {
+  if (!/^模拟(?:表单|问卷)：/u.test(row.title)) return row.title;
+  const version = findVersion(ctx.db, row.id, row.draft_version_id);
+  if (!version) return row.title;
+  try {
+    const parsed = formSchema.safeParse(JSON.parse(version.schema_json));
+    return parsed.success ? demoTitleForDisplay(row.title, parsed.data) : row.title;
+  } catch {
+    return row.title;
+  }
+}
+
+function toFormSummary(ctx: RouteContext, row: FormRow, derivedFrom?: string): FormSummary {
   const slug = row.slug;
   const published = row.published_version_id;
   return {
     id: row.id,
-    title: row.title,
+    title: summaryTitle(ctx, row),
     kind: toFormKind(row.kind),
     status: toFormStatus(row.status),
     draftVersionId: row.draft_version_id,
@@ -236,7 +250,7 @@ export async function handleCreateForm(ctx: RouteContext): Promise<void> {
   }
   const response: CreateFormResponse = {
     ok: true,
-    form: toFormSummary(form, derivedFrom),
+    form: toFormSummary(ctx, form, derivedFrom),
     version: toVersionSummary(version),
   };
   sendJson(ctx.res, 201, response);
@@ -252,7 +266,7 @@ export async function handleListForms(ctx: RouteContext): Promise<void> {
   );
   const response: ListFormsResponse = {
     ok: true,
-    forms: rows.map((row) => toFormSummary(row, derivations.get(row.id))),
+    forms: rows.map((row) => toFormSummary(ctx, row, derivations.get(row.id))),
   };
   sendJson(ctx.res, 200, response);
 }
@@ -315,7 +329,7 @@ export async function handleGetForm(ctx: RouteContext): Promise<void> {
   }
   const response: FormDetailResponse = {
     ok: true,
-    form: toFormSummary(form, findFormDerivation(ctx.db, form.id)),
+    form: toFormSummary(ctx, form, findFormDerivation(ctx.db, form.id)),
     version: toVersionSummary(version),
     // 教师看自己的卷子带答案，这是设计的：只有 /f/:slug 才走 publicView。
     schema: formForDisplay(schema.data),
@@ -521,7 +535,7 @@ export async function handlePatchForm(ctx: RouteContext): Promise<void> {
     // 空改动不产生版本：否则点一次"保存"就多一版，撤销栈里全是空步。
     const response: PatchFormResponse = {
       ok: true,
-      form: toFormSummary(form, derivedFrom),
+      form: toFormSummary(ctx, form, derivedFrom),
       version: toVersionSummary(base.version),
       schema: formForDisplay(base.schema),
       changes: [],
@@ -562,7 +576,7 @@ export async function handlePatchForm(ctx: RouteContext): Promise<void> {
   }
   const response: PatchFormResponse = {
     ok: true,
-    form: toFormSummary(refreshed, derivedFrom),
+    form: toFormSummary(ctx, refreshed, derivedFrom),
     version: toVersionSummary(appended),
     schema: formForDisplay(applied.schema),
     changes: applied.changes,
@@ -620,7 +634,7 @@ export async function handleUndoDraft(ctx: RouteContext): Promise<void> {
   if (parentId === null || parentId === "") {
     const response: UndoDraftResponse = {
       ok: true,
-      form: toFormSummary(form, derivedFrom),
+      form: toFormSummary(ctx, form, derivedFrom),
       version: toVersionSummary(current.version),
       schema: formForDisplay(current.schema),
       undone: false,
@@ -644,7 +658,7 @@ export async function handleUndoDraft(ctx: RouteContext): Promise<void> {
   }
   const response: UndoDraftResponse = {
     ok: true,
-    form: toFormSummary(refreshed, derivedFrom),
+    form: toFormSummary(ctx, refreshed, derivedFrom),
     version: toVersionSummary(parent.version),
     schema: formForDisplay(parent.schema),
     undone: true,
@@ -687,7 +701,7 @@ export async function handleRedoDraft(ctx: RouteContext): Promise<void> {
   if (versionId === undefined) {
     const response: RedoDraftResponse = {
       ok: true,
-      form: toFormSummary(form, derivedFrom),
+      form: toFormSummary(ctx, form, derivedFrom),
       version: toVersionSummary(current.version),
       schema: formForDisplay(current.schema),
       redone: false,
@@ -702,7 +716,7 @@ export async function handleRedoDraft(ctx: RouteContext): Promise<void> {
     clearRedo(ctx.db, form.id);
     const response: RedoDraftResponse = {
       ok: true,
-      form: toFormSummary(form, derivedFrom),
+      form: toFormSummary(ctx, form, derivedFrom),
       version: toVersionSummary(current.version),
       schema: formForDisplay(current.schema),
       redone: false,
@@ -721,7 +735,7 @@ export async function handleRedoDraft(ctx: RouteContext): Promise<void> {
   }
   const response: RedoDraftResponse = {
     ok: true,
-    form: toFormSummary(refreshed, derivedFrom),
+    form: toFormSummary(ctx, refreshed, derivedFrom),
     version: toVersionSummary(target.version),
     schema: formForDisplay(target.schema),
     redone: true,
