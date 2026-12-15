@@ -28,6 +28,7 @@ import {
   handleSaveFigureRecipe,
 } from "./figure-route.ts";
 import { handleRewriteExplanation } from "./explain-route.ts";
+import { handleRegenerateItems } from "./regenerate-route.ts";
 import { checkCsrf, corsHeadersFor } from "./csrf.ts";
 import type { Db } from "./db/index.ts";
 import { isMutatingMethod, type ServerEnv } from "./env.ts";
@@ -97,6 +98,13 @@ export const ROUTES: readonly RouteDef[] = [
     pattern: "/api/items/rewrite-explanation",
     handler: handleRewriteExplanation,
     rateLimit: { name: "rewrite-explanation", limitPerWindow: (env) => env.rateSuggestPerMin },
+  },
+  // A2：单题原地重生成与蓝图缺题补齐（须登录教师、不写库、受限流保护）。
+  {
+    method: "POST",
+    pattern: "/api/items/regenerate",
+    handler: handleRegenerateItems,
+    rateLimit: { name: "regenerate-items", limitPerWindow: (env) => env.rateGeneratePerMin },
   },
   // #5：生成后自动免落库学科配图预览（须登录教师、零答案泄漏、受队列与限流保护）。
   {
