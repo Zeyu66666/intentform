@@ -11,6 +11,7 @@
 import {
   assertNever,
   figureTemplateMetaOf,
+  protectFigureAnswer,
   type C02FigureSpec,
   type C03FigureSpec,
   type C04FigureSpec,
@@ -228,6 +229,7 @@ function omitOptionalField<T extends Record<string, unknown>, K extends keyof T>
 }
 
 export function FigureTweakFields({ spec, stem = "", disabled, onChange }: FigureTweakFieldsProps): JSX.Element {
+  const protectedSpec = !!protectFigureAnswer(stem,spec);
   switch (spec.templateId) {
     case "M01":
     case "M02":
@@ -520,7 +522,7 @@ export function FigureTweakFields({ spec, stem = "", disabled, onChange }: Figur
               label="显示电流方向"
               checked={spec.showCurrentArrow === true}
               testId="figure-param-current-arrow"
-              disabled={disabled}
+              disabled={disabled || protectedSpec}
               onChange={(showCurrentArrow) => onChange({ ...spec, showCurrentArrow })}
             />
           </div>
@@ -741,7 +743,7 @@ export function FigureTweakFields({ spec, stem = "", disabled, onChange }: Figur
       );
 
     case "P07":
-      return <MotionEditor spec={spec} disabled={disabled} onChange={onChange} />;
+      return <MotionEditor locked={protectedSpec} spec={spec} disabled={disabled} onChange={onChange} />;
 
     case "P08":
       return (
@@ -773,7 +775,7 @@ export function FigureTweakFields({ spec, stem = "", disabled, onChange }: Figur
               label="隐藏磁感线方向"
               checked={spec.hideFieldDirection === true}
               testId="figure-param-hide-field-dir"
-              disabled={disabled}
+              disabled={disabled || protectedSpec}
               onChange={(hideFieldDirection) => onChange({ ...spec, hideFieldDirection })}
             />
           </div>

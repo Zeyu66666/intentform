@@ -2,13 +2,14 @@
  * P49 / P51 AI 学科配图面板：意图输入 / 四态反馈 / 独立重渲染 / 图内中文标注 / 跨会话配方恢复 / 批量候选载入 / PNG 采用。
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import {
   FIGURE_ENGINE_VERSION,
   LIMITS,
   figureTemplateMetaOf,
   protectFigureAnswer,
+  plotMismatch,
   validateFigureSpec,
   type ChoiceOption,
   type FigureAnnotation,
@@ -30,6 +31,7 @@ import {
   loadFigureCandidate,
   receiveFigureOutcome,
   restoreFigureRecipe,
+  effectiveFigureDraft,
   hasUnrenderedChanges,
   startAdopting,
   startFigureRequest,
@@ -115,6 +117,8 @@ function sanitizeAnnotations(
   return result.slice(0, ANNOTATION_LIMIT);
 }
 
+const useContextEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
+
 export function FigurePanel({
   formId,
   baseVersionId,
@@ -131,8 +135,9 @@ export function FigurePanel({
 }: FigurePanelProps): JSX.Element {
   const [intent, setIntent] = useState("");
   const [recipeNotice, setRecipeNotice] = useState<string | null>(null);
+  const contextKey = JSON.stringify([formId, baseVersionId, options?.map(o => [o.id,o.text])]);
   const [machine, setMachine] = useState<FigureMachineState>(() => {
-    const initial = createInitialFigureState(itemId, stem);
+    const initial = createInitialFigureState(itemId, stem, contextKey);
     return batchCandidate !== null && batchCandidate !== undefined
       ? loadFigureCandidate(initial, batchCandidate)
       : initial;
@@ -151,18 +156,20 @@ export function FigurePanel({
     };
   }, []);
 
-  useEffect(() => {
+  useContextEffect(() => {
     if (prevItemIdRef.current !== itemId) {
+      setIntent("");
       prevItemIdRef.current = itemId;
       loadedBatchRef.current = null;
       setRecipeNotice(null);
     }
-    const synced = syncFigureContext(machineRef.current, itemId, stem);
+    const synced = syncFigureContext(machineRef.current, itemId, stem, contextKey);
     if (synced !== machineRef.current) {
+      setRecipeNotice(null);
       machineRef.current = synced;
       setMachine(synced);
     }
-  }, [itemId, stem]);
+  }, [itemId, stem, contextKey]);
 
   useEffect(() => {
     if (batchCandidate === null || batchCandidate === undefined) {
@@ -216,9 +223,8 @@ export function FigurePanel({
     if (!validation.ok) return;
 
     setRecipeNotice(null);
-    const trimmedAlt = currentPhase.draftAlt.trim();
-    const annotations = sanitizeAnnotations(currentPhase.draftAnnotations);
-    const protection = protectFigureAnswer(stem, currentPhase.draftSpec);
+    const draft = effectiveFigureDraft(stem, currentPhase);
+    const trimmedAlt = draft.alt.trim();
     const started = startFigureRequest(machineRef.current, intent.trim(), "rerender");
     machineRef.current = started.state;
     setMachine(started.state);
@@ -227,11 +233,10 @@ export function FigurePanel({
       ...(stem.trim() ? { stemOverride: stem.trim() } : {}),
       baseVersionId,
       itemId,
-      spec: protection?.spec ?? currentPhase.draftSpec,
+      spec: draft.spec,
       ...(trimmedAlt === "" ? {} : { alt: trimmedAlt.slice(0, LIMITS.optionTextMax) }),
-      ...(protection === undefined ? {} : { alt: protection.alt }),
-      legend: [...(protection?.legend ?? currentPhase.draftLegend)],
-      annotations: protection === undefined ? annotations : [],
+      legend: [...draft.legend],
+      annotations: sanitizeAnnotations(draft.annotations),
     };
 
     void api.renderFigure(formId, request).then((outcome) => {
@@ -278,16 +283,18 @@ export function FigurePanel({
 
   const handleAdopt = (): void => {
     const currentPhase = machineRef.current.phase;
-    if (currentPhase.status !== "ready") return;
+    if (currentPhase.status !== "ready" || !validateFigureSpec(currentPhase.draftSpec).ok) return;
     const started = startAdopting(machineRef.current);
     if (started === null) return;
     machineRef.current = started.state;
     setMachine(started.state);
 
-    const { candidate, draftSpec, draftAlt, draftLegend, draftAnnotations } = currentPhase;
-    const protection = protectFigureAnswer(stem, draftSpec);
-    const validAnnotations = sanitizeAnnotations(protection?.annotations ?? draftAnnotations);
-    const legend = protection?.legend ?? draftLegend;
+    const { candidate } = currentPhase;
+    const draft = effectiveFigureDraft(stem, currentPhase);
+    const validAnnotations = sanitizeAnnotations(draft.annotations);
+    const legend = draft.legend;
+    const sameImage = (): boolean => aliveRef.current && machineRef.current.itemId === itemId &&
+      machineRef.current.requestId === started.requestId && machineRef.current.stem === stem;
     const filename = `figure-${candidate.templateId.toLowerCase()}.png`;
 
     void (async () => {
@@ -319,20 +326,20 @@ export function FigurePanel({
         machineRef.current = finished.state;
         setMachine(finished.state);
         if (finished.applied) {
-          const alt = (protection?.alt ?? draftAlt).trim().slice(0, LIMITS.optionTextMax);
+          const alt = draft.alt.trim().slice(0, LIMITS.optionTextMax);
           onImage({ assetId: upload.data.assetId, ...(alt === "" ? {} : { alt }) });
 
           void api
             .saveFigureRecipe(formId, itemId, {
               assetId: upload.data.assetId,
               templateVersion: candidate.engineVersion ?? FIGURE_ENGINE_VERSION,
-              spec: protection?.spec ?? draftSpec,
+              spec: draft.spec,
               alt,
               legend: [...legend],
               annotations: validAnnotations,
             })
             .then((saved) => {
-              if (!aliveRef.current) return;
+              if (!sameImage()) return;
               if (saved.ok) {
                 setRecipeNotice(null);
                 onRecipeSaved?.(saved.data.recipe);
@@ -341,7 +348,7 @@ export function FigurePanel({
               }
             })
             .catch(() => {
-              if (!aliveRef.current) return;
+              if (!sameImage()) return;
               setRecipeNotice("配图已采用，配方暂未保存");
             });
         }
@@ -561,19 +568,18 @@ function ReadyCandidateView({
 }): JSX.Element {
   const {
     candidate,
-    draftSpec,
-    draftAlt,
-    draftLegend,
-    draftAnnotations,
     rerendering,
     adopting,
     adoptError,
   } = phase;
+  const { protected: locked, spec: draftSpec, alt: draftAlt, legend: draftLegend, annotations: draftAnnotations } =
+    effectiveFigureDraft(stem, phase);
+  const mismatch = plotMismatch(stem, draftSpec);
   const visibleLegend = draftLegend.filter(
     (item) => item.symbol.trim() !== "" || item.text.trim() !== "",
   );
   const specValidation = validateFigureSpec(draftSpec);
-  const needsPreview = hasUnrenderedChanges(phase);
+  const needsPreview = hasUnrenderedChanges(phase, stem);
   const busy = rerendering || adopting;
   const templateMeta = figureTemplateMetaOf(draftSpec);
 
@@ -641,7 +647,12 @@ function ReadyCandidateView({
         ) : null}
       </div>
 
-      {candidate.warnings.length > 0 ? (
+      {mismatch && (
+        <p className="m-0 text-sm text-danger" role="alert" data-testid="figure-mismatch">
+          {mismatch.message}，{mismatch.repair}
+        </p>
+      )}
+      {!mismatch && candidate.warnings.length > 0 ? (
         <p className="m-0 text-xs text-muted" data-testid="figure-warnings">
           {candidate.warnings.join("；")}
         </p>
@@ -649,7 +660,11 @@ function ReadyCandidateView({
 
       <FigureTweakFields stem={stem} spec={draftSpec} disabled={busy} onChange={onChangeSpec} />
 
-      <details
+      {locked ? (
+        <p className="m-0 text-xs text-muted" data-testid="figure-protection">
+          为避免提示答案，图内标注已关闭。替代文本为“{draftAlt}”。
+        </p>
+      ) : <details
         className="rounded-sm border border-line bg-bg"
         data-testid="figure-annotations-details"
       >
@@ -665,7 +680,7 @@ function ReadyCandidateView({
             onChange={onChangeAnnotations}
           />
         </div>
-      </details>
+      </details>}
 
       {!specValidation.ok ? (
         <p className="m-0 text-xs text-danger" role="alert" data-testid="figure-spec-error">
@@ -673,8 +688,8 @@ function ReadyCandidateView({
         </p>
       ) : null}
 
-      <label className="flex flex-col gap-1">
-        <span className="text-xs text-muted">替代文本（alt）</span>
+      {!locked && <label className="flex flex-col gap-1">
+        <span className="text-xs text-muted">替代文本</span>
         <input
           type="text"
           data-testid="figure-alt"
@@ -686,7 +701,7 @@ function ReadyCandidateView({
             onChangeAlt(event.target.value);
           }}
         />
-      </label>
+      </label>}
 
       {adoptError === null ? null : (
         <p className="m-0 text-xs text-danger" role="alert" data-testid="figure-adopt-error">

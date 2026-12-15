@@ -566,3 +566,21 @@ describe("figure-state 状态机与竞态保护", () => {
     }
   });
 });
+
+it("选项或版本发生变化，旧候选和在途上传不得覆盖现有题目", () => {
+  const state = createInitialFigureState("q01","画图","v1-A");
+  const ready = loadFigureCandidate(state,READY_RESPONSE);
+  expect(syncFigureContext(ready,"q01","画图","v1-A")).toBe(ready);
+  const adopting = startAdopting(ready)!;
+  for (const context of ["v1-B","v2-A"]) {
+    const fresh = syncFigureContext(adopting.state,"q01","画图",context);
+    expect(fresh.phase.status).toBe("idle");
+    expect(finishAdoptingSuccess(fresh,adopting.requestId).applied).toBe(false);
+  }
+});
+
+it("旧候选带有受保护的顶点，必须先重新渲染再采用", () => {
+  const state = createInitialFigureState("q01","求二次函数顶点坐标");
+  const ready = loadFigureCandidate(state,READY_RESPONSE);
+  expect(startAdopting(ready)).toBeNull();
+});

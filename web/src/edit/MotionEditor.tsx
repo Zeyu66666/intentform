@@ -8,6 +8,7 @@ import { CheckboxParamInput, NumberParamInput, SelectParamInput, TextParamInput 
 type Props = {
   readonly spec: P07FigureSpec;
   readonly disabled: boolean;
+  readonly locked?: boolean;
   readonly onChange: (spec: P07FigureSpec) => void;
 };
 
@@ -62,7 +63,7 @@ function MotionCanvas({ spec, disabled, onChange }: Props): JSX.Element {
   );
 }
 
-export function MotionEditor({ spec, onChange, disabled }: Props): JSX.Element {
+export function MotionEditor({ spec, onChange, disabled, locked }: Props): JSX.Element {
   const analysis = analyzeMotion(spec);
   const velocity = spec.graphType === "v-t";
   function changePoint(index: number, coord: 0 | 1, next: number): void {
@@ -103,9 +104,9 @@ export function MotionEditor({ spec, onChange, disabled }: Props): JSX.Element {
       })}
       <div className="flex flex-wrap gap-2">
         {velocity && <CheckboxParamInput label="面积阴影" checked={!!spec.showArea}
-          testId="figure-param-show-area" disabled={disabled} onChange={showArea => onChange({...spec,showArea})} />}
+          testId="figure-param-show-area" disabled={disabled || !!locked} onChange={showArea => onChange({...spec,showArea})} />}
         <CheckboxParamInput label="分段标注" checked={!!spec.annotateSegments}
-          testId="figure-param-annotate-segments" disabled={disabled}
+          testId="figure-param-annotate-segments" disabled={disabled || !!locked}
           onChange={annotateSegments => onChange({...spec,annotateSegments})} />
       </div>
       {analysis && <details className="no-print text-sm text-ink" data-testid="motion-check">

@@ -85,3 +85,23 @@ describe("FigurePanel（#6 标注默认折叠与空图例隐藏）", () => {
     expect(markup).toContain("坐标原点");
   });
 });
+
+it("受保护题不提供无效编辑入口，候选的旧图例、替代文本和标注同时被隐藏", () => {
+  const html = renderToStaticMarkup(createElement(FigurePanel,{
+    formId:"frm",baseVersionId:"ver",itemId:"q01",stem:"已知 y=x²，求顶点坐标。",api:DUMMY_API,
+    currentImage:null,onImage:()=>undefined,batchCandidate:makeCandidate({
+      alt:"顶点是原点",legend:[{symbol:"A",text:"顶点是原点"}],annotations:[{text:"顶点是原点",x:0.5,y:0.5}],
+    }),
+  }));
+  expect(html).toContain("figure-protection");
+  expect(html).toContain("二次函数在坐标系中的图像");
+  expect(html).not.toMatch(/顶点是原点|figure-annotations-details|figure-alt|figure-legend/u);
+  expect(html).toContain("请先更新预览");
+});
+it("编辑时直接指出题干和曲线不符", () => {
+  const html = renderToStaticMarkup(createElement(FigurePanel,{
+    formId:"frm",baseVersionId:"ver",itemId:"q01",stem:"已知 y=2x²-4",api:DUMMY_API,
+    currentImage:null,onImage:()=>undefined,batchCandidate:makeCandidate(),
+  }));
+  expect(html).toContain("figure-mismatch");
+});
