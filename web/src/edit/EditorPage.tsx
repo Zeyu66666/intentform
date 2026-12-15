@@ -37,6 +37,7 @@ import { MissingFigureBatchPanel } from "./MissingFigureBatchPanel";
 import { SuggestBox } from "./SuggestBox";
 import { SupplementBox } from "./SupplementBox";
 import { parseAddQuery, type AddPrefill } from "./supplement-query";
+import { MathText } from "../render/Latex";
 import { TYPE_LABELS } from "../render/FieldRegistry";
 import { formatStudentUrl, toPublishedForm } from "../publish/publish-flow";
 import { DASHBOARD_PATH, LOGIN_PATH, routeToPath } from "../router";
@@ -379,32 +380,42 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
   const selectedBatchCandidate =
     selectedBatchResult?.status === "ready" ? selectedBatchResult.candidate : null;
 
+  const selectAndReveal = (id: string): void => {
+    update(state => withSelection(state, id));
+    const panel = editorPanel.current;
+    if (!panel) return;
+    panel.scrollTop = 0;
+    panel.focus({ preventScroll: true });
+    if (window.matchMedia("(max-width: 1023px)").matches) panel.scrollIntoView({block:"start"});
+  };
+  let ordinal = 0;
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col lg:h-full">
       <header className="no-print border-b border-line bg-surface">
-        <div className={`${PAGE} flex flex-wrap items-center gap-2 px-2 py-3`}>
-          <div className="min-w-0">
+        <div className={`${PAGE} flex flex-wrap items-center gap-1 px-2 py-1.5 sm:gap-2`}>
+          <div className="min-w-0 flex-1">
             <Link
               href={routeToPath({ name: "dashboard", formId })}
               className="text-sm text-muted transition-colors hover:text-accent"
             >
               ← 返回看板
             </Link>
-            <div className="mt-1 flex flex-wrap items-baseline gap-2">
-              <h1 className="m-0 text-lg font-semibold text-ink">编辑表单</h1>
-              <p className="m-0 truncate text-sm text-muted" data-testid="edit-form-meta">
+            <div className="flex min-w-0 items-baseline gap-1 sm:gap-2">
+              <h1 className="m-0 shrink-0 text-base font-semibold text-ink">编辑表单</h1>
+              <p className="m-0 truncate text-sm text-muted" title={detail.form.title} data-testid="edit-form-meta">
                 {`${detail.form.title} · 当前草稿 v${String(detail.version.n)} · ${String(questionCount)} 题`}
               </p>
             </div>
             {studentView === null ? null : (
-              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
-                <span className="text-muted">学生链接</span>
+              <div className="flex flex-wrap items-center gap-1 text-xs">
+                <span className="hidden text-muted sm:inline">学生链接</span>
                 <Link
                   href={studentView.path}
                   data-testid="edit-student-link"
                   className="break-all text-accent underline"
                 >
-                  {formatStudentUrl(studentView.path, window.location.origin)}
+                  <span className="sm:hidden">学生链接</span>
+                  <span className="hidden sm:inline">{formatStudentUrl(studentView.path, window.location.origin)}</span>
                 </Link>
                 <span className="text-muted">
                   {publishedCurrent ? "已发布当前草稿" : "当前草稿未发布"}
@@ -417,16 +428,16 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
               <button
                 type="button"
                 data-testid="edit-undo"
-                className="min-h-[44px] border-r border-line px-3 text-sm text-ink transition-colors hover:bg-bg disabled:opacity-50"
+                className="min-h-[44px] border-r border-line px-2 text-sm text-ink transition-colors hover:bg-bg disabled:opacity-50"
                 disabled={busy}
                 onClick={handleUndo}
               >
-                撤销上一步
+                撤销<span className="hidden sm:inline">上一步</span>
               </button>
               <button
                 type="button"
                 data-testid="edit-redo"
-                className="min-h-[44px] px-3 text-sm text-ink transition-colors hover:bg-bg disabled:opacity-50"
+                className="min-h-[44px] px-2 text-sm text-ink transition-colors hover:bg-bg disabled:opacity-50"
                 disabled={busy || !redoAvailable}
                 onClick={handleRedo}
               >
@@ -469,17 +480,15 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
         api={api}
         results={batchResults}
         onResultsChange={setBatchResults}
-        onSelectItem={(itemId) => {
-          update((state) => withSelection(state, itemId));
-        }}
+        onSelectItem={selectAndReveal}
       />
 
       <main
-        className={`${PAGE} grid min-h-0 flex-1 grid-cols-1 gap-[var(--layout-gap)] overflow-y-auto px-2 py-2 lg:grid-cols-[18rem_minmax(0,1fr)] lg:overflow-hidden`}
+        className={`${PAGE} grid flex-1 grid-cols-1 content-start gap-[var(--layout-gap)] px-2 py-2 lg:min-h-0 lg:content-stretch lg:grid-cols-[18rem_minmax(0,1fr)] lg:overflow-hidden`}
       >
         <section
           aria-label="题目列表"
-          className="flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto rounded-md border border-line bg-surface p-2"
+          className="flex min-w-0 flex-col gap-2 rounded-md border border-line bg-surface p-2 lg:min-h-0 lg:overflow-y-auto"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-baseline gap-2">
@@ -500,24 +509,14 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
               加题
             </button>
           </div>
-          {review && <ReviewIndex items={preview.items} review={review} onPick={id => {
-            update(state => withSelection(state, id));
-            const panel = editorPanel.current;
-            if (panel) {
-              panel.scrollTop = 0;
-              panel.focus({ preventScroll: true });
-              panel.scrollIntoView({ block: "nearest" });
-            }
-          }} />}
-          <ol className="m-0 flex list-none flex-col gap-1 p-0">
-            {preview.items.map((item, index) => {
+          {review && <ReviewIndex items={preview.items} review={review} onPick={selectAndReveal} />}
+          <ol className="m-0 flex list-none gap-1 overflow-x-auto p-0 lg:flex-col lg:overflow-visible" data-testid="edit-item-strip">
+            {preview.items.map((item) => {
               const isCurrent = selected !== null && item.id === selected.id;
               const score = "score" in item ? item.score : undefined;
-              const ordinal = preview.items
-                .slice(0, index + 1)
-                .filter((node) => node.type !== "section").length;
+              if (item.type !== "section") ordinal++;
               return (
-                <li key={item.id}>
+                <li key={item.id} className="w-48 shrink-0 lg:w-full">
                   <button
                     type="button"
                     data-testid={`edit-item-${item.id}`}
@@ -527,9 +526,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
                         ? "border-line border-l-4 border-l-accent bg-bg"
                         : "border-line bg-surface hover:border-accent"
                     }`}
-                    onClick={() => {
-                      update((state) => withSelection(state, item.id));
-                    }}
+                    onClick={() => selectAndReveal(item.id)}
                   >
                     <span className="flex items-center gap-1 text-xs text-muted">
                       {item.type === "section" ? (
@@ -546,7 +543,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
                         <span className="ml-auto tabular-nums text-muted">{`${String(score)} 分`}</span>
                       )}
                     </span>
-                    <span className="mt-1 block truncate text-sm text-ink">{item.title}</span>
+                    <span className="mt-1 block max-h-12 truncate text-sm text-ink"><MathText text={item.title} /></span>
                   </button>
                 </li>
               );
@@ -558,7 +555,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
           aria-label="编辑面板"
           tabIndex={-1}
           ref={editorPanel}
-          className="flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto rounded-md border border-line bg-surface p-2"
+          className="flex min-w-0 flex-col gap-2 rounded-md border border-line bg-surface p-2 lg:min-h-0 lg:overflow-y-auto"
         >
           {supplement === null ? null : (
             <SupplementBox
@@ -683,7 +680,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
         onSave={handleSave}
         onPublish={handlePublish}
         publishBlockedReason={publishBlockedReason}
-        alreadyPublished={publishedCurrent}
+        alreadyPublished={publishedCurrent && publishBlockedReason === null}
       />
     </div>
   );
@@ -786,21 +783,22 @@ function DiffBar({
   readonly publishBlockedReason: string | null;
   readonly alreadyPublished: boolean;
 }): JSX.Element {
+  const [expanded,setExpanded] = useState(false);
+  const count = plan.ok ? plan.changes.length : 0;
   return (
-    <footer className="no-print shrink-0 border-t border-line bg-surface">
-      <div className={`${PAGE} flex max-h-48 flex-col gap-1 overflow-y-auto px-2 py-2`} data-testid="edit-diff">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="m-0 text-sm font-semibold text-ink">改动预览</h2>
-          {plan.ok ? (
-            <span className="rounded-sm bg-bg px-1 text-xs tabular-nums text-muted">
-              {`${String(plan.changes.length)} 条`}
-            </span>
-          ) : null}
-          <div className="ml-auto flex flex-wrap items-center gap-2">
+    <footer className="no-print sticky bottom-0 z-10 shrink-0 border-t border-line bg-surface lg:static">
+      <div className={`${PAGE} flex flex-col gap-1 px-2 py-1`} data-testid="edit-diff">
+        <div className="flex flex-wrap items-center gap-1">
+          <button type="button" data-testid="edit-toggle-changes" aria-expanded={expanded}
+            disabled={!count} onClick={() => setExpanded(open => !open)}
+            className="min-h-[44px] text-sm font-medium text-accent disabled:text-muted">
+            {count ? `${expanded ? "收起" : "查看"} ${count} 项改动` : "暂无改动"}
+          </button>
+          <div className="ml-auto flex flex-wrap items-center gap-1">
             <button
               type="button"
               data-testid="edit-publish"
-              className="min-h-[44px] rounded-sm border border-accent px-3 text-sm text-accent transition-colors hover:bg-accent hover:text-white disabled:opacity-50"
+              className="min-h-[44px] rounded-sm border border-accent px-2 text-sm text-accent transition-colors hover:bg-accent hover:text-white disabled:opacity-50"
               disabled={busy || publishBlockedReason !== null || alreadyPublished}
               onClick={onPublish}
             >
@@ -809,7 +807,7 @@ function DiffBar({
             <button
               type="button"
               data-testid="edit-save"
-              className="min-h-[44px] rounded-sm bg-accent px-3 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+              className="min-h-[44px] rounded-sm bg-accent px-2 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
               disabled={busy || !plan.ok || !plan.hasChanges}
               onClick={onSave}
             >
@@ -825,12 +823,9 @@ function DiffBar({
         )}
 
         {plan.ok ? (
-          plan.changes.length === 0 ? (
-            <p className="m-0 text-sm text-muted">
-              还没有改动。改一处题干、选项或分值，这里会实时列出差异。
-            </p>
-          ) : (
-            <ul className="m-0 flex list-none flex-col gap-1 p-0" data-testid="edit-changes">
+          plan.changes.length === 0 ? null : (
+            <ul className={`m-0 max-h-[24dvh] list-none flex-col gap-1 overflow-y-auto p-0 [overflow-wrap:anywhere] ${expanded ? "flex" : "hidden"}`}
+              data-testid="edit-changes">
               {plan.changes.map((change, index) => (
                 // `changes` 没有稳定 id（同一条 op 可能对同一题出现两次：先改分值再改回去），
                 // 用下标当 key 在这里是安全的——列表只增不减地整体重渲染。
@@ -839,11 +834,11 @@ function DiffBar({
                   className="flex flex-wrap items-baseline gap-1 rounded-sm border border-line bg-bg px-2 py-1 text-sm"
                 >
                   <span className="text-muted">{change.where}</span>
-                  <span className="tabular-nums text-muted">{change.before}</span>
+                  <span className="min-w-0 tabular-nums text-muted"><MathText text={change.before} /></span>
                   <span aria-hidden="true" className="text-accent">
                     →
                   </span>
-                  <span className="tabular-nums font-medium text-ink">{change.after}</span>
+                  <span className="min-w-0 tabular-nums font-medium text-ink"><MathText text={change.after} /></span>
                 </li>
               ))}
             </ul>

@@ -131,11 +131,10 @@ export function RouteView(): JSX.Element {
   }
 
   const teacher = auth.teacher;
-  // 编辑器要把「题目列表 / 编辑面板 / 底部改动条」锁在一屏里，滚动只发生在中栏；
-  // 其余页面按内容自然增长、由文档滚动。`h-dvh` 只在编辑路由上使用，避免影响看板长页。
+  // 桌面分栏滚动。手机让整页自然增长，避免多层滚动框把触控画布裁成窄条。
   const fillsViewport = route.name === "edit";
   return (
-    <div className={`flex flex-col ${fillsViewport ? "h-dvh" : "min-h-screen"}`}>
+    <div className={`flex flex-col ${fillsViewport ? "min-h-dvh lg:h-dvh lg:min-h-0" : "min-h-screen"}`}>
       <AppHeader
         teacher={teacher}
         pathname={pathname}
