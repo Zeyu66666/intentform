@@ -6,8 +6,7 @@
  * 因为 vitest 只收 `.ts`，逻辑留在 `.tsx` 就等于没有测试。
  *
  * 三条红线在这里体现为"不渲染"：
- *   1. 成功态只用 `submit.success.summary`（得分/满分或"已提交"）；
- *      **不回显任何作答内容，也不显示每题对错**——`SubmitResponse` 里本来就没有。
+ *   1. 成功态默认只显示提交状态和分数，只有教师明确开启时才展示本次响应里的解析。
  *   2. 409 只显示契约文案 + "刷新页面"按钮；不自动刷新（会把写了一半的答案冲掉）。
  *   3. 渲染只用 `view.form`（`PublicForm`），类型上就没有答案/解析/层级/知识点。
  */
@@ -141,9 +140,11 @@ export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
         <InlineThemeBar />
         <section className="rounded-md border border-success bg-surface p-3 text-center">
           <p className="m-0 text-sm text-muted">{view === null ? "" : view.form.meta.title}</p>
-          {/* 只有这一句：得分 / 满分（quiz）或「已提交」（survey）。 */}
           <p className="m-0 mt-1 text-xl font-semibold text-success">{submit.success.summary}</p>
-          <p className="m-0 mt-1 text-sm text-muted">答案已记录，可以关闭这个页面</p>
+          {submit.success.pendingNotice && (
+            <p className="m-0 mt-1 text-base text-ink">{submit.success.pendingNotice}</p>
+          )}
+          <p className="m-0 mt-1 text-sm text-muted">{review?.length ? "答案已记录，可在下方查看解析" : "答案已记录，可以关闭这个页面"}</p>
         </section>
 
         {/* 提交后答案解析（A-18）：只有教师打开了开关，服务端才会返回 review。 */}

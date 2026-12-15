@@ -117,8 +117,9 @@ export function buildSubmitRequest(
 }
 
 export interface SubmitSuccess {
-  /** quiz：`8 / 10 分`；survey：`已提交`。除这两个之外不显示任何东西。 */
   readonly summary: string;
+  /** 尚未评分的简答题单独说明，不能算作学生已得分或扣分。 */
+  readonly pendingNotice?: string;
   /**
    * 提交后答案解析（A-18）。只有教师打开了该表单的开关，服务端才会返回；
    * 默认 `undefined`，界面因此什么也不多画。
@@ -137,13 +138,7 @@ export type SubmitState =
   | { readonly kind: "closed"; readonly message: string }
   | { readonly kind: "failed"; readonly message: string };
 
-/**
- * 成功后只报"得分 / 满分"或"已提交"，不回显作答内容、不报每题对错。
- *
- * 省赛 R-01：简答计分但不自动判分，于是 `maxScore` 可能大于学生此刻能拿到的上限。
- * 这时必须把"其中 N 分待人工批改"说出来——否则学生看到 28/40 会以为自己错了两题，
- * 而实际上那 10 分还在老师手里。`pendingScore` 为 0 时不加这句，避免噪声。
- */
+/** 纯简答卷等待教师批改时不显示零分。 */
 export function formatSuccess(
   kind: FormKind,
   score: number,
@@ -152,7 +147,8 @@ export function formatSuccess(
 ): string {
   if (kind !== "quiz") return "已提交";
   const base = `${String(score)} / ${String(maxScore)} 分`;
-  return pendingScore > 0 ? `${base}（其中 ${String(pendingScore)} 分待人工批改）` : base;
+  if (pendingScore <= 0) return base;
+  return pendingScore === maxScore ? "已交卷" : `当前得分 ${base}`;
 }
 
 export function missingSummary(missing: readonly MissingField[]): string {
@@ -185,6 +181,9 @@ export function mapSubmitOutcome(
           outcome.data.maxScore,
           outcome.data.pendingScore,
         ),
+        ...(kind === "quiz" && outcome.data.pendingScore > 0
+          ? { pendingNotice: `简答题共 ${outcome.data.pendingScore} 分，待老师批改` }
+          : {}),
         // 有才带：没有这个键时 `success.review` 是 `undefined`，界面一行都不多画。
         ...(outcome.data.review === undefined ? {} : { review: outcome.data.review }),
       },

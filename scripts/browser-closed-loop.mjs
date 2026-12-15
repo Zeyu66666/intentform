@@ -1450,7 +1450,8 @@ async function main() {
       const text = await page.text();
       const scoreLine = /(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/.exec(text);
       must(scoreLine !== null, `成功卡片里没看到 得分/满分：${text.slice(0, 200)}`);
-      const pendingLine = /其中\s*(\d+(?:\.\d+)?)\s*分待人工批改/.exec(text);
+      const pendingLine = /简答题共\s*(\d+(?:\.\d+)?)\s*分，待老师批改/.exec(text);
+      must(text.includes("当前得分") && pendingLine !== null, "当前得分和待批简答分值应分开显示");
       return {
         score: Number(scoreLine[1]),
         maxScore: Number(scoreLine[2]),

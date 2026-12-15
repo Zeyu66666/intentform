@@ -133,7 +133,7 @@ describe("mapSubmitOutcome", () => {
     expect(canSubmit(state)).toBe(false);
   });
 
-  it("有简答时把「待人工批改」说出来（省赛 R-01：28/40 不是误判）", () => {
+  it("当前得分和未批改的简答分开说明", () => {
     const state = mapSubmitOutcome(
       {
         ok: true,
@@ -142,7 +142,14 @@ describe("mapSubmitOutcome", () => {
       "quiz",
     );
     if (state.kind !== "success") throw new Error("应为 success");
-    expect(state.success.summary).toBe("28 / 40 分（其中 10 分待人工批改）");
+    expect(state.success.summary).toBe("当前得分 28 / 40 分");
+    expect(state.success.pendingNotice).toBe("简答题共 10 分，待老师批改");
+  });
+
+  it("全卷都待批时不显示零分，客观题确实得零分时如实显示", () => {
+    expect(formatSuccess("quiz", 0, 20, 20)).toBe("已交卷");
+    expect(formatSuccess("quiz", 0, 20, 5)).toBe("当前得分 0 / 20 分");
+    expect(formatSuccess("quiz", 0, 20, 0)).toBe("0 / 20 分");
   });
 
   it("survey 成功只说「已提交」，不显示分数", () => {
@@ -152,6 +159,7 @@ describe("mapSubmitOutcome", () => {
     );
     if (state.kind !== "success") throw new Error("应为 success");
     expect(state.success.summary).toBe("已提交");
+    expect(state.success.pendingNotice).toBeUndefined();
   });
 
   it("409 走专属 conflict 态：给契约文案、禁提交（重试没用，得刷新页面）", () => {
