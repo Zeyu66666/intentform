@@ -701,20 +701,27 @@ export function FigureTweakFields({ spec, stem = "", disabled, onChange }: Figur
     case "P06":
       return (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" data-testid="figure-controls-p06">
-          <SelectParamInput
-            label="光学现象"
-            value={spec.phenomenon}
-            options={P06_PHENOMENA}
-            testId="figure-param-phenomenon"
-            disabled={disabled || spec.incidentOnly === true}
-            onChange={(phenomenon) => onChange({ ...spec, phenomenon })}
-          />
+          {spec.incidentOnly ? (
+            <div className="flex flex-col gap-1">
+              <span className="text-xs text-muted">图中显示</span>
+              <span className="flex min-h-9 items-center text-sm text-ink" data-testid="figure-incident-only">仅入射光线</span>
+            </div>
+          ) : (
+            <SelectParamInput
+              label="光学现象"
+              value={spec.phenomenon}
+              options={P06_PHENOMENA}
+              testId="figure-param-phenomenon"
+              disabled={disabled}
+              onChange={(phenomenon) => onChange({ ...spec, phenomenon })}
+            />
+          )}
           <NumberParamInput
             label="入射角 (°)"
             value={spec.incidentAngleDeg}
             min={5}
             max={85}
-            step={1}
+            step="any"
             testId="figure-param-incident-angle"
             disabled={disabled}
             onCommit={(incidentAngleDeg) => onChange({ ...spec, incidentAngleDeg })}
@@ -724,7 +731,7 @@ export function FigureTweakFields({ spec, stem = "", disabled, onChange }: Figur
             value={spec.n1}
             min={1}
             max={2.5}
-            step={0.05}
+            step="any"
             testId="figure-param-n1"
             disabled={disabled}
             onCommit={(n1) => onChange({ ...spec, n1 })}
@@ -734,7 +741,7 @@ export function FigureTweakFields({ spec, stem = "", disabled, onChange }: Figur
             value={spec.n2}
             min={1}
             max={2.5}
-            step={0.05}
+            step="any"
             testId="figure-param-n2"
             disabled={disabled}
             onCommit={(n2) => onChange({ ...spec, n2 })}

@@ -25,7 +25,7 @@ export function NumberParamInput({
   readonly value: number;
   readonly min: number;
   readonly max: number;
-  readonly step: number;
+  readonly step: number | "any";
   readonly testId: string;
   readonly disabled: boolean;
   readonly onCommit: (next: number) => void;
