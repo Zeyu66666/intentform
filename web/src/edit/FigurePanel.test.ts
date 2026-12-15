@@ -134,7 +134,9 @@ it("只画入射条件时，不在光学现象栏误写折射，允许小数角�
   expect(html).toContain("仅入射光线");
   expect(html).not.toContain("figure-param-phenomenon");
   expect(html).toMatch(/data-testid="figure-param-incident-angle"[^>]* step="any"/u);
-  expect(html).toMatch(/data-testid="figure-param-n1"[^>]* step="any"/u);
+  expect(html).not.toContain("figure-param-n1");
+  expect(html).not.toContain("figure-param-n2");
+  expect(html).toContain("请在题干中补充折射率");
 });
 
 it("空题干时阻止按旧版生成并提示先填写", () => {

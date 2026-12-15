@@ -729,7 +729,9 @@ function ReadyCandidateView({
 
       {locked ? (
         <p className="m-0 text-xs text-muted" data-testid="figure-protection">
-          为避免透露答案，已隐藏图内提示。图片说明为“{draftAlt}”。
+          {draftSpec.templateId === "P06" && draftSpec.incidentOnly && draftSpec.hideIndices
+            ? "图中只标入射条件。需要学生计算时，请在题干中补充折射率。"
+            : `为避免透露答案，已隐藏图内提示。图片说明为“${draftAlt}”。`}
         </p>
       ) : <details
         className="rounded-sm border border-line bg-bg"

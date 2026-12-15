@@ -726,26 +726,30 @@ export function FigureTweakFields({ spec, stem = "", disabled, onChange }: Figur
             disabled={disabled}
             onCommit={(incidentAngleDeg) => onChange({ ...spec, incidentAngleDeg })}
           />
-          <NumberParamInput
-            label="折射率 n₁"
-            value={spec.n1}
-            min={1}
-            max={2.5}
-            step="any"
-            testId="figure-param-n1"
-            disabled={disabled}
-            onCommit={(n1) => onChange({ ...spec, n1 })}
-          />
-          <NumberParamInput
-            label="折射率 n₂"
-            value={spec.n2}
-            min={1}
-            max={2.5}
-            step="any"
-            testId="figure-param-n2"
-            disabled={disabled}
-            onCommit={(n2) => onChange({ ...spec, n2 })}
-          />
+          {!(spec.incidentOnly && spec.hideIndices) && (
+            <>
+              <NumberParamInput
+                label="折射率 n₁"
+                value={spec.n1}
+                min={1}
+                max={2.5}
+                step="any"
+                testId="figure-param-n1"
+                disabled={disabled}
+                onCommit={(n1) => onChange({ ...spec, n1 })}
+              />
+              <NumberParamInput
+                label="折射率 n₂"
+                value={spec.n2}
+                min={1}
+                max={2.5}
+                step="any"
+                testId="figure-param-n2"
+                disabled={disabled}
+                onCommit={(n2) => onChange({ ...spec, n2 })}
+              />
+            </>
+          )}
         </div>
       );
 
