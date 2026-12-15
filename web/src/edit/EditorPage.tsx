@@ -30,7 +30,7 @@ import {
 import { describeFailure, isUnauthorized, isVersionConflict } from "../api/failures";
 import { createHttpClient, type ApiFailure } from "../api/http";
 import { createTeacherApi } from "../api/teacher";
-import { findMissingFigureItems, type BatchItemResult } from "../figure/batch";
+import { findMissingFigureItems, validBatchResults, type BatchResults } from "../figure/batch";
 import { Link } from "../Link";
 import { QuizReview, ReviewIndex, SubjectFacts } from "../panels/QuizReview";
 import { ItemEditor } from "./ItemEditor";
@@ -109,7 +109,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
   /** 跨会话持久化的单题配图配方（P51），失败时静默降级空表。 */
   const [recipesByItemId, setRecipesByItemId] = useState<Readonly<Record<string, FigureRecipeRecord>>>({});
   /** 批量生成的候选题图（全部留在教师端，采用后清除）。 */
-  const [batchResults, setBatchResults] = useState<Readonly<Record<string, BatchItemResult>>>({});
+  const [batchResults, setBatchResults] = useState<BatchResults>({});
 
   /**
    * 手动发起的请求（保存/撤销）没有 `cancelled` 闭包可用：它们在事件回调里启动，
@@ -378,8 +378,17 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
   const objectiveIndex = detail.schema.meta.objectives.findIndex(point => point.id === supplement?.knowledgePoint);
   const supplementPoint = detail.schema.meta.objectives[objectiveIndex];
   const questionCount = preview.items.filter((item) => item.type !== "section").length;
-  const missingFigureItems = findMissingFigureItems(preview.items);
-  const selectedBatchResult = selected === null ? undefined : batchResults[selected.id];
+  const missingFigureItems = findMissingFigureItems(preview.items, edit.drafts);
+  const activeResults = validBatchResults(batchResults, formId, edit.baseVersionId, missingFigureItems);
+  const selectedBatchResult = selected === null ? undefined : activeResults[selected.id];
+  const dropBatchResult = (id: string): void => {
+    setBatchResults(prev => {
+      if (!Object.hasOwn(prev, id)) return prev;
+      const rest = { ...prev };
+      delete rest[id];
+      return rest;
+    });
+  };
   const selectedBatchCandidate =
     selectedBatchResult?.status === "ready" ? selectedBatchResult.candidate : null;
 
@@ -481,7 +490,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
         baseVersionId={edit.baseVersionId}
         missingItems={missingFigureItems}
         api={api}
-        results={batchResults}
+        results={activeResults}
         onResultsChange={setBatchResults}
         onSelectItem={selectAndReveal}
       />
@@ -643,15 +652,9 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
                 }}
                 onImage={(image) => {
                   update((state) => withImage(state, selected.id, image));
-                  if (image !== null) {
-                    setBatchResults((prev) => {
-                      if (prev[selected.id] === undefined) return prev;
-                      const rest = { ...prev };
-                      delete rest[selected.id];
-                      return rest;
-                    });
-                  }
+                  if (image !== null) dropBatchResult(selected.id);
                 }}
+                onDiscardBatch={() => { dropBatchResult(selected.id); }}
                 savedRecipe={recipesByItemId[selected.id] ?? null}
                 onRecipeSaved={(recipe) => {
                   setRecipesByItemId((prev) => ({ ...prev, [recipe.itemId]: recipe }));

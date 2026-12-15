@@ -76,6 +76,7 @@ export interface FigurePanelProps {
   readonly savedRecipe?: FigureRecipeRecord | null;
   readonly onRecipeSaved?: (recipe: FigureRecipeRecord) => void;
   readonly batchCandidate?: ReadyFigureCandidate | null;
+  readonly onDiscardBatch?: () => void;
 }
 
 function buildOverrides(
@@ -134,6 +135,7 @@ export function FigurePanel({
   savedRecipe: receivedRecipe,
   onRecipeSaved,
   batchCandidate,
+  onDiscardBatch,
 }: FigurePanelProps): JSX.Element {
   const savedRecipe = receivedRecipe?.assetId === currentImage?.assetId &&
     receivedRecipe?.itemId === itemId ? receivedRecipe : null;
@@ -211,6 +213,7 @@ export function FigurePanel({
   const requestGenerate = (intentText: string): void => {
     if (busy) return;
     setRecipeNotice(null);
+    onDiscardBatch?.();
     const trimmedIntent = intentText.trim();
     const started = startFigureRequest(machineRef.current, trimmedIntent, "generate");
     machineRef.current = started.state;
@@ -384,6 +387,7 @@ export function FigurePanel({
   };
 
   const handleFallback = (): void => {
+    onDiscardBatch?.();
     const reset = discardFigure(machineRef.current);
     machineRef.current = reset;
     setMachine(reset);
@@ -556,6 +560,7 @@ export function FigurePanel({
           onRerender={requestRerender}
           onAdopt={handleAdopt}
           onDiscard={() => {
+            onDiscardBatch?.();
             const next = discardFigure(machineRef.current);
             machineRef.current = next;
             setMachine(next);

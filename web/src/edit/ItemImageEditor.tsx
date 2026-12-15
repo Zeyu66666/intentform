@@ -30,6 +30,7 @@ export interface ItemImageEditorProps {
   readonly savedRecipe?: FigureRecipeRecord | null;
   readonly onRecipeSaved?: (recipe: FigureRecipeRecord) => void;
   readonly batchCandidate?: ReadyFigureCandidate | null;
+  readonly onDiscardBatch?: () => void;
 }
 
 const useContextEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
@@ -46,6 +47,7 @@ export function ItemImageEditor({
   savedRecipe,
   onRecipeSaved,
   batchCandidate,
+  onDiscardBatch,
 }: ItemImageEditorProps): JSX.Element {
   const [busy, setBusy] = useState(false);
   const [drawing, setDrawing] = useState(false);
@@ -146,6 +148,7 @@ export function ItemImageEditor({
             }}
             {...(savedRecipe === undefined ? {} : { savedRecipe })}
             {...(onRecipeSaved === undefined ? {} : { onRecipeSaved })}
+            {...(onDiscardBatch === undefined ? {} : { onDiscardBatch })}
             {...(batchCandidate === undefined ? {} : { batchCandidate })}
           />
         </fieldset>

@@ -10,6 +10,7 @@ import {
   type FigureGenerateRequest,
   type FigureGenerateResponse,
   type FormItem,
+  type ItemImage,
 } from "@intentform/schema";
 
 import { describeFailure } from "../api/failures";
@@ -49,6 +50,27 @@ export type BatchItemResult =
       readonly message: string;
     };
 
+export type BoundBatchResult = BatchItemResult & { readonly binding: string };
+export type BatchResults = Readonly<Record<string, BoundBatchResult>>;
+
+/** 题号、分数变化不影响图形。题干、选项、所属试卷和版本必须与请求一致。 */
+export function figureBinding(formId: string, version: string, item: MissingFigureItem): string {
+  return JSON.stringify([formId, version, item.itemId, item.stem, item.options?.map(o => [o.id, o.text])]);
+}
+
+export function validBatchResults(
+  results: BatchResults, formId: string, version: string, items: readonly MissingFigureItem[],
+): BatchResults {
+  const entries = Object.entries(results);
+  if (!entries.length) return results;
+  const current = new Map(items.map(item => [item.itemId, item]));
+  const valid = entries.filter(([id, result]) => {
+    const item = current.get(id);
+    return item !== undefined && result.binding === figureBinding(formId, version, item);
+  });
+  return valid.length === entries.length ? results : Object.fromEntries(valid);
+}
+
 export interface BatchProgressUpdate {
   readonly itemId: string;
   readonly state: "running" | "done";
@@ -77,21 +99,34 @@ export interface RunFigureBatchSummary {
 /**
  * 统计当前草稿中 `type !== "section"` 且 未附图片 的缺图题目，保留真实题号顺序。
  */
-export function findMissingFigureItems(items: readonly FormItem[]): readonly MissingFigureItem[] {
+export function findMissingFigureItems(
+  items: readonly FormItem[],
+  drafts: Readonly<Record<string, {
+    readonly stem?: string;
+    readonly options?: readonly ChoiceOption[];
+    readonly image?: ItemImage | null;
+  }>> = {},
+): readonly MissingFigureItem[] {
   const missing: MissingFigureItem[] = [];
   let ordinal = 0;
 
   for (const item of items) {
     if (item.type === "section") continue;
     ordinal += 1;
-    if (item.image) continue;
-
-    const eligibility = assessItemFigureEligibility(item);
+    const draft = drafts[item.id];
+    if (draft?.image !== undefined ? draft.image : item.image) continue;
+    // 即使其他题未填完导致整表暂不能保存，也按当前编辑框的内容判断。
+    const stem = draft?.stem ?? item.title;
+    if (!stem.trim() || stem.trim().length > LIMITS.titleMax) continue;
+    const current = item.type === "single" || item.type === "multi"
+      ? { ...item, title: stem, options: draft?.options ?? item.options }
+      : { ...item, title: stem };
+    const eligibility = assessItemFigureEligibility(current);
     missing.push({
       itemId: item.id,
       ordinal,
-      stem: item.title,
-      ...("options" in item ? { options: item.options } : {}),
+      stem,
+      ...("options" in current ? { options: current.options } : {}),
       recommended: eligibility.eligible,
       eligibilityReason: eligibility.reason,
     });

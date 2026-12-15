@@ -112,6 +112,7 @@ export interface ItemEditorProps {
   readonly savedRecipe?: FigureRecipeRecord | null;
   readonly onRecipeSaved?: (recipe: FigureRecipeRecord) => void;
   readonly batchCandidate?: ReadyFigureCandidate | null;
+  readonly onDiscardBatch?: () => void;
   readonly objectives: readonly Objective[];
   /** 上移/下移的**绝对**目标下标；`null` 表示到头了。 */
   readonly upTarget: number | null;
@@ -207,6 +208,7 @@ export function ItemEditor({
   savedRecipe,
   onRecipeSaved,
   batchCandidate,
+  onDiscardBatch,
   objectives,
   upTarget,
   downTarget,
@@ -436,6 +438,7 @@ export function ItemEditor({
           options={draft.options}
           {...(savedRecipe === undefined ? {} : { savedRecipe })}
           {...(onRecipeSaved === undefined ? {} : { onRecipeSaved })}
+          {...(onDiscardBatch === undefined ? {} : { onDiscardBatch })}
           {...(batchCandidate === undefined ? {} : { batchCandidate })}
         />
       </Group>

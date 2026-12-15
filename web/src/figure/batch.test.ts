@@ -7,6 +7,8 @@ import {
   MAX_FIGURE_BATCH,
   defaultSelectedMissingFigureIds,
   findMissingFigureItems,
+  figureBinding,
+  validBatchResults,
   runFigureBatch,
 } from "./batch";
 
@@ -295,5 +297,29 @@ describe("batch（缺图清单与有界批量候选）", () => {
       { id: "q-func-1", recommended: true },
     ]);
     expect(defaultSelectedMissingFigureIds(missing)).toEqual(["q-geo-1", "q-func-1"]);
+  });
+});
+
+describe("批量配图与当前题目保持一致", () => {
+  const items = makeItems(3);
+  const drafts = { "q-2": { stem: "新题干", image: null, options: [{ id: "a", text: "新甲" }, { id: "b", text: "新乙" }] } };
+  const missing = findMissingFigureItems(items, drafts);
+  const choice = missing[1];
+  if (!choice) throw new Error("应包含移除图片后的题目");
+  const results = { "q-2": { binding: figureBinding("f", "v", choice), status: "ready" as const, candidate: makeReady() } };
+
+  it("即使另有未完成的题，使用当前题干、选项以及移除配图的改动", () => {
+    expect(choice).toMatchObject({ itemId: "q-2", ordinal: 2, stem: "新题干", options: drafts["q-2"].options });
+    expect(findMissingFigureItems(items, { "q-1": { stem: " " } }).map(q => q.itemId)).toEqual(["q-3"]);
+    expect(validBatchResults(results, "f", "v", [{ ...choice, ordinal: 4 }])).toBe(results);
+  });
+
+  it("换表、换版本、改题干、改选项、已上传或删题后不再复用原图", () => {
+    expect(validBatchResults(results, "f2", "v", missing)).toEqual({});
+    expect(validBatchResults(results, "f", "v2", missing)).toEqual({});
+    expect(validBatchResults(results, "f", "v", [{ ...choice, stem: "已改" }])).toEqual({});
+    expect(validBatchResults(results, "f", "v", [{ ...choice, options: [...drafts["q-2"].options].reverse() }])).toEqual({});
+    expect(validBatchResults(results, "f", "v", findMissingFigureItems(items))).toEqual({});
+    expect(validBatchResults(results, "f", "v", [])).toEqual({});
   });
 });

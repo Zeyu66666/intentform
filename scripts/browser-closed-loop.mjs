@@ -3088,6 +3088,25 @@ async function main() {
         "放弃批量候选后预览区收起",
         10_000,
       );
+      const expectBatchCleared = async (message) => {
+        await waitFor(async () => page.evaluate(`
+          var button = byTestId("missing-figure-status-q_number");
+          return button?.textContent.trim() === "待生成" && byTestId("figure-ready") === null;
+        `), message, 10_000);
+      };
+      await expectBatchCleared("放弃配图后同步清空批量结果");
+      must((await page.tap('[data-testid="missing-figure-batch-run"]')).ok, "无法再次生成批量配图");
+      await waitFor(async () => page.evaluate("return byTestId('figure-preview-img')?.naturalWidth > 0"),
+        "重新生成的配图可查看", 15_000);
+      const revised = await page.evaluate(`return setValue('[data-testid="edit-stem"]', "求圆的面积。");`);
+      must(revised.ok, "改写配图题题干失败");
+      await expectBatchCleared("改题后旧配图不再显示");
+      for (const id of ["q_fill", "q_number"]) {
+        must((await page.tap(`[data-testid="edit-item-${id}"]`)).ok, "切换题目失败");
+        await waitFor(async () => page.evaluate(`return byTestId("edit-item-${id}")?.getAttribute("aria-current") === "true"`),
+          "核对切换后的题目", 10_000);
+      }
+      await expectBatchCleared("切换题目再回到原题时不会载入旧配图");
       const clearNumberDraft = await page.tap('[data-testid="edit-item-clear"]');
       must(clearNumberDraft.ok === true, `还原 q_number 临时草稿失败：${JSON.stringify(clearNumberDraft)}`);
       await waitFor(
