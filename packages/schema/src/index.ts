@@ -41,6 +41,7 @@ export * from "./figure.ts";
 export * from "./figure-feedback.ts";
 export * from "./plot-data.ts";
 export * from "./optics.ts";
+export * from "./optical-conditions.ts";
 export * from "./piecewise.ts";
 export * from "./motion.ts";
 export * from "./api.ts";

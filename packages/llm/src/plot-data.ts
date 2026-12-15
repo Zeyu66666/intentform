@@ -1,6 +1,6 @@
 /** 题面与教师意图中的明确作图条件都应核对，绝不从选择题的干扰项补值。 */
 import {
-  asksRefractiveIndex, explicitMotionType, opticalConditions, parseQuadratic, parseMotion, piecewisePlot, plotMismatch, samePieces, samePoints,
+  asksRefractiveIndex, explicitMotionType, knownOpticalIndices, opticalConditions, parseQuadratic, parseMotion, piecewisePlot, plotMismatch, samePieces, samePoints,
   type FigureSpec, type PlotMismatch,
 } from "@intentform/schema";
 
@@ -35,8 +35,7 @@ export function checkRequestedPlot(
 ): PlotMismatch | undefined {
   if (spec.templateId === "P06" && asksRefractiveIndex(input.stem)) {
     const data = opticalConditions(input.stem,input.intent);
-    const known = (n?: number, name?: string) => n !== undefined || name === "空气" || name === "真空";
-    if (data.refractedAngleDeg === undefined && (!known(data.n1,data.medium1Label) || !known(data.n2,data.medium2Label))) {
+    if (data.refractedAngleDeg === undefined && !knownOpticalIndices(data)) {
       return {code:"E_FIG_DATA_MISMATCH", path:"spec.refraction",
         message:"无法根据题干确定折射光路", repair:"请提供已知的入射角和折射角，或两侧的折射率。不要代入常用值补出未知量。"};
     }

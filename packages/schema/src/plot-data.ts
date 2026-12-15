@@ -4,7 +4,8 @@ import {
 } from "./figure.ts";
 
 import { LIMITS } from "./constants.ts";
-import { opticalConditions, opticalDifference } from "./optics.ts";
+import { opticalConditions } from "./optical-conditions.ts";
+import { opticalDifference } from "./optics.ts";
 import { piecewisePlot, samePieces } from "./piecewise.ts";
 
 export interface Quadratic {

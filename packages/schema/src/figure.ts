@@ -16,6 +16,7 @@
 import { z } from "zod";
 
 import { assertNever, LIMITS } from "./constants.ts";
+import { knownOpticalIndices, opticalConditions } from "./optical-conditions.ts";
 
 /* --------------------------------- 模板清单与元信息 --------------------------------- */
 
@@ -963,14 +964,17 @@ export function protectFigureAnswer(stem: string, spec: Readonly<FigureSpec>): P
   }
   if (spec.templateId === "P06") {
     const asksIndex = asksRefractiveIndex(stem);
-    const predicts = /(?:求|计算|确定|判断|画出|作出|补画|比较|说明)[^，。；]{0,20}(?:反射角|折射角|临界角|全反射|反射光线|折射光线|出射光线)|(?:是否|会不会|能否|有没有)[^，。；]{0,12}(?:射入|射出|全反射|发生折射|折射光)|(?:反射角|折射角|临界角|全反射)(?:是|为|等于|有)?(?:多少|几|哪|[?？_＿（(])/u.test(stem);
-    const asksIncident = /(?:求|计算|确定)[^，。；]{0,10}入射角|入射角(?:是|为)?(?:多少|几|[?？_＿])/u.test(stem);
-    if (predicts || asksIndex || asksIncident) return hide({
+    const task = stem.normalize("NFKC").replace(/[\s$]/gu,"");
+    const predicts = /(?:求|计算|确定|判断|写出|画出|作出|补画|比较|说明)[^,。;]{0,20}(?:反射角|折射角|临界角|全反射|反射光线|折射光线|出射光线)|(?:是否|会不会|能否|有没有)[^,。;]{0,12}(?:射入|射出|全反射|发生折射|折射光)|(?:反射角|折射角|临界角|全反射)(?:是|为|等于|有)?(?:多少|几|哪|[?？_＿（(])|全反射(?:吗|么|与否)|发生(?:什么|哪种|何种)(?:光学)?现象|(?:补全|补画|完成)(?:下图中的?|图中的?)?光路|若有(?:反射|折射)光线.{0,6}画出/u.test(task);
+    const asksIncident = /(?:求|计算|确定)[^,。;]{0,10}入射角|入射角(?:是|为)?(?:多少|几|[?_(])/u.test(task);
+    const hideIndices = asksIndex || ((predicts || asksIncident || spec.incidentOnly) &&
+      !knownOpticalIndices(opticalConditions(stem)));
+    if (predicts || asksIndex || asksIncident || spec.incidentOnly) return hide({
       ...spec,
       ...(predicts && {incidentOnly:true}),
-      ...(asksIndex && {hideIndices:true}),
+      ...(hideIndices && {hideIndices:true}),
       ...(asksIncident && {showAngles:false}),
-    }, predicts ? "光线射向两种介质的分界面" : "光线在两种介质分界面处的光路图");
+    }, predicts || spec.incidentOnly ? "光线射向两种介质的分界面" : "光线在两种介质分界面处的光路图");
   }
   if (spec.templateId === "P05" && /求.{0,12}像距|像距.{0,6}(?:多少|[?？_＿])|判断.{0,8}(?:成像|像的性质|实像|虚像)|成(?:什么|怎样的|何种)像|成(?:的)?是实像还是虚像/u.test(stem)) {
     return hide({ ...spec, showImage: false, showRays: false }, "物体与透镜位置示意图");

@@ -298,6 +298,31 @@ describe("物理新增 7 类确定性 SVG 渲染器（P01 / P02 / P04 / P06 / P0
       expect(safe.warnings).toHaveLength(0);
       expect(protectFigureAnswer(stem,protectedFigure.spec)).toEqual(protectedFigure);
     });
+    it.each([
+      "求折射角。","能发生全反射吗？","折射角为 （　）。","能否发生全反射？","写出折射角的大小。",
+      "此时会发生什么光学现象？","若有折射光线，请画出它的方向。","请补全光路图。",
+    ])("未给介质折射率时不把参考值或暗示结果的阴影带到图上 %s", task => {
+      const stem = "光从玻璃射入空气，入射角为 41.8°。" + task;
+      const spec = {templateId:"P06",phenomenon:"both",incidentAngleDeg:41.8,n1:1.5,n2:1,
+        medium1Label:"玻璃",medium2Label:"空气",showAngles:true} as const;
+      const figure = protectFigureAnswer(stem,spec);
+      if (figure?.spec.templateId !== "P06") throw new Error("缺少入射图");
+      const {svg} = renderP06(figure.spec);
+      expect(svg).toContain("θ1=41.8°");
+      expect(svg).toContain("玻璃");
+      expect(svg).not.toMatch(/n[12]=|1\.5<|fill="url\(#p06-dense|全反射|临界角|θ2=|θ1&#39;/u);
+      expect((svg.match(/<polygon/gu) ?? [])).toHaveLength(1);
+    });
+
+    it.each(["光从玻璃射向空气，玻璃的折射率为 1.5", "光从玻璃射向空气，n₁=1.5，n₂=1"])(
+      "题干已经给出的折射率在入射图中照常展示 %s", stem => {
+        const spec = {templateId:"P06",phenomenon:"both",incidentAngleDeg:41.8,n1:1.5,n2:1} as const;
+        const figure = protectFigureAnswer(stem+"，入射角为 41.8°。求折射角。",spec);
+        if (figure?.spec.templateId !== "P06") throw new Error("缺少入射图");
+        expect(renderP06(figure.spec).svg).toContain("n1=1.5");
+      },
+    );
+
     it("求折射率时保留给定光路，隐藏结果数字和暗示光密介质的阴影", () => {
       const spec = {templateId:"P06",phenomenon:"both",incidentAngleDeg:30,n1:1.5,n2:1} as const;
       const safe = protectFigureAnswer("如图，光从介质 A 射入空气，请计算介质 A 的折射率。",spec);
