@@ -117,7 +117,7 @@ export function RequirementPanel({
   const streaming = status === "streaming";
   const readingReference = referenceUpload.status === "loading";
   const canStart = requirement.trim() !== "" && !overLimit && !streaming && !readingReference;
-  const canReset = !streaming && (status !== "idle" || requirement !== "" || preStepSlot != null || referenceUpload.status !== "idle");
+  const canReset = !streaming && (status !== "idle" || requirement !== "" || preStepSlot !== null || referenceUpload.status !== "idle");
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 overflow-y-auto p-2">
