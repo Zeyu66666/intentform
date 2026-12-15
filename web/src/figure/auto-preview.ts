@@ -257,11 +257,11 @@ export async function runAutoPreviewFigures(
         const outcome = await options.previewFigure(buildPreviewFigureRequest(item, itemSpec));
         if (isAborted() || !isSignatureCurrent(item.id, contentSignature)) continue;
         mapped = mapPreviewFigureOutcome(outcome, false, contentSignature);
-      } catch (err: unknown) {
+      } catch {
         if (isAborted() || !isSignatureCurrent(item.id, contentSignature)) continue;
         mapped = {
           status: "failed",
-          message: err instanceof Error ? err.message : "自动配图失败",
+          message: "请稍后重试，或在编辑时上传图片。",
           contentSignature,
         };
       }

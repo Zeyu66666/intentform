@@ -619,6 +619,8 @@ describe("逐题规格编辑", () => {
     };
 
     expect(canAppendItemSpec(twoItemReady)).toBe(false);
+    expect(appendItemSpecBlockReason(twoItemReady)).toContain("增加分节题量");
+    expect(appendItemSpecBlockReason({ ...twoItemReady, items: [] })).toBe("请先点击「生成逐题设置」");
     const expanded = withSectionCount(twoItemReady, 0, 3);
     expect(canAppendItemSpec(expanded)).toBe(true);
 
@@ -772,6 +774,6 @@ describe("逐题规格编辑", () => {
       ],
     };
     expect(canAppendItemSpec(badSectionSum)).toBe(false);
-    expect(appendItemSpecBlockReason(badSectionSum)).toContain("章节题量之和");
+    expect(appendItemSpecBlockReason(badSectionSum)).toContain("各节题量之和（2）与总题量（3）不一致");
   });
 });

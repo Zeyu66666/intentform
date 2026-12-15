@@ -644,3 +644,12 @@ describe("auto-preview（生成后自动并行配图）", () => {
     expect(selectAutoPreviewFigureItems(driftedItems, blueprint)).toEqual([]);
   });
 });
+
+it("配图请求异常时保留重试提示，不把程序异常写入题卡", async () => {
+  const result = await runAutoPreviewFigures({
+    items: [{ type: "short", id: "fig", title: "如图所示，请绘制抛物线图像", required: true, score: 5, maxLength: 100 }],
+    previewFigure: async () => { throw new Error("SyntaxError: Unexpected JSON token"); },
+  });
+  expect(result.entries["fig"]).toMatchObject({ status: "failed", message: expect.stringContaining("重试") });
+  expect(JSON.stringify(result.entries)).not.toContain("SyntaxError");
+});

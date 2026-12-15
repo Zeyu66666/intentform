@@ -2,7 +2,7 @@
  * 蓝图就地编辑的纯函数（发布前的结构承诺）。
  *
  * 三条不变量必须由编辑动作自己维持，而不是等确认时再报错：
- * 1. 章节题量之和 = `totalCount`；
+ * 1. 各节题量之和 = `totalCount`；
  * 2. 题型分布之和 = `totalCount`；
  * 3. 问卷 `totalScore = 0`，判分卷才允许改总分。
  *
@@ -773,22 +773,22 @@ export function clearItemSpecs(blueprint: FormBlueprint): FormBlueprint {
  * 判断当前是否允许点击「新增一题」逐题规格，不允许时返回可读原因。
  */
 export function appendItemSpecBlockReason(blueprint: FormBlueprint): string | null {
-  if (blueprint.kind === "survey") return "问卷不使用逐题规格";
+  if (blueprint.kind === "survey") return "问卷不需要逐题设置";
   const existing = blueprint.items ?? [];
-  if (existing.length === 0) return "请先点击「逐题展开」创建逐题规格";
+  if (existing.length === 0) return "请先点击「生成逐题设置」";
   if ((blueprint.typeMix.scale ?? 0) > 0) {
-    return "含「量表」题型时无法使用逐题规格，请先去掉量表题或清空逐题规格";
+    return "有量表题时不能逐题设置。请先移除量表题，或点击「清空」";
   }
   if (blueprint.knowledgePoints.length === 0) {
     return "请先在上方添加至少 1 个知识点";
   }
   const sectionSum = blueprint.sections.reduce((sum, section) => sum + section.count, 0);
   if (sectionSum !== blueprint.totalCount) {
-    return `章节题量之和（${String(sectionSum)}）与总题量（${String(blueprint.totalCount)}）不一致，请先修正分节题量`;
+    return `各节题量之和（${String(sectionSum)}）与总题量（${String(blueprint.totalCount)}）不一致，请先修正分节题量`;
   }
   const cap = Math.min(blueprint.totalCount, LIMITS.fieldsMax);
   if (existing.length >= cap) {
-    return `逐题规格已达到上限（${String(cap)} 题）`;
+    return `已设置 ${String(cap)} 题。如需加题，请先增加分节题量`;
   }
   const sectionCounts = new Map<number, number>();
   for (const item of existing) {
@@ -798,7 +798,7 @@ export function appendItemSpecBlockReason(blueprint: FormBlueprint): string | nu
     (section, index) => (sectionCounts.get(index + 1) ?? 0) < section.count,
   );
   if (!hasDeficitSection) {
-    return "各分节题量均已写满，请先核对或删除多余分节条目";
+    return "各节题目已安排完，请先增加分节题量";
   }
   return null;
 }

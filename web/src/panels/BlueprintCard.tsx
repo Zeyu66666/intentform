@@ -325,7 +325,7 @@ export function BlueprintCard({
                     <button
                       type="button"
                       data-testid={`plan-item-remove-${String(item.number)}`}
-                      aria-label={`删除第 ${String(item.number)} 题规格`}
+                      aria-label={`删除第 ${String(item.number)} 题的设置`}
                       className="shrink-0 rounded-sm border border-line px-1.5 py-0.5 text-xs text-muted hover:border-danger hover:text-danger"
                       onClick={() => {
                         onChange(removeItemSpec(blueprint, index));

@@ -62,16 +62,19 @@ export function readableMessage(message: string): string {
   if (/^未知字段/u.test(message)) return "有些题目已变更，请刷新页面后重新检查作答内容。";
   if (/^缺少必答项/u.test(message)) return "还有必答题未完成，请检查后再提交。";
   if (/^多选题答案有重复选项/u.test(message)) return "多选题有重复选择，请重新勾选。";
-  if (/Origin|CSRF|请求头/iu.test(message)) return "请从原链接重新打开页面，再试一次。";
+  if (/\b(?:Origin|CSRF)\b|请求头/iu.test(message)) return "请从原链接重新打开页面，再试一次。";
   if (/请求体超过/u.test(message)) return "内容过多，请缩短文字或压缩图片后再试。";
   if (/^蓝图不合法|请求品类/u.test(message)) return "出题计划与本次要求不符，请检查题型和分值后重新生成计划。";
+  if (/^(?:题目|表单|分节|选项) id (?:不合法|无效)/iu.test(message)) return "找不到对应内容，请刷新页面后再试。";
+  if (/版本快照损坏|基准版本不存在/u.test(message)) return "无法打开这个版本，请刷新后再试或选择其他版本。";
+  if (/配图资产/u.test(message)) return "找不到这张图，请重新上传或生成配图。";
   const readable = message.replace(/表单未通过发布校验：/gu, "请先修改以下问题：")
     .replace(/(E_[A-Z_]+)@([\w.[\]-]+)/gu, (_, code: string, path: string) => {
       const index = /^items\[(\d+)\]/u.exec(path)?.[1];
       const issue = Object.hasOwn(QUESTION_ISSUE, code) ? QUESTION_ISSUE[code as ErrorCode] : "请检查题目设置";
       return index === undefined ? issue : `第 ${Number(index) + 1} 项 · ${issue}`;
     });
-  if (!readable.trim() || /^(?:Failed to fetch|NetworkError|HTTP |TypeError|Error:)|schema|JSON|Zod|LLM_|[a-z]+\.v\d|[a-z]+Override|(?:q|kp|sec)_[a-z\d_-]+|items\[|\bE_[A-Z_]+|(?:live|mock|replay|record) 模式|字段|上游|端点|请求体|服务器返回了空响应/iu.test(readable)) {
+  if (!readable.trim() || /^(?:Failed to fetch|NetworkError|HTTP |TypeError|Error:)|\b(?:schema|JSON|Zod|NDJSON|SSE|TypeError|SyntaxError|ReferenceError|AbortError|fetch failed|[a-z]+\.v\d+|[a-z]+Override|(?:q|kp|sec)_[a-z\d_-]+|(?:E|LLM)_[a-z\d_]+)\b|items\[|\b(?:live|mock|replay|record)\s*模式|字段|上游|端点|请求体|服务器返回了空响应/iu.test(readable)) {
     return "操作未完成。请检查填写的内容和设置，稍后再试。";
   }
   return readable;

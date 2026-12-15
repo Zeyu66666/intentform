@@ -45,3 +45,12 @@ it("保留旧服务返回的可用位置，避免显示程序路径和配置名"
   expect(readableMessage("缺少必答项 q_abc")).not.toContain("q_abc");
   expect(readableMessage("LLM_API_KEY is empty")).toContain("检查服务地址和模型密钥");
 });
+
+it("只把独立技术标记当作诊断，保留含相似字母的正常文字", () => {
+  for (const message of ["请核对 Original Text 的拼写", "JSONPath 示例缺少括号", "请检查 FAQ_code 选项"]) {
+    expect(readableMessage(message)).toBe(message);
+  }
+  for (const message of ["生成失败：E_FIG_X_RANGE", "fetch failed", "题目 id 不合法", "版本快照损坏", "异常 Zod", "mock模式"]) {
+    expect(readableMessage(message)).not.toContain(message);
+  }
+});
