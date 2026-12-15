@@ -30,7 +30,7 @@ import {
   type ClarifyQuestion,
 } from "./clarify.ts";
 import { formItemSchema, formSchema, type FormItem, type FormSchema } from "./types.ts";
-import type { FormBlueprint } from "./blueprint.ts";
+import { blueprintSchema, type FormBlueprint } from "./blueprint.ts";
 import type { CoverageMatrix } from "./coverage.ts";
 import type {
   DerivedFromComparison,
@@ -173,6 +173,8 @@ export const API_PATHS = {
   plan: "/api/plan",
   /** 按新答案重写单题解析（#3）：只回新解析，不写库。 */
   rewriteExplanation: "/api/items/rewrite-explanation",
+  /** 单独重生成一题或补齐蓝图缺失题目（A2）：只回新题目，不写库。 */
+  regenerateItems: "/api/items/regenerate",
   /** 免落库学科配图预览（#5）：流式生成后自动配图用，仅收题干/选项/意图，绝不收答案。 */
   previewFigure: "/api/figure/preview",
   /** 上传参考试卷（.docx / .pdf）并提取纯文本；只读，不写库。 */
@@ -1275,3 +1277,90 @@ export const previewFigureRequestSchema = z.object({
 
 export type PreviewFigureRequest = z.infer<typeof previewFigureRequestSchema>;
 export type PreviewFigureResponse = FigureGenerateResponse;
+
+/* --------------------------- 缺题补齐与单题重生成（A2） --------------------------- */
+
+export const REGENERATE_ITEMS_MAX_MISSING = 12;
+
+/**
+ * `POST /api/items/regenerate` 的请求：
+ * - `mode: "single"`：仅重生成 `targetItemId` 这一道题，保持原 id、题型、分值与主考点；
+ * - `mode: "missing"`：仅补齐 `missingNumbers` 指定的缺失蓝图题号，不推倒重跑整卷。
+ */
+export const regenerateItemsRequestSchema = z
+  .object({
+    requirement: z.string().trim().min(1, "需求不能为空").max(LIMITS.requirementMaxChars),
+    kind: formKindSchema,
+    mode: z.enum(["single", "missing"]),
+    blueprint: blueprintSchema.optional(),
+    existingItems: z.array(formItemSchema).max(LIMITS.fieldsMax),
+    targetItemId: z.string().trim().min(1).max(64).optional(),
+    missingNumbers: z
+      .array(z.number().int().min(1).max(LIMITS.fieldsMax))
+      .min(1)
+      .max(REGENERATE_ITEMS_MAX_MISSING)
+      .optional(),
+    instruction: z.string().trim().max(LIMITS.regenerateInstructionMax).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.blueprint !== undefined && data.kind !== data.blueprint.kind) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["kind"],
+        message: "请求表单类型与蓝图 kind 不一致",
+      });
+    }
+    if (data.mode === "single") {
+      if (data.targetItemId === undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["targetItemId"],
+          message: "单题重生成必须指定 targetItemId",
+        });
+      }
+      return;
+    }
+    if (data.missingNumbers === undefined || data.missingNumbers.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["missingNumbers"],
+        message: "缺题补齐必须指定至少一个缺失题号",
+      });
+    }
+    if (data.blueprint === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["blueprint"],
+        message: "缺题补齐必须携带蓝图",
+      });
+      return;
+    }
+    for (const number of data.missingNumbers ?? []) {
+      if (number > data.blueprint.totalCount) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["missingNumbers"],
+          message: `缺失题号 ${String(number)} 超出蓝图总题量 ${String(data.blueprint.totalCount)}`,
+        });
+        break;
+      }
+    }
+  });
+
+export type RegenerateItemsRequest = z.infer<typeof regenerateItemsRequestSchema>;
+
+export interface RegeneratedItemEntry {
+  /** 对应的蓝图题号（1 起）；无蓝图逐题规格的单题重生成可省略。 */
+  readonly number?: number;
+  /** 对应的蓝图分节序号（1 起）；前端据此归入正确分节。 */
+  readonly section?: number;
+  readonly item: FormItem;
+}
+
+export interface RegenerateItemsResponse {
+  readonly ok: true;
+  readonly mode: "single" | "missing";
+  readonly items: readonly RegeneratedItemEntry[];
+  readonly source: LlmModeName;
+  readonly promptVersion: string;
+}

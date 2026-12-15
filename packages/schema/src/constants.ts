@@ -86,6 +86,10 @@ export const LIMITS = {
   titleMax: 500,
   formTitleMax: 200,
   optionTextMax: 200,
+  /** 精确数值运算的单个输入上限，避免无界大整数。 */
+  numericInputMax: 500,
+  fillInputMax: 200,
+  regenerateInstructionMax: 300,
   explanationMax: 1000,
   shortDefaultMaxLength: 500,
   shortMaxLengthCap: 2000,
