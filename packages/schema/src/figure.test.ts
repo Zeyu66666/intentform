@@ -1668,7 +1668,7 @@ describe("P51 受约束长尾原语（CUSTOM）与辅助元信息", () => {
     expect(FIGURE_CUSTOM_TEMPLATE_ID).toBe("CUSTOM");
     expect(FIGURE_ALL_TEMPLATE_IDS).toHaveLength(25);
     expect(FIGURE_ALL_TEMPLATE_IDS[24]).toBe("CUSTOM");
-    expect(FIGURE_ENGINE_VERSION).toBe("svg-engine.v4");
+    expect(FIGURE_ENGINE_VERSION).toBe("svg-engine.v5");
     expect(FIGURE_SUBJECTS).toEqual(["math", "physics", "chemistry"]);
     expect(CUSTOM_COMPONENT_PARTS).toHaveLength(18);
 

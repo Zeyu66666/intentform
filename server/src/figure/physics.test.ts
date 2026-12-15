@@ -236,6 +236,47 @@ describe("物理新增 7 类确定性 SVG 渲染器（P01 / P02 / P04 / P06 / P0
         expect(result.svg).not.toContain("全反射");
       }
     });
+    it("从小角度到掠射，三种角度标注的文字框都避开光线箭头", () => {
+      for (const angle of [5,10,20,30,41.8,45,55,60,65,75,85]) {
+        const {svg} = renderP06({templateId:"P06",phenomenon:"both",incidentAngleDeg:angle,n1:1,n2:1});
+        const labels = [...svg.matchAll(/<text x="([^"]+)" y="([^"]+)"[^>]*>(θ[^<]+)<\/text>/gu)];
+        const arrows = [...svg.matchAll(/<polygon points="([^"]+)"/gu)];
+        expect(labels).toHaveLength(3);
+        expect(arrows).toHaveLength(3);
+        for (const [,x,y,label] of labels) {
+          const textWidth = (label ?? "").replace("&#39;","'").length * 7;
+          const left = Number(x) - (label?.startsWith("θ1=") ? textWidth : 0);
+          for (const [,points] of arrows) {
+            const numbers = (points ?? "").split(/[\s,]+/u).map(Number);
+            for (let i=0; i<numbers.length; i+=2) {
+              const px = numbers[i]!, py = numbers[i+1]!;
+              expect(px < left-3 || px > left+textWidth+3 || Math.abs(py-Number(y)) > 9,
+                String(angle)+"° "+String(label)).toBe(true);
+            }
+          }
+        }
+      }
+    });
+
+    it("折射率保留常用精确值，临界角附近不把不同角度都写成 41.81°", () => {
+      const spec = {templateId:"P06",phenomenon:"both",incidentAngleDeg:41.8104,n1:1.5,n2:1} as const;
+      const result = renderP06(spec);
+      expect(result.svg).toContain("θ1=41.8104°");
+      expect(result.warnings.join("")).not.toContain("41.81° > 临界角 41.81°");
+      const precise = renderP06({...spec,n1:4/3,n2:Math.SQRT2});
+      expect(precise.svg).toContain("n1=4/3");
+      expect(precise.svg).toContain("n2=√2");
+      expect(renderP06({...spec,n1:1.333}).svg).toContain("n1=1.333");
+    });
+
+    it("隐藏折射率时不能通过介质标签或临界角给出答案", () => {
+      const result = renderP06({templateId:"P06",phenomenon:"both",incidentAngleDeg:60,n1:1.5,n2:1,
+        medium1Label:"玻璃 (n=1.5)",medium2Label:"光疏介质",hideIndices:true});
+      const labels = [...result.svg.matchAll(/<text [^>]*>([^<]+)<\/text>/gu)].map(m=>m[1]).join("");
+      expect(labels).not.toMatch(/1\.5|光疏|光密|θc|41\.81/u);
+      expect(labels).toContain("玻璃");
+    });
+
     it("介质名称用中文显示，保留未知介质的自定义符号", () => {
       const spec = {templateId:"P06",phenomenon:"both",incidentAngleDeg:45,n1:1,n2:1.5} as const;
       const svg = renderP06({...spec,medium1Label:"air",medium2Label:"glass"}).svg;

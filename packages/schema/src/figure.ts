@@ -57,7 +57,7 @@ export const FIGURE_ALL_TEMPLATE_IDS = [
 
 export type FigureAnyTemplateId = (typeof FIGURE_ALL_TEMPLATE_IDS)[number];
 
-export const FIGURE_ENGINE_VERSION = "svg-engine.v4" as const;
+export const FIGURE_ENGINE_VERSION = "svg-engine.v5" as const;
 
 export const FIGURE_SUBJECTS = ["math", "physics", "chemistry"] as const;
 
