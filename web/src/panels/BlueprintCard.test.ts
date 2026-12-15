@@ -308,3 +308,16 @@ describe("BlueprintCard 的逐题规格", () => {
     expect(markup).toContain("量表");
   });
 });
+
+it("因逐题分值不符退回整卷结构时解释原因，补全后移除提示", () => {
+  const blueprint = {
+    title:"函数",kind:"quiz",sections:[{title:"基础",count:1}],totalCount:1,
+    typeMix:{single:1},totalScore:5,knowledgePoints:[{id:"kp",name:"函数"}],
+  } as const satisfies FormBlueprint;
+  const render = (value:FormBlueprint) => renderToStaticMarkup(createElement(BlueprintCard,{
+    blueprint:value,itemSpecNotice:"逐题规格的分值未通过校验。",onConfirm:()=>undefined,onSkip:()=>undefined,onChange:()=>undefined,
+  }));
+  expect(render(blueprint)).toContain("逐题规格的分值未通过校验。可补全");
+  expect(render({ ...blueprint,items:[{number:1,section:1,score:5,type:"single",knowledgePoint:"kp",
+    difficulty:"basic",action:"求函数值"}] })).not.toContain("plan-item-spec-notice");
+});

@@ -60,6 +60,7 @@ import {
 
 export interface BlueprintCardProps {
   readonly blueprint: FormBlueprint;
+  readonly itemSpecNotice?: string | undefined;
   readonly legacyReplayNotice?: string | undefined;
   readonly onConfirm: () => void;
   readonly onSkip: () => void;
@@ -72,6 +73,7 @@ const INPUT =
 export function BlueprintCard({
   blueprint,
   legacyReplayNotice,
+  itemSpecNotice,
   onConfirm,
   onSkip,
   onChange,
@@ -296,7 +298,12 @@ export function BlueprintCard({
             ) : null;
           })()}
           {items.length === 0 ? (
-            <p className="m-0 text-xs text-muted">不写也能生成；写了就按题号逐题兑现。</p>
+            itemSpecNotice ? (
+              <p role="status" className="m-0 rounded-sm border-l-2 border-accent bg-surface px-2 py-1 text-sm text-ink"
+                data-testid="plan-item-spec-notice">
+                {itemSpecNotice}{canAddItemSpecs(blueprint) ? "可补全后逐题调整，也可按整卷结构生成。" : "可按整卷结构生成。"}
+              </p>
+            ) : <p className="m-0 text-xs text-muted">可按整卷结构生成，或补全后逐题调整。</p>
           ) : (
             <ul className="m-0 flex list-none flex-col gap-1 p-0">
               {items.map((item, index) => {

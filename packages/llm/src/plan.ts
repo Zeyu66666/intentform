@@ -446,7 +446,7 @@ async function withChineseNames(
   if (deps.config.mode === "replay") return blueprint;
 
   const logger = deps.logger ?? silentLogger;
-  logger("warn", `plan 知识点 name 是机器代号：${points.filter(isIdName).map((p) => p.id).join("、")}；尝试点名修复`);
+  logger("warn", `plan 有 ${points.filter(isIdName).length} 个知识点缺少中文名，尝试点名修复`);
 
   let raw = "";
   try {
@@ -460,7 +460,10 @@ async function withChineseNames(
       if (delta.kind === "content") raw += delta.delta;
     }
   } catch (error) {
-    logger("warn", `plan 点名修复请求失败，保留原 name：${String(error)}`);
+    if (options.signal?.aborted || (error instanceof LlmError && error.code === "llm_cancelled")) {
+      throw new LlmError("llm_cancelled", "已取消蓝图生成");
+    }
+    logger("warn", "plan 点名修复请求失败，保留原 name");
     return blueprint;
   }
 
@@ -488,7 +491,23 @@ async function withChineseNames(
   return { ...blueprint, knowledgePoints: fixed };
 }
 
+/** 日志和界面都只使用固定原因，不回显模型的值、引用材料或自由文本。 */
+function planIssueSummary(issues: readonly BlueprintIssue[]): string {
+  const kinds = new Set<string>();
+  for (const issue of issues) {
+    const { path, message } = issue;
+    if (/score|totalScore/u.test(path) || /分值合计|总分/u.test(message)) kinds.add("分值");
+    else if (/knowledgePoint|quotas/u.test(path) || /配额|考点/u.test(message)) kinds.add("考点配额");
+    else if (/difficulty/u.test(path) || /难度分布/u.test(message)) kinds.add("难度");
+    else if (/section|type/u.test(path) || /分节|题型/u.test(message)) kinds.add("分节或题型");
+    else if (/number|totalCount/u.test(path) || /题号|题量/u.test(message)) kinds.add("题号或题量");
+    else kinds.add("字段格式");
+  }
+  return kinds.size ? [...kinds].join("、") : "输出格式";
+}
+
 export interface PlanFormResult {
+  readonly itemSpecNotice?: string | undefined;
   readonly blueprint: FormBlueprint;
   readonly promptVersion: string;
   readonly legacyReplayNotice?: string | undefined;
@@ -567,7 +586,8 @@ export async function planFormWithMeta(
         ...(legacyReplayNotice === undefined ? {} : { legacyReplayNotice }),
       };
     }
-    lastMessage = parsed.message;
+    const issues = reconciled.value === undefined ? [] : blueprintIssues(reconciled.value);
+    lastMessage = planIssueSummary(issues) + "未通过校验";
     const stripped =
       tryStripInvalidItemsFallback(extracted, options.kind) ??
       (reconciled.syncedDifficulty
@@ -578,16 +598,11 @@ export async function planFormWithMeta(
         blueprint: stripped,
         usedPromptVersion,
         ...(legacyReplayNotice === undefined ? {} : { legacyReplayNotice }),
-        reason: parsed.message,
+        reason: lastMessage,
       };
     }
-    // 失败时把原文前 300 字打进日志：不打印就没法判断是"围栏""散文开场"还是双编码。
-    logger(
-      "warn",
-      `plan attempt ${String(attempt)} invalid: ${parsed.message} | raw=${raw.slice(0, 300)}`,
-    );
+    logger("warn", `plan attempt ${attempt} invalid: ${lastMessage}，共 ${issues.length} 项，输出 ${raw.length} 字符`);
     if (attempt < MAX_ATTEMPTS) {
-      const issues = reconciled.value === undefined ? [] : blueprintIssues(reconciled.value);
       messages = buildPlanRepairMessages(baseMessages, raw, issues, reconciled.value);
     }
   }
@@ -601,6 +616,9 @@ export async function planFormWithMeta(
     return {
       blueprint: withKind(blueprint, options.kind),
       promptVersion: fallbackCandidate.usedPromptVersion,
+      ...((options.kind ?? blueprint.kind) === "quiz"
+        ? { itemSpecNotice: `逐题规格的${fallbackCandidate.reason}。重试后仍未得到完整规格，已保留整卷结构。` }
+        : {}),
       ...(fallbackCandidate.legacyReplayNotice === undefined
         ? {}
         : { legacyReplayNotice: fallbackCandidate.legacyReplayNotice }),

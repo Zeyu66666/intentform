@@ -11,7 +11,7 @@ import { LIMITS, parseBlueprint } from "@intentform/schema";
 
 import { resolveLlmRuntimeConfig } from "./config.ts";
 import { LlmError } from "./errors.ts";
-import { PLAN_PROMPT_VERSION, buildPlanMessages, buildPlanSystemPrompt, needsChineseName, planForm } from "./plan.ts";
+import { PLAN_PROMPT_VERSION, buildPlanMessages, buildPlanSystemPrompt, needsChineseName, planForm, planFormWithMeta } from "./plan.ts";
 import type { ChatMessage } from "./provider.ts";
 import type { DeltaSource, StreamInput } from "./sources.ts";
 
@@ -382,7 +382,7 @@ describe("planForm", () => {
     });
     const calls = { count: 0 };
     const logs: string[] = [];
-    const blueprint = await planForm(
+    const { blueprint, itemSpecNotice } = await planFormWithMeta(
       {
         config: MOCK_CONFIG,
         source: scripted([scoreMismatch, scoreMismatch], calls),
@@ -395,6 +395,8 @@ describe("planForm", () => {
     expect(blueprint.totalCount).toBe(3);
     expect(blueprint.totalScore).toBe(30);
     expect(parseBlueprint(blueprint).ok).toBe(true);
+    expect(itemSpecNotice).toContain("分值");
+    expect(logs.join(" ")).not.toMatch(/raw=|识别函数定义域|kp_func/u);
     expect(logs.some((line) => line.includes("已剥离 items 保留合法顶层蓝图"))).toBe(true);
   });
 
@@ -442,4 +444,27 @@ describe("plan 提示词 · 难度与参考卷", () => {
     expect(user).toContain("摘要-BETA");
     expect(user).toContain("https://example.com/paper");
   });
+});
+
+it("合法蓝图没有降级提示，失败日志不含模型原文", async () => {
+  const logs: string[] = [];
+  const info = await planFormWithMeta({
+    config:MOCK_CONFIG,source:scripted(["模型无关的样本内容",GOOD_BLUEPRINT]),
+    logger:(_level,line)=>logs.push(line),
+  }, { requirement:"测验" });
+  expect(info.itemSpecNotice).toBeUndefined();
+  expect(logs.join(" ")).not.toContain("模型无关的样本内容");
+});
+
+it("补中文名称时收到取消不会继续返回可确认的蓝图", async () => {
+  const source: DeltaSource = {
+    label:"mock",
+    async *stream() {
+      if (already) throw new LlmError("llm_cancelled","已取消");
+      already = true;
+      yield {kind:"content",tMs:1,delta:JSON.stringify({...JSON.parse(GOOD_BLUEPRINT),knowledgePoints:[{id:"kp_name",name:"kp_name"}]})};
+    },
+  };
+  let already = false;
+  await expect(planFormWithMeta({config:MOCK_CONFIG,source},{requirement:"测验"})).rejects.toMatchObject({code:"llm_cancelled"});
 });

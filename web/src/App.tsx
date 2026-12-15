@@ -135,6 +135,7 @@ type PlanState =
       /** 这次规划是否带了参考卷（回执用；之后改左栏文本不影响它）。 */
       readonly usedReference: boolean;
       /** 回放命中旧版蓝图录像时的诚实说明。 */
+      readonly itemSpecNotice?: string | undefined;
       readonly legacyReplayNotice?: string | undefined;
       /** 测验切问卷时保留的原测验蓝图：切回测验时恢复分值与逐题规格。 */
       readonly savedQuizBlueprint?: FormBlueprint | undefined;
@@ -565,6 +566,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
             searchStatus: outcome.data.searchStatus,
             searchCount: outcome.data.searchCount,
             usedReference: trimmedReference !== "",
+            itemSpecNotice: outcome.data.itemSpecNotice,
             ...(outcome.data.legacyReplayNotice === undefined
               ? {}
               : { legacyReplayNotice: outcome.data.legacyReplayNotice }),
@@ -1430,6 +1432,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
         <BlueprintCard
           blueprint={plan.blueprint}
           legacyReplayNotice={plan.legacyReplayNotice}
+          itemSpecNotice={plan.itemSpecNotice}
           onChange={(blueprint) => {
             setPlan((current) =>
               current.status === "ready"

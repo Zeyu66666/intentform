@@ -1111,6 +1111,8 @@ export interface PlanResponse {
   readonly searchStatus: PlanSearchStatus;
   /** 实际送入规划提示的搜索结果条数（`off`/`failed` 时为 0）。 */
   readonly searchCount: number;
+  /** 逐题规格经重试仍与整卷冲突时给教师的固定原因，不写进蓝图或回放键。 */
+  readonly itemSpecNotice?: string | undefined;
   /** 回放命中旧版蓝图录像时的诚实说明（提醒教师不含逐题规格）。 */
   readonly legacyReplayNotice?: string | undefined;
 }

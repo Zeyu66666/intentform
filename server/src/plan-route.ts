@@ -90,6 +90,7 @@ export async function handlePlan(ctx: RouteContext): Promise<void> {
       requirement: composed,
       searchStatus: search.status,
       searchCount: search.results.length,
+      ...(planned.itemSpecNotice ? { itemSpecNotice: planned.itemSpecNotice } : {}),
       ...(planned.legacyReplayNotice === undefined
         ? {}
         : { legacyReplayNotice: planned.legacyReplayNotice }),
