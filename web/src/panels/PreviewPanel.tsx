@@ -36,6 +36,7 @@ import { QuizReview, ReviewIndex, SubjectFacts, revealIssue, revisionInstruction
 import { GeneratedItemEditor } from "./GeneratedItemEditor";
 import {
   extractDisputes,
+  disputeAction,
   formatSuggestedAnswer,
   type DisputeNotice,
 } from "./verify-dispute";
@@ -322,6 +323,7 @@ export function PreviewPanel({
               const hasGenericError = mode === "edit" && nonDisputeCodes.length > 0;
               // 学生视角（fill）绝不渲染核对争议、建议答案、解析同步状态或复核提示。
               const dispute = mode === "edit" ? effectiveDisputes.get(entry.node.id) : undefined;
+              const action = dispute && disputeAction(dispute.item, dispute.payload);
               const isItemRegenerating =
                 mode === "edit" && regeneratingById?.[entry.node.id]?.status === "loading";
               const syncNotice = mode === "edit" ? explanationSync?.[entry.node.id] : undefined;
@@ -420,18 +422,22 @@ export function PreviewPanel({
                           <MathText text={dispute.payload.reason} />
                         </p>
                       )}
+                      {action?.kind === "allowRational" && (
+                        <p className="m-0 text-sm text-ink">两种写法数值相等。可保留原答案和解析，让相应空接受等值分数或小数。</p>
+                      )}
+                      {action?.kind === "editFirst" && <p className="m-0 text-sm text-danger">{action.reason}</p>}
                       <div className="flex flex-wrap gap-1">
                         <button
                           type="button"
                           data-testid={`dispute-accept-${entry.node.id}`}
-                          disabled={isItemRegenerating}
+                          disabled={isItemRegenerating || action?.kind === "editFirst"}
                           onClick={() => {
                             if (editingId === entry.node.id) setEditingId(null);
                             onAcceptDispute?.(dispute);
                           }}
                           className="rounded-sm bg-accent px-2 py-1 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
                         >
-                          采纳模型答案
+                          {action?.kind === "allowRational" ? "接受两种写法" : "采纳模型答案"}
                         </button>
                         <button
                           type="button"
@@ -442,7 +448,7 @@ export function PreviewPanel({
                           }}
                           className="rounded-sm border border-line bg-surface px-2 py-1 text-xs text-muted hover:border-accent hover:text-accent disabled:opacity-50"
                         >
-                          保留原答案
+                          {action?.kind === "allowRational" ? "维持原判分" : "保留原答案"}
                         </button>
                       </div>
                     </div>

@@ -5,6 +5,7 @@ import type { FormItem } from "@intentform/schema";
 import type { FieldEntry, FieldErrorEntry } from "../stream/generate-machine";
 import {
   applySuggestedAnswer,
+  disputeAction,
   extractDisputes,
   formatSuggestedAnswer,
 } from "./verify-dispute";
@@ -117,6 +118,22 @@ describe("extractDisputes", () => {
       suggestedAnswer: "a",
       reason: "1+1 应为 2",
     });
+  });
+
+  it("有稳定 id 时绝不按旧序号错绑，兼容无 id 录像并排除已解决的事件", () => {
+    const raw = JSON.stringify({ verdict: "disagree", itemType: "single", suggestedAnswer: "a" });
+    const fields = [makeField(0, SINGLE_ITEM)];
+    const read = (id: string, resolvedBySeq: number | null = null) =>
+      extractDisputes(fields, new Map([[0, { ...makeDisputeError(0, id, raw), resolvedBySeq }]]), new Set());
+    expect(read("obsolete").size).toBe(0);
+    expect(read("q-single", 13).size).toBe(0);
+    expect(read("").get("q-single")?.item).toEqual(SINGLE_ITEM);
+  });
+
+  it("旧选项失效后不能应用建议", () => {
+    const payload = { verdict: "disagree", itemType: "single", suggestedAnswer: "obsolete" } as const;
+    expect(disputeAction(SINGLE_ITEM, payload).kind).toBe("editFirst");
+    expect(applySuggestedAnswer(SINGLE_ITEM, payload)).toBe(SINGLE_ITEM);
   });
 
   it("载荷 itemType 与题目 type 不匹配时不提取", () => {
@@ -240,5 +257,29 @@ describe("applySuggestedAnswer", () => {
       value: 42,
       tolerance: 0,
     });
+  });
+});
+
+describe("等值建议", () => {
+  it.each([["7.2","36/5"],["-2.5","-5/2"]])("实卷 %s 与 %s 等值，只调整该空规则", (value,candidate) => {
+    const item = { ...FILL_ITEM, type: "fill", title:"填写数值", answer:[value,"4"], fillModes:["decimal","decimal"], explanation:"保留" } as const;
+    const payload = { verdict:"disagree", itemType:"fill", suggestedAnswer:[candidate,"4"] } as const;
+    expect(disputeAction(item,payload).kind).toBe("allowRational");
+    expect(applySuggestedAnswer(item,payload)).toMatchObject({ answer:[value,"4"], fillModes:["rational","decimal"], explanation:"保留" });
+    expect(item.fillModes).toEqual(["decimal","decimal"]);
+  });
+  it("限定格式的文本空也不能通过等值分数替换原文", () => {
+    const item = { ...FILL_ITEM, type: "fill", title: "保留两位小数", answer: ["0.50"] } as const;
+    const payload = { verdict:"disagree", itemType:"fill", suggestedAnswer:["1/2"] } as const;
+    expect(disputeAction(item,payload).kind).toBe("editFirst");
+  });
+
+  it("错位、强制精度、符号或另一空数值有差异时不隐式放宽", () => {
+    const item = { ...FILL_ITEM, type:"fill", title:"按要求填写", answer:["0.50","4"], fillModes:["decimal","decimal"] } as const;
+    for (const [title,values] of [["保留两位小数",["1/2","4"]],["必须写正负号",["1/2","4"]],["填数值",["1/2","5"]],["填数值",["1/2"]]] as const) {
+      const payload = { verdict:"disagree", itemType:"fill", suggestedAnswer:[...values] } as const;
+      expect(disputeAction({...item,title},payload).kind).toBe("editFirst");
+      expect(applySuggestedAnswer({...item,title},payload)).toEqual({...item,title});
+    }
   });
 });

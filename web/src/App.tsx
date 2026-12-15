@@ -86,6 +86,7 @@ import {
 import { TimelinePanel } from "./panels/TimelinePanel";
 import {
   applySuggestedAnswer,
+  disputeAction,
   extractDisputes,
   type DisputeNotice,
 } from "./panels/verify-dispute";
@@ -689,11 +690,14 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   const handleAcceptDispute = useCallback(
     (notice: DisputeNotice): void => {
       const itemId = notice.item.id;
+      const action = disputeAction(notice.item, notice.payload);
+      if (action.kind === "editFirst") return;
       cancelInFlightRegenerate(itemId);
       const updated = applySuggestedAnswer(notice.item, notice.payload);
       latestItemsRef.current.set(itemId, updated);
       updateFieldEdits((current) => ({ ...current, [itemId]: updated }));
       markDisputeResolved(itemId);
+      if (action.kind === "allowRational") return;
 
       // 异步按新答案重写解析；记录发起时的完整快照，无论成功或回退 verifyReason 都校验快照未被改写。
       const requestSnapshot = rewriteSnapshotOfItem(updated);
