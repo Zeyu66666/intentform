@@ -1,0 +1,28 @@
+{
+  "model": "deepseek-flash",
+  "planVersion": "plan.v4",
+  "plans": {
+    "math": "902e87c78bfd4aa48ba16faff024f0b59697b6751d9469846472f32174d208cf",
+    "physics": "3bc6279e5d52ce898dc2d1b1cbb92135f63cef36ffa92a4fb00d141205758222",
+    "algebra": "a846ac14269b1b23caba311a02e8b849f9b74396dbfba542b9344f2720a7e7c4",
+    "circuit": "1c606992ae8114e8c2d96052ca9f39423ca1a92d4e0b95c81a8f403eca231363",
+    "stats": "4e452c313e66eb7e5f8d4045a41130bfe39586415a26d2f70b214393df346fd5",
+    "geometry": "412a8715be2822c0c99776eb716102767e8750e6fa34a7d6106b67ebe4805207"
+  },
+  "papers": [
+    {"id":"math-v8","status":"done","questions":8,"points":40,"checked":[6,5,1,0],"sha256":"a8e2211f67c705b81673787a9e997bc8c5d724c131114671b47534d228a365ff"},
+    {"id":"physics-v8","status":"done","questions":8,"points":40,"checked":[6,5,1,0],"sha256":"34d45b8d330711da24469551446f08596fb5e42921cc1558da41753f0a1a4250"},
+    {"id":"math-v9","status":"done","questions":8,"points":40,"checked":[6,5,0,1],"sha256":"3a1224617e000e061083c4ec8dbb5a7feba32007fbe8f4ca4682860a64e5cb02"},
+    {"id":"physics-v9","status":"done","questions":8,"points":40,"checked":[6,6,0,0],"sha256":"f3415133697df5f081660c997b2d56561c1e426015b5cd4bd16c82a771e072bf"},
+    {"id":"math-v10","status":"error","questions":7,"points":32,"checked":null,"sha256":"2c49c2eaacf84ff16149860f19e7f3700d14dc0cecfbb3f53a0579c79c5c72a5"},
+    {"id":"physics-v10","status":"done","questions":8,"points":40,"checked":[6,6,0,0],"sha256":"6f7161d87fb85b46b882e216ffd2e86d4a57c152399ae5a77d59cb05fa889d1a"},
+    {"id":"algebra-v9","status":"done","questions":8,"points":40,"checked":[6,6,0,0],"sha256":"f4c22b91b7b674cc8a0778dfd229d7b9249accdaf34f6ce35e7e82f40ddaec0d"},
+    {"id":"algebra-v10","status":"done","questions":8,"points":40,"checked":[6,5,1,0],"sha256":"46d5fd4b460f0750cc3fd5a583d4a7fe4de04c073c69c90570318f97a54767f1"},
+    {"id":"circuit-v10","status":"done","questions":8,"points":40,"checked":[6,6,0,0],"sha256":"f77fcaf620e79bca0086dcbc886fca8eae934d3300778f11bb2e2747d4b97cdc"},
+    {"id":"circuit-v9","status":"done","questions":8,"points":40,"checked":[6,6,0,0],"sha256":"1b86a08190952f736f0c087663c87954443ca7c99beb24ed89e30e97fc606fed"},
+    {"id":"stats-v9","status":"done","questions":8,"points":40,"checked":[6,6,0,0],"sha256":"b07bfb7f57eefe918a142665e252463291d01bfb6c15650d5de3cafeadb2bf71"},
+    {"id":"stats-v10","status":"done","questions":8,"points":40,"checked":[6,6,0,0],"sha256":"b291c3958dcdf796f1fa1c9b44ba089425fe760b79327d626db286bf26f2f908"},
+    {"id":"geometry-v10","status":"done","questions":8,"points":40,"checked":[6,5,1,0],"sha256":"1c8ed5ea9f941520820958c466781b8620981d069e1b29df4b13c6cf807c9802"},
+    {"id":"math-v10-retest","status":"done","questions":8,"points":40,"checked":[6,5,0,1],"sha256":"48cbf873c8f3bc8c910bb0122c4c306ac9b7ae87477d248d10b04418c3480413"}
+  ]
+}
