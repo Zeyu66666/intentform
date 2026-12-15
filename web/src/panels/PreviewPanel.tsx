@@ -9,7 +9,6 @@
 import { useMemo, useRef, useState } from "react";
 
 import {
-  ERROR_HINTS,
   resolveBlueprintItemBindings,
   reviewQuizItems,
   type FormKind,
@@ -20,6 +19,7 @@ import {
   type RewriteExplanationResponse,
 } from "@intentform/schema";
 
+import { QUESTION_ISSUE } from "../feedback";
 import type { ApiResult } from "../api/http";
 import {
   figureContentSignatureOf,
@@ -203,7 +203,7 @@ export function PreviewPanel({
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex flex-wrap items-center gap-2 border-b border-line px-2 py-1">
         <h2 className="m-0 text-lg font-semibold">预览</h2>
-        <span className="text-xs text-muted">{fields.length} 个节点</span>
+        <span className="text-xs text-muted">{fields.filter(entry => entry.node.type !== "section").length} 题</span>
         {review && review.size > 0 && (
           <button
             type="button"
@@ -364,7 +364,7 @@ export function PreviewPanel({
                       data-testid={`blueprint-item-mismatch-${entry.node.id}`}
                       className="mb-1 m-0 rounded-sm border border-danger bg-bg px-2 py-1 text-xs text-danger"
                     >
-                      {`第 ${String(itemMismatch.number)} 题（${itemMismatch.itemId}）与蓝图偏差：${itemMismatch.reasons.join("；")}`}
+                      {`第 ${String(itemMismatch.number)} 题与计划不同，${itemMismatch.reasons.join("；")}`}
                     </p>
                   )}
                   {materialNotice === null ? null : (
@@ -396,11 +396,11 @@ export function PreviewPanel({
                   {hasGenericError ? (
                     <div className="mb-1">
                       <p className="m-0 text-xs text-danger">
-                        第 {entry.index + 1} 项校验未通过：{nonDisputeCodes.join("、")}
+                        请检查这道题
                       </p>
                       {/* 错误码不是给人看的：跟时间线一样带出固定修复文案。 */}
                       <p className="m-0 text-xs text-muted">
-                        {nonDisputeCodes.map((code) => ERROR_HINTS[code]).join(" ")}
+                        {nonDisputeCodes.map((code) => QUESTION_ISSUE[code]).join(" ")}
                       </p>
                     </div>
                   ) : null}
@@ -700,7 +700,7 @@ function ItemView({
               className="w-fit rounded-sm border border-line px-2 py-1 text-xs text-muted hover:border-accent hover:text-accent disabled:opacity-50"
               onClick={onRegenerateItem}
             >
-              {isRegenerating ? "正在重生成…" : "重生成本题"}
+              {isRegenerating ? "正在重新出题…" : "重新出这道题"}
             </button>
           )}
           {regenerateStatus?.status === "error" ? (

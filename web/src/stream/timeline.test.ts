@@ -17,11 +17,11 @@ describe("PHASE_LABELS", () => {
   it("七个阶段加 prelude 都有中文标签（新增阶段会编译报错）", () => {
     expect(PHASE_LABELS.understand).toBe("理解需求");
     expect(PHASE_LABELS.plan).toBe("规划结构");
-    expect(PHASE_LABELS.generate).toBe("逐字段生成");
-    expect(PHASE_LABELS.validate).toBe("规则校验");
-    expect(PHASE_LABELS.repair).toBe("定向修复");
+    expect(PHASE_LABELS.generate).toBe("逐题生成");
+    expect(PHASE_LABELS.validate).toBe("检查题目");
+    expect(PHASE_LABELS.repair).toBe("修复问题");
     expect(PHASE_LABELS.verify).toBe("答案独立核对");
-    expect(PHASE_LABELS.done).toBe("收尾");
+    expect(PHASE_LABELS.done).toBe("整理结果");
     expect(PHASE_LABELS.prelude).toBe("准备");
   });
 });
@@ -94,14 +94,14 @@ describe("buildTimeline", () => {
     const generate = timeline.stages[2];
     const [error] = generate?.errors ?? [];
     expect(error?.codes).toEqual(["E_ANSWER_MISSING"]);
-    expect(error?.hints[0]).toContain("填空题至少给 1 个非空答案");
+    expect(error?.hints[0]).toContain("请补全答案并检查允许误差");
     expect(error?.resolved).toBe(true);
     expect(error?.id).toBe("q-axis");
   });
 
   it("repair 显示「第 N 轮：E_X → 已修复」", () => {
     const generate = timeline.stages[2];
-    expect(generate?.repairs[0]?.text).toBe("第 1 轮：E_ANSWER_MISSING → 已修复");
+    expect(generate?.repairs[0]?.text).toBe("第 1 轮 · 请补全答案并检查允许误差 → 已修复");
   });
 
   it("usage 挂到对应阶段", () => {
@@ -202,7 +202,7 @@ describe("buildTimeline · 边界", () => {
 });
 
 describe("repairText", () => {
-  it("失败时列出剩余错误码", () => {
+  it("失败时给出剩余问题的处理方法", () => {
     expect(
       repairText({
         seq: 1,
@@ -212,17 +212,17 @@ describe("repairText", () => {
         codesAfter: ["E_OPTIONS_INVALID"],
         status: "failed",
       }),
-    ).toBe("第 2 轮：E_ANSWER_MISSING → 仍失败（E_OPTIONS_INVALID）");
+    ).toBe("第 2 轮 · 请补全答案并检查允许误差 → 仍需处理 · 请填写 2 至 8 个互不重复的选项");
   });
 });
 
 describe("协议异常", () => {
   it("每种 seq 异常都有作者可读的中文名（新增 kind 会编译报错）", () => {
-    expect(ANOMALY_LABELS["gap-buffered"]).toBe("跳号先缓存");
-    expect(ANOMALY_LABELS["out-of-order-drained"]).toBe("迟到归位");
-    expect(ANOMALY_LABELS["stale-dropped"]).toBe("过期丢弃");
-    expect(ANOMALY_LABELS.malformed).toBe("坏帧");
-    expect(ANOMALY_LABELS["gap-skipped"]).toBe("缺号跳过");
+    expect(ANOMALY_LABELS["gap-buffered"]).toBe("部分内容提前到达，正在等待前面的内容");
+    expect(ANOMALY_LABELS["out-of-order-drained"]).toBe("已按原顺序恢复显示");
+    expect(ANOMALY_LABELS["stale-dropped"]).toBe("已忽略重复或过期的内容");
+    expect(ANOMALY_LABELS.malformed).toBe("收到无法读取的内容，请核对题目");
+    expect(ANOMALY_LABELS["gap-skipped"]).toBe("部分内容未收到，请检查题目是否完整");
   });
 
   it("timeline.anomalies 把 kind 翻成 label 并保留 seq 与说明", () => {
@@ -242,7 +242,7 @@ describe("协议异常", () => {
     const timeline = buildTimeline(state);
 
     expect(timeline.anomalyCount).toBe(2);
-    expect(timeline.anomalies.map((item) => item.label)).toEqual(["跳号先缓存", "缺号跳过"]);
+    expect(timeline.anomalies.map((item) => item.label)).toEqual(["部分内容提前到达，正在等待前面的内容", "部分内容未收到，请检查题目是否完整"]);
     expect(timeline.anomalies[1]?.seq).toBe(2);
     expect(timeline.anomalies[1]?.note).toContain("这一帧确实丢了");
   });

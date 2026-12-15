@@ -13,7 +13,8 @@
  * 事件按 `seq` 挂到"它到达时正在进行的阶段"上；`phase` 之前的零星事件进 `prelude`。
  */
 
-import { ERROR_HINTS, type ErrorCode, type PhaseName } from "@intentform/schema";
+import type { ErrorCode, PhaseName } from "@intentform/schema";
+import { QUESTION_ISSUE } from "../feedback";
 
 import type {
   DoneStats,
@@ -29,11 +30,11 @@ export const PHASE_LABELS: Record<StagePhase, string> = {
   prelude: "准备",
   understand: "理解需求",
   plan: "规划结构",
-  generate: "逐字段生成",
-  validate: "规则校验",
-  repair: "定向修复",
+  generate: "逐题生成",
+  validate: "检查题目",
+  repair: "修复问题",
   verify: "答案独立核对",
-  done: "收尾",
+  done: "整理结果",
 };
 
 /** 阶段状态：`active` 只可能出现在最后一个阶段。 */
@@ -53,7 +54,7 @@ export interface TimelineErrorItem {
   readonly index: number;
   readonly id: string;
   readonly codes: readonly ErrorCode[];
-  /** 每个错误码对应的固定文案（`ERROR_HINTS`），不显示裸码。 */
+  /** 教师可读的问题说明。 */
   readonly hints: readonly string[];
   readonly resolved: boolean;
 }
@@ -63,7 +64,7 @@ export interface TimelineRepairItem {
   readonly id: string;
   readonly round: 1 | 2;
   readonly status: "fixed" | "failed";
-  /** 形如「第 1 轮：E_ANSWER_MISSING → 已修复」。 */
+  /** 显示修复轮次、问题和结果。 */
   readonly text: string;
 }
 
@@ -115,11 +116,11 @@ export interface Timeline {
 
 /** `seq` 异常的中文名——时间线的「协议异常」区显示这个，不显示裸 kind。 */
 export const ANOMALY_LABELS: Record<SeqAnomalyKind, string> = {
-  "gap-buffered": "跳号先缓存",
-  "out-of-order-drained": "迟到归位",
-  "stale-dropped": "过期丢弃",
-  malformed: "坏帧",
-  "gap-skipped": "缺号跳过",
+  "gap-buffered": "部分内容提前到达，正在等待前面的内容",
+  "out-of-order-drained": "已按原顺序恢复显示",
+  "stale-dropped": "已忽略重复或过期的内容",
+  malformed: "收到无法读取的内容，请核对题目",
+  "gap-skipped": "部分内容未收到，请检查题目是否完整",
 };
 
 const TYPE_LABELS: Record<string, string> = {
@@ -139,8 +140,9 @@ export function formatMs(ms: number): string {
 }
 
 export function repairText(entry: RepairEntry): string {
-  const outcome = entry.status === "fixed" ? "已修复" : `仍失败（${entry.codesAfter.join("、")}）`;
-  return `第 ${entry.round} 轮：${entry.codesBefore.join("、")} → ${outcome}`;
+  const describe = (codes: readonly ErrorCode[]): string => codes.map(code => QUESTION_ISSUE[code]).join("，");
+  const outcome = entry.status === "fixed" ? "已修复" : `仍需处理 · ${describe(entry.codesAfter)}`;
+  return `第 ${entry.round} 轮 · ${describe(entry.codesBefore)} → ${outcome}`;
 }
 
 function errorItem(entry: FieldErrorEntry): TimelineErrorItem {
@@ -149,7 +151,7 @@ function errorItem(entry: FieldErrorEntry): TimelineErrorItem {
     index: entry.index,
     id: entry.id === "" ? `#${entry.index}` : entry.id,
     codes: entry.codes,
-    hints: entry.codes.map((code) => ERROR_HINTS[code]),
+    hints: entry.codes.map((code) => QUESTION_ISSUE[code]),
     resolved: entry.resolvedBySeq !== null,
   };
 }

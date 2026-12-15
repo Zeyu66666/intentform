@@ -1,0 +1,39 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { ERROR_CODES } from "@intentform/schema";
+import { generationFailure, progressSummary, QUESTION_ISSUE } from "./feedback";
+import { TimelinePanel } from "./panels/TimelinePanel";
+import { initialGenerateState } from "./stream/generate-machine";
+
+describe("生成过程用教师可读的文字说明问题", () => {
+  it("每种题目错误都有中文说明，保留协议的原始错误码供内部处理", () => {
+    for (const code of ERROR_CODES) {
+      expect(QUESTION_ISSUE[code]).toMatch(/[一-龥]/u);
+      expect(QUESTION_ISSUE[code]).not.toMatch(/[a-z_]/iu);
+    }
+  });
+  it("旧录像和演示数据都如实说明来源", () => {
+    expect(progressSummary("按 mock 模式开始生成")).toContain("固定示例");
+    expect(progressSummary("回放说明：本机录制的是 generate.v7")).toContain("以前保存的结果");
+    expect(progressSummary("按 record 模式开始生成")).toContain("保存记录");
+  });
+  it("未命中时说明两种选择，不把原始诊断信息直接交给教师", () => {
+    const text = generationFailure("llm_config", "回放未命中，请用 LLM_MODE=mock 或 record");
+    expect(text).toContain("离线演示");
+    expect(text).toContain("在线生成并保存记录");
+    expect(text).not.toMatch(/LLM_MODE|mock|record/u);
+  });
+  it("渲染错误提示时不显示机器标识、传输记录和模型原文", () => {
+    const markup = renderToStaticMarkup(createElement(TimelinePanel, {state:{
+      ...initialGenerateState, status:"error",
+      terminal:{kind:"error", seq:4, retryable:true, code:"llm_timeout", message:"internal detail"},
+      anomalies:[{kind:"malformed", seq:1, note:"bad frame"}],
+      fieldErrors:[{seq:2,index:0,id:"q_broken",raw:"private content",codes:["E_BLOOM_INVALID"],resolvedBySeq:null}],
+      repairs:[{seq:3,id:"q_broken",round:1,status:"failed",codesBefore:["E_BLOOM_INVALID"],codesAfter:["E_BLOOM_INVALID"]}],
+    }}));
+    expect(markup).toContain("等待生成结果超时");
+    expect(markup).toContain("请重新选择这道题考查的能力");
+    expect(markup).not.toMatch(/q_broken|E_BLOOM|bad frame|internal detail|private content/u);
+  });
+});

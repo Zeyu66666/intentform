@@ -420,7 +420,7 @@ describe("PreviewPanel", () => {
       onRegenerateFigure: () => undefined,
     });
     expect(editMarkup).toContain('data-testid="blueprint-item-mismatch-q_fig_need"');
-    expect(editMarkup).toContain("第 1 题（q_fig_need）与蓝图偏差：分值是 4，规格要求 5");
+    expect(editMarkup).toContain("第 1 题与计划不同，分值是 4，规格要求 5");
     expect(editMarkup).toContain('data-testid="preview-material-status-q_fig_need"');
     expect(editMarkup).toContain("材料：待补配图");
     expect(editMarkup).toContain('data-testid="preview-material-generate-q_fig_need"');
@@ -698,7 +698,7 @@ describe("PreviewPanel", () => {
     expect(errorPartialEdit).toContain('data-testid="preview-backfill-missing"');
     expect(errorPartialEdit).toContain("补齐缺失的 1 题");
     expect(errorPartialEdit).toContain('data-testid="preview-regenerate-q_verify_demo"');
-    expect(errorPartialEdit).toContain("重生成本题");
+    expect(errorPartialEdit).toContain("重新出这道题");
 
     const studentFill = render({
       mode: "fill",
@@ -726,7 +726,7 @@ describe("PreviewPanel", () => {
     expect(studentFill).not.toContain('data-testid="blueprint-compare"');
     expect(studentFill).not.toContain('data-testid="preview-backfill-bar"');
     expect(studentFill).not.toContain('data-testid="preview-regenerate-q_verify_demo"');
-    expect(studentFill).not.toContain("重生成本题");
+    expect(studentFill).not.toContain("重新出这道题");
     expect(studentFill).not.toContain("校验未通过");
     expect(studentFill).not.toContain("E_SCHEMA_SHAPE");
 
