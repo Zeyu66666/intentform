@@ -960,7 +960,7 @@ export function figureTemplateMetaOf(
       return {
         id: FIGURE_CUSTOM_TEMPLATE_ID,
         subject: fallbackSubject,
-        name: "受约束长尾组合图",
+        name: "自定义组合图",
       };
     }
     return FIGURE_TEMPLATE_META[specOrId];
@@ -969,7 +969,7 @@ export function figureTemplateMetaOf(
     return {
       id: FIGURE_CUSTOM_TEMPLATE_ID,
       subject: specOrId.subject,
-      name: "受约束长尾组合图",
+      name: "自定义组合图",
     };
   }
   return FIGURE_TEMPLATE_META[specOrId.templateId];

@@ -1686,12 +1686,12 @@ describe("P51 受约束长尾原语（CUSTOM）与辅助元信息", () => {
     expect(figureTemplateMetaOf("CUSTOM")).toEqual({
       id: "CUSTOM",
       subject: "math",
-      name: "受约束长尾组合图",
+      name: "自定义组合图",
     });
     expect(figureTemplateMetaOf("CUSTOM", "physics")).toEqual({
       id: "CUSTOM",
       subject: "physics",
-      name: "受约束长尾组合图",
+      name: "自定义组合图",
     });
 
     const chemCustom = customFigureSpecSchema.parse({
@@ -1705,7 +1705,7 @@ describe("P51 受约束长尾原语（CUSTOM）与辅助元信息", () => {
     expect(figureTemplateMetaOf(chemCustom)).toEqual({
       id: "CUSTOM",
       subject: "chemistry",
-      name: "受约束长尾组合图",
+      name: "自定义组合图",
     });
   });
 

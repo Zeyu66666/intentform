@@ -36,6 +36,7 @@ export * from "./coverage.ts";
 export * from "./remediation.ts";
 export * from "./classroom.ts";
 export * from "./figure.ts";
+export * from "./figure-feedback.ts";
 export * from "./plot-data.ts";
 export * from "./piecewise.ts";
 export * from "./motion.ts";

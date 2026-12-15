@@ -11,6 +11,8 @@ import {
   protectFigureAnswer,
   plotMismatch,
   validateFigureSpec,
+  figureIssue,
+  figureWarning,
   type ChoiceOption,
   type FigureAnnotation,
   type FigureGenerateRequest,
@@ -683,7 +685,7 @@ function ReadyCandidateView({
       )}
       {!mismatch && candidate.warnings.length > 0 ? (
         <p className="m-0 text-xs text-muted" data-testid="figure-warnings">
-          {candidate.warnings.join("；")}
+          {candidate.warnings.map(figureWarning).join("；")}
         </p>
       ) : null}
 
@@ -711,7 +713,7 @@ function ReadyCandidateView({
 
       {!specValidation.ok ? (
         <p className="m-0 text-xs text-danger" role="alert" data-testid="figure-spec-error">
-          {specValidation.errors[0]?.message ?? "参数超出有效范围"}
+          {figureIssue(specValidation.errors[0])}
         </p>
       ) : null}
 

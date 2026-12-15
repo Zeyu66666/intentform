@@ -20,6 +20,7 @@ import {
   assertNever,
   FIGURE_ENGINE_VERSION,
   figureGenerateRequestSchema,
+  figureIssue,
   figureRecipeUpsertRequestSchema,
   figureRenderRequestSchema,
   figureTemplateMetaOf,
@@ -168,7 +169,7 @@ async function renderDeterministicSpec(
     sendApiError(
       ctx.res,
       "unprocessable",
-      checked.errors[0]?.message ?? "配图参数未通过学科自洽校验",
+      figureIssue(checked.errors[0]),
     );
     return;
   }
@@ -517,7 +518,7 @@ export async function handleSaveFigureRecipe(ctx: RouteContext): Promise<void> {
     sendApiError(
       ctx.res,
       "unprocessable",
-      checked.errors[0]?.message ?? "配图参数未通过学科自洽校验",
+      figureIssue(checked.errors[0]),
     );
     return;
   }

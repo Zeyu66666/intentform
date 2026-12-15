@@ -1062,10 +1062,10 @@ function CustomSpecFields({
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
         <span>{meta.name}</span>
         <span>·</span>
-        <span>{spec.coordinateSystem === "cartesian" ? "笛卡尔坐标系" : "自由画布"}</span>
+        <span>{spec.coordinateSystem === "cartesian" ? "平面直角坐标系" : "自由画布"}</span>
         <span>·</span>
         <span data-testid="figure-custom-primitive-summary">
-          {`原语 ${String(spec.primitives.length)} 项（${summary}）`}
+          {`共 ${String(spec.primitives.length)} 个图形元素（${summary}）`}
         </span>
       </div>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">

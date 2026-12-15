@@ -599,6 +599,7 @@ describe("POST /api/forms/:id/figure/render", () => {
     );
     expect(invalidSemantic.status).toBe(422);
     expect(invalidSemantic.json.error).toBe("unprocessable");
+    expect(invalidSemantic.json).toMatchObject({ message: "线段太短，请将两个端点分开。" });
   });
 
   it("支持 CUSTOM 独立确定性重渲染、透传 annotations 与 engineVersion 且命中 LRU 缓存", async () => {
