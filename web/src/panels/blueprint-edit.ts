@@ -756,7 +756,7 @@ export function withItemNote(
  */
 export function addItemSpecs(blueprint: FormBlueprint, request?: RequestedStructure): FormBlueprint {
   if ((blueprint.items?.length ?? 0) > 0) return blueprint;
-  const items = defaultItemSpecs(blueprint, request && (type => requestedItemScore(request, type)));
+  const items = defaultItemSpecs(blueprint, request && (type => requestedItemScore(request, type)), request?.typeTotals);
   if (items.length === 0) return blueprint;
   return { ...blueprint, items };
 }

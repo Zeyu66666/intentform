@@ -13,6 +13,8 @@ export interface RequestedStructure {
   readonly totalScore?: number;
   readonly perItem?: number;
   readonly typeScores?: Readonly<Partial<Record<QuestionType, number>>>;
+  /** 只有小计的题型，不能假定每题同分。选择题还可以包含单选和多选。 */
+  readonly typeTotals?: Readonly<Partial<Record<Category, number>>>;
   readonly counts: Readonly<Partial<Record<QuestionType, number>>>;
 }
 
@@ -159,6 +161,10 @@ export function requestedStructure(input: string): RequestedStructure {
   });
   const counts: Partial<Record<QuestionType, number>> = {};
   const typeScores: Partial<Record<QuestionType, number>> = {};
+  const typeTotals: Partial<Record<Category, number>> = {};
+  for (const [type, subtotal] of subtotals) {
+    if (subtotal !== null && !scores.has(type) && quantities.get(type) !== null) typeTotals[type] = subtotal;
+  }
   const choiceCount = quantities.get("choices");
   const choicePoints = scores.get("choices");
   for (const [type, n] of quantities) if (type !== "choices" && n !== null) counts[type] = n;
@@ -182,6 +188,7 @@ export function requestedStructure(input: string): RequestedStructure {
     counts,
     ...(choiceCount && { choices: { count: choiceCount, ...(choicePoints && { perItem: choicePoints }) } }),
     ...(Object.keys(typeScores).length > 0 && { typeScores }),
+    ...(Object.keys(typeTotals).length > 0 && { typeTotals }),
     ...(totalCount !== undefined && { totalCount }),
     ...(totalScore !== undefined && { totalScore }),
     ...(perItem !== undefined && { perItem }),
@@ -209,6 +216,15 @@ export function planDifferences(request: RequestedStructure, plan: FormBlueprint
   if (plan.kind === "quiz") {
     const score = request.totalScore ?? (request.perItem === undefined ? undefined : request.perItem * (request.totalCount ?? plan.totalCount));
     compare("总分", score, plan.totalScore, "分");
+    if (plan.items?.length && request.typeTotals) {
+      for (const category of [...FIELD_TYPES, "choices"] as const) {
+        if (category === "section" || request.typeTotals[category] === undefined) continue;
+        const relevant = plan.items.filter(item => category === "choices"
+          ? item.type === "single" || item.type === "multi" : item.type === category);
+        const label = category === "choices" ? "选择题" : FIELD_TYPE_LABELS[category];
+        compare(label + "合计", request.typeTotals[category], relevant.reduce((sum,item) => sum + item.score,0), "分");
+      }
+    }
     for (const type of FIELD_TYPES) {
       if (type === "section") continue;
       const points = requestedItemScore(request, type);

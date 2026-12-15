@@ -706,19 +706,49 @@ function difficultySequence(
   );
 }
 
+type ScoreTotals = Readonly<Partial<Record<QuotaType | "choices", number>>>;
+
+/** 先分具体题型，再扣除已经指定分数的单选、多选。矛盾或超限的小计交由计划页提示。 */
+function assignSubtotals(
+  scores: (number | undefined)[],
+  types: readonly QuotaType[],
+  totals: ScoreTotals,
+  min: number,
+): void {
+  for (const group of [...QUOTA_TYPES, "choices"] as const) {
+    const target = totals[group];
+    if (target === undefined || !Number.isSafeInteger(target)) continue;
+    let remaining = target;
+    const open: number[] = [];
+    for (const [index, type] of types.entries()) {
+      if (group === "choices" ? type !== "single" && type !== "multi" : type !== group) continue;
+      const score = scores[index];
+      if (score === undefined) open.push(index);
+      else remaining -= score;
+    }
+    if (open.length === 0 || remaining < min * open.length || remaining > LIMITS.scoreMax * open.length) continue;
+    const base = Math.floor(remaining / open.length);
+    const extra = remaining % open.length;
+    open.forEach((index,i) => { scores[index] = base + (i < extra ? 1 : 0); });
+  }
+}
+
 /** 先保留能与当前总分同时满足的原要求。其余分数按题型分配，遇到上限时重新分摊。 */
 function distributeItemScores(
   total: number,
   types: readonly QuotaType[],
   requested?: (type: QuotaType) => number | undefined,
+  totals?: ScoreTotals,
 ): readonly number[] {
   const scores = types.map(type => requested?.(type));
+  const min = total >= types.length ? 1 : 0;
+  if (totals) assignSubtotals(scores, types, totals, min);
   const available = scores.filter(score => score === undefined).length;
   const balance = total - scores.reduce<number>((sum, score) => sum + (score ?? 0), 0);
-  const min = total >= types.length ? 1 : 0;
   if (balance < min * available || balance > available * LIMITS.scoreMax ||
       scores.some(score => score !== undefined && (!Number.isSafeInteger(score) || score < min || score > LIMITS.scoreMax))) {
     // 教师调过总分或题量时，以当前计划为准。与原要求的差异仍由计划页列出。
+    if (totals) return distributeItemScores(total, types, requested);
     scores.fill(undefined);
   }
 
@@ -751,6 +781,7 @@ function distributeItemScores(
 export function defaultItemSpecs(
   blueprint: FormBlueprint,
   requested?: (type: QuotaType) => number | undefined,
+  totals?: ScoreTotals,
 ): readonly BlueprintItemSpec[] {
   if (blueprint.kind !== "quiz" || blueprint.totalScore > blueprint.totalCount * LIMITS.scoreMax) return [];
   if (blueprint.knowledgePoints.length === 0) return [];
@@ -839,7 +870,7 @@ export function defaultItemSpecs(
     cursor += 1;
   }
 
-  const scores = distributeItemScores(blueprint.totalScore, types, requested);
+  const scores = distributeItemScores(blueprint.totalScore, types, requested, totals);
   const levels = difficultySequence(blueprint.totalCount, blueprint.difficultyMix);
 
   return types.map((type, index) => ({

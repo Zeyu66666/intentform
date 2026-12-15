@@ -470,6 +470,40 @@ describe("逐题规格编辑", () => {
     expect(resolved.items?.map(item => item.score)).toEqual(scores);
     expect(planDifferences(request,resolved)).toEqual([]);
   });
+  it.each([
+    ["单选2题共6分，填空2题共8分，简答1题共11分", [3,3,4,4,11]],
+    ["单选2题（7分），填空题2道（8分），解答1题10分", [4,3,4,4,10]],
+    ["单选2题，填空2题，简答1题，满分25分，其中单选共6分，填空共8分", [3,3,4,4,11]],
+    ["选择题共6分，填空共8分，简答共11分", [3,3,4,4,11]],
+  ] as const)("按题型小计分配，余数从同题型第一题起分摊 %s", (requirement, scores) => {
+    const request = requestedStructure(requirement);
+    const plan = addItemSpecs(BASE, request);
+    expect(plan.items?.map(item => item.score)).toEqual(scores);
+    expect(planDifferences(request, plan)).toEqual([]);
+  });
+  it("选择题合计会扣除已分给单选题的分数", () => {
+    const request = requestedStructure("选择题3题共11分，其中单选2题每题3分、多选1题，解答题2道共14分");
+    const plan = addItemSpecs({...BASE,typeMix:{single:2,multi:1,short:2}}, request);
+    expect(plan.items?.map(item => item.score)).toEqual([3,3,5,7,7]);
+    expect(planDifferences(request, plan)).toEqual([]);
+  });
+  it("只改题型分数而整卷总分不变时也指出小计差异", () => {
+    const request = requestedStructure("单选2题共6分，填空2题共8分，简答1题共11分");
+    const plan = addItemSpecs(BASE, request);
+    const revised = withItemScore(withItemScore(plan, 0, 4), 2, 3);
+    expect(planDifferences(request,revised)).toEqual([
+      "单选合计原要求 6 分，计划 7 分", "填空合计原要求 8 分，计划 7 分",
+    ]);
+  });
+  it("题型小计与老师现设总分或单题上限冲突时仍给出可用计划", () => {
+    for (const text of ["单选共1分，填空共12分，简答共12分", "单选共999分", "选择题共16分，单选共10分"]) {
+      const request = requestedStructure(text);
+      const plan = addItemSpecs(BASE, request);
+      expect(plan.items?.every(item => item.score >= 1 && item.score <= 100)).toBe(true);
+      expect(plan.items?.reduce((sum,item) => sum + item.score,0)).toBe(25);
+      expect(planDifferences(request, plan).length).toBeGreaterThan(0);
+    }
+  });
   it("教师改过总分或已编辑逐题分值后不再强加原分数", () => {
     const request = requestedStructure("每题8分");
     const resolved = addItemSpecs(BASE, request);
