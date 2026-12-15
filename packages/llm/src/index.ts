@@ -62,6 +62,7 @@ export * from "./errors.ts";
 export * from "./figure.ts";
 export * from "./fixtures.ts";
 export * from "./generate.ts";
+export * from "./generate-batches.ts";
 export * from "./grade-short.ts";
 export * from "./json.ts";
 export * from "./line-splitter.ts";
