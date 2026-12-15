@@ -1,12 +1,16 @@
 import { LIMITS } from "./constants.ts";
 
-/** 缺省沿用旧版文本与数学记法比较。其余模式只对教师明确指定的空生效。 */
-export const FILL_MODES = ["text", "decimal", "ratio", "simplestRatio"] as const;
+/** 缺省沿用旧版文本与数学记法比较。其余模式只对快照中明确指定的空生效。 */
+export const FILL_MODES = ["text", "decimal", "signedDecimal", "rational", "radical", "quantity", "ratio", "simplestRatio"] as const;
 export type FillMode = (typeof FILL_MODES)[number];
 
 export const FILL_MODE_LABELS: Readonly<Record<FillMode, string>> = {
   text: "文本或数学记法",
   decimal: "数值相等，单位相同",
+  signedDecimal: "数值相等，必须带正负号",
+  rational: "等值分数或小数",
+  radical: "等值实数根式",
+  quantity: "允许常用单位换算",
   ratio: "等值整数比",
   simplestRatio: "最简整数比",
 };
@@ -28,7 +32,7 @@ function decimal(input: string): Decimal | undefined {
     .replace(/\\[,; ]/gu, " ")
     .replace(/\\(?:mathrm|text)\{([^{}]+)\}/gu, "$1")
     .replace(/\\%/gu, "%");
-  const match = /^([+-]?)(\d+(?:\.\d*)?|\.\d+)(?:[eE]([+-]?\d+))?\s*([a-zA-ZμΩ°℃%‰\u4e00-\u9fff][a-zA-ZμΩ°℃·/²³]*(?:\^-?\d+)?)?$/u.exec(text);
+  const match = /^([+-]?)(\d+(?:\.\d*)?|\.\d+)(?:[eE]([+-]?\d+))?\s*([a-zA-ZμΩ°℃%‰\u4e00-\u9fff][a-zA-ZμΩ°℃·/²³\u4e00-\u9fff]*(?:\^-?\d+)?)?$/u.exec(text);
   if (!match?.[2]) return undefined;
   const exponent = Number(match[3] ?? 0);
   if (Math.abs(exponent) > LIMITS.numericInputMax) return undefined;
@@ -71,15 +75,110 @@ function ratio(input: string, simplest: boolean): readonly [bigint, bigint] | un
   return [left, right];
 }
 
+interface Rational { readonly n: bigint; readonly d: bigint }
+
+function rational(input: string): Rational | undefined {
+  if (input.length > LIMITS.numericInputMax) return undefined;
+  const text = plain(input);
+  const slash = /^([+-]?\d+)\s*\/\s*([+-]?\d+)$/u.exec(text);
+  const tex = /^([+-]?)\\(?:d|t)?frac\{([+-]?\d+)\}\{([+-]?\d+)\}$/u.exec(text);
+  if (slash || tex) {
+    const n = BigInt(slash?.[1] ?? tex?.[2] ?? "0") * (tex?.[1] === "-" ? -1n : 1n);
+    const d = BigInt(slash?.[2] ?? tex?.[3] ?? "0");
+    return d === 0n ? undefined : { n, d };
+  }
+  const dec = decimal(text);
+  if (!dec || dec.unit) return undefined;
+  return dec.exponent >= 0 ? { n: scaled(dec, 0), d: 1n }
+    : { n: dec.value, d: 10n ** BigInt(-dec.exponent) };
+}
+
+/** 仅处理一个实数平方根及有理系数。比较带符号的平方，不进行近似求值或脚本执行。 */
+function signedSquare(input: string): Rational | undefined {
+  if (input.length > LIMITS.numericInputMax) return undefined;
+  const text = plain(input);
+  // 对单根式的分母做定向展开，始终拒绝多项式、变量和近似值。
+  const fraction = /^([+-]?)\\(?:d|t)?frac\{(\d*)\\sqrt\{(\d+)\}\}\{(\d+)\}$/u.exec(text)
+    ?? /^([+-]?)(\d*)√(\d+)\/(\d+)$/u.exec(text);
+  if (fraction) {
+    const numerator = BigInt(fraction[2] || "1");
+    const denominator = BigInt(fraction[4] ?? "0");
+    if (!denominator) return undefined;
+    return {
+      n: (fraction[1] === "-" ? -1n : 1n) * numerator * numerator * BigInt(fraction[3] ?? "0"),
+      d: denominator * denominator,
+    };
+  }
+  const root = /^([+-]?)((?:\d+(?:\/\d+)?)?)\s*(?:√(\d+)|\\sqrt\{(\d+)\}|sqrt\((\d+)\)|\((\d+)\)\^\(1\/2\))$/u.exec(text);
+  const power = /^([+-]?)(\d+)\^\(1\/2\)$/u.exec(text);
+  const r = root ? rational(root[2] || "1") : power ? { n: 1n, d: 1n } : rational(text);
+  if (!r) return undefined;
+  const radicand = BigInt(root?.[3] ?? root?.[4] ?? root?.[5] ?? root?.[6] ?? power?.[2] ?? "1");
+  const sign = (root?.[1] ?? power?.[1]) === "-" || r.n * r.d < 0n ? -1n : 1n;
+  return { n: sign * radicand * r.n * r.n, d: r.d * r.d };
+}
+
+// 先对齐到同量纲的基准单位。m 与 M、m/s 与 m/s² 分开，带偏移量的温标不在范围内。
+const UNIT_SCALE = new Map<string, readonly [string, number]>([
+  ["km",["length",3]], ["m",["length",0]], ["cm",["length",-2]], ["mm",["length",-3]],
+  ["千米",["length",3]], ["米",["length",0]], ["厘米",["length",-2]], ["毫米",["length",-3]],
+  ["千克",["mass",3]], ["克",["mass",0]], ["毫克",["mass",-3]],
+  ["kg",["mass",3]], ["g",["mass",0]], ["mg",["mass",-3]],
+  ["L",["volume",0]], ["mL",["volume",-3]], ["m³",["volume",3]], ["cm³",["volume",-3]],
+  ["V",["voltage",0]], ["kV",["voltage",3]], ["mV",["voltage",-3]],
+  ["A",["current",0]], ["mA",["current",-3]], ["μA",["current",-6]],
+  ["Ω",["resistance",0]], ["kΩ",["resistance",3]], ["MΩ",["resistance",6]],
+  ["J",["energy",0]], ["kJ",["energy",3]], ["W",["power",0]], ["kW",["power",3]],
+  ["s",["duration",0]], ["ms",["duration",-3]], ["m/s",["speed",0]], ["cm/s",["speed",-2]],
+  ["秒",["duration",0]], ["毫秒",["duration",-3]], ["m/s²",["acceleration",0]], ["cm/s²",["acceleration",-2]],
+  ["m²",["area",0]], ["cm²",["area",-4]], ["mm²",["area",-6]],
+]);
+
+function quantity(input: string): (Decimal & { readonly divisor: bigint }) | undefined {
+  const dec = decimal(input);
+  if (!dec) return undefined;
+  // 1 km/h = 5/18 m/s，不能直接对浮点数四舍五入。
+  switch (dec.unit) {
+    case "km/h":
+    case "千米/小时":
+      return { ...dec, unit: "speed", value: dec.value * 5n, divisor: 18n };
+    case "min":
+    case "分钟":
+      return { ...dec, unit: "duration", value: dec.value * 60n, divisor: 1n };
+    case "h":
+    case "小时":
+      return { ...dec, unit: "duration", value: dec.value * 3600n, divisor: 1n };
+  }
+  const unit = UNIT_SCALE.get(dec.unit.replace("^2", "²").replace("^3", "³"));
+  return unit && { ...dec, unit: unit[0], exponent: dec.exponent + unit[1], divisor: 1n };
+}
+
 export function compareExplicitFill(
   expected: string,
   input: string,
   mode: Exclude<FillMode, "text">,
 ): boolean {
   switch (mode) {
+    case "rational":
+    case "radical": {
+      const parse = mode === "rational" ? rational : signedSquare;
+      const a = parse(expected);
+      const b = parse(input);
+      return !!a && !!b && a.n * b.d === b.n * a.d;
+    }
+    case "quantity": {
+      const a = quantity(expected);
+      const b = quantity(input);
+      if (!a || !b || a.unit !== b.unit) return false;
+      const exp = Math.min(a.exponent, b.exponent);
+      return scaled(a, exp) * b.divisor === scaled(b, exp) * a.divisor;
+    }
+    case "signedDecimal":
     case "decimal": {
       const a = decimal(expected);
       const b = decimal(input);
+      if (mode === "signedDecimal" &&
+        (!/^[+-]/u.test(plain(expected)) || plain(expected)[0] !== plain(input)[0])) return false;
       if (!a || !b || a.unit !== b.unit) return false;
       const exp = Math.min(a.exponent, b.exponent);
       return scaled(a, exp) === scaled(b, exp);

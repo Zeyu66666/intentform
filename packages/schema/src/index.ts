@@ -41,6 +41,7 @@ export * from "./api.ts";
 export * from "./patch.ts";
 export * from "./json-patch.ts";
 export * from "./fill-comparison.ts";
+export * from "./fill-suggestion.ts";
 export * from "./verify.ts";
 export * from "./quiz-review.ts";
 
