@@ -25,9 +25,10 @@ import type {
   FormKind,
   Objective,
   PlanSearchStatus,
+  RegeneratedItemEntry,
   RewriteExplanationResponse,
 } from "@intentform/schema";
-import { assertNever, summarizeBlueprint } from "@intentform/schema";
+import { assertNever, REGENERATE_ITEMS_MAX_MISSING, summarizeBlueprint } from "@intentform/schema";
 
 import { createClarifyApi } from "./api/clarify";
 import { createPlanApi } from "./api/plan";
@@ -72,9 +73,16 @@ import {
 import { RequirementPanel, type ReferenceUploadState } from "./panels/RequirementPanel";
 import {
   PreviewPanel,
+  type BackfillStatus,
   type ExplanationSyncStatus,
+  type ItemRegenerateStatus,
   type PreviewMode,
 } from "./panels/PreviewPanel";
+import {
+  analyzeMissingBlueprint,
+  filterResolvedFieldErrors,
+  mergeBackfilledEntries,
+} from "./panels/item-recovery";
 import { TimelinePanel } from "./panels/TimelinePanel";
 import {
   applySuggestedAnswer,
@@ -87,7 +95,11 @@ import {
   type PendingPreviewFiguresSnapshot,
 } from "./publish/SaveDraftPanel";
 import { readWebConfig } from "./config";
-import { selectPreviewFields, selectUnresolvedErrors } from "./stream/generate-machine";
+import {
+  selectPreviewFields,
+  selectUnresolvedErrors,
+  type FieldEntry,
+} from "./stream/generate-machine";
 import { createDemoStreamSource, DEMO_NOTICE } from "./stream/demo-source";
 import { createFetchStreamSource, selectStreamMode, type StreamSource } from "./stream/source";
 import { useGenerateStream } from "./stream/useGenerateStream";
@@ -195,6 +207,12 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   const [saved, setSaved] = useState<CreateFormResponse | null>(null);
   /** 保存前就地改过的题：按字段 id 覆盖生成结果，保存时一起带走。 */
   const [fieldEdits, setFieldEdits] = useState<Readonly<Record<string, FormItem>>>({});
+  /** A2：缺题补齐返回的额外题目，按蓝图分节与题号合入预览。 */
+  const [backfilledItems, setBackfilledItems] = useState<readonly RegeneratedItemEntry[]>([]);
+  const [backfillStatus, setBackfillStatus] = useState<BackfillStatus>({ status: "idle" });
+  const [regeneratingById, setRegeneratingById] = useState<
+    Readonly<Record<string, ItemRegenerateStatus>>
+  >({});
   /** 教师已处理（采纳 / 保留 / 手改）的争议题目 id。 */
   const [resolvedDisputeIds, setResolvedDisputeIds] = useState<ReadonlySet<string>>(() => new Set());
   /** #3 采纳模型答案后的单题解析异步重写状态。 */
@@ -228,6 +246,13 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   const autoFigurePromiseRef = useRef<Promise<unknown> | null>(null);
   const singleFigureTokenRef = useRef<Map<string, number>>(new Map());
   const singleFigurePromisesRef = useRef<Set<Promise<unknown>>>(new Set());
+  /** P1-5 / P1-8：按题防串台序号、同步补齐在途锁与客户端取消控制器。 */
+  const regenerateTokenRef = useRef<Map<string, number>>(new Map());
+  const regenerateAbortMapRef = useRef<Map<string, AbortController>>(new Map());
+  const backfillInFlightRef = useRef(false);
+  const backfillAbortRef = useRef<AbortController | null>(null);
+  const backfilledItemsRef = useRef<readonly RegeneratedItemEntry[]>([]);
+  const baseEntriesRef = useRef<readonly FieldEntry[]>([]);
 
   const updateFieldEdits = useCallback(
     (
@@ -326,6 +351,13 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       autoFigureAbortRef.current?.abort();
       autoFigureAbortRef.current = null;
       autoFigurePromiseRef.current = null;
+      backfillAbortRef.current?.abort();
+      backfillAbortRef.current = null;
+      backfillInFlightRef.current = false;
+      for (const controller of regenerateAbortMapRef.current.values()) {
+        controller.abort();
+      }
+      regenerateAbortMapRef.current.clear();
       pendingRewritePromisesRef.current.clear();
       singleFigurePromisesRef.current.clear();
     };
@@ -415,6 +447,53 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
     });
   }, []);
 
+  /** P1-5：所有重置/重新规划/新生成路径共用同一个失效入口，彻底阻断迟到响应污染新会话。 */
+  const invalidateWorkspaceState = useCallback((): void => {
+    generationEpochRef.current += 1;
+    autoFigureAbortRef.current?.abort();
+    autoFigureAbortRef.current = null;
+    autoFigurePromiseRef.current = null;
+    autoFigureTriggeredEpochRef.current = -1;
+    backfillAbortRef.current?.abort();
+    backfillAbortRef.current = null;
+    backfillInFlightRef.current = false;
+    for (const controller of regenerateAbortMapRef.current.values()) {
+      controller.abort();
+    }
+    regenerateAbortMapRef.current.clear();
+    regenerateTokenRef.current.clear();
+    rewriteTokenRef.current.clear();
+    pendingRewritePromisesRef.current.clear();
+    singleFigureTokenRef.current.clear();
+    singleFigurePromisesRef.current.clear();
+    backfilledItemsRef.current = [];
+    setSaved(null);
+    updateFieldEdits({});
+    setBackfilledItems([]);
+    setBackfillStatus({ status: "idle" });
+    setRegeneratingById({});
+    setResolvedDisputeIds(new Set());
+    setExplanationSync({});
+    setExplanationBaselines({});
+    updatePreviewFigures({});
+  }, [updateFieldEdits, updatePreviewFigures]);
+
+  /** P1-5 / P1-8：手动编辑、采纳答案或再次触发单题重生成时，取消并作废同一题的旧在途重生成请求。 */
+  const cancelInFlightRegenerate = useCallback((itemId: string): void => {
+    regenerateTokenRef.current.set(itemId, (regenerateTokenRef.current.get(itemId) ?? 0) + 1);
+    const active = regenerateAbortMapRef.current.get(itemId);
+    if (active !== undefined) {
+      active.abort();
+      regenerateAbortMapRef.current.delete(itemId);
+    }
+    setRegeneratingById((current) => {
+      if (current[itemId] === undefined) return current;
+      const next = { ...current };
+      delete next[itemId];
+      return next;
+    });
+  }, []);
+
   const beginGeneration = useCallback(
     (
       requirementText: string,
@@ -422,21 +501,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       blueprint?: FormBlueprint,
       savedQuizBlueprint?: FormBlueprint,
     ): void => {
-      generationEpochRef.current += 1;
-      autoFigureAbortRef.current?.abort();
-      autoFigureAbortRef.current = null;
-      autoFigurePromiseRef.current = null;
-      autoFigureTriggeredEpochRef.current = -1;
-      rewriteTokenRef.current.clear();
-      pendingRewritePromisesRef.current.clear();
-      singleFigureTokenRef.current.clear();
-      singleFigurePromisesRef.current.clear();
-      setSaved(null);
-      updateFieldEdits({});
-      setResolvedDisputeIds(new Set());
-      setExplanationSync({});
-      setExplanationBaselines({});
-      updatePreviewFigures({});
+      invalidateWorkspaceState();
       setObjectives(blueprint?.knowledgePoints ?? []);
       setActiveBlueprint(blueprint ?? null);
       setClarify({ status: "idle" });
@@ -455,7 +520,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       setLastGeneration(nextRecord);
       start(requirementText, clarifications, blueprint, kind, kind === "quiz" && verifyAnswers);
     },
-    [start, kind, verifyAnswers, updateFieldEdits, updatePreviewFigures],
+    [start, kind, verifyAnswers, invalidateWorkspaceState],
   );
 
   /**
@@ -545,7 +610,16 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
     });
   }, [requirement, mode, clarifyApi, kind, requestPlan, beginGeneration, planFirst]);
 
-  const fields = selectPreviewFields(state);
+  const rawFields = selectPreviewFields(state);
+  const mergedBackfill = useMemo(
+    () =>
+      backfilledItems.length === 0
+        ? { entries: rawFields, resolvedSlotIndices: new Set<number>() as ReadonlySet<number> }
+        : mergeBackfilledEntries(rawFields, activeBlueprint, backfilledItems),
+    [rawFields, activeBlueprint, backfilledItems],
+  );
+  const fields = mergedBackfill.entries;
+  baseEntriesRef.current = fields;
   baseFieldNodesRef.current = fields.map((entry) => entry.node);
   const editedFields = useMemo(
     () =>
@@ -555,12 +629,28 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       })),
     [fields, fieldEdits],
   );
-  const errors = selectUnresolvedErrors(state);
+  const rawErrors = selectUnresolvedErrors(state);
+  const errors = useMemo(
+    () => filterResolvedFieldErrors(rawErrors, mergedBackfill.resolvedSlotIndices),
+    [rawErrors, mergedBackfill.resolvedSlotIndices],
+  );
   const hasUnresolvedPositionGap = useMemo(
     () => hasUnresolvedPositionGapFromErrors(errors),
     [errors],
   );
   const fieldNodes = useMemo(() => editedFields.map((entry) => entry.node), [editedFields]);
+  const missingAnalysis = useMemo(
+    () => analyzeMissingBlueprint(editedFields, activeBlueprint, backfilledItems),
+    [editedFields, activeBlueprint, backfilledItems],
+  );
+  const missingNumbers = missingAnalysis.missingNumbers;
+  const recoveredComplete =
+    state.status === "error" &&
+    activeBlueprint !== null &&
+    backfilledItems.length > 0 &&
+    missingNumbers.length === 0 &&
+    !hasUnresolvedPositionGap &&
+    fieldNodes.some((node) => node.type !== "section");
   const itemSpecsById = useMemo(
     () => findItemSpecById(fieldNodes, activeBlueprint, { hasUnresolvedPositionGap }),
     [fieldNodes, activeBlueprint, hasUnresolvedPositionGap],
@@ -599,6 +689,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   const handleAcceptDispute = useCallback(
     (notice: DisputeNotice): void => {
       const itemId = notice.item.id;
+      cancelInFlightRegenerate(itemId);
       const updated = applySuggestedAnswer(notice.item, notice.payload);
       latestItemsRef.current.set(itemId, updated);
       updateFieldEdits((current) => ({ ...current, [itemId]: updated }));
@@ -713,7 +804,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       pendingRewritePromisesRef.current.set(itemId, { token, promise: rewritePromise });
       void rewritePromise;
     },
-    [api, markDisputeResolved, updateFieldEdits],
+    [api, cancelInFlightRegenerate, markDisputeResolved, updateFieldEdits],
   );
   const handleKeepDispute = useCallback(
     (id: string): void => {
@@ -722,9 +813,10 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
     [markDisputeResolved],
   );
 
-  // #5 流式生成进入 done 且为判分卷时，自动筛选可配图题并行生成预览 SVG（并发 2，上限 6 题，双重 Abort 守卫）。
+  // #5 流式生成进入 done 或缺题补齐恢复完整（P1-4）且为判分卷时，自动筛选可配图题并行生成预览 SVG。
   useEffect(() => {
-    if (state.status !== "done" || kind !== "quiz" || mode === "fixture") return;
+    const readyForFigures = state.status === "done" || recoveredComplete;
+    if (!readyForFigures || kind !== "quiz" || mode === "fixture") return;
     const epoch = generationEpochRef.current;
     if (autoFigureTriggeredEpochRef.current === epoch) return;
     autoFigureTriggeredEpochRef.current = epoch;
@@ -815,7 +907,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
     });
     autoFigurePromiseRef.current = batchPromise;
     void batchPromise;
-  }, [state.status, kind, mode, fieldNodes, activeBlueprint, hasUnresolvedPositionGap, itemSpecsById, api, updatePreviewFigures]);
+  }, [state.status, recoveredComplete, kind, mode, fieldNodes, activeBlueprint, hasUnresolvedPositionGap, itemSpecsById, api, updatePreviewFigures]);
 
   const handleRegenerateFigure = useCallback(
     (item: FormItem): void => {
@@ -881,6 +973,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   const handleManualRewriteExplanation = useCallback(
     (item: FormItem): Promise<ApiResult<RewriteExplanationResponse>> => {
       const itemId = item.id;
+      cancelInFlightRegenerate(itemId);
       const requestSnapshot = rewriteSnapshotOfItem(item);
       const token = (rewriteTokenRef.current.get(itemId) ?? 0) + 1;
       rewriteTokenRef.current.set(itemId, token);
@@ -961,8 +1054,228 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       pendingRewritePromisesRef.current.set(itemId, { token, promise: trackedPromise });
       return trackedPromise;
     },
-    [api, updateFieldEdits],
+    [api, cancelInFlightRegenerate, updateFieldEdits],
   );
+  const handleRegenerateItem = useCallback(
+    (item: FormItem, instruction?: string): void => {
+      if (item.type === "section" || mode === "fixture") return;
+      const itemId = item.id;
+      const epoch = generationEpochRef.current;
+      const token = (regenerateTokenRef.current.get(itemId) ?? 0) + 1;
+      regenerateTokenRef.current.set(itemId, token);
+      regenerateAbortMapRef.current.get(itemId)?.abort();
+      const controller = new AbortController();
+      regenerateAbortMapRef.current.set(itemId, controller);
+
+      const requestSnapshot = rewriteSnapshotOfItem(item);
+      const requirementText =
+        (lastGenerationRef.current?.requirement ?? requirement).trim() || "生成测验题目";
+      const blueprint = activeBlueprintRef.current;
+      const currentNodes = getLatestFieldNodes();
+
+      setRegeneratingById((current) => ({ ...current, [itemId]: { status: "loading" } }));
+
+      void api
+        .regenerateItems(
+          {
+            requirement: requirementText,
+            kind,
+            mode: "single",
+            existingItems: currentNodes,
+            targetItemId: itemId,
+            ...(instruction ? { instruction } : {}),
+            ...(blueprint === null ? {} : { blueprint }),
+          },
+          { signal: controller.signal },
+        )
+        .then((outcome) => {
+          if (
+            !aliveRef.current ||
+            generationEpochRef.current !== epoch ||
+            regenerateTokenRef.current.get(itemId) !== token ||
+            controller.signal.aborted
+          ) {
+            return;
+          }
+          const latest = latestItemsRef.current.get(itemId);
+          if (
+            latest === undefined ||
+            !isRewriteSnapshotEqual(requestSnapshot, rewriteSnapshotOfItem(latest))
+          ) {
+            setRegeneratingById((current) => {
+              if (current[itemId] === undefined) return current;
+              const next = { ...current };
+              delete next[itemId];
+              return next;
+            });
+            return;
+          }
+          if (!outcome.ok) {
+            setRegeneratingById((current) => ({
+              ...current,
+              [itemId]: {
+                status: "error",
+                message: describeFailure(outcome.failure, {
+                  unauthorized: "请先登录教师账号后再重生成题目",
+                  notFound: "单题重生成接口不存在（请重启服务端）",
+                }),
+              },
+            }));
+            return;
+          }
+          const regenerated = outcome.data.items[0]?.item;
+          if (regenerated === undefined) {
+            setRegeneratingById((current) => ({
+              ...current,
+              [itemId]: { status: "error", message: "未返回新题目，请重试" },
+            }));
+            return;
+          }
+
+          rewriteTokenRef.current.set(itemId, (rewriteTokenRef.current.get(itemId) ?? 0) + 1);
+          pendingRewritePromisesRef.current.delete(itemId);
+          setExplanationSync((current) => {
+            if (current[itemId] === undefined) return current;
+            const next = { ...current };
+            delete next[itemId];
+            return next;
+          });
+          setExplanationBaselines((current) => ({
+            ...current,
+            [itemId]: answerSignatureOfItem(regenerated),
+          }));
+          singleFigureTokenRef.current.set(
+            itemId,
+            (singleFigureTokenRef.current.get(itemId) ?? 0) + 1,
+          );
+          updatePreviewFigures((current) => {
+            if (current[itemId] === undefined) return current;
+            const next = { ...current };
+            delete next[itemId];
+            return next;
+          });
+
+          latestItemsRef.current.set(itemId, regenerated);
+          updateFieldEdits((current) => ({ ...current, [itemId]: regenerated }));
+          markDisputeResolved(itemId);
+          setRegeneratingById((current) => {
+            if (current[itemId] === undefined) return current;
+            const next = { ...current };
+            delete next[itemId];
+            return next;
+          });
+        })
+        .finally(() => {
+          if (regenerateAbortMapRef.current.get(itemId) === controller) {
+            regenerateAbortMapRef.current.delete(itemId);
+          }
+        });
+    },
+    [
+      api,
+      getLatestFieldNodes,
+      kind,
+      markDisputeResolved,
+      mode,
+      requirement,
+      updateFieldEdits,
+      updatePreviewFigures,
+    ],
+  );
+
+  const handleBackfillMissing = useCallback((): void => {
+    if (mode === "fixture" || backfillInFlightRef.current) return;
+    const blueprint = activeBlueprintRef.current;
+    if (blueprint === null) return;
+    const currentEntries = baseEntriesRef.current.map((entry) => ({
+      ...entry,
+      node: fieldEditsRef.current[entry.node.id] ?? entry.node,
+    }));
+    const currentNodes = currentEntries.map((entry) => entry.node);
+    const missing = analyzeMissingBlueprint(
+      currentEntries,
+      blueprint,
+      backfilledItemsRef.current,
+    ).missingNumbers;
+    if (missing.length === 0) return;
+
+    const batchNumbers = missing.slice(0, REGENERATE_ITEMS_MAX_MISSING);
+    const epoch = generationEpochRef.current;
+    const requirementText =
+      (lastGenerationRef.current?.requirement ?? requirement).trim() || blueprint.title;
+
+    backfillInFlightRef.current = true;
+    backfillAbortRef.current?.abort();
+    const controller = new AbortController();
+    backfillAbortRef.current = controller;
+    setBackfillStatus({ status: "loading" });
+
+    void api
+      .regenerateItems(
+        {
+          requirement: requirementText,
+          kind,
+          mode: "missing",
+          blueprint,
+          existingItems: currentNodes,
+          missingNumbers: batchNumbers,
+        },
+        { signal: controller.signal },
+      )
+      .then((outcome) => {
+        if (!aliveRef.current || generationEpochRef.current !== epoch || controller.signal.aborted) {
+          return;
+        }
+        if (!outcome.ok) {
+          setBackfillStatus({
+            status: "error",
+            message: describeFailure(outcome.failure, {
+              unauthorized: "请先登录教师账号后再补齐缺题",
+              notFound: "缺题补齐接口不存在（请重启服务端）",
+            }),
+          });
+          return;
+        }
+        const added = outcome.data.items;
+        if (added.length === 0) {
+          setBackfillStatus({ status: "error", message: "未返回有效补齐题目，请重试" });
+          return;
+        }
+        setBackfilledItems((current) => {
+          const seenIds = new Set(current.map((entry) => entry.item.id));
+          const seenNumbers = new Set(
+            current
+              .map((entry) => entry.number)
+              .filter((number): number is number => number !== undefined),
+          );
+          const merged = [...current];
+          for (const entry of added) {
+            if (seenIds.has(entry.item.id)) continue;
+            if (entry.number !== undefined && seenNumbers.has(entry.number)) continue;
+            seenIds.add(entry.item.id);
+            if (entry.number !== undefined) seenNumbers.add(entry.number);
+            merged.push(entry);
+          }
+          backfilledItemsRef.current = merged;
+          return merged;
+        });
+        setExplanationBaselines((current) => {
+          const next = { ...current };
+          for (const entry of added) {
+            next[entry.item.id] = answerSignatureOfItem(entry.item);
+          }
+          return next;
+        });
+        setBackfillStatus({ status: "idle" });
+      })
+      .finally(() => {
+        if (backfillAbortRef.current === controller) {
+          backfillAbortRef.current = null;
+          backfillInFlightRef.current = false;
+        }
+      });
+  }, [api, kind, mode, requirement]);
+
   const retryDecision = useMemo(
     () => (lastGeneration === null ? null : resolveRetryAction(lastGeneration, kind, planFirst)),
     [lastGeneration, kind, planFirst],
@@ -989,6 +1302,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
         );
         return;
       case "restore_plan":
+        invalidateWorkspaceState();
         reset();
         setClarify({ status: "idle" });
         setPlan({
@@ -1005,13 +1319,14 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
         });
         return;
       case "replan":
+        invalidateWorkspaceState();
         reset();
         requestPlan(decision.requirement, decision.clarifications);
         return;
       default:
         return assertNever(decision);
     }
-  }, [beginGeneration, kind, planFirst, requestPlan, reset]);
+  }, [beginGeneration, invalidateWorkspaceState, kind, planFirst, requestPlan, reset]);
   /** 追问块：只在后端真的回了追问时出现；「跳过」永远在旁边。 */
   const clarifySlot =
     clarify.status === "ready" ? (
@@ -1196,27 +1511,13 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
               onStart={requestStart}
               onCancel={cancel}
               onReset={() => {
-                generationEpochRef.current += 1;
-                autoFigureAbortRef.current?.abort();
-                autoFigureAbortRef.current = null;
-                autoFigurePromiseRef.current = null;
-                autoFigureTriggeredEpochRef.current = -1;
-                rewriteTokenRef.current.clear();
-                pendingRewritePromisesRef.current.clear();
-                singleFigureTokenRef.current.clear();
-                singleFigurePromisesRef.current.clear();
+                invalidateWorkspaceState();
                 reset();
                 setRequirement("");
                 setReference("");
                 setReferenceUpload({ status: "idle" });
                 setWebSearch(false);
                 setVerifyAnswers(false);
-                setSaved(null);
-                updateFieldEdits({});
-                setResolvedDisputeIds(new Set());
-                setExplanationSync({});
-                setExplanationBaselines({});
-                updatePreviewFigures({});
                 setObjectives([]);
                 setDerivedFromFormId(null);
                 setActiveBlueprint(null);
@@ -1241,7 +1542,8 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
               webSearchHint={webSearchHint}
             />
           </div>
-          {state.status === "done" ? (
+          {fieldNodes.some((node) => node.type !== "section") &&
+          (state.status === "done" || state.status === "error" || state.status === "cancelled") ? (
             <SaveDraftPanel
               fields={fieldNodes}
               requirementText={requirement}
@@ -1268,6 +1570,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
           className="min-h-0 min-w-0 overflow-hidden rounded-md border border-line bg-surface"
         >
           <PreviewPanel
+            kind={kind}
             fields={editedFields}
             errors={errors}
             objectives={objectives}
@@ -1284,6 +1587,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
             onRegenerateFigure={handleRegenerateFigure}
             onRemoveFigure={handleRemoveFigure}
             onFieldChange={(item) => {
+              cancelInFlightRegenerate(item.id);
               const previous = latestItemsRef.current.get(item.id);
               const previousSpec = latestItemSpecsByIdRef.current.get(item.id);
               latestItemsRef.current.set(item.id, item);
@@ -1334,6 +1638,16 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
             status={state.status}
             onModeChange={setPreviewMode}
             blueprint={activeBlueprint}
+            {...(mode === "fixture"
+              ? {}
+              : {
+                  onRegenerateItem: handleRegenerateItem,
+                  regeneratingById,
+                  missingNumbers,
+                  collapsedSectionsHint: missingAnalysis.collapsedSections,
+                  backfillStatus,
+                  onBackfillMissing: handleBackfillMissing,
+                })}
           />
         </section>
 
@@ -1341,7 +1655,19 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
           aria-label="思考时间线"
           className="min-h-0 min-w-0 overflow-hidden rounded-md border border-line bg-surface"
         >
-          <TimelinePanel state={state} onRetry={retryGeneration} retryLabel={retryLabel} />
+          <TimelinePanel
+            state={state}
+            onRetry={retryGeneration}
+            retryLabel={retryLabel}
+            recoveredComplete={recoveredComplete}
+            {...(mode === "fixture" || previewMode !== "edit"
+              ? {}
+              : {
+                  missingCount: missingNumbers.length,
+                  backfilling: backfillStatus.status === "loading",
+                  onBackfillMissing: handleBackfillMissing,
+                })}
+          />
         </section>
       </main>
     </div>
