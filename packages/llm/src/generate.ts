@@ -20,12 +20,23 @@ import {
   inferFormKind,
   serializeDisputePayload,
   summarizeBlueprint,
+  type BlueprintItemSpec,
   type FormBlueprint,
 } from "@intentform/schema";
 import type { ErrorCode, FormKind, SseEventBody } from "@intentform/schema";
 
 import type { LlmRuntimeConfig } from "./config.ts";
 import { LlmError, toErrorEventBody } from "./errors.ts";
+import {
+  AsyncEventQueue,
+  buildBatchMessages,
+  planBlueprintBatches,
+  resolveBatchLineTarget,
+  shouldUseParallelBatches,
+  type BlueprintBatchPlan,
+  type GenerationBatch,
+  type PlannedBatchItem,
+} from "./generate-batches.ts";
 import { silentLogger } from "./logger.ts";
 import type { LlmLogger } from "./logger.ts";
 import { LineSplitter } from "./line-splitter.ts";
@@ -300,12 +311,13 @@ export async function* generateForm(
   let slot = 0;
   let repairs = 0;
 
-  const acceptLine = (raw: string): LineOutcome => {
+  const acceptLine = (raw: string, explicitSlot?: number): LineOutcome => {
+    const targetIndex = explicitSlot ?? slot;
     if (fields.length >= LIMITS.fieldsMax) {
       return {
         kind: "rejected",
         failure: {
-          index: slot,
+          index: targetIndex,
           id: "",
           raw: raw.slice(0, LIMITS.rawLineMax),
           codes: normalizeCodes(["E_SCHEMA_SHAPE"]),
@@ -324,80 +336,419 @@ export async function* generateForm(
       } else if (reconciled.status === "conflict") {
         logger("warn", "rejected self-contradictory generated item", `${outcome.id}: ${reconciled.note}`);
         const failure: FailedLine = {
-          index: slot,
+          index: targetIndex,
           id: outcome.id,
           raw: raw.slice(0, LIMITS.rawLineMax),
           codes: normalizeCodes(["E_ANSWER_NOT_IN_OPTIONS"]),
           detail: reconciled.note,
         };
         failures.push(failure);
-        slot += 1;
+        if (explicitSlot === undefined) slot += 1;
         return { kind: "rejected", failure };
       }
       seenIds.add(outcome.id);
-      const field: AcceptedField = { index: slot, node: acceptedNode };
+      const field: AcceptedField = { index: targetIndex, node: acceptedNode };
       fields.push(field);
-      slot += 1;
+      if (explicitSlot === undefined) slot += 1;
       return { kind: "accepted", field };
     }
     const failure: FailedLine = {
-      index: slot,
+      index: targetIndex,
       id: outcome.id,
       raw: outcome.raw,
       codes: outcome.codes,
       detail: outcome.detail,
     };
     failures.push(failure);
-    slot += 1;
+    if (explicitSlot === undefined) slot += 1;
     return { kind: "rejected", failure };
   };
 
+  const parallelPlan: BlueprintBatchPlan | null = shouldUseParallelBatches(
+    source.label,
+    kind,
+    options.blueprint,
+  )
+    ? planBlueprintBatches(options.blueprint)
+    : null;
+
+  const parallelBatchFailures: { readonly batchIndex: number; readonly error: unknown }[] = [];
+  let parallelAllEntries: readonly PlannedBatchItem[] = [];
+  let parallelEntryBySlot = new Map<number, PlannedBatchItem>();
+
+  const checkBatchSpecCompliance = (
+    node: GeneratedNode,
+    spec: BlueprintItemSpec,
+  ): { readonly codes: readonly ErrorCode[]; readonly details: readonly string[] } => {
+    const codes: ErrorCode[] = [];
+    const details: string[] = [];
+    if (node.type !== spec.type) {
+      codes.push("E_SCHEMA_SHAPE");
+      details.push(`题型应为 ${spec.type}，实际返回 ${node.type}`);
+    }
+    if (node.type !== "section" && node.type !== "scale") {
+      if (node.score !== spec.score) {
+        codes.push("E_SCORE_SUM");
+        details.push(`分值应为 ${String(spec.score)}，实际返回 ${String(node.score ?? 0)}`);
+      }
+      if (node.knowledgePoint !== spec.knowledgePoint) {
+        codes.push("E_KP_UNKNOWN");
+        details.push(
+          `主考点 knowledgePoint 应为 "${spec.knowledgePoint}"，实际返回 "${node.knowledgePoint ?? "(空)"}"`,
+        );
+      }
+    }
+    return { codes: normalizeCodes(codes), details };
+  };
+
   try {
-    for await (const delta of source.stream(streamInput)) {
-      if (delta.kind === "meta") {
-        // 旧版本录像被兼容读取时如实说明：这次是旧提示词的输出，不含新能力。
-        if (delta.promptVersion !== deps.config.promptVersion) {
-          logger(
-            "warn",
-            "replay hit a legacy prompt version",
-            `${delta.promptVersion} -> ${deps.config.promptVersion}`,
-          );
-          const scopeNote =
-            delta.legacyUnblueprinted === true ? "（未绑定蓝图指纹）" : "";
-          yield {
-            type: "thinking",
-            kind: "summary",
-            delta: `回放说明：本机录制的是 ${delta.promptVersion}${scopeNote}，当前提示词是 ${deps.config.promptVersion}；本次按旧录像原样回放，不含新提示词的能力`,
+    if (parallelPlan !== null) {
+      // B1：live 模式下长卷按蓝图拆成 2–4 批并行生成；分节头由编排器按蓝图确定性落位，
+      // 各批次题目按服务端指定的唯一目标 ID 精确回槽，严格共享最多 2 次尝试预算。
+      yield {
+        type: "thinking",
+        kind: "summary",
+        delta: `蓝图共 ${String(parallelPlan.blueprint.totalCount)} 题，已按 ${String(parallelPlan.batches.length)} 批并行生成以缩短耗时`,
+      };
+      for (const section of parallelPlan.sections) {
+        seenIds.add(section.node.id);
+        fields.push({ index: section.slotIndex, node: section.node });
+        yield {
+          type: "field",
+          index: section.slotIndex,
+          node: section.node,
+          tMs: Math.max(0, clock() - startedAt),
+        };
+      }
+      slot = parallelPlan.totalSlots;
+
+      const allEntries = parallelPlan.batches.flatMap((batch) => batch.entries);
+      parallelAllEntries = allEntries;
+      parallelEntryBySlot = new Map(allEntries.map((entry) => [entry.slotIndex, entry] as const));
+      const allReservedIds = new Set(allEntries.map((entry) => entry.recommendedId));
+      const queue = new AsyncEventQueue<SseEventBody>();
+      let totalPromptTokens = 0;
+      let totalCompletionTokens = 0;
+      let sawUsage = false;
+
+      const batchController = new AbortController();
+      const onOuterAbort = (): void => {
+        batchController.abort();
+      };
+      if (options.signal?.aborted === true) {
+        batchController.abort();
+      } else {
+        options.signal?.addEventListener("abort", onOuterAbort, { once: true });
+      }
+
+      const validateBatchTargetLine = (
+        raw: string,
+        entry: PlannedBatchItem,
+      ):
+        | { readonly kind: "accepted"; readonly field: AcceptedField }
+        | { readonly kind: "rejected"; readonly failure: FailedLine } => {
+        if (fields.length >= LIMITS.fieldsMax) {
+          return {
+            kind: "rejected",
+            failure: {
+              index: entry.slotIndex,
+              id: entry.recommendedId,
+              raw: raw.slice(0, LIMITS.rawLineMax),
+              codes: normalizeCodes(["E_SCHEMA_SHAPE"]),
+              detail: `超过单表单节点上限 ${String(LIMITS.fieldsMax)}`,
+            },
           };
         }
-        continue;
+        const outcome = validateLine(raw, { seenIds, kind });
+        if (!outcome.ok) {
+          return {
+            kind: "rejected",
+            failure: {
+              index: entry.slotIndex,
+              id: entry.recommendedId,
+              raw: outcome.raw,
+              codes: outcome.codes,
+              detail: outcome.detail,
+            },
+          };
+        }
+        const specCompliance = checkBatchSpecCompliance(outcome.node, entry.spec);
+        if (specCompliance.codes.length > 0) {
+          return {
+            kind: "rejected",
+            failure: {
+              index: entry.slotIndex,
+              id: entry.recommendedId,
+              raw: raw.slice(0, LIMITS.rawLineMax),
+              codes: specCompliance.codes,
+              detail: specCompliance.details.join("；"),
+            },
+          };
+        }
+        const reconciled = reconcileGeneratedItemConsistency(outcome.node, kind);
+        if (reconciled.status === "conflict") {
+          logger("warn", "rejected self-contradictory generated item", `${outcome.id}: ${reconciled.note}`);
+          return {
+            kind: "rejected",
+            failure: {
+              index: entry.slotIndex,
+              id: entry.recommendedId,
+              raw: raw.slice(0, LIMITS.rawLineMax),
+              codes: normalizeCodes(["E_ANSWER_NOT_IN_OPTIONS"]),
+              detail: reconciled.note,
+            },
+          };
+        }
+        if (reconciled.status === "corrected") {
+          logger("info", "reconciled generated answer with explanation", `${outcome.id}: ${reconciled.note}`);
+        }
+        seenIds.add(reconciled.node.id);
+        const field: AcceptedField = { index: entry.slotIndex, node: reconciled.node };
+        fields.push(field);
+        return { kind: "accepted", field };
+      };
+
+      const runSingleBatch = async (batch: GenerationBatch): Promise<void> => {
+        const batchEntryById = new Map<string, PlannedBatchItem>(
+          batch.entries.map((entry) => [entry.recommendedId, entry] as const),
+        );
+        const filledSlots = new Set<number>();
+        const lastFailureBySlot = new Map<number, FailedLine>();
+        const producedTitles: string[] = [];
+        let retryFeedback: string | undefined;
+
+        for (const attempt of [1, 2] as const) {
+          const remaining = batch.entries.filter((entry) => !filledSlots.has(entry.slotIndex));
+          if (remaining.length === 0) break;
+          if (batchController.signal.aborted) break;
+
+          const batchMessages = buildBatchMessages({
+            requirement,
+            blueprint: parallelPlan.blueprint,
+            entries: remaining,
+            batchIndex: batch.batchIndex,
+            totalBatches: parallelPlan.batches.length,
+            allEntries,
+            promptVersion: deps.config.promptVersion,
+            ...(producedTitles.length === 0 ? {} : { existingTitles: producedTitles }),
+            ...(retryFeedback === undefined ? {} : { retryFeedback }),
+          });
+          const batchSplitter = new LineSplitter();
+          const attemptIssues: string[] = [];
+
+          const handleRawLine = (rawLine: string, tMs: number): void => {
+            if (rawLine.trim() === "") return;
+            const currentRemaining = batch.entries.filter(
+              (entry) => !filledSlots.has(entry.slotIndex),
+            );
+            if (currentRemaining.length === 0) return;
+
+            const routed = resolveBatchLineTarget(rawLine, {
+              remainingEntries: currentRemaining,
+              batchEntryById,
+              filledSlots,
+              allReservedIds,
+            });
+            if (routed.kind === "skip_section") return;
+            if (routed.kind === "rejected") {
+              attemptIssues.push(routed.reason);
+              if (routed.entry !== undefined) {
+                lastFailureBySlot.set(routed.entry.slotIndex, {
+                  index: routed.entry.slotIndex,
+                  id: routed.entry.recommendedId,
+                  raw: rawLine.slice(0, LIMITS.rawLineMax),
+                  codes: normalizeCodes(["E_SCHEMA_SHAPE"]),
+                  detail: routed.reason,
+                });
+              }
+              return;
+            }
+
+            const outcome = validateBatchTargetLine(routed.raw, routed.entry);
+            if (outcome.kind === "accepted") {
+              filledSlots.add(routed.entry.slotIndex);
+              lastFailureBySlot.delete(routed.entry.slotIndex);
+              producedTitles.push(outcome.field.node.title.slice(0, 80));
+              queue.push({
+                type: "field",
+                index: outcome.field.index,
+                node: outcome.field.node,
+                tMs,
+              });
+            } else {
+              lastFailureBySlot.set(routed.entry.slotIndex, outcome.failure);
+              attemptIssues.push(`${routed.entry.recommendedId}: ${outcome.failure.detail}`);
+            }
+          };
+
+          let attemptError: unknown;
+          try {
+            for await (const delta of source.stream({
+              ...streamInput,
+              messages: batchMessages,
+              signal: batchController.signal,
+            })) {
+              if (delta.kind === "meta") continue;
+              if (delta.kind === "usage") {
+                sawUsage = true;
+                totalPromptTokens += delta.usage.promptTokens;
+                totalCompletionTokens += delta.usage.completionTokens;
+                continue;
+              }
+              for (const line of batchSplitter.push(delta.delta)) {
+                handleRawLine(line, delta.tMs);
+              }
+            }
+            for (const line of batchSplitter.flush()) {
+              handleRawLine(line, Math.max(0, clock() - startedAt));
+            }
+          } catch (error) {
+            attemptError = error;
+          }
+
+          if (attemptError !== undefined) {
+            if (
+              options.signal?.aborted === true ||
+              (attemptError instanceof LlmError &&
+                (attemptError.code === "llm_cancelled" || attemptError.code === "llm_config"))
+            ) {
+              parallelBatchFailures.push({ batchIndex: batch.batchIndex, error: attemptError });
+              batchController.abort();
+              return;
+            }
+            const stillMissing = batch.entries.filter((entry) => !filledSlots.has(entry.slotIndex));
+            if (attempt === 1 && stillMissing.length > 0 && !batchController.signal.aborted) {
+              const reason = attemptError instanceof Error ? attemptError.message : String(attemptError);
+              retryFeedback = `上一轮请求中断（${reason}），请仅补齐：${stillMissing.map((entry) => `第 ${String(entry.spec.number)} 题→${entry.recommendedId}`).join("、")}`;
+              queue.push({
+                type: "thinking",
+                kind: "summary",
+                delta: `第 ${String(batch.batchIndex + 1)} 批请求波动，正在单独重试剩余 ${String(stillMissing.length)} 题…`,
+              });
+              continue;
+            }
+            parallelBatchFailures.push({ batchIndex: batch.batchIndex, error: attemptError });
+            break;
+          }
+
+          const stillMissing = batch.entries.filter((entry) => !filledSlots.has(entry.slotIndex));
+          if (stillMissing.length === 0) break;
+
+          if (attempt === 1 && !batchController.signal.aborted) {
+            retryFeedback =
+              attemptIssues.length > 0
+                ? `${attemptIssues.slice(0, 4).join("；")}；请仅补齐：${stillMissing.map((entry) => `第 ${String(entry.spec.number)} 题→${entry.recommendedId}`).join("、")}`
+                : `仍有 ${String(stillMissing.length)} 题未产出，请严格按指定 id 补齐：${stillMissing.map((entry) => `第 ${String(entry.spec.number)} 题→${entry.recommendedId}`).join("、")}`;
+            queue.push({
+              type: "thinking",
+              kind: "summary",
+              delta: `第 ${String(batch.batchIndex + 1)} 批尚有 ${String(stillMissing.length)} 题未落位，正在单独补齐该批剩余题目…`,
+            });
+            continue;
+          }
+          break;
+        }
+
+        // 两轮尝试结束后，把仍未落位但有明确坏行记录的目标交给公共 repair 阶段做最后修复。
+        for (const entry of batch.entries) {
+          if (filledSlots.has(entry.slotIndex)) continue;
+          const failure = lastFailureBySlot.get(entry.slotIndex);
+          if (failure !== undefined) {
+            failures.push(failure);
+            queue.push(fieldErrorEvent(failure));
+          }
+        }
+      };
+
+      const workersDone = Promise.all(
+        parallelPlan.batches.map((batch) => runSingleBatch(batch)),
+      ).finally(() => {
+        options.signal?.removeEventListener("abort", onOuterAbort);
+        queue.close();
+      });
+
+      try {
+        for await (const event of queue) {
+          yield event;
+        }
+      } finally {
+        batchController.abort();
+        queue.close();
+        await workersDone;
       }
-      if (delta.kind === "usage") {
-        usage = delta.usage;
-        continue;
+
+      if (sawUsage) {
+        usage = { promptTokens: totalPromptTokens, completionTokens: totalCompletionTokens };
       }
-      for (const line of splitter.push(delta.delta)) {
+
+      if (options.signal?.aborted === true) {
+        throw new LlmError("llm_cancelled", "生成已被取消");
+      }
+      const fatalFailure = parallelBatchFailures.find(
+        (entry) =>
+          entry.error instanceof LlmError &&
+          (entry.error.code === "llm_cancelled" || entry.error.code === "llm_config"),
+      );
+      if (fatalFailure !== undefined) {
+        throw fatalFailure.error;
+      }
+      const generatedQuestionsBeforeRepair = fields.filter(
+        (field) => field.node.type !== "section",
+      ).length;
+      if (
+        parallelBatchFailures.length > 0 &&
+        generatedQuestionsBeforeRepair === 0 &&
+        failures.length === 0
+      ) {
+        throw parallelBatchFailures[0]?.error;
+      }
+    } else {
+      for await (const delta of source.stream(streamInput)) {
+        if (delta.kind === "meta") {
+          // 旧版本录像被兼容读取时如实说明：这次是旧提示词的输出，不含新能力。
+          if (delta.promptVersion !== deps.config.promptVersion) {
+            logger(
+              "warn",
+              "replay hit a legacy prompt version",
+              `${delta.promptVersion} -> ${deps.config.promptVersion}`,
+            );
+            const scopeNote =
+              delta.legacyUnblueprinted === true ? "（未绑定蓝图指纹）" : "";
+            yield {
+              type: "thinking",
+              kind: "summary",
+              delta: `回放说明：本机录制的是 ${delta.promptVersion}${scopeNote}，当前提示词是 ${deps.config.promptVersion}；本次按旧录像原样回放，不含新提示词的能力`,
+            };
+          }
+          continue;
+        }
+        if (delta.kind === "usage") {
+          usage = delta.usage;
+          continue;
+        }
+        for (const line of splitter.push(delta.delta)) {
+          if (line.trim() === "") continue;
+          const outcome = acceptLine(line);
+          if (outcome.kind === "accepted") {
+            yield {
+              type: "field",
+              index: outcome.field.index,
+              node: outcome.field.node,
+              tMs: delta.tMs,
+            };
+          } else {
+            yield fieldErrorEvent(outcome.failure);
+          }
+        }
+      }
+      for (const line of splitter.flush()) {
         if (line.trim() === "") continue;
         const outcome = acceptLine(line);
         if (outcome.kind === "accepted") {
-          yield {
-            type: "field",
-            index: outcome.field.index,
-            node: outcome.field.node,
-            tMs: delta.tMs,
-          };
+          yield { type: "field", index: outcome.field.index, node: outcome.field.node, tMs: clock() - startedAt };
         } else {
           yield fieldErrorEvent(outcome.failure);
         }
-      }
-    }
-    for (const line of splitter.flush()) {
-      if (line.trim() === "") continue;
-      const outcome = acceptLine(line);
-      if (outcome.kind === "accepted") {
-        yield { type: "field", index: outcome.field.index, node: outcome.field.node, tMs: clock() - startedAt };
-      } else {
-        yield fieldErrorEvent(outcome.failure);
       }
     }
 
@@ -431,6 +782,15 @@ export async function* generateForm(
             replacementOutcome !== undefined && replacementOutcome.ok
               ? reconcileGeneratedItemConsistency(replacementOutcome.node, kind)
               : undefined;
+          const parallelTarget = parallelEntryBySlot.get(failure.index);
+          const replacementSpecCompliance =
+            parallelTarget !== undefined &&
+            replacementOutcome !== undefined &&
+            replacementOutcome.ok &&
+            replacementReconciled !== undefined &&
+            replacementReconciled.status !== "conflict"
+              ? checkBatchSpecCompliance(replacementReconciled.node, parallelTarget.spec)
+              : undefined;
           const afterCodes: readonly ErrorCode[] =
             replacementOutcome === undefined
               ? failure.codes
@@ -438,10 +798,17 @@ export async function* generateForm(
                 ? replacementOutcome.codes
                 : replacementReconciled?.status === "conflict"
                   ? normalizeCodes(["E_ANSWER_NOT_IN_OPTIONS"])
-                  : [];
+                  : replacementSpecCompliance !== undefined && replacementSpecCompliance.codes.length > 0
+                    ? replacementSpecCompliance.codes
+                    : [];
           const fixed = replacement !== undefined && isStrictSubset(afterCodes, failure.codes);
           if (fixed && replacementOutcome !== undefined) {
-            if (replacementOutcome.ok && replacementReconciled !== undefined && replacementReconciled.status !== "conflict") {
+            if (
+              replacementOutcome.ok &&
+              replacementReconciled !== undefined &&
+              replacementReconciled.status !== "conflict" &&
+              afterCodes.length === 0
+            ) {
               seenIds.add(replacementOutcome.id);
               const field: AcceptedField = { index: failure.index, node: replacementReconciled.node };
               fields.push(field);
@@ -466,6 +833,36 @@ export async function* generateForm(
 
     // 恢复原始槽位顺序：修复环补回的题必须回到失败前的原位，绝不追加到卷尾导致同考点题目互换规格。
     fields.sort((left, right) => left.index - right.index);
+
+    // B1 完整性门禁（P1-1）：并发拆批在公共修复环结束后，必须核对所有预分配槽位全部落位；
+    // 仍有缺失槽位或批次失败时绝不发 done，而是明确报错并保留已流出的全部题目供一键补齐。
+    if (parallelPlan !== null) {
+      const filledSlotIndices = new Set(fields.map((field) => field.index));
+      const missingEntries = parallelAllEntries.filter(
+        (entry) => !filledSlotIndices.has(entry.slotIndex),
+      );
+      if (missingEntries.length > 0 || parallelBatchFailures.length > 0) {
+        const generatedQuestions = fields.filter((field) => field.node.type !== "section").length;
+        const firstFailure = parallelBatchFailures[0]?.error;
+        if (generatedQuestions === 0 && firstFailure !== undefined) {
+          throw firstFailure;
+        }
+        const missingLabel =
+          missingEntries.length > 0
+            ? `缺失第 ${missingEntries.map((entry) => String(entry.spec.number)).join("、")} 题`
+            : "部分批次返回异常";
+        const reasonSuffix =
+          firstFailure instanceof Error ? `：${firstFailure.message}` : "";
+        throw new LlmError(
+          firstFailure instanceof LlmError ? firstFailure.code : "llm_invalid_output",
+          `部分批次未完全生成（已保留 ${String(generatedQuestions)}/${String(parallelPlan.blueprint.totalCount)} 题，${missingLabel}，可点击「补齐缺题」单独补全）${reasonSuffix}`,
+          {
+            detail: `missing=[${missingEntries.map((entry) => entry.recommendedId).join(",")}] failedBatches=[${parallelBatchFailures.map((entry) => String(entry.batchIndex + 1)).join(",")}]`,
+            ...(firstFailure === undefined ? {} : { cause: firstFailure }),
+          },
+        );
+      }
+    }
 
     // 整表门禁（《计划 v3.0》§2.5）：逐行合法的节点拼起来未必是一份能发的表。
     // 不通过就**不发 `done`**（§3.6）——发布一个带错答案的整表，比报错更伤用户。
