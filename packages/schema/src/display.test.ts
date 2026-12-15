@@ -37,6 +37,25 @@ describe("旧演示卷显示", () => {
     expect(JSON.stringify(form)).toBe(before);
   });
 
+  it.each([" (mock 改写)"," （mock 改写）  ", "（mock 改写） (mock 改写)"])(
+    "旧演示题在复制、修改空格或半角括号后也只显示正文 %s", suffix => {
+      const copied = {...sample,id:"import_1",title:"示例单选题：$2+2$ 等于几？"+suffix,explanation:"基础加法。"};
+      expect(itemForDisplay(copied).title).toBe("$2+2$ 等于几？");
+      expect(itemForDisplay({...copied,id:"q_single"}).title).toBe("$2+2$ 等于几？");
+      const own = {...copied,title:"软件测试题：如何实现 (mock 改写)"};
+      expect(itemForDisplay(own)).toBe(own);
+    },
+  );
+
+  it("既有离线解析把选项编号当字母时，仅校正可识别的演示模板", () => {
+    const item:FormItem = {type:"single",id:"q_own",title:"行星",required:true,answer:"blue",
+      options:[{id:"red",text:"火星"},{id:"blue",text:"地球"}],
+      explanation:"【演示解析】依据题干条件逐步推导与验算，最终标准答案为：选项 BLUE（地球）。"};
+    expect(itemForDisplay(item)).toMatchObject({explanation:"演示答案 · B（地球）。"});
+    const teacher = {...item,explanation:"请解释选项 BLUE（地球）中英文单词 BLUE 的含义。"};
+    expect(itemForDisplay(teacher)).toBe(teacher);
+  });
+
   it("不全局改写教师的编程题、引用或选项", () => {
     const item = { ...sample, id: "lesson", title: "软件测试中解释（mock 改写）", explanation: "mock 是什么？" };
     expect(itemForDisplay(item)).toBe(item);

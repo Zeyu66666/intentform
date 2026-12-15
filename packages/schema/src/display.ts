@@ -2,6 +2,7 @@
  * 旧演示工具曾把运行标记写进卷面。只在展示副本上处理明确可识别的旧模板，
  * 不改数据库、回放文件、学生作答、题目编号或评分依据。
  */
+import { choiceLabel, readableChoiceReason } from "./choice.ts";
 import type { FormItem, FormSchema } from "./types.ts";
 
 const OLD_SECTION_NOTE = "mock 模式输出，仅用于联调";
@@ -22,7 +23,35 @@ const SURVEY_STEMS = new Map([
   ["s_suggest", "还有什么建议？"],
 ]);
 
-const OLD_EDIT = /(?:（mock 改写）)+$/u;
+const OLD_EDIT = /(?:\s*[（(]mock\s+改写[）)])+\s*$/u;
+const ORIGINAL_STEMS = new Map([
+  ["示例单选题：$2+2$ 等于几？", "q_single"],
+  ["示例单选题（故意写坏）：$3\\times3$ 等于几？", "q_repair_demo"],
+  ["示例核对题：$3\\times 4$ 等于几？", "q_verify_demo"],
+  ["示例填空题：$12-___=7$ 中填什么？", "q_fill"],
+  ["示例数值题：$\\sqrt{81}$ 等于多少？", "q_number"],
+  ["示例简答题：还有什么想补充的？\n（1）写一条建议；\n（2）说明理由。", "q_short"],
+]);
+
+/** 仅识别旧离线脚本产生的整句。答案已经修改时，不能把旧解答直接说成新答案。 */
+function oldChoiceExplanation(item: FormItem): string | undefined {
+  if ((item.type !== "single" && item.type !== "multi") || !item.explanation || !item.answer) return;
+  const prefix = "【演示解析】依据题干条件逐步推导与验算，最终标准答案为：";
+  const reasonPrefix = "依据最新标准答案（";
+  if (!item.explanation.startsWith(prefix) && !item.explanation.startsWith(reasonPrefix)) return;
+  const ids = item.type === "single" ? [item.answer] : item.answer;
+  const old = (item.type === "single" ? "选项 " : "") + ids.map(id => {
+    const option = item.options.find(opt => opt.id === id);
+    return option ? id.toUpperCase()+"（"+option.text+"）" : "";
+  }).join("、");
+  const shown = ids.map(id => choiceLabel(item.options,id)).join("、");
+  if (item.explanation === prefix + old + "。") return "演示答案 · " + shown + "。";
+  const reason = reasonPrefix + old + "）更新解析：";
+  if (item.explanation.startsWith(reason)) {
+    return "演示解析 · " + readableChoiceReason(item.options,item.explanation.slice(reason.length));
+  }
+  return undefined;
+}
 
 const REGENERATED_STEMS = new Set([
   "你对本节掌握程度如何？",
@@ -54,7 +83,11 @@ export function itemForDisplay(item: FormItem): FormItem {
     return { ...item, title, description: "本页使用演示题目。" };
   }
   const explanation = "explanation" in item ? item.explanation : undefined;
-  const prefix = SAMPLE_STEMS.get(item.id);
+  const originalId = ORIGINAL_STEMS.get(clean);
+  const demoId = originalId && (clean !== item.title || explanation === OLD_EXPLANATION ||
+    explanation === "bloom 与答案都是错的，用来演示修复环。" || explanation === "故意写错为 7 以验证独立核对")
+    ? originalId : item.id;
+  const prefix = SAMPLE_STEMS.get(demoId);
   const sample = prefix !== undefined && item.title.startsWith(prefix);
   let title = item.title;
   // 同一试卷可以混有演示题与自编题，不能根据其他题的来源删掉教学文字。
@@ -73,13 +106,14 @@ export function itemForDisplay(item: FormItem): FormItem {
   if (explanation === OLD_EXPLANATION || explanation === OLD_PLACEHOLDER) {
     return { ...updated, explanation: "这是一道演示题，暂无解析。" };
   }
-  if (item.id === "q_repair_demo" && explanation === "bloom 与答案都是错的，用来演示修复环。") {
+  if (demoId === "q_repair_demo" && explanation === "bloom 与答案都是错的，用来演示修复环。") {
     return { ...updated, explanation: "这是一道演示题，暂无解析。" };
   }
-  if (item.id === "q_verify_demo" && explanation === "故意写错为 7 以验证独立核对") {
+  if (demoId === "q_verify_demo" && explanation === "故意写错为 7 以验证独立核对") {
     return { ...updated, explanation: "这道演示题的答案可能有误，请与老师核对。" };
   }
-  return updated;
+  const shown = oldChoiceExplanation(updated);
+  return shown ? { ...updated, explanation: shown } : updated;
 }
 
 /** 列表中的旧卷名可能是当时分节标题的截断版本。还需匹配旧模板说明，避免改写教师同名内容。 */
