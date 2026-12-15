@@ -1419,7 +1419,20 @@ async function main() {
         .filter((item) => SCORED_TYPES.has(item.type))
         .reduce((sum, item) => sum + item.score, 0);
 
+      const expectedNumbers = schema.items.filter(item => item.type !== "section").map((_, i) => `${i + 1}.`);
+      const appearance = await page.evaluate(String.raw`return {
+        numbers: Array.from(document.querySelectorAll('[data-testid=fill-ordinal]'), n => n.textContent),
+        privateRequests: performance.getEntriesByType('resource').filter(e =>
+          /\/(?:api\/auth\/me|healthz)$/.test(e.name) || /(?:EditorPage|DashboardPage|SettingsPage)-[^/]+[.]js$/.test(e.name)).length
+      };`);
+      must(JSON.stringify(appearance.numbers) === JSON.stringify(expectedNumbers), "学生题号应跳过分节并连续编号");
+      must(appearance.privateRequests === 0, "打开学生链接不应加载教师页面或查询登录信息");
+      must((await page.tap('[data-testid="fill-submit"]')).ok, "空卷提交失败");
+      await waitFor(async () => page.evaluate("return byTestId('fill-missing') !== null"), "显示漏答题", 10_000);
+      must((await page.tap('[data-testid^="fill-missing-"] button')).ok, "漏答清单不能跳转");
+      must(await page.evaluate("return document.activeElement?.closest('article') !== null"), "跳转后未聚焦作答控件");
       const touched = await answerQuizOnPage(page, schema.items);
+      await waitFor(async () => page.evaluate("return byTestId('fill-missing') === null"), "答完即清除漏答提示", 10_000);
 
       artifacts.push(await page.screenshot("05-student-answered.png"));
       return { slug: publish.slug, maxScore, answeredFields: touched.length, touched };

@@ -30,7 +30,9 @@ import {
   reviewStatusText,
   reviewToneClass,
 } from "./review";
+import { MathText } from "../render/Latex";
 import { StudentField } from "./StudentField";
+import { collectMissingRequired } from "./validate";
 import {
   beginSubmit,
   buildSubmitRequest,
@@ -80,7 +82,7 @@ export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
 
   const onSubmit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    if (view === null) return;
+    if (view === null || !canSubmit(submit)) return;
 
     const rosterCheck = resolveRosterSelection(view.roster, rosterCode);
     if (!rosterCheck.ok) {
@@ -149,7 +151,7 @@ export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
           <section className="mt-2 text-left" data-testid="fill-review">
             <h2 className="m-0 text-base font-semibold text-ink">答案解析</h2>
             <ul className="m-0 mt-1 flex list-none flex-col gap-2 p-0">
-              {review.map((item) => {
+              {review.map((item, index) => {
                 const expected = reviewExpectedText(item);
                 return (
                   <li
@@ -158,23 +160,23 @@ export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
                     className="rounded-md border border-line bg-surface p-2"
                   >
                     <p className="m-0 flex flex-wrap items-baseline gap-1 text-base font-medium text-ink">
-                      <span>{item.title}</span>
+                      <span className="min-w-0 break-words">{index + 1}. <MathText text={item.title} /></span>
                       <span className={`ml-auto text-sm ${reviewToneClass(item)}`}>
                         {reviewStatusText(item)}
                       </span>
                     </p>
                     <p className="m-0 mt-1 text-sm text-muted">
                       {"你的答案："}
-                      <span className="text-ink">{reviewGivenText(item)}</span>
+                      <span className="break-words text-ink"><MathText text={reviewGivenText(item)} /></span>
                     </p>
                     {expected === null ? null : (
                       <p className="m-0 mt-1 text-sm text-muted">
                         {"正确答案："}
-                        <span className="text-ink">{expected}</span>
+                        <span className="break-words text-ink"><MathText text={expected} /></span>
                       </p>
                     )}
                     {item.explanation === undefined ? null : (
-                      <p className="m-0 mt-1 text-sm text-muted">{`解析：${item.explanation}`}</p>
+                      <p className="m-0 mt-1 break-words text-sm text-muted">解析：<MathText text={item.explanation} /></p>
                     )}
                   </li>
                 );
@@ -217,7 +219,8 @@ export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
     );
   }
 
-  const missing = submit.kind === "blocked" ? submit.missing : [];
+  const missing = submit.kind === "blocked" ? collectMissingRequired(view.form.items, answers) : [];
+  let ordinal = 0;
   const missingIds = new Set(missing.map((field) => field.fieldId));
   const meta = view.form.meta;
   const roster = view.roster;
@@ -240,8 +243,8 @@ export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
         </p>
         <p className="m-0 mt-1 text-xs text-muted">
           {roster?.enabled
-            ? "实名名单作答"
-            : "匿名填写 · 提交后老师只能看到答卷内容与统计，不能对应到个人"}
+            ? "使用老师发放的个人提交码作答"
+            : "匿名填写，请勿在答案中填写姓名等个人信息。" }
         </p>
       </header>
 
@@ -252,43 +255,46 @@ export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
         }}
         noValidate
       >
-        {roster?.enabled ? (
-          <section
-            className="rounded-md border border-line bg-surface p-3"
-            data-testid="fill-roster-picker"
-          >
-            <label htmlFor="fill-roster-input" className="block text-sm font-medium text-ink">
-              个人提交码
-            </label>
-            <input
-              id="fill-roster-input"
-              type="text"
-              data-testid="fill-roster-input"
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              placeholder="粘贴老师发放的提交码"
-              className="mt-1 min-h-[44px] w-full rounded-sm border border-line bg-surface px-2 text-sm text-ink"
-              value={rosterCode}
-              onChange={(event) => {
-                setRosterCode(event.target.value);
-                if (submit.kind === "failed") setSubmit({ kind: "idle" });
-              }}
+        <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0" disabled={submit.kind === "submitting"}>
+          {roster?.enabled ? (
+            <section
+              className="rounded-md border border-line bg-surface p-3"
+              data-testid="fill-roster-picker"
+            >
+              <label htmlFor="fill-roster-input" className="block text-sm font-medium text-ink">
+                个人提交码
+              </label>
+              <input
+                id="fill-roster-input"
+                type="text"
+                data-testid="fill-roster-input"
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                placeholder="粘贴老师发放的提交码"
+                className="mt-1 min-h-[44px] w-full rounded-sm border border-line bg-surface px-2 text-sm text-ink"
+                value={rosterCode}
+                onChange={(event) => {
+                  setRosterCode(event.target.value);
+                  if (submit.kind === "failed") setSubmit({ kind: "idle" });
+                }}
+              />
+            </section>
+          ) : null}
+
+          {view.form.items.map((item) => (
+            <StudentField
+              key={item.id}
+              item={item}
+              ordinal={item.type === "section" ? 0 : ++ordinal}
+              answers={answers}
+              invalid={missingIds.has(item.id)}
+              dispatch={dispatch}
             />
-          </section>
-        ) : null}
+          ))}
 
-        {view.form.items.map((item) => (
-          <StudentField
-            key={item.id}
-            item={item}
-            answers={answers}
-            invalid={missingIds.has(item.id)}
-            dispatch={dispatch}
-          />
-        ))}
-
-        {submit.kind === "blocked" ? (
+        </fieldset>
+        {missing.length > 0 ? (
           <section
             className="rounded-md border border-danger bg-surface p-2"
             role="alert"
@@ -298,7 +304,19 @@ export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
             <ul className="m-0 mt-1 list-disc pl-3 text-sm text-danger">
               {missing.map((field) => (
                 <li key={field.fieldId} data-testid={`fill-missing-${field.fieldId}`}>
-                  {`第 ${String(field.position)} 题：${field.title}`}
+                  <button type="button" className="min-h-[44px] max-w-full break-words text-left underline"
+                    onClick={() => {
+                      const question = document.getElementById(`fill-${field.fieldId}`);
+                      question?.scrollIntoView({ block: "center" });
+                      const inputs = question?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input,textarea");
+                      if (inputs) {
+                        const target = Array.from(inputs).find(input => !input.value.trim()) ?? inputs[0];
+                        target?.focus({ preventScroll: true });
+                      }
+                    }}
+                  >
+                    第 {field.position} 题 · <MathText text={field.title} />
+                  </button>
                 </li>
               ))}
             </ul>

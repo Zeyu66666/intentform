@@ -156,7 +156,7 @@ export function formatSuccess(
 }
 
 export function missingSummary(missing: readonly MissingField[]): string {
-  return `还有 ${String(missing.length)} 道必答项没填`;
+  return `还有 ${String(missing.length)} 道必答题未完成`;
 }
 
 /**

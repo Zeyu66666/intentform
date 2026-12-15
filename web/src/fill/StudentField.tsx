@@ -22,6 +22,7 @@ import { choiceValues, selectedValues, stringValue, type AnswerAction, type Answ
 export interface StudentFieldProps {
   readonly item: PublicFormItem;
   readonly answers: AnswerState;
+  readonly ordinal?: number;
   /** 必答校验没过：高亮这一题（清单由页面统一列在提交按钮上方）。 */
   readonly invalid: boolean;
   readonly dispatch: (action: AnswerAction) => void;
@@ -31,7 +32,7 @@ const CARD_BASE = "rounded-md border bg-surface p-2";
 const INPUT_BASE =
   "w-full rounded-sm border border-line bg-surface p-2 text-base text-ink focus:outline-none focus:ring-1 focus:ring-accent";
 
-export function StudentField({ item, answers, invalid, dispatch }: StudentFieldProps): JSX.Element {
+export function StudentField({ item, ordinal, answers, invalid, dispatch }: StudentFieldProps): JSX.Element {
   const plan = toFillRenderPlan(item);
 
   if (plan.type === "section") {
@@ -56,7 +57,8 @@ export function StudentField({ item, answers, invalid, dispatch }: StudentFieldP
       className={`${CARD_BASE} ${invalid ? "border-danger ring-1 ring-danger" : "border-line"}`}
     >
       <div className="flex items-start justify-between gap-1">
-        <p className="m-0 text-base font-medium text-ink">
+        <p className="m-0 min-w-0 break-words text-base font-medium text-ink">
+          {ordinal !== undefined ? <span className="mr-1 tabular-nums" data-testid="fill-ordinal">{ordinal}.</span> : null}
           <MathText text={plan.title} />
           {plan.required ? (
             <span className="ml-1 text-danger" aria-label="必答">
@@ -75,7 +77,7 @@ export function StudentField({ item, answers, invalid, dispatch }: StudentFieldP
 
       {invalid ? (
         <p className="m-0 mt-1 text-sm text-danger" role="alert">
-          这是必答题，请先填写
+          {plan.type === "fill" && (plan.blankCount ?? 1) > 1 ? "这道题还有空没填完" : "请完成这道必答题"}
         </p>
       ) : null}
     </article>
@@ -118,6 +120,7 @@ function renderControl(
         <input
           className={`${INPUT_BASE} mt-2`}
           type="number"
+          aria-label={`${plan.title}（作答）`}
           inputMode="decimal"
           step="any"
           data-testid={`fill-${plan.id}`}
