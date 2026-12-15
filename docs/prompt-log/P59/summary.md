@@ -23,4 +23,10 @@
 
 复测命令为 `pnpm exec vitest run packages/llm/src/provider.test.ts packages/llm/src/generate-batches.test.ts packages/llm/src/regenerate-items.test.ts server/src/regenerate-route.test.ts web/src/panels/item-recovery.test.ts`。本地替身模拟流式乱序，不能代表在线成功率。
 
-脱敏情况　无需替换。仅存放可见对话节选，未复制本机用户名、凭据或学生内容。
+## 12 月 15 日会话归档
+
+[重构 IntentForm 并优化出题质量](./raw-20261215-codex.jsonl)按 Codex 会话界面的顺序导出 17 轮、211 条可见消息，含 21 条用户输入、189 条助手发言和第 6 条交互提问。第 53 条的图片占位符对应[随消息保存的原图](./attachment-053.png)。保留中断、重复的“继续”和当时的阶段数字。最后一条停在提交前。
+
+导出时逐条比对本地会话中的 210 条用户和助手文本。第 6 条另从界面提问取得，第 7 条含用户选择。未收录系统配置、内部过程和工具日志。JSONL 的 text 字段保留换行与原文，读取时按行解析 JSON。可由[专题索引](../README.md)定位相关提交和复测。
+
+脱敏记录　路径用户名和交互调用标识各替换 1 次。姓名、学校、邮箱、密钥、手机号、身份证号替换 0 次。
