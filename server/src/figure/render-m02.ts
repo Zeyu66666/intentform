@@ -2,7 +2,7 @@
  * M02：一次与分段函数确定性 SVG 渲染器。
  *
  * 特性：
- * - 笛卡尔坐标系（网格、整洁刻度数字、带箭头 x/y 轴与原点 O）
+ * - 笛卡尔坐标系（整洁刻度数字、带箭头 x/y 轴与原点 O）
  * - 各分段线性精确裁剪在绘图框内（Liang-Barsky 参数裁剪）
  * - 分段起止端点自动绘制空心圆（`fill="#ffffff"`）或实心圆（`fill="#111827"`）
  * - 支持自定义高亮标注点与自适应纵轴范围
@@ -10,27 +10,11 @@
 
 import type { M02FigureSpec } from "@intentform/schema";
 
+import { autoVerticalRange, cartesian } from "./cartesian.ts";
 import {
-  clamp,
-  FIGURE_COLORS,
-  FIGURE_HEIGHT,
-  FIGURE_WIDTH,
-  fmt,
-  svgArrow,
-  svgCircle,
-  svgDocument,
-  svgPolyline,
-  svgText,
-  type FigureRenderOutput,
-  type Point2D,
+  FIGURE_COLORS, FIGURE_HEIGHT, FIGURE_WIDTH, svgCircle, svgDocument,
+  svgPolyline, type FigureRenderOutput, type Point2D,
 } from "./svg-primitives.ts";
-
-const PLOT_LEFT = 54;
-const PLOT_RIGHT = 524;
-const PLOT_TOP = 28;
-const PLOT_BOTTOM = 304;
-const PLOT_WIDTH = PLOT_RIGHT - PLOT_LEFT;
-const PLOT_HEIGHT = PLOT_BOTTOM - PLOT_TOP;
 
 interface ClippedSegment {
   readonly p1: Point2D;
@@ -81,58 +65,6 @@ function clipLineToBox(
   };
 }
 
-function resolveYRange(spec: Readonly<M02FigureSpec>): { readonly yMin: number; readonly yMax: number } {
-  if (spec.yMin !== undefined && spec.yMax !== undefined && spec.yMax > spec.yMin) {
-    return { yMin: spec.yMin, yMax: spec.yMax };
-  }
-
-  let lo = Number.POSITIVE_INFINITY;
-  let hi = Number.NEGATIVE_INFINITY;
-  const include = (v: number): void => {
-    if (!Number.isFinite(v)) return;
-    if (v < lo) lo = v;
-    if (v > hi) hi = v;
-  };
-
-  for (const seg of spec.segments) {
-    if (seg.xEnd <= seg.xStart) continue;
-    const clampedStart = clamp(seg.xStart, spec.xMin, spec.xMax);
-    const clampedEnd = clamp(seg.xEnd, spec.xMin, spec.xMax);
-    if (clampedEnd >= clampedStart) {
-      include(seg.k * clampedStart + seg.b);
-      include(seg.k * clampedEnd + seg.b);
-    } else {
-      include(seg.k * seg.xStart + seg.b);
-      include(seg.k * seg.xEnd + seg.b);
-    }
-  }
-
-  if (spec.highlightPoints !== undefined) {
-    for (const pt of spec.highlightPoints) {
-      include(pt.y);
-    }
-  }
-
-  if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
-    lo = -4;
-    hi = 4;
-  }
-
-  const rawSpan = Math.max(1, hi - lo);
-  if (lo > 0 && lo < rawSpan * 0.8) lo = 0;
-  if (hi < 0 && -hi < rawSpan * 0.8) hi = 0;
-
-  const span = Math.max(4, hi - lo);
-  const pad = span * 0.18;
-  let yMin = spec.yMin ?? Math.floor(lo - pad);
-  let yMax = spec.yMax ?? Math.ceil(hi + pad);
-  if (yMax <= yMin) {
-    yMin -= 2;
-    yMax += 2;
-  }
-  return { yMin, yMax };
-}
-
 interface EndpointMarker {
   readonly x: number;
   readonly y: number;
@@ -141,71 +73,17 @@ interface EndpointMarker {
 
 export function renderM02(spec: Readonly<M02FigureSpec>): FigureRenderOutput {
   const warnings: string[] = [];
-  const xMin = spec.xMin;
-  const xMax = spec.xMax > spec.xMin ? spec.xMax : spec.xMin + 1;
-  const { yMin, yMax } = resolveYRange(spec);
-
-  const xSpan = xMax - xMin;
-  const ySpan = yMax - yMin;
-
-  const toSvgX = (x: number): number => PLOT_LEFT + ((x - xMin) / xSpan) * PLOT_WIDTH;
-  const toSvgY = (y: number): number => PLOT_BOTTOM - ((y - yMin) / ySpan) * PLOT_HEIGHT;
-
-  const defs: string[] = [
-    `<clipPath id="m02-clip"><rect x="${fmt(PLOT_LEFT)}" y="${fmt(PLOT_TOP)}" width="${fmt(PLOT_WIDTH)}" height="${fmt(PLOT_HEIGHT)}"/></clipPath>`,
-  ];
-  const body: string[] = [];
-
-  // 1. 纯黑带箭头坐标轴与原点 O（无网格、无外框、无冗余刻度）
-  const hasOriginX = xMin <= 0 && xMax >= 0;
-  const hasOriginY = yMin <= 0 && yMax >= 0;
-  const xAxisY = hasOriginY ? toSvgY(0) : PLOT_BOTTOM;
-  const yAxisX = hasOriginX ? toSvgX(0) : PLOT_LEFT;
-
-  body.push(
-    ...svgArrow(
-      { x: PLOT_LEFT - 6, y: xAxisY },
-      { x: PLOT_RIGHT + 16, y: xAxisY },
-      { stroke: FIGURE_COLORS.ink, strokeWidth: 1.5, headLength: 8, headHalfWidth: 3.5 },
-    ),
-  );
-  body.push(
-    svgText(PLOT_RIGHT + 24, xAxisY, "x", {
-      fontSize: 13,
-      fontStyle: "italic",
-      fontWeight: "600",
-      anchor: "start",
-    }),
-  );
-
-  body.push(
-    ...svgArrow(
-      { x: yAxisX, y: PLOT_BOTTOM + 6 },
-      { x: yAxisX, y: PLOT_TOP - 14 },
-      { stroke: FIGURE_COLORS.ink, strokeWidth: 1.5, headLength: 8, headHalfWidth: 3.5 },
-    ),
-  );
-  body.push(
-    svgText(yAxisX, PLOT_TOP - 20, "y", {
-      fontSize: 13,
-      fontStyle: "italic",
-      fontWeight: "600",
-      anchor: "middle",
-    }),
-  );
-
-  const originShown = hasOriginX && hasOriginY;
-  if (originShown) {
-    body.push(
-      svgText(yAxisX - 10, xAxisY + 14, "O", {
-        fontSize: 12.5,
-        fontStyle: "italic",
-        fill: FIGURE_COLORS.ink,
-        anchor: "end",
-        halo: true,
-      }),
-    );
+  const { xMin, xMax } = spec;
+  const values: number[] = [];
+  for (const seg of spec.segments) {
+    const start = Math.max(seg.xStart, xMin);
+    const end = Math.min(seg.xEnd, xMax);
+    if (start <= end) values.push(seg.k * start + seg.b, seg.k * end + seg.b);
   }
+  for (const pt of spec.highlightPoints ?? []) if (pt.x >= xMin && pt.x <= xMax) values.push(pt.y);
+  const { yMin, yMax } = autoVerticalRange(spec, values);
+  const { sx: toSvgX, sy: toSvgY, body, defs, labels, finish } =
+    cartesian({ xMin, xMax, yMin, yMax }, "m02-clip");
 
   // 2. 各分段线性采样与绘图框裁剪（纯黑实线 1.9px）
   const endpoints: EndpointMarker[] = [];
@@ -260,8 +138,12 @@ export function renderM02(spec: Readonly<M02FigureSpec>): FigureRenderOutput {
   }
 
   // 3. 分段端点：先绘制空心圆，再绘制实心圆（同一点处实心优先覆盖，跳跃间断点清晰可辨）
-  const openEndpoints = endpoints.filter((ep) => ep.open);
-  const closedEndpoints = endpoints.filter((ep) => !ep.open);
+  for (const ep of endpoints) labels.reserve(toSvgX(ep.x), toSvgY(ep.y));
+  const unique = endpoints.filter((ep, i) => !endpoints.some((other, j) =>
+    (j < i || (ep.open && !other.open)) && Math.abs(ep.x - other.x) < 1e-10 &&
+    Math.abs(ep.y - other.y) < 1e-10 && (ep.open || !other.open)));
+  const openEndpoints = unique.filter((ep) => ep.open);
+  const closedEndpoints = unique.filter((ep) => !ep.open);
 
   for (const ep of openEndpoints) {
     body.push(
@@ -298,22 +180,11 @@ export function renderM02(spec: Readonly<M02FigureSpec>): FigureRenderOutput {
           strokeWidth: 1.6,
         }),
       );
-      body.push(
-        svgText(
-          clamp(px + 10, PLOT_LEFT + 18, PLOT_RIGHT - 24),
-          clamp(py - 12, PLOT_TOP + 12, PLOT_BOTTOM - 10),
-          pt.label,
-          {
-            fontSize: 12,
-            fontWeight: "600",
-            fill: FIGURE_COLORS.ink,
-            anchor: "start",
-            halo: true,
-          },
-        ),
-      );
+      labels.reserve(px, py);
+      if (!labels.near(px, py, pt.label)) warnings.push("标注过密，已略去重叠文字");
     }
   }
+  finish();
 
   return {
     svg: svgDocument(body, defs),

@@ -1,303 +1,98 @@
-/**
- * M01：二次函数图像 `y = a x^2 + b x + c` 确定性 SVG 渲染器。
- *
- * 特性：
- * - 笛卡尔坐标系（网格、整洁刻度数字、带箭头 x/y 轴与原点 O）
- * - 至少 160 点平滑采样抛物线并严格裁剪在绘图框内
- * - 可选虚线对称轴、顶点圆点及坐标标注、实根标注、y 截距及高亮自定义点
- */
-
+/** 确定性二次函数图。点、辅助线和坐标文字分别控制。 */
 import type { M01FigureSpec } from "@intentform/schema";
-
+import { autoVerticalRange, cartesian } from "./cartesian.ts";
 import {
-  clamp,
-  FIGURE_COLORS,
-  FIGURE_HEIGHT,
-  FIGURE_WIDTH,
-  fmt,
-  fmtNum,
-  svgArrow,
-  svgCircle,
-  svgDocument,
-  svgLine,
-  svgPolyline,
-  svgText,
-  type FigureRenderOutput,
-  type Point2D,
+  clamp, FIGURE_COLORS, FIGURE_HEIGHT, FIGURE_WIDTH, svgCircle, svgDocument,
+  svgLine, svgPolyline, type FigureRenderOutput,
 } from "./svg-primitives.ts";
 
-const PLOT_LEFT = 54;
-const PLOT_RIGHT = 524;
-const PLOT_TOP = 28;
-const PLOT_BOTTOM = 304;
-const PLOT_WIDTH = PLOT_RIGHT - PLOT_LEFT;
-const PLOT_HEIGHT = PLOT_BOTTOM - PLOT_TOP;
-const PARABOLA_SAMPLES = 160;
-
-function evalQuadratic(spec: Readonly<M01FigureSpec>, x: number): number {
-  return spec.a * x * x + spec.b * x + spec.c;
-}
-
-function resolveYRange(
-  spec: Readonly<M01FigureSpec>,
-  vertexX: number,
-  vertexY: number,
-): { readonly yMin: number; readonly yMax: number } {
-  if (spec.yMin !== undefined && spec.yMax !== undefined) {
-    return { yMin: spec.yMin, yMax: spec.yMax };
-  }
-
-  let lo = Number.POSITIVE_INFINITY;
-  let hi = Number.NEGATIVE_INFINITY;
-  const include = (v: number): void => {
-    if (!Number.isFinite(v)) return;
-    if (v < lo) lo = v;
-    if (v > hi) hi = v;
-  };
-
-  const sampleCount = 60;
-  for (let i = 0; i <= sampleCount; i += 1) {
-    const x = spec.xMin + ((spec.xMax - spec.xMin) * i) / sampleCount;
-    include(evalQuadratic(spec, x));
-  }
-  if (vertexX >= spec.xMin && vertexX <= spec.xMax) include(vertexY);
-  if (spec.xMin <= 0 && spec.xMax >= 0) include(spec.c);
-  if (spec.highlightPoints !== undefined) {
-    for (const pt of spec.highlightPoints) {
-      include(pt.y);
-    }
-  }
-  // 尽量将 x 轴纳入视口（若不会过度压缩图像）
-  const rawSpan = Math.max(1, hi - lo);
-  if (lo > 0 && lo < rawSpan * 0.8) lo = 0;
-  if (hi < 0 && -hi < rawSpan * 0.8) hi = 0;
-
-  const span = Math.max(4, hi - lo);
-  const pad = span * 0.16;
-  let yMin = spec.yMin ?? Math.floor(lo - pad);
-  let yMax = spec.yMax ?? Math.ceil(hi + pad);
-  if (yMax <= yMin) {
-    yMin -= 2;
-    yMax += 2;
-  }
-  return { yMin, yMax };
+const SAMPLES = 240;
+function display(value: number): string {
+  const rounded = Number(value.toPrecision(6));
+  return Math.abs(rounded - value) > 1e-10 ? "≈" + String(rounded) : String(rounded);
 }
 
 export function renderM01(spec: Readonly<M01FigureSpec>): FigureRenderOutput {
   const warnings: string[] = [];
-  const vertexX = -spec.b / (2 * spec.a);
-  const vertexY = evalQuadratic(spec, vertexX);
-  const { yMin, yMax } = resolveYRange(spec, vertexX, vertexY);
+  const { a, b, c, xMin, xMax } = spec;
+  const f = (x: number): number => (a * x + b) * x + c;
+  const vx = -b / (2 * a);
+  const vy = f(vx);
+  const visibleX = (x: number): boolean => x >= xMin && x <= xMax;
+  const values = [f(xMin), f(xMax)];
+  if (visibleX(vx)) values.push(vy);
+  const points = spec.highlightPoints ?? [];
+  const { yMin, yMax } = autoVerticalRange(spec, [...values, ...points.filter(p => visibleX(p.x)).map(p => p.y)]);
+  const visible = (x: number, y: number): boolean => visibleX(x) && y >= yMin && y <= yMax;
+  const plot = cartesian({ xMin, xMax, yMin, yMax }, "m01-clip");
+  const { sx, sy, body, defs, labels } = plot;
+  const annotate = spec.showCoordinates !== false;
+  const ink = FIGURE_COLORS.ink;
 
-  const xSpan = spec.xMax - spec.xMin;
-  const ySpan = yMax - yMin;
-
-  const toSvgX = (x: number): number => PLOT_LEFT + ((x - spec.xMin) / xSpan) * PLOT_WIDTH;
-  const toSvgY = (y: number): number => PLOT_BOTTOM - ((y - yMin) / ySpan) * PLOT_HEIGHT;
-
-  const defs: string[] = [
-    `<clipPath id="m01-clip"><rect x="${fmt(PLOT_LEFT)}" y="${fmt(PLOT_TOP)}" width="${fmt(PLOT_WIDTH)}" height="${fmt(PLOT_HEIGHT)}"/></clipPath>`,
-  ];
-  const body: string[] = [];
-
-  // 1. 纯黑带箭头坐标轴与原点 O（高中试卷黑白极简风：无灰色网格、无外框、无冗余数字刻度）
-  const hasOriginX = spec.xMin <= 0 && spec.xMax >= 0;
-  const hasOriginY = yMin <= 0 && yMax >= 0;
-  const xAxisY = hasOriginY ? toSvgY(0) : PLOT_BOTTOM;
-  const yAxisX = hasOriginX ? toSvgX(0) : PLOT_LEFT;
-
-  body.push(
-    ...svgArrow(
-      { x: PLOT_LEFT - 6, y: xAxisY },
-      { x: PLOT_RIGHT + 16, y: xAxisY },
-      { stroke: FIGURE_COLORS.ink, strokeWidth: 1.5, headLength: 8, headHalfWidth: 3.5 },
-    ),
-  );
-  body.push(
-    svgText(PLOT_RIGHT + 24, xAxisY, "x", {
-      fontSize: 13,
-      fontStyle: "italic",
-      fontWeight: "600",
-      anchor: "start",
-    }),
-  );
-
-  body.push(
-    ...svgArrow(
-      { x: yAxisX, y: PLOT_BOTTOM + 6 },
-      { x: yAxisX, y: PLOT_TOP - 14 },
-      { stroke: FIGURE_COLORS.ink, strokeWidth: 1.5, headLength: 8, headHalfWidth: 3.5 },
-    ),
-  );
-  body.push(
-    svgText(yAxisX, PLOT_TOP - 20, "y", {
-      fontSize: 13,
-      fontStyle: "italic",
-      fontWeight: "600",
-      anchor: "middle",
-    }),
-  );
-
-  const originShown = hasOriginX && hasOriginY;
-  if (originShown) {
-    body.push(
-      svgText(yAxisX - 10, xAxisY + 14, "O", {
-        fontSize: 12.5,
-        fontStyle: "italic",
-        fill: FIGURE_COLORS.ink,
-        anchor: "end",
-        halo: true,
-      }),
-    );
-  }
-
-  // 2. 对称轴（纯黑虚线）
-  if (spec.showAxisOfSymmetry !== false && vertexX >= spec.xMin && vertexX <= spec.xMax) {
-    const vxSvg = toSvgX(vertexX);
-    body.push(
-      svgLine(vxSvg, PLOT_TOP, vxSvg, PLOT_BOTTOM, {
-        stroke: FIGURE_COLORS.ink,
-        strokeWidth: 1.2,
-        dashArray: "5 4",
-        clipPath: "m01-clip",
-      }),
-    );
-    const symAnchor = vxSvg > PLOT_RIGHT - 70 ? "end" : "start";
-    const symOffset = symAnchor === "end" ? -6 : 6;
-    body.push(
-      svgText(vxSvg + symOffset, PLOT_TOP + 12, `x = ${fmtNum(vertexX)}`, {
-        fontSize: 11.5,
-        fill: FIGURE_COLORS.ink,
-        anchor: symAnchor,
-        halo: true,
-      }),
-    );
-  }
-
-  // 3. 抛物线主体（纯黑实线 1.9px，160 点平滑采样）
-  const curvePoints: Point2D[] = [];
-  const yClampLo = yMin - ySpan * 2;
-  const yClampHi = yMax + ySpan * 2;
-  for (let i = 0; i <= PARABOLA_SAMPLES; i += 1) {
-    const x = spec.xMin + (xSpan * i) / PARABOLA_SAMPLES;
-    const y = clamp(evalQuadratic(spec, x), yClampLo, yClampHi);
-    curvePoints.push({ x: toSvgX(x), y: toSvgY(y) });
-  }
-  body.push(
-    svgPolyline(curvePoints, {
-      stroke: FIGURE_COLORS.ink,
-      strokeWidth: 1.9,
-      clipPath: "m01-clip",
-    }),
-  );
-
-  // 4. 顶点标注
-  const vertexInView =
-    vertexX >= spec.xMin && vertexX <= spec.xMax && vertexY >= yMin && vertexY <= yMax;
-  if (spec.showVertex !== false) {
-    if (vertexInView) {
-      const vxSvg = toSvgX(vertexX);
-      const vySvg = toSvgY(vertexY);
-      body.push(svgCircle(vxSvg, vySvg, 2.6, { fill: FIGURE_COLORS.ink }));
-      const labelOffsetY = spec.a > 0 ? 18 : -16;
-      const ly = clamp(vySvg + labelOffsetY, PLOT_TOP + 14, PLOT_BOTTOM - 10);
-      const lx = clamp(vxSvg, PLOT_LEFT + 44, PLOT_RIGHT - 44);
-      body.push(
-        svgText(lx, ly, `(${fmtNum(vertexX)}, ${fmtNum(vertexY)})`, {
-          fontSize: 11.5,
-          fontWeight: "600",
-          fill: FIGURE_COLORS.ink,
-          halo: true,
-        }),
-      );
-    } else {
-      warnings.push("抛物线顶点位于当前视口范围外，未在图内标出");
+  if (spec.showAxisOfSymmetry && visibleX(vx)) {
+    const x = sx(vx);
+    body.push(svgLine(x, plot.top, x, plot.bottom, {
+      stroke: ink, strokeWidth: 1.15, dashArray: "5 4", clipPath: "m01-clip",
+    }));
+    if (annotate) {
+      const value = display(vx);
+      labels.label(value.startsWith("≈") ? "x " + value : "x = " + value,
+        [[x + 34, plot.top + 10], [x - 34, plot.top + 10], [x + 34, plot.top + 32]]);
     }
   }
-
-  // 5. 实根标注
-  if (spec.showRoots !== false && hasOriginY) {
-    const disc = spec.b * spec.b - 4 * spec.a * spec.c;
-    if (disc > 1e-9) {
-      const sqrtD = Math.sqrt(disc);
-      const roots = [(-spec.b - sqrtD) / (2 * spec.a), (-spec.b + sqrtD) / (2 * spec.a)].sort(
-        (lhs, rhs) => lhs - rhs,
-      );
-      for (const [idx, root] of roots.entries()) {
-        if (root < spec.xMin || root > spec.xMax) continue;
-        const rx = toSvgX(root);
-        const ry = toSvgY(0);
-        body.push(svgCircle(rx, ry, 2.5, { fill: FIGURE_COLORS.ink }));
-        const dx = idx === 0 ? -12 : 12;
-        const dy = spec.a > 0 ? -14 : 16;
-        body.push(
-          svgText(clamp(rx + dx, PLOT_LEFT + 24, PLOT_RIGHT - 24), clamp(ry + dy, PLOT_TOP + 12, PLOT_BOTTOM - 10), `(${fmtNum(root)}, 0)`, {
-            fontSize: 11,
-            fill: FIGURE_COLORS.ink,
-            halo: true,
-          }),
-        );
-      }
-    } else if (Math.abs(disc) <= 1e-9 && spec.showVertex === false) {
-      if (vertexX >= spec.xMin && vertexX <= spec.xMax) {
-        const rx = toSvgX(vertexX);
-        const ry = toSvgY(0);
-        body.push(svgCircle(rx, ry, 2.5, { fill: FIGURE_COLORS.ink }));
-        body.push(
-          svgText(rx, clamp(ry + (spec.a > 0 ? 16 : -14), PLOT_TOP + 12, PLOT_BOTTOM - 10), `(${fmtNum(vertexX)}, 0)`, {
-            fontSize: 11,
-            fill: FIGURE_COLORS.ink,
-            halo: true,
-          }),
-        );
-      }
+  // 在可见横区间内采样，补入顶点和裁剪交点，避免窄视窗略过极值或折断曲线。
+  if (Math.min(...values) > yMax || Math.max(...values) < yMin) {
+    warnings.push("曲线位于纵轴显示范围外，请调整范围");
+  } else {
+    const dx = Math.sqrt(Math.max(0, ((a > 0 ? yMax : yMin) - vy) / a));
+    const lo = Math.max(xMin, vx - dx);
+    const hi = Math.min(xMax, vx + dx);
+    const xs = Array.from({ length: SAMPLES + 1 }, (_, i) => lo + (hi - lo) * (i / SAMPLES));
+    if (visibleX(vx)) xs.push(vx);
+    const hole = ((a > 0 ? yMin : yMax) - vy) / a;
+    if (hole > 0) {
+      for (const x of [vx - Math.sqrt(hole), vx + Math.sqrt(hole)]) if (visibleX(x)) xs.push(x);
     }
+    const span = yMax - yMin;
+    body.push(svgPolyline(xs.sort((a, b) => a - b).map(x => ({
+      x: sx(x), y: sy(clamp(f(x), yMin - span, yMax + span)),
+    })), { stroke: ink, strokeWidth: 2, clipPath: "m01-clip" }));
   }
 
-  // 6. y 截距标注
-  if (spec.showYIntercept === true && hasOriginX && spec.c >= yMin && spec.c <= yMax) {
-    const dupVertex = spec.showVertex !== false && Math.abs(vertexX) < 1e-6;
-    if (!dupVertex) {
-      const ix = toSvgX(0);
-      const iy = toSvgY(spec.c);
-      body.push(svgCircle(ix, iy, 2.5, { fill: FIGURE_COLORS.ink }));
-      body.push(
-        svgText(clamp(ix + 10, PLOT_LEFT + 20, PLOT_RIGHT - 40), iy - 10, `(0, ${fmtNum(spec.c)})`, {
-          fontSize: 11,
-          fill: FIGURE_COLORS.ink,
-          anchor: "start",
-          halo: true,
-        }),
-      );
+  const marks: { x: number; y: number; text: string; direction: number }[] = [];
+  function mark(x: number, y: number, direction: number, name?: string): void {
+    if (!visible(x, y)) return;
+    const px = sx(x);
+    const py = sy(y);
+    const text = name ?? `(${display(x)}, ${display(y)})`;
+    if (marks.some(m => m.text === text && Math.hypot(m.x - px, m.y - py) < 0.5)) return;
+    body.push(svgCircle(px, py, name ? 3.1 : 2.8, name
+      ? { fill: FIGURE_COLORS.white, stroke: ink, strokeWidth: 1.6 } : { fill: ink }));
+    labels.reserve(px, py);
+    marks.push({ x: px, y: py, text, direction });
+  }
+  if (spec.showVertex) {
+    if (!visible(vx, vy)) warnings.push("抛物线顶点位于当前视口范围外，未在图内标出");
+    else mark(vx, vy, Math.sign(a));
+  }
+  if (spec.showRoots && plot.hasY) {
+    const d = b * b - 4 * a * c;
+    const eps = Number.EPSILON * 8 * (Math.abs(b * b) + Math.abs(4 * a * c));
+    if (d > eps) {
+      const q = -0.5 * (b + (b < 0 ? -1 : 1) * Math.sqrt(d));
+      for (const root of [q / a, c / q].sort((l, r) => l - r)) mark(root, 0, -Math.sign(a));
+    } else if (Math.abs(d) <= eps && !spec.showVertex) mark(vx, 0, -Math.sign(a));
+  }
+  if (spec.showYIntercept && plot.hasX) mark(0, c, -1);
+  for (const point of points) {
+    if (!visible(point.x, point.y)) warnings.push(annotate ? `高亮点 ${point.label} 超出视口范围` : "高亮点超出视口范围");
+    else mark(point.x, point.y, -1, point.label);
+  }
+  if (annotate) {
+    for (const m of marks) {
+      if (!labels.near(m.x, m.y, m.text, m.direction)) warnings.push("标注过密，已略去重叠文字");
     }
   }
-
-  // 7. 自定义高亮点
-  if (spec.highlightPoints !== undefined) {
-    for (const pt of spec.highlightPoints) {
-      if (pt.x < spec.xMin || pt.x > spec.xMax || pt.y < yMin || pt.y > yMax) {
-        warnings.push(`高亮点 ${pt.label} 超出视口范围`);
-        continue;
-      }
-      const px = toSvgX(pt.x);
-      const py = toSvgY(pt.y);
-      body.push(svgCircle(px, py, 2.8, { fill: FIGURE_COLORS.white, stroke: FIGURE_COLORS.ink, strokeWidth: 1.6 }));
-      body.push(
-        svgText(clamp(px + 10, PLOT_LEFT + 16, PLOT_RIGHT - 20), clamp(py - 10, PLOT_TOP + 12, PLOT_BOTTOM - 10), pt.label, {
-          fontSize: 12,
-          fontWeight: "600",
-          fill: FIGURE_COLORS.ink,
-          anchor: "start",
-          halo: true,
-        }),
-      );
-    }
-  }
-
-  return {
-    svg: svgDocument(body, defs),
-    width: FIGURE_WIDTH,
-    height: FIGURE_HEIGHT,
-    warnings,
-  };
+  plot.finish();
+  return { svg: svgDocument(body, defs), width: FIGURE_WIDTH, height: FIGURE_HEIGHT, warnings };
 }

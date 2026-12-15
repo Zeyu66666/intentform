@@ -57,7 +57,7 @@ export const FIGURE_ALL_TEMPLATE_IDS = [
 
 export type FigureAnyTemplateId = (typeof FIGURE_ALL_TEMPLATE_IDS)[number];
 
-export const FIGURE_ENGINE_VERSION = "svg-engine.v2" as const;
+export const FIGURE_ENGINE_VERSION = "svg-engine.v3" as const;
 
 export const FIGURE_SUBJECTS = ["math", "physics", "chemistry"] as const;
 
@@ -154,6 +154,8 @@ export const m01FigureSpecSchema = z.object({
   showVertex: z.boolean().default(true),
   showRoots: z.boolean().default(true),
   showYIntercept: z.boolean().default(false),
+  /** 保留点与虚线，但不在图上直接写出待判断的坐标。 */
+  showCoordinates: z.boolean().optional(),
   highlightPoints: z
     .array(
       z.object({
@@ -888,13 +890,57 @@ export function protectQuadraticVertex(stem: string, spec: Readonly<FigureSpec>)
   const asksForVertex =
     /(?:求|写出|确定|找出)(?:该|这个|此|其|二次函数|抛物线|函数|图像|图象|的|\s){0,12}顶点/u.test(stem) ||
     /顶点(?:的?[横纵]?坐标)?\s*(?:是|为)?\s*(?:[？?（(_＿]|$)/u.test(stem.trim());
-  if (!asksForVertex) return undefined;
+  const asksForFeature =
+    /(?:求|判断|写出|确定|计算|找出|回答|试问|给出|选择|填出)[^。；！？]{0,48}(?:对称轴|顶点|最[大小]值|最值|零点|[实方]根|交点|截距|开口方向|公共点)/u.test(stem) ||
+    /(?:对称轴|顶点|最[大小]值|最值|零点|实根|交点|截距|开口方向|公共点)(?:的?(?:坐标|个数|方程|横坐标|纵坐标))?\s*(?:是|为|有|等于|在|经过|是多少|是什么)?\s*(?:[？?（(_＿]|$)/u.test(stem.trim());
+  if (!asksForVertex && !asksForFeature) return undefined;
   return {
-    spec: { ...spec, showVertex: false, showAxisOfSymmetry: false, showRoots: false, showYIntercept: false, highlightPoints: [] },
+    spec: { ...spec, showCoordinates: false, showVertex: false, showAxisOfSymmetry: false, showRoots: false, showYIntercept: false, highlightPoints: [] },
     alt: "二次函数在坐标系中的图像",
     legend: [],
     annotations: [],
   };
+}
+
+interface ProtectedFigure {
+  readonly spec: FigureSpec;
+  readonly alt: string;
+  readonly legend: readonly [];
+  readonly annotations: readonly [];
+}
+
+/** 提取、重绘、读取配方和采用共用。图例与替代文字也仅描述已知条件。 */
+export function protectFigureAnswer(stem: string, spec: Readonly<FigureSpec>): ProtectedFigure | undefined {
+  const quadratic = protectQuadraticVertex(stem, spec);
+  if (quadratic) return quadratic;
+  const question = /下列|正确的是|错误的是|判断|求出|求其|计算|说明|分析|多少|哪[个项]|[?？_＿]|填空|[（(]\s*[）)]/u.test(stem);
+  const hide = (safe: FigureSpec, alt: string): ProtectedFigure => ({
+    spec: safe, alt, legend: [], annotations: [],
+  });
+  if (spec.templateId === "M01" && question) {
+    return hide({ ...spec, showCoordinates: false, highlightPoints: [],
+      showVertex: spec.showVertex && /标[出记示明].{0,10}顶点|顶点.{0,6}标记/u.test(stem),
+      showAxisOfSymmetry: spec.showAxisOfSymmetry && /虚线.{0,12}对称轴|标[出示明].{0,10}对称轴/u.test(stem),
+      showRoots: spec.showRoots && /标[出示明][^，。；]{0,26}(?:零点|实根|[xX]\s*\$?\s*轴的?交点)/u.test(stem),
+      showYIntercept: Boolean(spec.showYIntercept) &&
+        /标[出示明][^，。；]{0,30}(?:纵截距|[yY]\s*\$?\s*轴的?交点)/u.test(stem),
+    }, "二次函数在坐标系中的图像");
+  }
+  if (spec.templateId === "P07" && (question || /求|加速度|路程|运动性质/u.test(stem))) {
+    return hide({ ...spec, showArea: false, annotateSegments: false,
+      seriesLabel: spec.graphType === "v-t" ? "v(t)" : "x(t)" },
+      spec.graphType === "v-t" ? "直线运动的速度时间图像" : "直线运动的位置时间图像");
+  }
+  if (spec.templateId === "P01" && /电流.{0,8}方向|判断电流|标出电流/u.test(stem) && question) {
+    return hide({ ...spec, showCurrentArrow: false }, "电路连接示意图");
+  }
+  if (spec.templateId === "P05" && /求.{0,12}像距|像距.{0,6}[?？_＿]|判断.{0,8}(?:成像|像的性质)/u.test(stem)) {
+    return hide({ ...spec, showImage: false, showRays: false }, "物体与透镜位置示意图");
+  }
+  if (spec.templateId === "P08" && question && /磁[场感].{0,8}方向|判断磁极/u.test(stem)) {
+    return hide({ ...spec, hideFieldDirection: true, showCompass: false }, "磁场示意图");
+  }
+  return undefined;
 }
 
 /** 统一读取任意模板（24 类标准模板或 CUSTOM）的元信息。 */
@@ -1294,7 +1340,19 @@ export function validateFigureSpec(spec: Readonly<FigureSpec>): FigureValidation
       for (let i = 1; i < validSegments.length; i += 1) {
         const prev = validSegments[i - 1];
         const cur = validSegments[i];
-        if (prev !== undefined && cur !== undefined && prev.xEnd > cur.xStart + 1e-6) {
+        if (!prev || !cur) continue;
+        const left = spec.segments[prev.index];
+        const right = spec.segments[cur.index];
+        if (left && right && prev.xEnd === cur.xStart && !left.endOpen && !right.startOpen &&
+            Math.abs((left.k - right.k) * cur.xStart + (left.b - right.b)) > 1e-9) {
+          errors.push({
+            code: "E_FIG_SEGMENT_INVALID",
+            path: `segments[${String(cur.index)}].startOpen`,
+            message: "同一个自变量对应两个不同的函数值，分段端点不能同时闭合",
+            repair: "根据题干将左段右端点或右段左端点改为空心，或校对端点的函数值",
+          });
+        }
+        if (prev.xEnd > cur.xStart) {
           errors.push({
             code: "E_FIG_SEGMENT_INVALID",
             path: `segments[${String(cur.index)}]`,

@@ -8,7 +8,7 @@ import {
   FIGURE_ENGINE_VERSION,
   LIMITS,
   figureTemplateMetaOf,
-  protectQuadraticVertex,
+  protectFigureAnswer,
   validateFigureSpec,
   type ChoiceOption,
   type FigureAnnotation,
@@ -217,7 +217,7 @@ export function FigurePanel({
     setRecipeNotice(null);
     const trimmedAlt = currentPhase.draftAlt.trim();
     const annotations = sanitizeAnnotations(currentPhase.draftAnnotations);
-    const protection = protectQuadraticVertex(stem, currentPhase.draftSpec);
+    const protection = protectFigureAnswer(stem, currentPhase.draftSpec);
     const started = startFigureRequest(machineRef.current, intent.trim(), "rerender");
     machineRef.current = started.state;
     setMachine(started.state);
@@ -247,7 +247,7 @@ export function FigurePanel({
     machineRef.current = started.state;
     setMachine(started.state);
 
-    const safeRecipe = { ...savedRecipe, ...protectQuadraticVertex(stem, savedRecipe.spec) };
+    const safeRecipe = { ...savedRecipe, ...protectFigureAnswer(stem, savedRecipe.spec) };
     const trimmedAlt = safeRecipe.alt.trim();
     const request: FigureRenderRequest = {
       baseVersionId,
@@ -282,7 +282,7 @@ export function FigurePanel({
     setMachine(started.state);
 
     const { candidate, draftSpec, draftAlt, draftLegend, draftAnnotations } = currentPhase;
-    const protection = protectQuadraticVertex(stem, draftSpec);
+    const protection = protectFigureAnswer(stem, draftSpec);
     const validAnnotations = sanitizeAnnotations(protection?.annotations ?? draftAnnotations);
     const legend = protection?.legend ?? draftLegend;
     const filename = `figure-${candidate.templateId.toLowerCase()}.png`;

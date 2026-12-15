@@ -25,7 +25,7 @@ import {
   figureTemplateMetaOf,
   formSchema,
   previewFigureRequestSchema,
-  protectQuadraticVertex,
+  protectFigureAnswer,
   validateFigureSpec,
   VERSION_CONFLICT_MESSAGE,
   type FigureAnnotation,
@@ -161,7 +161,7 @@ async function renderDeterministicSpec(
     readonly promptVersion: string;
   },
 ): Promise<void> {
-  const options = { ...input, ...protectQuadraticVertex(input.stem, input.spec) };
+  const options = { ...input, ...protectFigureAnswer(input.stem, input.spec) };
   const checked = validateFigureSpec(options.spec);
   if (!checked.ok) {
     sendApiError(
