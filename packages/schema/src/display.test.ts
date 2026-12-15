@@ -18,6 +18,25 @@ it("核对理由按选项顺序显示字母，保留程序代码、英文和数�
   expect(readableChoiceReason(options,code)).toBe(code);
 });
 
+it.each([
+  "运行 `console.log('选择 red_opt')`，说明返回值。",
+  "选择 red_opt(x) 或者 red_opt.test()，输出什么？",
+  "答案为 red_opt + 1。",
+  "选项 red_opt.value 是一个属性。",
+  "变量名的示例是“选项 red_opt”。",
+  "答案为 BLUE，中文是蓝色。",
+  "请翻译选项 BLUE 中的单词 BLUE。",
+])("保留核对说明中的代码、直接引语和选项原文 %s", reason => {
+  const options = [{id:"red_opt",text:"红色"},{id:"blue",text:"BLUE"}];
+  expect(readableChoiceReason(options,reason)).toBe(reason);
+});
+
+it("旧离线核对使用小写编号时，按当前顺序显示并保留其他字母的含义", () => {
+  const options = [{id:"b",text:"7"},{id:"a",text:"12"}];
+  expect(readableChoiceReason(options,"3×4=12，应选选项 a")).toBe("3×4=12，应选 B。");
+  expect(readableChoiceReason(options,"故选 A。变量 a 未变化。")).toBe("故选 A。变量 a 未变化。");
+});
+
 describe("旧演示卷显示", () => {
   it("教师、打印与学生看到同一题干，原卷、答案与编号不变", () => {
     const title = "模拟表单：旧需求节选";
@@ -54,6 +73,28 @@ describe("旧演示卷显示", () => {
     expect(itemForDisplay(item)).toMatchObject({explanation:"演示答案 · B（地球）。"});
     const teacher = {...item,explanation:"请解释选项 BLUE（地球）中英文单词 BLUE 的含义。"};
     expect(itemForDisplay(teacher)).toBe(teacher);
+  });
+
+  it("更换答案后，能识别的过期演示说明不能再给出旧选项", () => {
+    const old:FormItem = {type:"single",id:"q_fruit",title:"选出苹果",required:true,answer:"apple",
+      options:[{id:"pear",text:"梨"},{id:"apple",text:"苹果"}],
+      explanation:"【演示解析】依据题干条件逐步推导与验算，最终标准答案为：选项 PEAR（梨）。"};
+    expect(itemForDisplay(old)).toMatchObject({explanation:"这道题的答案已修改，原演示解析不再适用。"});
+    const own = {...old,explanation:"【演示解析】依据题干条件逐步推导与验算，最终标准答案为：自行补充。"};
+    expect(itemForDisplay(own)).toBe(own);
+  });
+
+  it("旧多选模板按完整选项匹配，允许选项正文带顿号，拒绝半句和未知选项", () => {
+    const start = "【演示解析】依据题干条件逐步推导与验算，最终标准答案为：";
+    const item:FormItem = {type:"multi",id:"q_color",title:"颜色",required:true,answer:["other","pair"],
+      options:[{id:"pair",text:"红、蓝"},{id:"other",text:"绿"}],
+      explanation:start+"PAIR（红、蓝）、OTHER（绿）。"};
+    expect(itemForDisplay(item)).toMatchObject({explanation:"演示答案 · B（绿）、A（红、蓝）。"});
+    expect(itemForDisplay({...item,answer:["other"]})).toMatchObject({explanation:"这道题的答案已修改，原演示解析不再适用。"});
+    for (const text of ["PAIR（红、蓝）、","PAIR（红、蓝）、UNLISTED（绿）","OTHER（绿）、OTHER（绿）"]) {
+      const custom = {...item,explanation:start+text+"。"};
+      expect(itemForDisplay(custom)).toBe(custom);
+    }
   });
 
   it("不全局改写教师的编程题、引用或选项", () => {

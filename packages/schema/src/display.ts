@@ -50,7 +50,31 @@ function oldChoiceExplanation(item: FormItem): string | undefined {
   if (item.explanation.startsWith(reason)) {
     return "演示解析 · " + readableChoiceReason(item.options,item.explanation.slice(reason.length));
   }
-  return undefined;
+  // 旧脚本拼出的整段内容仍能逐项匹配，但教师改过答案或选项顺序。
+  const summary = item.explanation.startsWith(prefix)
+    ? item.explanation.slice(prefix.length).replace(/。$/u, "")
+    : item.explanation.slice(reasonPrefix.length).split("）更新解析：")[0];
+  if (!summary || !(item.explanation.startsWith(prefix)
+    ? item.explanation.endsWith("。") : item.explanation.includes("）更新解析："))) return;
+  let rest = summary;
+  if (item.type === "single") {
+    if (!rest.startsWith("选项 ")) return;
+    rest = rest.slice("选项 ".length);
+  }
+  const previous: string[] = [];
+  while (rest) {
+    const option = item.options.find(opt => rest.startsWith(opt.id.toUpperCase()+"（"+opt.text+"）"));
+    if (!option || previous.includes(option.id)) return;
+    previous.push(option.id);
+    rest = rest.slice(option.id.length+option.text.length+2);
+    if (!rest) break;
+    if (item.type !== "multi" || !rest.startsWith("、") || rest.length < 2) return;
+    rest = rest.slice(1);
+  }
+  if (!previous.length) return;
+  return previous.length === ids.length && previous.every(id => ids.includes(id))
+    ? "演示答案 · " + shown + "。"
+    : "这道题的答案已修改，原演示解析不再适用。";
 }
 
 const REGENERATED_STEMS = new Set([
