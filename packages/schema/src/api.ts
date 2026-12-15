@@ -1157,6 +1157,7 @@ export type FigureGenerateRequest = z.infer<typeof figureGenerateRequestSchema>;
 
 /** `POST /api/forms/:id/figure/render` 的请求（P51）：按确定性 spec 与标注直接重渲染 SVG。 */
 export const figureRenderRequestSchema = z.object({
+  stemOverride: z.string().trim().min(1).max(LIMITS.titleMax).optional(),
   baseVersionId: z.string().min(1).max(64),
   itemId: z.string().min(1).max(64),
   spec: figureSpecSchema,

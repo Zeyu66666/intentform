@@ -209,6 +209,8 @@ describe("figure-state 状态机与竞态保护", () => {
       "新替代文本",
     );
     expect(edited.phase.status).toBe("ready");
+    expect(startAdopting(edited)).toBeNull();
+    expect(startAdopting(updateDraftSpec(edited, M01_SPEC))).not.toBeNull();
 
     const rerenderReq = startFigureRequest(edited, "", "rerender");
     expect(rerenderReq.state.phase.status).toBe("ready");

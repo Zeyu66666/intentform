@@ -30,6 +30,7 @@ import {
   loadFigureCandidate,
   receiveFigureOutcome,
   restoreFigureRecipe,
+  hasUnrenderedChanges,
   startAdopting,
   startFigureRequest,
   syncFigureContext,
@@ -223,6 +224,7 @@ export function FigurePanel({
     setMachine(started.state);
 
     const request: FigureRenderRequest = {
+      ...(stem.trim() ? { stemOverride: stem.trim() } : {}),
       baseVersionId,
       itemId,
       spec: protection?.spec ?? currentPhase.draftSpec,
@@ -250,6 +252,7 @@ export function FigurePanel({
     const safeRecipe = { ...savedRecipe, ...protectFigureAnswer(stem, savedRecipe.spec) };
     const trimmedAlt = safeRecipe.alt.trim();
     const request: FigureRenderRequest = {
+      ...(stem.trim() ? { stemOverride: stem.trim() } : {}),
       baseVersionId,
       itemId,
       spec: safeRecipe.spec,
@@ -567,6 +570,7 @@ function ReadyCandidateView({
     (item) => item.symbol.trim() !== "" || item.text.trim() !== "",
   );
   const specValidation = validateFigureSpec(draftSpec);
+  const needsPreview = hasUnrenderedChanges(phase);
   const busy = rerendering || adopting;
   const templateMeta = figureTemplateMetaOf(draftSpec);
 
@@ -701,10 +705,10 @@ function ReadyCandidateView({
           type="button"
           data-testid="figure-adopt"
           className={PRIMARY_BUTTON}
-          disabled={busy}
+          disabled={busy || needsPreview || !specValidation.ok}
           onClick={onAdopt}
         >
-          {adopting ? "导出上传中…" : "采用配图"}
+          {adopting ? "导出上传中…" : needsPreview ? "请先更新预览" : "采用配图"}
         </button>
         <button
           type="button"

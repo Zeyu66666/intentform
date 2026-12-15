@@ -453,7 +453,7 @@ export function createFigureRenderHandler(
 
     await renderDeterministicSpec(ctx, executor, form.teacher_id, {
       spec: parsed.data.spec,
-      stem: item.title,
+      stem: parsed.data.stemOverride ?? item.title,
       alt: parsed.data.alt,
       legend: parsed.data.legend,
       annotations: parsed.data.annotations,

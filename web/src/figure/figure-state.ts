@@ -298,7 +298,7 @@ export function restoreFigureRecipe(
     phase: {
       status: "ready",
       candidate: rendered,
-      draftSpec: recipe.spec,
+      draftSpec: rendered.spec,
       draftAlt: recipe.alt,
       draftLegend: recipe.legend,
       draftAnnotations: recipe.annotations,
@@ -369,12 +369,19 @@ export function updateDraftAnnotations(
   };
 }
 
+/** 预览的 SVG 与拟保存的参数必须来自同一版。文字标注单独栅格化，不依赖重绘。 */
+export function hasUnrenderedChanges(phase: Extract<FigurePhase, { status: "ready" }>): boolean {
+  // 候选、编辑草稿由同一份已解析的模板创建，编辑只替换属性，恢复时以实际渲染的参数为准。
+  return JSON.stringify(phase.draftSpec) !== JSON.stringify(phase.candidate.spec);
+}
+
 export function startAdopting(
   state: FigureMachineState,
 ): { readonly state: FigureMachineState; readonly requestId: number } | null {
   if (state.phase.status !== "ready" || state.phase.adopting || state.phase.rerendering) {
     return null;
   }
+  if (hasUnrenderedChanges(state.phase)) return null;
   const requestId = state.requestId + 1;
   return {
     requestId,
