@@ -1,14 +1,16 @@
 import { compareExplicitFill, type FillMode } from "./fill-comparison.ts";
+import { missingPositiveSign, signRule, withoutSignRestriction } from "./fill-sign.ts";
+export { missingPositiveSign } from "./fill-sign.ts";
 
 /** 保留 v10 缺省判分的原始决策，按实际命中的版本回放。 */
 export function suggestLegacyFillModes(title: string, answers: readonly string[]): FillMode[] {
   return answers.map(answer => basicFillMode(title, answer, answers.length));
 }
 
-function basicFillMode(title: string, a: string, count: number): FillMode {
+function basicFillMode(title: string, a: string, count: number, requireSign?: boolean): FillMode {
   const restricted = /保留|小数(?:点后|位)|精确到|有效数字|近似值|化简|最简分数|科学[计记]数|按.{0,8}格式|必须(?:为|是|写成)|编号|序号|代码|位数|几位数|整数形式|(?:只能|须|仅|要求|统一)(?:用|填|写)?(?:分数|小数)|小数形式|分数形式|只填整数|不要(?:用|写)?(?:分数|小数)|不允许|不得|禁止/u.test(title);
   const numeric = /数值|填数|计算|多少|为\s*[_＿]|等于\s*[_＿]|[=＝][$]?\s*[_＿]|速度|位移|路程|电流|电压|电阻|质量|长度|温度|坐标|距离|面积|时间|最[大小]值|比值/u.test(title);
-  const signRequired = /带.{0,4}(?:正负号|符号|正号)|写.{0,3}正负号|正数.{0,8}[+＋]/u.test(title);
+  const signRequired = requireSign ?? /带.{0,4}(?:正负号|符号|正号)|写.{0,3}正负号|正数.{0,8}[+＋]/u.test(title);
   if (restricted || /时间[点时]|时刻|钟表|比分|日期|邮编/u.test(title)) return "text";
   if (/比/u.test(title) && compareExplicitFill(a, a, "ratio")) {
     if (/最简/u.test(title)) return compareExplicitFill(a, a, "simplestRatio") ? "simplestRatio" : "text";
@@ -30,7 +32,7 @@ const FIXED_UNIT = /(?:单位(?:均|都)?(?:为|是|用|统一|取|[：:])|(?:�
 const CONVERT = /允许.{0,6}(?:换算|不同单位)|可(?:以)?(?:使用|换算成|换用)(?:其他|其它|不同|等值)单位/u;
 const FORBID = /禁止|不得|不(?:能|允许|可)|必须.{0,5}位小数|保留|精确到|有效数字|只填整数|编号|序号|代码|科学[记计]数/u;
 
-const FORMAT_WORD = /单位|换算|分数|小数|正负号|正号|带符号|根式|整数比|有效数字|精确到|只填|数值|保留|格式|编号|序号|代码/u;
+const FORMAT_WORD = /单位|换算|分数|小数|正负号|正号|正数.{0,10}[+＋]|带符号|根式|整数比|有效数字|精确到|只填|数值|保留|格式|编号|序号|代码/u;
 const SHARED_RULE = /(?:各|每|所有|两|三|四|全部|这几)(?:个)?空|均(?:要|须|可|用|填|写|带|需|保留)|一律|统一/u;
 
 /** 只拆明确写明第几空的要求和紧跟空格的括注。其余文字按全题要求处理。 */
@@ -71,19 +73,6 @@ export function fillInstructionsByBlank(title: string, count: number): readonly 
   });
   if (!local.size) return shared();
   return Array.from({ length: count }, (_, i) => [common, ...(local.get(i) ?? [])].join("。"));
-}
-
-/** 明确要求正数写出正号时，未带正号的标准答案本身也需要教师检查。 */
-export function missingPositiveSign(instruction: string, answer: string, count: number): boolean {
-  if (!compareExplicitFill(answer, answer, "decimal")) return false;
-  const number = /^\s*\$?\s*(\d+(?:\.\d*)?|\.\d+)/u.exec(answer)?.[1];
-  if (!number || !/[1-9]/u.test(number)) return false;
-  if (/(?:无须|无需|不用|不必|不要|禁止|不带|可不|不要求|可省略).{0,5}(?:正号|正负号|符号)|正号.{0,4}(?:省略|可选)/u.test(instruction)) return false;
-  const sign = /(?:带|写|标|加|含).{0,4}(?:正负号|正号|符号)|正数.{0,8}[+＋]/u;
-  if (!sign.test(instruction)) return false;
-  if (count === 1) return true;
-  // “位移带符号”不能推断路程也要正号。多空只处理明确逐空或整组要求。
-  return /(?:各空|每空|两空|所有空|均|都|第\s*[一二三四五六七八九十\d]+\s*空|按正方向).{0,9}(?:正负号|正号|符号)|(?:正负号|正号|符号).{0,6}填空/u.test(instruction);
 }
 
 type FractionRule = "noFraction" | "precision" | "rational" | "reducedRational";
@@ -129,6 +118,11 @@ export interface FillModeCorrection {
 
 /** 只收紧模型给出的过宽规则。编辑旧题时只提示，判分永远读快照里的模式。 */
 export function fillModeCorrection(title: string, answer: string, mode: FillMode): FillModeCorrection | undefined {
+  if ((mode === "decimal" || mode === "quantity" || mode === "rational" || mode === "reducedRational") &&
+      signRule(title) === "required" && compareExplicitFill(answer,answer,"signedDecimal")) {
+    return { mode: /保留|精确到|有效数字/u.test(title) ? "text" : "signedDecimal",
+      reason: "题干要求写出正负号，请核对这空的判分方式" };
+  }
   if (mode === "radical" && SIMPLE_ROOT.test(title)) {
     return { mode: compareExplicitFill(answer,answer,"simplestRadical") ? "simplestRadical" : "text",
       reason: "题干要求最简根式，当前方式也接受未化简的根式" };
@@ -139,8 +133,7 @@ export function fillModeCorrection(title: string, answer: string, mode: FillMode
   }
   if (mode === "quantity" && FIXED_UNIT.test(title) && compareExplicitFill(answer,answer,"decimal") &&
       (!CONVERT.test(title) || /禁止|不得|不允许|不可/u.test(title))) {
-    const signed = /带.{0,4}(?:正负号|符号|正号)|写.{0,3}正负号/u.test(title);
-    return { mode: signed && compareExplicitFill(answer,answer,"signedDecimal") ? "signedDecimal" : "decimal",
+    return { mode: "decimal",
       reason: "题干指定了单位，当前方式也接受换算后的单位" };
   }
   return undefined;
@@ -150,7 +143,10 @@ export function suggestFillModes(title: string, answers: readonly string[]): Fil
   return fillInstructionsByBlank(title, answers.length).map((instruction, i) => {
     const a = answers[i] ?? "";
     if (missingPositiveSign(instruction, a, answers.length)) return "text";
-    const mode = basicFillMode(instruction, a, answers.length);
+    const sign = signRule(instruction);
+    if (sign === "omit") return "text";
+    const mode = basicFillMode(withoutSignRestriction(instruction), a, answers.length, sign === "required");
+    if (sign === "required" && (mode === "signedDecimal" || mode === "text")) return mode;
     if (fractionRule(instruction) === "noFraction" && (mode === "rational" || MIXED_FRACTION.test(instruction))) return "text";
     if (!FORBID.test(instruction) && !/^[$]?[+-]?0\d/u.test(a.trim())) {
       if (SIMPLE_ROOT.test(instruction) && compareExplicitFill(a,a,"simplestRadical")) return "simplestRadical";

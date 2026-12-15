@@ -1740,6 +1740,7 @@ it("用三门样卷验证 v11 按题意纠正过宽的模型判分，实际命�
   const base = { type:"fill",score:6,bloom:"apply",knowledgePoint:"kp_math" };
   const items = [
     { ...base, id:"units",title:"速度为 ____（允许单位换算），位移为 ____（单位为 m）",answer:["36 km/h","5 m"],fillModes:["quantity","quantity"] },
+    { ...base, id:"sign",title:"位移为 ____，正号不可省略",answer:["+5 m"],fillModes:["decimal"] },
     { ...base, id:"geo",title:"则 AC = ____。（结果化为最简根式）",answer:["2\\sqrt{3}"],fillModes:["radical"] },
     { ...base, id:"phy",title:"位移与路程的单位均为 m，位移必须带正负号。____、____",answer:["-2 m","14 m"],fillModes:["quantity","quantity"] },
     { ...base, id:"avg",title:"求平均数 ____，可写成小数或最简分数", answer:["83.6"],fillModes:["rational"] },
@@ -1748,7 +1749,7 @@ it("用三门样卷验证 v11 按题意纠正过宽的模型判分，实际命�
   const delta = items.map(i => JSON.stringify(i)).join("\n");
   const events = await collect({ config:MOCK_CONFIG,source:scriptedSource([delta]) },"数学测验");
   expect(events.filter(e=>e.type==="field").map(e=>e.node)).toMatchObject([
-    {fillModes:["quantity","decimal"]},
+    {fillModes:["quantity","decimal"]}, {fillModes:["signedDecimal"]},
     {fillModes:["simplestRadical"]},{fillModes:["signedDecimal","decimal"]},{fillModes:["reducedRational"]},{fillModes:["text"]},
   ]);
   const source: DeltaSource = {
