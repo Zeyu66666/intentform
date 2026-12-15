@@ -19,13 +19,16 @@ tags = ["key", "llm"]
 [[rules]]
 id = "cn-mobile"
 description = "中国大陆手机号（评审要求：真实手机号不得入库）"
-regex = '''(?<!\d)1[3-9]\d{9}(?!\d)'''
+# RE2 不支持前后查找。捕获边界内的号码本身。
+regex = '''(^|[^0-9])(1[3-9][0-9]{9})($|[^0-9])'''
+secretGroup = 2
 tags = ["pii"]
 
 [[rules]]
 id = "cn-id-card"
 description = "中国大陆身份证号"
-regex = '''(?<!\d)\d{17}[\dXx](?!\d)'''
+regex = '''(^|[^0-9])([0-9]{17}[0-9Xx])($|[^0-9])'''
+secretGroup = 2
 tags = ["pii"]
 
 [allowlist]
