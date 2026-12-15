@@ -589,7 +589,7 @@ describe("generateForm · P45 答案独立核对", () => {
       itemType: "single",
       verdict: "disagree",
       suggestedAnswer: "a",
-      reason: "3×4=12，应选选项 a",
+      reason: "每袋有 3 个球，4 袋共有 3×4=12 个球。",
     });
 
     const summaryThinking = bodies.find(

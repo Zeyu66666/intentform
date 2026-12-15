@@ -243,8 +243,17 @@ describe("verifyFormAnswers · mock 模式", () => {
       itemType: "single",
       verdict: "disagree",
       suggestedAnswer: "a",
-      reason: "3×4=12，应选选项 a",
+      reason: "每袋有 3 个球，4 袋共有 3×4=12 个球。",
     });
+  });
+
+  it("自编题即使使用演示题的编号，也不会套上演示答案或解析", async () => {
+    const config = resolveLlmRuntimeConfig("mock", {}, {});
+    const result = await verifyFormAnswers({ config }, [{
+      type:"single",id:MOCK_DISPUTED_LINE_ID,title:"选出英语单词 apple 的意思。",required:true,
+      options:[{id:"a",text:"香蕉"},{id:"b",text:"苹果"}],answer:"b",
+    }]);
+    expect(result.results[0]).toEqual({id:MOCK_DISPUTED_LINE_ID,itemType:"single",verdict:"agree"});
   });
 
   it("没有带答案的客观题时直接返回全 0 摘要", async () => {
@@ -575,8 +584,8 @@ describe("verifyFormAnswers · 先推导后落答案与结论自洽拦截（#4�
       verdict: "unsure",
     });
     expect(outcome.results[0]).not.toHaveProperty("suggestedAnswer");
-    expect(outcome.results[0]?.reason).toContain("自洽校验");
-    expect(outcome.results[0]?.reason).toContain("已降级为存疑");
+    expect(outcome.results[0]?.reason).toContain("请核对");
+    expect(outcome.results[0]?.reason).toContain("选项 B");
   });
 
   it("填空与数值题：显式最终答案高置信纠偏，裸等式冲突则降级 unsure 不产出矛盾建议", async () => {
@@ -729,11 +738,14 @@ describe("verifyFormAnswers · 先推导后落答案与结论自洽拦截（#4�
     const byId = new Map(outcome.results.map((item) => [item.id, item]));
     expect(byId.get("q_verify_check")?.verdict).toBe("agree");
 
+    expect(byId.get("q_opt_pos")?.reason).toContain("选项 B");
+    expect(byId.get("q_opt_pos")?.reason).toContain("选项 C");
+    expect(byId.get("q_opt_pos")?.reason).not.toMatch(/opt_two|opt_three|落盘|自洽|降级/u);
     for (const id of ["q_opt_pos", "q_multi_only", "q_unit_num"] as const) {
       const result = byId.get(id);
       expect(result?.verdict).toBe("unsure");
       expect(result).not.toHaveProperty("suggestedAnswer");
-      expect(result?.reason).toContain("自洽校验");
+      expect(result?.reason).toContain("请核对");
     }
   });
 
@@ -839,11 +851,13 @@ describe("verifyFormAnswers · 先推导后落答案与结论自洽拦截（#4�
     expect(byId.get("q_r3_hypo_num")?.verdict).toBe("agree");
     expect(byId.get("q_r3_hypo_opt")?.verdict).toBe("agree");
 
+    expect(byId.get("q_r3_scrambled")?.reason).toContain("选项顺序");
+    expect(byId.get("q_r3_scrambled")?.reason).not.toMatch(/错位|位置歧义|内部|ID/u);
     for (const id of ["q_r3_scrambled", "q_r3_unit_fill", "q_r3_unit_single"] as const) {
       const result = byId.get(id);
       expect(result?.verdict).toBe("unsure");
       expect(result).not.toHaveProperty("suggestedAnswer");
-      expect(result?.reason).toContain("自洽校验");
+      expect(result?.reason).toContain("请核对");
     }
   });
 
@@ -1144,7 +1158,7 @@ describe("verifyFormAnswers · 先推导后落答案与结论自洽拦截（#4�
       const res = byId.get(id);
       expect(res?.verdict).toBe("unsure");
       expect(res).not.toHaveProperty("suggestedAnswer");
-      expect(res?.reason).toContain("自洽校验");
+      expect(res?.reason).toContain("请核对");
     }
   });
 
@@ -1189,7 +1203,7 @@ describe("verifyFormAnswers · 先推导后落答案与结论自洽拦截（#4�
       const res = byId.get(id);
       expect(res?.verdict).toBe("unsure");
       expect(res).not.toHaveProperty("suggestedAnswer");
-      expect(res?.reason).toContain("自洽校验");
+      expect(res?.reason).toContain("请核对");
     }
   });
 

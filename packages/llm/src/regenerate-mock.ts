@@ -104,7 +104,7 @@ export function mockRegenerateTarget(
           { id: "c", text: "$4$" },
           { id: "d", text: "$5$" },
         ],
-        explanation: "直接代入 $x=1$ 得 $f(1)=1-2+3=2$，对应选项 a。",
+        explanation: "直接代入 $x=1$ 得 $f(1)=1-2+3=2$。",
         answer: "a",
       });
     case "multi":
@@ -121,7 +121,7 @@ export function mockRegenerateTarget(
           { id: "b", text: "最小值为 $-4$" },
           { id: "c", text: "在 $(0,+\\infty)$ 上单调递减" },
         ],
-        explanation: "偶函数关于 $y$ 轴对称且在 $x=0$ 处取最小值 $-4$，故正确选项为 a、b。",
+        explanation: "因为 $g(-x)=g(x)$，图像关于 $y$ 轴对称。由 $x^2\\ge 0$ 可知，函数在 $x=0$ 处取最小值 $-4$。当 $x>0$ 时，函数随 $x$ 增大而增大。",
         answer: ["a", "b"],
       });
     case "fill":

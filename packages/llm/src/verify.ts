@@ -15,6 +15,8 @@ import {
   compareMultiAnswer,
   compareNumberAnswer,
   compareSingleAnswer,
+  optionLetter,
+  readableChoiceReason,
   splitFillInput,
   type AnswerDisputePayload,
   type AutoGradedType,
@@ -1518,6 +1520,13 @@ export function extractExplicitFinalNumber(
   return undefined;
 }
 
+function printedLetters(options: readonly ChoiceOption[]) {
+  return (...ids: readonly string[]) => ids.map(id => {
+    const index = options.findIndex(option => option.id === id);
+    return index < 0 ? "未列出的选项" : optionLetter(index);
+  }).join("、");
+}
+
 /** 检查单选题的推导文本与候选答案是否自洽。 */
 export function checkSingleSelfConsistency(
   options: readonly ChoiceOption[],
@@ -1527,12 +1536,13 @@ export function checkSingleSelfConsistency(
 ): SelfConsistencyOutcome<string> {
   if (text === undefined || text.trim() === "") return { status: "consistent" };
 
+  const letters = printedLetters(options);
   const explicitOption = extractExplicitSingleOptionRef(text, options);
   if (explicitOption.kind === "multiple_conflict") {
     if (mode === "generate") return { status: "consistent" };
     return {
       status: "conflict",
-      note: `推导末尾出现多个冲突选项结论（${explicitOption.ids.join("/")}）`,
+      note: `解题过程给出了不同的选项 ${letters(...explicitOption.ids)}`,
     };
   }
   if (explicitOption.kind === "unique") {
@@ -1545,7 +1555,7 @@ export function checkSingleSelfConsistency(
         return {
           status: "corrected",
           corrected: res.id,
-          note: `推导末尾明确指向选项 ${res.id}，与原落盘答案 ${candidate} 冲突`,
+          note: `解题过程选的是选项 ${letters(res.id)}，答案却选了选项 ${letters(candidate)}`,
         };
       case "ambiguous": {
         const hitsEither =
@@ -1556,13 +1566,13 @@ export function checkSingleSelfConsistency(
             ? { status: "consistent" }
             : {
                 status: "conflict",
-                note: `选项内部 ID（${res.byId}）与显示位置（${res.byPosition}）错位，且原答案 ${candidate} 均不命中`,
+                note: `解析中的字母与试卷的选项顺序不符，无法确认选项 ${letters(candidate)} 是否正确`,
               };
         }
         // verify 侧遇到显示字母与内部 ID 错位歧义时，绝不放行可能误导的建议答案，降级 unsure
         return {
           status: "conflict",
-          note: `选项显示字母与内部 ID 错位歧义（按 ID 为 ${res.byId}，按位置为 ${res.byPosition}）`,
+          note: `解析中的字母与试卷的选项顺序不符，无法确定指的是选项 ${letters(res.byId)} 还是 ${letters(res.byPosition)}`,
         };
       }
       case "position_only":
@@ -1572,7 +1582,7 @@ export function checkSingleSelfConsistency(
         }
         return {
           status: "conflict",
-          note: `推导末尾指向选项 ${res.id}，与原答案 ${candidate} 冲突`,
+          note: `解题过程选的是选项 ${letters(res.id)}，答案却选了选项 ${letters(candidate)}`,
         };
       default:
         return assertNever(res);
@@ -1620,13 +1630,13 @@ export function checkSingleSelfConsistency(
           return {
             status: "corrected",
             corrected: matched.id,
-            note: `推导明确结论为 ${formatExtractedNumber(finalNum)}（对应选项 ${matched.id}），与原选项单位冲突`,
+            note: `计算结果为 ${formatExtractedNumber(finalNum)}，对应选项 ${letters(matched.id)}，与选项 ${letters(candidate)} 的单位不同`,
           };
         }
       }
       return {
         status: "conflict",
-        note: `推导结论为 ${formatExtractedNumber(finalNum)}，与候选选项 ${candidate}（${candidateOpt?.text ?? ""}）单位冲突`,
+        note: `计算结果为 ${formatExtractedNumber(finalNum)}，与选项 ${letters(candidate)}（${candidateOpt?.text ?? ""}）的单位不同`,
       };
     }
   }
@@ -1645,14 +1655,14 @@ export function checkSingleSelfConsistency(
       return {
         status: "corrected",
         corrected: matched.id,
-        note: `推导明确结论为 ${formatExtractedNumber(finalNum)}（对应选项 ${matched.id}），与原答案 ${candidate} 冲突`,
+        note: `计算结果为 ${formatExtractedNumber(finalNum)}，对应选项 ${letters(matched.id)}，答案却选了选项 ${letters(candidate)}`,
       };
     }
   }
   if (candidateNum !== undefined && Math.abs(candidateNum.value - finalNum.value) > 1e-6) {
     return {
       status: "conflict",
-      note: `推导结论为 ${formatExtractedNumber(finalNum)}，与候选选项 ${candidate}（${candidateOpt?.text ?? ""}）矛盾`,
+      note: `计算结果为 ${formatExtractedNumber(finalNum)}，与选项 ${letters(candidate)}（${candidateOpt?.text ?? ""}）不符`,
     };
   }
 
@@ -1668,6 +1678,7 @@ export function checkMultiSelfConsistency(
 ): SelfConsistencyOutcome<readonly string[]> {
   if (text === undefined || text.trim() === "") return { status: "consistent" };
 
+  const letters = printedLetters(options);
   // 先查多选题单项排他结论（如「故只选 B」「仅选 B」「只有 B 正确」）
   const exclusiveSingle = extractExclusiveSingleOptionRef(text, options);
   if (exclusiveSingle !== undefined) {
@@ -1678,7 +1689,7 @@ export function checkMultiSelfConsistency(
       if (mode === "generate" && hitsEither) return { status: "consistent" };
       return {
         status: "conflict",
-        note: `推导末尾仅指向单一选项且存在 ID/位置错位歧义（${exclusiveSingle.byId}/${exclusiveSingle.byPosition}）`,
+        note: `解析只选了一项，但字母与选项顺序不符，无法确定指的是选项 ${letters(exclusiveSingle.byId)} 还是 ${letters(exclusiveSingle.byPosition)}`,
       };
     }
     if (compareMultiAnswer(candidate, [exclusiveSingle.id])) {
@@ -1686,7 +1697,7 @@ export function checkMultiSelfConsistency(
     }
     return {
       status: "conflict",
-      note: `推导末尾仅指向单一选项 ${exclusiveSingle.id}，与多选答案 ${candidate.join(",")} 冲突`,
+      note: `解题过程只选了选项 ${letters(exclusiveSingle.id)}，与答案 ${letters(...candidate)} 不符`,
     };
   }
 
@@ -1700,12 +1711,12 @@ export function checkMultiSelfConsistency(
         ? { status: "consistent" }
         : {
             status: "conflict",
-            note: `多选选项内部 ID 与显示位置错位，且原答案 ${candidate.join(",")} 均不命中`,
+            note: `解析中的字母与试卷的选项顺序不符，无法确认答案 ${letters(...candidate)} 是否正确`,
           };
     }
     return {
       status: "conflict",
-      note: `多选选项显示字母与内部 ID 错位歧义（按 ID 为 ${explicitOpts.byIds.join(",")}，按位置为 ${explicitOpts.byPositions.join(",")}）`,
+      note: `解析中的字母与试卷的选项顺序不符，无法确定指的是 ${letters(...explicitOpts.byIds)} 还是 ${letters(...explicitOpts.byPositions)}`,
     };
   }
   if (explicitOpts.kind === "resolved" && !compareMultiAnswer(candidate, explicitOpts.ids)) {
@@ -1713,13 +1724,13 @@ export function checkMultiSelfConsistency(
       return {
         status: "corrected",
         corrected: explicitOpts.ids,
-        note: `推导末尾明确指向选项 ${explicitOpts.ids.join(",")}，与原答案 ${candidate.join(",")} 冲突`,
+        note: `解析选了 ${letters(...explicitOpts.ids)}，与答案 ${letters(...candidate)} 不符`,
       };
     }
     if (mode === "verify") {
       return {
         status: "conflict",
-        note: `推导末尾指向选项 ${explicitOpts.ids.join(",")}，与原答案 ${candidate.join(",")} 冲突`,
+        note: `解析选了 ${letters(...explicitOpts.ids)}，与答案 ${letters(...candidate)} 不符`,
       };
     }
   }
@@ -1853,15 +1864,18 @@ export function checkNumberSelfConsistency(
 }
 
 function appendConflictReason(base: string | undefined, note: string): string {
-  const suffix = `（自洽校验：${note}，已降级为存疑）`;
-  return base === undefined || base === "" ? suffix : `${base}${suffix}`;
+  const message = note + "，请核对。";
+  return base?.trim() ? base.trim() + "\n" + message : message;
 }
 
 function evaluateObjectiveItem(
   item: AnsweredObjectiveItem,
   entry: ParsedSolverEntry | undefined,
 ): VerifyItemResult {
-  const reasonPart = entry?.reason === undefined ? {} : { reason: entry.reason };
+  // 原始推导仍用于核对，显示时只把可确认的选项编号转为卷面字母。
+  const reason = entry?.reason && (item.type === "single" || item.type === "multi")
+    ? readableChoiceReason(item.options, entry.reason) : entry?.reason;
+  const reasonPart = reason === undefined ? {} : { reason };
   if (entry === undefined || entry.verdict === "unsure") {
     return { id: item.id, itemType: item.type, verdict: "unsure", ...reasonPart };
   }
@@ -1882,7 +1896,7 @@ function evaluateObjectiveItem(
           id: item.id,
           itemType: "single",
           verdict: "unsure",
-          reason: appendConflictReason(entry.reason, consistency.note),
+          reason: appendConflictReason(reason, consistency.note),
         };
       }
       const candidate = consistency.status === "corrected" ? consistency.corrected : rawCandidate;
@@ -1909,7 +1923,7 @@ function evaluateObjectiveItem(
           id: item.id,
           itemType: "multi",
           verdict: "unsure",
-          reason: appendConflictReason(entry.reason, consistency.note),
+          reason: appendConflictReason(reason, consistency.note),
         };
       }
       const candidate = consistency.status === "corrected" ? consistency.corrected : rawCandidate;
@@ -1935,7 +1949,7 @@ function evaluateObjectiveItem(
           id: item.id,
           itemType: "fill",
           verdict: "unsure",
-          reason: appendConflictReason(entry.reason, consistency.note),
+          reason: appendConflictReason(reason, consistency.note),
         };
       }
       const candidate = consistency.status === "corrected" ? consistency.corrected : rawCandidate;
@@ -1967,7 +1981,7 @@ function evaluateObjectiveItem(
           id: item.id,
           itemType: "number",
           verdict: "unsure",
-          reason: appendConflictReason(entry.reason, consistency.note),
+          reason: appendConflictReason(reason, consistency.note),
         };
       }
       const candidate = consistency.status === "corrected" ? consistency.corrected : rawCandidate;
@@ -2035,12 +2049,15 @@ function summarizeVerifyResults(results: readonly VerifyItemResult[]): VerifySum
 }
 
 function mockSolverLineFor(item: AnsweredObjectiveItem): string {
-  if (item.id === MOCK_DISPUTED_LINE_ID) {
+  if (item.id === MOCK_DISPUTED_LINE_ID && item.type === "single" &&
+      item.title === "每袋有 3 个球，4 袋共有多少个球？" && item.options.length === 2 &&
+      item.options.some(opt => opt.id === "a" && opt.text === "12") &&
+      item.options.some(opt => opt.id === "b" && opt.text === "7")) {
     return `${JSON.stringify({
       id: item.id,
       verdict: "solved",
       answer: "a",
-      reason: "3×4=12，应选选项 a",
+      reason: "每袋有 3 个球，4 袋共有 3×4=12 个球。",
     })}\n`;
   }
   switch (item.type) {
