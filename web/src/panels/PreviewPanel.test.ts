@@ -63,6 +63,21 @@ function render(overrides: Partial<PreviewPanelProps> = {}): string {
 }
 
 describe("PreviewPanel", () => {
+  it("教师可按问题题目定位，学生、问卷和生成中隐藏审题提示", () => {
+    const node: FormItem = {
+      id: "q_rubric", type: "short", score: 8, required: true,
+      title: "列式解答", explanation: "评分要点：建模（3分），计算（6分）", maxLength: 400,
+    };
+    const fields = [{ seq: 1, index: 0, node, tMs: 100 }];
+    const html = render({ fields, status: "done" });
+    expect(html).toContain("quiz-review-q_rubric");
+    expect(html).toContain("评分点合计 9 分");
+    expect(html).toContain('data-needs-review="q_rubric"');
+    for (const safe of [render({ fields, mode: "fill" }), render({ fields, kind: "survey" }), render({ fields, status: "streaming" })]) {
+      expect(safe).not.toContain("quiz-review");
+      expect(safe).not.toContain("评分点合计");
+    }
+  });
   it("空态只保留精简文案，不出现冗余状态提示", () => {
     const markup = render();
     expect(markup).toContain("暂无题目");
@@ -655,5 +670,76 @@ describe("PreviewPanel", () => {
     });
     expect(editAfterScore).toContain('data-testid="preview-figure-card-q_kp_edit"');
     expect(editAfterScore).toContain("材料：已配图");
+  });
+
+  it("A2：教师视角在中断残卷与完成态展示缺题补齐栏和单题重生成按钮；流式进行中与学生视角严格隐藏", () => {
+    const blueprint: FormBlueprint = {
+      title: "高三数学测验",
+      kind: "quiz",
+      sections: [{ title: "一、单项选择题", count: 2 }],
+      totalCount: 2,
+      typeMix: { single: 2 },
+      totalScore: 10,
+      knowledgePoints: [{ id: "kp_a", name: "知识点A" }],
+    };
+
+    const errorPartialEdit = render({
+      mode: "edit",
+      status: "error",
+      fields: SAMPLE_FIELDS,
+      blueprint,
+      missingNumbers: [2],
+      backfillStatus: { status: "idle" },
+      onBackfillMissing: () => undefined,
+      onRegenerateItem: () => undefined,
+    });
+    expect(errorPartialEdit).toContain('data-testid="blueprint-compare"');
+    expect(errorPartialEdit).toContain('data-testid="preview-backfill-bar"');
+    expect(errorPartialEdit).toContain('data-testid="preview-backfill-missing"');
+    expect(errorPartialEdit).toContain("补齐缺失的 1 题");
+    expect(errorPartialEdit).toContain('data-testid="preview-regenerate-q_verify_demo"');
+    expect(errorPartialEdit).toContain("重生成本题");
+
+    const studentFill = render({
+      mode: "fill",
+      status: "error",
+      fields: SAMPLE_FIELDS,
+      errors: new Map([
+        [
+          0,
+          {
+            seq: 9,
+            index: 0,
+            id: "q_verify_demo",
+            codes: ["E_SCHEMA_SHAPE"],
+            raw: "bad",
+            resolvedBySeq: null,
+          },
+        ],
+      ]),
+      blueprint,
+      missingNumbers: [2],
+      backfillStatus: { status: "idle" },
+      onBackfillMissing: () => undefined,
+      onRegenerateItem: () => undefined,
+    });
+    expect(studentFill).not.toContain('data-testid="blueprint-compare"');
+    expect(studentFill).not.toContain('data-testid="preview-backfill-bar"');
+    expect(studentFill).not.toContain('data-testid="preview-regenerate-q_verify_demo"');
+    expect(studentFill).not.toContain("重生成本题");
+    expect(studentFill).not.toContain("校验未通过");
+    expect(studentFill).not.toContain("E_SCHEMA_SHAPE");
+
+    const streamingEdit = render({
+      mode: "edit",
+      status: "streaming",
+      fields: SAMPLE_FIELDS,
+      blueprint,
+      missingNumbers: [2],
+      onBackfillMissing: () => undefined,
+      onRegenerateItem: () => undefined,
+    });
+    expect(streamingEdit).not.toContain('data-testid="preview-backfill-bar"');
+    expect(streamingEdit).not.toContain('data-testid="preview-regenerate-q_verify_demo"');
   });
 });

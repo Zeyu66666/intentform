@@ -20,6 +20,7 @@ import type { ReactNode } from "react";
 
 import {
   LIMITS,
+  reviewQuizItems,
   type FigureRecipeRecord,
   type FormDetailResponse,
   type FormItem,
@@ -30,6 +31,7 @@ import { createHttpClient, type ApiFailure } from "../api/http";
 import { createTeacherApi } from "../api/teacher";
 import { findMissingFigureItems, type BatchItemResult } from "../figure/batch";
 import { Link } from "../Link";
+import { QuizReview } from "../panels/QuizReview";
 import { ItemEditor } from "./ItemEditor";
 import { MissingFigureBatchPanel } from "./MissingFigureBatchPanel";
 import { SuggestBox } from "./SuggestBox";
@@ -183,6 +185,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
   // 预览用哪份 Schema：`applyPatch()` 成功时用它的输出（已补默认值），
   // 失败时回落到原始 Schema——不能让一次非法输入把整个列表清空。
   const preview = plan.ok ? plan.preview : edit.schema;
+  const review = preview.meta.kind === "quiz" ? reviewQuizItems(preview.items) : undefined;
   const selected = resolveSelection(preview, edit.selectedItemId);
   // 上移/下移的落点在这里算一次，面板只负责按 null 禁用按钮。
   const targets = selected === null ? { up: null, down: null } : moveTargets(preview.items, selected.id);
@@ -528,6 +531,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
                           <span>{TYPE_LABELS[item.type]}</span>
                         </>
                       )}
+                      {review?.has(item.id) && <span className="text-accent">待复核</span>}
                       {score === undefined ? null : (
                         <span className="ml-auto tabular-nums text-muted">{`${String(score)} 分`}</span>
                       )}
@@ -589,6 +593,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
                   });
                 }}
               />
+              <QuizReview issues={review?.get(selected.id)} itemId={selected.id} />
               <ItemEditor
                 key={selected.id}
                 item={selected}

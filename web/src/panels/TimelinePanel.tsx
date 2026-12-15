@@ -17,6 +17,12 @@ export interface TimelinePanelProps {
   readonly state: GenerateState;
   readonly onRetry?: () => void;
   readonly retryLabel?: string;
+  /** A2：中断但已有部分题目时，提供直接补齐缺失题目的快捷入口。 */
+  readonly missingCount?: number;
+  readonly backfilling?: boolean;
+  readonly onBackfillMissing?: () => void;
+  /** P1-4：原流中断后已通过缺题补齐恢复完整时，展示「已补齐」状态，不误导为仍失败。 */
+  readonly recoveredComplete?: boolean;
 }
 
 const STATUS_LABEL: Record<RunStatus, string> = {
@@ -35,14 +41,24 @@ const STATUS_CLASS: Record<RunStatus, string> = {
   cancelled: "text-muted",
 };
 
-export function TimelinePanel({ state, onRetry, retryLabel = "重试这次生成" }: TimelinePanelProps): JSX.Element {
+export function TimelinePanel({
+  state,
+  onRetry,
+  retryLabel = "重试这次生成",
+  missingCount = 0,
+  backfilling = false,
+  onBackfillMissing,
+  recoveredComplete = false,
+}: TimelinePanelProps): JSX.Element {
   const timeline = buildTimeline(state);
+  const statusLabel = recoveredComplete && state.status === "error" ? "已补齐" : STATUS_LABEL[state.status];
+  const statusClass = recoveredComplete && state.status === "error" ? "text-success" : STATUS_CLASS[state.status];
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex flex-wrap items-baseline gap-2 border-b border-line px-2 py-1">
         <h2 className="m-0 text-lg font-semibold">思考时间线</h2>
-        <span className={`text-xs ${STATUS_CLASS[state.status]}`}>{STATUS_LABEL[state.status]}</span>
+        <span data-testid="timeline-status" className={`text-xs ${statusClass}`}>{statusLabel}</span>
         <span className="ml-auto text-xs text-muted">
           {timeline.totalElapsedMs === null ? "—" : formatMs(timeline.totalElapsedMs)} · {timeline.appliedCount} 事件
         </span>
@@ -84,7 +100,25 @@ export function TimelinePanel({ state, onRetry, retryLabel = "重试这次生成
           </p>
         )}
 
-        {state.status === "error" && state.terminal?.kind === "error" && state.terminal.retryable && onRetry !== undefined ? (
+        {recoveredComplete && state.status === "error" ? (
+          <p data-testid="timeline-recovered" className="mt-2 mb-0 rounded-sm border border-success bg-bg px-2 py-1.5 text-xs text-success">
+            缺失题目已全部补齐，可直接保存草稿或在预览中单独调整题目。
+          </p>
+        ) : null}
+
+        {!recoveredComplete && state.status === "error" && missingCount > 0 && onBackfillMissing !== undefined ? (
+          <button
+            type="button"
+            data-testid="timeline-backfill"
+            disabled={backfilling}
+            className="mt-2 w-full rounded-sm bg-accent px-2 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50"
+            onClick={onBackfillMissing}
+          >
+            {backfilling ? "正在补齐缺题…" : `补齐缺失的 ${String(missingCount)} 题（保留已生成）`}
+          </button>
+        ) : null}
+
+        {!recoveredComplete && state.status === "error" && state.terminal?.kind === "error" && state.terminal.retryable && onRetry !== undefined ? (
           <button
             type="button"
             data-testid="timeline-retry"

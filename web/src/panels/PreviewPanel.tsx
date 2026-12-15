@@ -6,11 +6,13 @@
  * 所以"学生视角"不可能因为某个 props 传错而漏出答案。
  */
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import {
   ERROR_HINTS,
   resolveBlueprintItemBindings,
+  reviewQuizItems,
+  type FormKind,
   type BlueprintItemMismatch,
   type FormBlueprint,
   type FormItem,
@@ -30,6 +32,7 @@ import {
   summarizeBlueprintDiff,
   type PreviewMaterialNotice,
 } from "./blueprint-compare";
+import { QuizReview, reviewNext, revisionInstruction } from "./QuizReview";
 import { GeneratedItemEditor } from "./GeneratedItemEditor";
 import {
   extractDisputes,
@@ -48,8 +51,18 @@ export type ExplanationSyncStatus =
   | { readonly status: "fallback"; readonly message: string }
   | { readonly status: "error"; readonly message: string };
 
+export type BackfillStatus =
+  | { readonly status: "idle" }
+  | { readonly status: "loading" }
+  | { readonly status: "error"; readonly message: string };
+
+export type ItemRegenerateStatus =
+  | { readonly status: "loading" }
+  | { readonly status: "error"; readonly message: string };
+
 export interface PreviewPanelProps {
   readonly fields: readonly FieldEntry[];
+  readonly kind?: FormKind;
   readonly errors: ReadonlyMap<number, FieldErrorEntry>;
   readonly mode: PreviewMode;
   readonly status: RunStatus;
@@ -57,6 +70,14 @@ export interface PreviewPanelProps {
   readonly onModeChange: (mode: PreviewMode) => void;
   /** 发布前就地改题：只有教师视角可编辑。 */
   readonly onFieldChange?: (item: FormItem) => void;
+  /** A2 单题原地重生成（仅教师视角且非流式生成中展示）。 */
+  readonly onRegenerateItem?: (item: FormItem, instruction?: string) => void;
+  readonly regeneratingById?: Readonly<Record<string, ItemRegenerateStatus>>;
+  /** A2 蓝图缺题一键补齐（仅教师视角且非流式生成中展示）。 */
+  readonly missingNumbers?: readonly number[];
+  readonly collapsedSectionsHint?: boolean;
+  readonly backfillStatus?: BackfillStatus;
+  readonly onBackfillMissing?: () => void;
   /** P45 答案独立核对：未解决的争议（按题目 id 索引）。 */
   readonly disputes?: ReadonlyMap<string, DisputeNotice>;
   readonly onAcceptDispute?: (notice: DisputeNotice) => void;
@@ -85,12 +106,19 @@ const EMPTY_RESOLVED_IDS: ReadonlySet<string> = new Set();
 
 export function PreviewPanel({
   fields,
+  kind,
   errors,
   mode,
   status,
   objectives,
   onModeChange,
   onFieldChange,
+  onRegenerateItem,
+  regeneratingById,
+  missingNumbers,
+  collapsedSectionsHint,
+  backfillStatus,
+  onBackfillMissing,
   disputes,
   onAcceptDispute,
   onKeepDispute,
@@ -108,9 +136,12 @@ export function PreviewPanel({
     () => disputes ?? extractDisputes(fields, errors, EMPTY_RESOLVED_IDS),
     [disputes, fields, errors],
   );
-  // N-13：只在完成态 + 教师视角 + 有蓝图时对照；学生视角（fill）严禁展示蓝图与标准答案线索。
+  // N-13：在完成态或保留了部分题目的中断态 + 教师视角 + 有蓝图时对照；学生视角（fill）严禁展示蓝图与标准答案线索。
   const blueprintDiff = useMemo(() => {
-    if (status !== "done" || mode !== "edit" || blueprint === undefined || blueprint === null) {
+    const canCompare =
+      status === "done" ||
+      ((status === "error" || status === "cancelled") && fields.length > 0);
+    if (!canCompare || mode !== "edit" || blueprint === undefined || blueprint === null) {
       return null;
     }
     return summarizeBlueprintDiff(
@@ -118,6 +149,11 @@ export function PreviewPanel({
       fields.map((entry) => entry.node),
     );
   }, [status, mode, blueprint, fields]);
+  const showBackfillBar =
+    mode === "edit" &&
+    status !== "streaming" &&
+    onBackfillMissing !== undefined &&
+    (missingNumbers?.length ?? 0) > 0;
   const hasUnresolvedPositionGap = useMemo(
     () => hasUnresolvedPositionGapFromErrors(errors),
     [errors],
@@ -131,6 +167,28 @@ export function PreviewPanel({
       ),
     [fields, blueprint, hasUnresolvedPositionGap],
   );
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const visibleFigures = useMemo(() => {
+    const figures = new Map<string, PreviewFigureEntry>();
+    for (const { node } of fields) {
+      const figure = previewFigures?.[node.id];
+      if (!figure || figure.status === "removed") continue;
+      const binding = itemBindingById.get(node.id);
+      const spec = binding?.matched ? binding.spec : undefined;
+      if (figure.contentSignature === undefined || figure.contentSignature === figureContentSignatureOf(node, spec)) {
+        figures.set(node.id, figure);
+      }
+    }
+    return figures;
+  }, [fields, itemBindingById, previewFigures]);
+  const review = useMemo(() => {
+    if (mode !== "edit" || status === "streaming" || (kind ?? blueprint?.kind) === "survey") return null;
+    const figures = new Set<string>();
+    for (const [id, entry] of visibleFigures) {
+      if (entry.status === "ready" || entry.status === "loading") figures.add(id);
+    }
+    return reviewQuizItems(fields.map(({ node }) => node), { bindings: itemBindingById, figures });
+  }, [mode, status, kind, blueprint, visibleFigures, fields, itemBindingById]);
   const itemMismatchById = useMemo(() => {
     const map = new Map<string, BlueprintItemMismatch>();
     for (const entry of blueprintDiff?.deviation.itemMismatches ?? []) {
@@ -145,6 +203,16 @@ export function PreviewPanel({
       <header className="flex flex-wrap items-center gap-2 border-b border-line px-2 py-1">
         <h2 className="m-0 text-lg font-semibold">预览</h2>
         <span className="text-xs text-muted">{fields.length} 个节点</span>
+        {review && review.size > 0 && (
+          <button
+            type="button"
+            data-testid="quiz-review-next"
+            onClick={() => reviewNext(scrollRef.current)}
+            className="min-h-[40px] rounded-sm px-1 text-sm font-medium text-accent underline underline-offset-4 hover:bg-bg"
+          >
+            审题提示（{review.size} 题）
+          </button>
+        )}
 
         <div
           role="group"
@@ -202,8 +270,38 @@ export function PreviewPanel({
         </section>
       )}
 
+      {!showBackfillBar || missingNumbers === undefined ? null : (
+        <section
+          data-testid="preview-backfill-bar"
+          aria-label="缺失题目补齐"
+          className="flex flex-wrap items-center gap-2 border-b border-line bg-bg px-2 py-1.5 text-xs"
+        >
+          <span className="text-ink">
+            {`尚缺第 ${missingNumbers.slice(0, 6).join("、")}${missingNumbers.length > 6 ? " 等" : ""} 题（共 ${String(missingNumbers.length)} 题），已生成的题目已保留`}
+            {collapsedSectionsHint === true ? "（当前分节与蓝图合并，补齐题将追加到卷尾）" : ""}
+          </span>
+          <button
+            type="button"
+            data-testid="preview-backfill-missing"
+            disabled={backfillStatus?.status === "loading"}
+            onClick={onBackfillMissing}
+            className="rounded-sm bg-accent px-2 py-1 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
+          >
+            {backfillStatus?.status === "loading"
+              ? "正在补齐缺题…"
+              : `补齐缺失的 ${String(missingNumbers.length)} 题`}
+          </button>
+          {backfillStatus?.status === "error" ? (
+            <span data-testid="preview-backfill-error" role="alert" className="text-danger">
+              {backfillStatus.message}
+            </span>
+          ) : null}
+        </section>
+      )}
+
       {/* aria-live：逐字段追加时屏幕阅读器能跟上，而不是等整张表单生成完。 */}
       <div
+        ref={scrollRef}
         aria-live="polite"
         aria-busy={status === "streaming"}
         className="min-h-0 flex-1 overflow-y-auto px-2 py-2"
@@ -216,9 +314,12 @@ export function PreviewPanel({
               const error = errors.get(entry.index);
               const nonDisputeCodes =
                 error === undefined ? [] : error.codes.filter((code) => code !== "E_ANSWER_DISPUTED");
-              const hasGenericError = nonDisputeCodes.length > 0;
+              // P1-9：学生视角（fill）严禁渲染逐项校验错误与修复提示，只呈现干净作答控件。
+              const hasGenericError = mode === "edit" && nonDisputeCodes.length > 0;
               // 学生视角（fill）绝不渲染核对争议、建议答案、解析同步状态或复核提示。
               const dispute = mode === "edit" ? effectiveDisputes.get(entry.node.id) : undefined;
+              const isItemRegenerating =
+                mode === "edit" && regeneratingById?.[entry.node.id]?.status === "loading";
               const syncNotice = mode === "edit" ? explanationSync?.[entry.node.id] : undefined;
               const hasBaseline =
                 explanationBaselines !== undefined &&
@@ -228,16 +329,8 @@ export function PreviewPanel({
                 : undefined;
               const itemMismatch = mode === "edit" ? itemMismatchById.get(entry.node.id) : undefined;
               const itemBinding = itemBindingById.get(entry.node.id);
-              const matchedSpec = itemBinding?.matched === true ? itemBinding.spec : undefined;
-              const rawPreviewFigure = previewFigures?.[entry.node.id];
-              const expectedFigureSig = figureContentSignatureOf(entry.node, matchedSpec);
-              const previewFigure =
-                rawPreviewFigure !== undefined &&
-                rawPreviewFigure.status !== "removed" &&
-                rawPreviewFigure.contentSignature !== undefined &&
-                rawPreviewFigure.contentSignature !== expectedFigureSig
-                  ? undefined
-                  : rawPreviewFigure;
+              const issues = review?.get(entry.node.id);
+              const previewFigure = visibleFigures.get(entry.node.id);
               const materialNotice: PreviewMaterialNotice | null =
                 mode === "edit"
                   ? assessPreviewMaterialStatus(entry.node, itemBinding?.spec, previewFigure, {
@@ -252,7 +345,13 @@ export function PreviewPanel({
                   : undefined;
 
               return (
-                <div key={entry.node.id} className={borderClass}>
+                <div
+                  key={entry.node.id}
+                  className={borderClass}
+                  tabIndex={issues ? -1 : undefined}
+                  data-needs-review={issues ? entry.node.id : undefined}
+                >
+                  <QuizReview issues={issues} itemId={entry.node.id} separateFigureNotice={materialNotice !== null} />
                   {itemMismatch === undefined ? null : (
                     <p
                       data-testid={`blueprint-item-mismatch-${entry.node.id}`}
@@ -320,21 +419,23 @@ export function PreviewPanel({
                         <button
                           type="button"
                           data-testid={`dispute-accept-${entry.node.id}`}
+                          disabled={isItemRegenerating}
                           onClick={() => {
                             if (editingId === entry.node.id) setEditingId(null);
                             onAcceptDispute?.(dispute);
                           }}
-                          className="rounded-sm bg-accent px-2 py-1 text-xs font-medium text-white hover:opacity-90"
+                          className="rounded-sm bg-accent px-2 py-1 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
                         >
                           采纳模型答案
                         </button>
                         <button
                           type="button"
                           data-testid={`dispute-keep-${entry.node.id}`}
+                          disabled={isItemRegenerating}
                           onClick={() => {
                             onKeepDispute?.(entry.node.id);
                           }}
-                          className="rounded-sm border border-line bg-surface px-2 py-1 text-xs text-muted hover:border-accent hover:text-accent"
+                          className="rounded-sm border border-line bg-surface px-2 py-1 text-xs text-muted hover:border-accent hover:text-accent disabled:opacity-50"
                         >
                           保留原答案
                         </button>
@@ -368,6 +469,18 @@ export function PreviewPanel({
                             setEditingId((current) => (current === entry.node.id ? null : entry.node.id));
                           }
                     }
+                    onRegenerateItem={
+                      mode === "edit" &&
+                      status !== "streaming" &&
+                      entry.node.type !== "section" &&
+                      onRegenerateItem !== undefined
+                        ? () => {
+                            if (editingId === entry.node.id) setEditingId(null);
+                            onRegenerateItem(entry.node, revisionInstruction(issues));
+                          }
+                        : undefined
+                    }
+                    regenerateStatus={mode === "edit" ? regeneratingById?.[entry.node.id] : undefined}
                     {...(onFieldChange === undefined ? {} : { onFieldChange })}
                     {...(onRewriteExplanation === undefined ? {} : { onRewriteExplanation })}
                     {...(syncNotice === undefined ? {} : { explanationSync: syncNotice })}
@@ -406,7 +519,7 @@ function PreviewFigureBlock({
   readonly onRegenerate?: (item: FormItem) => void;
   readonly onRemove?: (itemId: string) => void;
 }): JSX.Element | null {
-  if (entry === undefined || entry.status === "removed" || item.image !== undefined) {
+  if (entry === undefined || entry.status === "removed" || Boolean(item.image)) {
     return null;
   }
 
@@ -513,6 +626,8 @@ function ItemView({
   objectives,
   editing,
   onToggleEdit,
+  onRegenerateItem,
+  regenerateStatus,
   onFieldChange,
   onRewriteExplanation,
   explanationSync,
@@ -527,6 +642,8 @@ function ItemView({
   readonly objectives: readonly Objective[];
   readonly editing: boolean;
   readonly onToggleEdit?: (() => void) | undefined;
+  readonly onRegenerateItem?: (() => void) | undefined;
+  readonly regenerateStatus?: ItemRegenerateStatus | undefined;
   readonly onFieldChange?: (item: FormItem) => void;
   readonly onRewriteExplanation?: (item: FormItem) => Promise<ApiResult<RewriteExplanationResponse>>;
   readonly explanationSync?: ExplanationSyncStatus;
@@ -548,17 +665,43 @@ function ItemView({
 
   // 两态各自走自己的注册表：这里没有 `if (mode === "fill") hideAnswer()` 之类的分支。
   if (mode !== "edit") return <FillField item={item} figureSlot={figureNode} />;
+  const isRegenerating = regenerateStatus?.status === "loading";
   return (
     <div className="flex flex-col gap-1">
-      {onToggleEdit === undefined ? null : (
-        <button
-          type="button"
-          data-testid={`preview-edit-${item.id}`}
-          className="w-fit rounded-sm border border-line px-2 py-1 text-xs text-muted hover:border-accent hover:text-accent"
-          onClick={onToggleEdit}
-        >
-          {editing ? "收起编辑" : "编辑这题"}
-        </button>
+      {onToggleEdit === undefined && onRegenerateItem === undefined ? null : (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {onToggleEdit === undefined ? null : (
+            <button
+              type="button"
+              data-testid={`preview-edit-${item.id}`}
+              disabled={isRegenerating}
+              className="w-fit rounded-sm border border-line px-2 py-1 text-xs text-muted hover:border-accent hover:text-accent disabled:opacity-50"
+              onClick={onToggleEdit}
+            >
+              {editing ? "收起编辑" : "编辑这题"}
+            </button>
+          )}
+          {onRegenerateItem === undefined ? null : (
+            <button
+              type="button"
+              data-testid={`preview-regenerate-${item.id}`}
+              disabled={isRegenerating}
+              className="w-fit rounded-sm border border-line px-2 py-1 text-xs text-muted hover:border-accent hover:text-accent disabled:opacity-50"
+              onClick={onRegenerateItem}
+            >
+              {isRegenerating ? "正在重生成…" : "重生成本题"}
+            </button>
+          )}
+          {regenerateStatus?.status === "error" ? (
+            <span
+              data-testid={`preview-regenerate-error-${item.id}`}
+              role="alert"
+              className="text-xs text-danger"
+            >
+              {regenerateStatus.message}
+            </span>
+          ) : null}
+        </div>
       )}
       {editing && onFieldChange !== undefined ? (
         <GeneratedItemEditor
