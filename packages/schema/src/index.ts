@@ -44,6 +44,7 @@ export * from "./fill-comparison.ts";
 export * from "./fill-suggestion.ts";
 export * from "./verify.ts";
 export * from "./quiz-review.ts";
+export * from "./subject-check.ts";
 
 /**
  * 生产装配：R7 使用真实的 KaTeX 校验。

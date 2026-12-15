@@ -2,6 +2,7 @@ import { materialRequiresFigure, stemReferencesFigure, type BlueprintItemBinding
 import { assertNever, LIMITS } from "./constants.ts";
 import { compareExplicitFill } from "./fill-comparison.ts";
 import { suggestFillModes } from "./fill-suggestion.ts";
+import { checkSubjectData } from "./subject-check.ts";
 import { parseQuadratic } from "./plot-data.ts";
 import type { FormItem, FormSchema } from "./types.ts";
 
@@ -10,7 +11,7 @@ export type QuizIssueKind =
   | "duplicateStem" | "repeatedFunction" | "duplicateChoice" | "multiCredit"
   | "multiCount" | "blankCount" | "answerExample" | "longFill" | "fillMode"
   | "strictNumeric" | "missingFigure" | "missingTable" | "rubricTotal"
-  | "accelerationScope" | "signFormat" | "precisionFormat" | "choicePrefix" | "missingData"
+  | "calculationConflict" | "accelerationScope" | "signFormat" | "precisionFormat" | "choicePrefix" | "missingData"
   | "missingRubric" | "guidedChallenge" | "missingExplanation";
 
 export interface QuizIssue {
@@ -90,7 +91,7 @@ function checkFill(item: Fill, report: Report): void {
   if (strict >= 0) {
     report("strictNumeric", "第 " + (strict + 1) + " 空按文本匹配，等值写法可能失分", "指明精度与单位，允许等值时选用相应判分方式");
   }
-  if (item.fillModes?.some((mode, i) => mode !== "text" && mode !== "signedDecimal" && modes[i] === "signedDecimal")) {
+  if (item.fillModes?.some((mode, i) => mode !== "text" && mode !== "signedDecimal" && modes[i] === "signedDecimal" && /^[\s$]*\+/u.test(item.answer?.[i] ?? ""))) {
     report("signFormat", "题干要求正负号，当前判分可能接受缺少正号的答案", "需要显式正负号的空改用带符号数值判分");
   }
   if (/保留.{0,5}位小数|小数点后.{1,4}位|有效数字/u.test(item.title) && item.fillModes?.some(m => m !== "text")) {
@@ -145,6 +146,10 @@ export function reviewQuizItems(
     const stem = compact(item.title).replace(/^(?:第\d+题[.、：:]?|\d+[.、．](?!\d))/u, "");
     const prior = titles.get(stem);
     const quadratic = parseQuadratic(item.title);
+    const check = quadratic && item.type === "fill" ? checkSubjectData(item) : undefined;
+    if (check?.discrepancy) {
+      report("calculationConflict", check.discrepancy, "核查定义域、顶点和两端取值，重新计算答案与解析");
+    }
     // 展开顶点式。只合并机器舍入噪声，避免把带参数的表达式截断成同一函数。
     const formula = quadratic && [quadratic.a, quadratic.b, quadratic.c].map(n => n.toPrecision(14)).join(",");
     if (prior !== undefined && stem.length > 6) {
