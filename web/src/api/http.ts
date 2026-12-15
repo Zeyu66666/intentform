@@ -50,6 +50,8 @@ export interface HttpRequestOptions {
    * 会先发 `OPTIONS` 预检，无谓地多一跳。
    */
   readonly csrf?: boolean;
+  /** 可选取消信号：离开页面、重置或被新操作取代时主动中止在途 HTTP 请求。 */
+  readonly signal?: AbortSignal;
 }
 
 export interface HttpClient {
@@ -93,6 +95,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
           headers,
           credentials: "include",
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          ...(requestOptions.signal === undefined ? {} : { signal: requestOptions.signal }),
         });
       } catch {
         // 区分不了"断网"与"被拦"，也不该假装分得清：给同一句可操作的提示。

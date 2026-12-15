@@ -18,8 +18,10 @@ import {
   type FigureGenerateResponse,
   type FigureRecipeUpsertRequest,
   type FigureRenderRequest,
+  type FormBlueprint,
   type FormDetailResponse,
   type FormItem,
+  type FormKind,
   type FormRosterResponse,
   type FormSettingsRequest,
   type FormSettingsResponse,
@@ -42,6 +44,7 @@ import {
   type PublishResponse,
   type RedoDraftRequest,
   type RedoDraftResponse,
+  type RegenerateItemsResponse,
   type RemedialBlueprintRequest,
   type RemedialBlueprintResponse,
   type RewriteExplanationRequest,
@@ -65,6 +68,18 @@ import type { ReferenceFileLike } from "./reference";
 export interface RewriteExplanationInput {
   readonly item: FormItem;
   readonly verifyReason?: string;
+}
+
+/** 前端单题重生成与缺题补齐入参形态。 */
+export interface RegenerateItemsInput {
+  readonly requirement: string;
+  readonly kind: FormKind;
+  readonly mode: "single" | "missing";
+  readonly blueprint?: FormBlueprint;
+  readonly existingItems: readonly FormItem[];
+  readonly targetItemId?: string;
+  readonly missingNumbers?: readonly number[];
+  readonly instruction?: string;
 }
 
 function toWireRewriteItem(item: FormItem): RewriteExplanationRequest["item"] {
@@ -242,6 +257,11 @@ export interface TeacherApi {
   readonly rewriteExplanation: (
     request: RewriteExplanationInput,
   ) => Promise<ApiResult<RewriteExplanationResponse>>;
+  /** 单题原地重生成或按蓝图补齐缺失题目（A2）。 */
+  readonly regenerateItems: (
+    request: RegenerateItemsInput,
+    options?: { readonly signal?: AbortSignal },
+  ) => Promise<ApiResult<RegenerateItemsResponse>>;
   /** 生成页免落库学科配图预览（#5）：严禁传入答案或解析。 */
   readonly previewFigure: (
     request: PreviewFigureRequest,
@@ -389,6 +409,26 @@ export function createTeacherApi(client: HttpClient): TeacherApi {
         method: "POST",
         body,
         csrf: true,
+      });
+    },
+    regenerateItems: (request, options) => {
+      const body = {
+        requirement: request.requirement,
+        kind: request.kind,
+        mode: request.mode,
+        existingItems: request.existingItems.map(toWireRewriteItem),
+        ...(request.blueprint === undefined ? {} : { blueprint: request.blueprint }),
+        ...(request.targetItemId === undefined ? {} : { targetItemId: request.targetItemId }),
+        ...(request.missingNumbers === undefined
+          ? {}
+          : { missingNumbers: [...request.missingNumbers] }),
+        ...(request.instruction === undefined ? {} : { instruction: request.instruction }),
+      };
+      return client.request<RegenerateItemsResponse>(API_PATHS.regenerateItems, {
+        method: "POST",
+        body,
+        csrf: true,
+        ...(options?.signal === undefined ? {} : { signal: options.signal }),
       });
     },
     previewFigure: (request) =>
