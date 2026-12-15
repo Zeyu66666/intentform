@@ -20,7 +20,7 @@ import type { ReactNode } from "react";
 
 import {
   LIMITS,
-  reviewQuizItems,
+  reviewQuizSchema,
   type FigureRecipeRecord,
   type FormDetailResponse,
   type FormItem,
@@ -185,7 +185,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
   // 预览用哪份 Schema：`applyPatch()` 成功时用它的输出（已补默认值），
   // 失败时回落到原始 Schema——不能让一次非法输入把整个列表清空。
   const preview = plan.ok ? plan.preview : edit.schema;
-  const review = preview.meta.kind === "quiz" ? reviewQuizItems(preview.items) : undefined;
+  const review = preview.meta.kind === "quiz" ? reviewQuizSchema(preview) : undefined;
   const selected = resolveSelection(preview, edit.selectedItemId);
   // 上移/下移的落点在这里算一次，面板只负责按 null 禁用按钮。
   const targets = selected === null ? { up: null, down: null } : moveTargets(preview.items, selected.id);

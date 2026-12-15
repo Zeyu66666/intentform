@@ -9,6 +9,7 @@
  */
 
 import { z } from "zod";
+import { blueprintItemSpecSchema } from "./blueprint.ts";
 import { compareExplicitFill, FILL_MODES, FILL_MODE_LABELS } from "./fill-comparison.ts";
 
 import { BLOOM_LEVELS, FORM_KINDS, LIMITS, SCHEMA_VERSION } from "./constants.ts";
@@ -217,7 +218,15 @@ export const formItemSchema = z.discriminatedUnion("type", [
   });
 });
 
+/** 随教师快照保存可靠的逐题约束。只用字段 id 重新关联，禁止按编辑后的序号猜题位。 */
+const reviewPlanSchema = z.array(z.object({
+  itemId: z.string().regex(LIMITS.idPattern),
+  spec: blueprintItemSpecSchema,
+})).max(LIMITS.fieldsMax).refine(entries => new Set(entries.map(e => e.itemId)).size === entries.length,
+  "审题规格中的题目标识不能重复");
+
 export const formMetaSchema = z.object({
+  reviewPlan: reviewPlanSchema.optional(),
   version: z.literal(SCHEMA_VERSION),
   kind: z.enum(FORM_KINDS),
   title: z.string().min(1).max(LIMITS.formTitleMax),

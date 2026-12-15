@@ -17,6 +17,8 @@ import {
   LIMITS,
   SCHEMA_VERSION,
   validateForm,
+  resolveBlueprintItemBindings,
+  type FormBlueprint,
   type ChoiceOption,
   type CreateFormRequest,
   type FormItem,
@@ -362,6 +364,8 @@ export function buildPublishDraft(
   plannedObjectives: readonly Objective[] = [],
   derivedFrom?: string,
   preferredTitle?: string,
+  blueprint?: FormBlueprint | null,
+  hasUnresolvedPositionGap = false,
 ): PublishDraftResult {
   if (fields.length === 0) {
     return {
@@ -372,6 +376,10 @@ export function buildPublishDraft(
   }
 
   const items = fields.map((item) => toWireItem(item, kind));
+  const reviewPlan = kind === "quiz" && blueprint?.kind === "quiz"
+    ? [...resolveBlueprintItemBindings(fields, blueprint, { hasUnresolvedPositionGap })]
+        .flatMap(([itemId, binding]) => binding.matched ? [{ itemId, spec: { ...binding.spec } }] : [])
+    : [];
   const scoreSum = fields.reduce((sum, item) => sum + scoreOf(item), 0);
   const preferredMetaTitle = normalizePreferredTitle(preferredTitle, LIMITS.formTitleMax);
   const sectionTitle = preferredMetaTitle === null ? firstSectionTitle(fields) : null;
@@ -381,6 +389,7 @@ export function buildPublishDraft(
     kind,
     title: preferredMetaTitle ?? sectionTitle ?? deriveMetaTitle(requirementText),
     objectives: collectObjectives(fields, plannedObjectives),
+    ...(reviewPlan.length ? { reviewPlan } : {}),
     // 问卷绝不能带 totalScore（R6：`E_SCORE_SUM@meta.totalScore`）。
     ...(kind === "quiz" ? { totalScore: scoreSum } : {}),
   };

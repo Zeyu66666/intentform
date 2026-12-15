@@ -1334,6 +1334,8 @@ export function SaveDraftPanel({
     objectives,
     derivedFrom ?? undefined,
     blueprint?.title,
+    blueprint,
+    hasUnresolvedPositionGap,
   );
   const blocked = draft.ok ? null : describeDraftFailure(draft);
   const actualScore = draft.ok ? draft.totalScore : null;
@@ -1352,6 +1354,8 @@ export function SaveDraftPanel({
       objectives,
       derivedFrom ?? undefined,
       blueprintRef.current?.title,
+      blueprintRef.current,
+      hasUnresolvedPositionGapRef.current,
     );
     if (!current.ok) {
       setFailure(describeDraftFailure(current));
@@ -1374,6 +1378,8 @@ export function SaveDraftPanel({
           objectives,
           derivedFrom ?? undefined,
           blueprintRef.current?.title,
+          blueprintRef.current,
+          hasUnresolvedPositionGapRef.current,
         ),
       fields,
       blueprint: blueprintRef.current,
