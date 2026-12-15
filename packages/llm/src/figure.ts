@@ -2768,7 +2768,7 @@ function mockFigurePlan(input: FigurePromptInput): FigurePlanResult {
       source: "mock", promptVersion: FIGURE_PROMPT_VERSION,
     };
   }
-  if (/\\begin\{cases\}|(?:分段函数|分段一次|分段直线)[\s\S]*(?:[0-9]|[a-z]\s*=)/iu.test(primaryText) ||
+  if (/\\begin\{cases\}|(?:分段函数|分段一次|分段直线(?!运动))[\s\S]*(?:[0-9]|[a-z]\s*=)/iu.test(primaryText) ||
       (segments && conflictingPlots(input.stem, input.intent))) {
     return {
       ok:true, status:"clarify", source:"mock", promptVersion:FIGURE_PROMPT_VERSION,

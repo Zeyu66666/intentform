@@ -936,3 +936,14 @@ describe("实卷分段函数与题面一致", () => {
     }
   });
 });
+
+it("分段直线运动按物理阶段读图，不被一次函数的澄清提示抢占", async () => {
+  const config = resolveLlmRuntimeConfig("mock", {}, {});
+  const input = {
+    stem:"0–2 s 从静止匀加速至 6 m/s，2–5 s 保持 6 m/s 匀速，5–7 s 匀减速至 0，绘制 v-t 图。",
+    intent:"绘制分段直线运动的 v-t 图像，标注单位",
+  };
+  expect(await generateFigurePlan({config,input})).toMatchObject({
+    status:"ready",spec:{templateId:"P07",points:[[0,0],[2,6],[5,6],[7,0]]},
+  });
+});

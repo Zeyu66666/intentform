@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { motionPlot, parseQuadratic, plotMismatch, quadraticPlot } from "./index.ts";
+import { analyzeMotion, checkSubjectData, motionPlot, parseQuadratic, plotMismatch, quadraticPlot } from "./index.ts";
 
 describe("用题面确定函数", () => {
   it.each([
@@ -53,4 +53,26 @@ describe("运动图的单位与折点", () => {
     expect(motionPlot("v-t (0,0),(2,2)", "(0,0),(4,3)")).toBeUndefined();
     expect(motionPlot("v-t (0,0),(2,2)", "x-t")).toBeUndefined();
   });
+});
+
+describe("根据连续的运动阶段绘图", () => {
+  const paper = "质点沿直线运动，0–2 s 从静止匀加速至 6 m/s，2–5 s 保持 6 m/s 匀速，5–7 s 匀减速至 0，请画出 v-t 速度-时间图像。";
+  it("提取题干时刻和速度，三段位移分别为 6、18、6 米", () => {
+    const plot = motionPlot(paper,"显示面积");
+    if (!plot) throw new Error("应有明确的速度时间图");
+    expect(plot.points).toEqual([[0,0],[2,6],[5,6],[7,0]]);
+    expect(plot.showArea).toBe(true);
+    expect(analyzeMotion(plot)?.displacement).toBe(30);
+    expect(checkSubjectData({ id:"vt1", type:"short", required:true, title:paper, maxLength:500 })?.facts.at(-1)).toContain("位移 30 m");
+    expect(plotMismatch(paper,{...plot,points:[[0,0],[2,7]]})?.path).toBe("spec.points");
+  });
+  it("可读不同数值和单位，不能套用示例数据", () => {
+    expect(motionPlot("v-t 图，0~0.5h由20km/h匀加速到60km/h；0.5至1h匀速运动。",""))
+      .toMatchObject({timeUnit:"h",valueUnit:"km/h",points:[[0,20],[0.5,60],[1,60]]});
+  });
+  it.each([["2–5","3–5"],["保持 6","保持 8"],["从静止",""],["匀减速至 0","匀减速至 8 m/s"],
+    ["保持 6 m/s","保持 6 km/h"],["5–7 s","5–7 h"],["匀减速至 0","匀减速一段时间"]])(
+    "缺失、跳变或矛盾时拒绝 %s → %s", (old,value) => {
+      expect(motionPlot(paper.replace(old,value),"")).toBeUndefined();
+    });
 });

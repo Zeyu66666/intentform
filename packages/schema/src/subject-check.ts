@@ -85,7 +85,7 @@ function checkParabola(item: FormItem, q: Quadratic): SubjectCheck | undefined {
 
 function checkMotion(stem: string): SubjectCheck | undefined {
   const type = explicitMotionType(stem);
-  if (!type || !/折线|直线段|分段直线|段直线|线性|直线连接/u.test(stem) ||
+  if (!type || !/折线|直线段|分段直线|段直线|线性|直线连接|匀[加减]速/u.test(stem) ||
     /曲线|非线性|示例|错误图|甲.*乙/u.test(stem)) return undefined;
   const data = parseMotion(stem, type);
   // 不用配图的默认单位替题干补充条件。

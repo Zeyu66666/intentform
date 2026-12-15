@@ -104,6 +104,48 @@ export interface MotionData {
   readonly valueUnit?: string;
 }
 
+/**
+ * 只接受连续、给出速度边界的匀变速或匀速叙述。缺段、速度跳变和未知单位均不能补猜。
+ * null 表示没有此种描述，undefined 表示发现了描述但不足以唯一作图。
+ */
+function velocityStages(input: string): MotionData | null | undefined {
+  const periods = [...input.matchAll(/(?<![\d.+-])(\d+(?:\.\d+)?)(?:-|—|~|～|至)(\d+(?:\.\d+)?)(毫秒|秒|分钟|小时|ms|min|s|h)([^,。；;？！?]*)/gu)];
+  if (!periods.some(m => /匀(?:加|减|变)?速|保持.{1,12}不变/u.test(m[4] ?? ""))) return null;
+  let timeUnit: string | undefined;
+  let valueUnit: string | undefined;
+  const points: [number, number][] = [];
+  for (const m of periods) {
+    const start = Number(m[1]), end = Number(m[2]);
+    const unit = TIME_UNITS.get(m[3] ?? "");
+    if (!unit || (timeUnit && unit !== timeUnit) || !(start < end) || !Number.isFinite(end)) return undefined;
+    timeUnit = unit;
+    const clause = (m[4] ?? "").replace(/^(?:内|时|期间)?(?:物体|质点|小车)?(?:做|作)?/u,"");
+    const last = points.at(-1);
+    if (last && last[0] !== start) return undefined;
+    const parseSpeed = (s: string): number | undefined => {
+      if (/^(静止|0)$/u.test(s)) return 0;
+      const v = /^([+-]?\d*\.?\d+)(.+)$/u.exec(s);
+      if (!v) return undefined;
+      const u = motionUnit(v[2] ?? "", "v-t");
+      if (!u || (valueUnit && valueUnit !== u) || !Number.isFinite(Number(v[1]))) return undefined;
+      valueUnit = u;
+      return Number(v[1]);
+    };
+    const constant = /^(?:保持|以)(.+?)(?:匀速(?:直线)?(?:运动)?|不变)$/u.exec(clause);
+    const change = /^(?:(?:从|由)(.+?)(?:开始)?)?匀(加|减)速(?:直线运动)?(?:至|到)(.+)$/u.exec(clause);
+    const initial = constant ? parseSpeed(constant[1] ?? "") :
+      change?.[1] ? parseSpeed(change[1]) : last?.[1];
+    const final = change ? parseSpeed(change[3] ?? "") : initial;
+    if (initial === undefined || final === undefined || (last && last[1] !== initial)) return undefined;
+    if (!change && !constant && !/^(?:保持)?匀速(?:直线)?(?:运动)?$/u.test(clause)) return undefined;
+    if (change && (initial * final < 0 || (change[2] === "加" ? Math.abs(final) <= Math.abs(initial)
+        : Math.abs(final) >= Math.abs(initial)))) return undefined;
+    if (!last) points.push([start,initial]);
+    points.push([end,final]);
+  }
+  return timeUnit && valueUnit ? { points, timeUnit, valueUnit } : undefined;
+}
+
 /** 同一折点可作为上段终点与下段起点重复。混杂、未知的量纲不可静默转成 SI。 */
 export function parseMotion(text: string, type: MotionType): MotionData | undefined {
   const input = plain(text).replace(/\\(?:d|t)?frac\{([a-z]+)\}\{([a-z]+)\}/gu, "$1/$2");
@@ -149,6 +191,15 @@ export function parseMotion(text: string, type: MotionType): MotionData | undefi
     points.length = repeat;
   }
   if (points.some(([t], i) => i > 0 && t <= (points[i-1]?.[0] ?? t))) return undefined;
+  if (type === "v-t") {
+    const stages = velocityStages(input);
+    if (stages === undefined) return undefined;
+    if (stages) {
+      if ((timeUnit && timeUnit !== stages.timeUnit) || (valueUnit && valueUnit !== stages.valueUnit) ||
+        (points.length && !samePoints(points, stages.points))) return undefined;
+      return stages;
+    }
+  }
   return { points, ...(timeUnit ? { timeUnit } : {}), ...(valueUnit ? { valueUnit } : {}) };
 }
 
