@@ -1939,7 +1939,7 @@ function evaluateObjectiveItem(
         };
       }
       const candidate = consistency.status === "corrected" ? consistency.corrected : rawCandidate;
-      if (compareFillAnswer(item.answer, candidate)) {
+      if (compareFillAnswer(item.answer, candidate, item.fillModes)) {
         return { id: item.id, itemType: "fill", verdict: "agree", ...reasonPart };
       }
       return {

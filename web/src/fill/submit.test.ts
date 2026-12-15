@@ -58,6 +58,12 @@ describe("toWireAnswers", () => {
     expect(Object.hasOwn(wire, "sec-intro")).toBe(false);
   });
 
+  it("半角分隔交服务端按题目空数解释，全角分隔可同时保留多个分数", () => {
+    const items = quizView().form.items;
+    expect(toWireAnswers(items, { "item-fill": "8/12" })["item-fill"]).toBe("8/12");
+    expect(toWireAnswers(items, { "item-fill": "1/2／3/4" })["item-fill"]).toEqual(["1/2", "3/4"]);
+  });
+
   it("全是空白输入的字段等同于没答，不提交", () => {
     const wire = toWireAnswers(quizView().form.items, { "item-short": "   " });
     expect(wire).toEqual({});

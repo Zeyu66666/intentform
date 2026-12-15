@@ -263,6 +263,19 @@ describe("verifyFormAnswers · mock 模式", () => {
 describe("verifyFormAnswers · 比较器与边界容错", () => {
   const config = resolveLlmRuntimeConfig("mock", {}, {});
 
+  it("填空盲做不发送判分模式，返回后共享逐空等价规则", async () => {
+    const item = {
+      id: "q_f1", type: "fill", required: true, title: "填电压和比值",
+      answer: ["0.40 V", "2:3"], fillModes: ["decimal", "ratio"],
+    } as const;
+    expect(stripAnswersForVerify([item])[0]).not.toHaveProperty("fillModes");
+    const source = scriptedVerifySource([
+      JSON.stringify({ id: item.id, verdict: "solved", answer: ["0.4 V", "4:6"] }),
+    ]);
+    const outcome = await verifyFormAnswers({ config, source }, [item]);
+    expect(outcome.summary).toEqual({ total: 1, agree: 1, disagree: 0, unsure: 0 });
+  });
+
   it("覆盖 single/multi/fill/number 的 agree 与 disagree，且 toDisputePayload 满足 schema", async () => {
     const source = scriptedVerifySource([
       JSON.stringify({ id: "q_s1", verdict: "solved", answer: "b", reason: "算错成 3" }),

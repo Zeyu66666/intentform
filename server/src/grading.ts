@@ -185,7 +185,7 @@ function gradeMulti(item: Extract<FormItem, { type: "multi" }>, value: AnswerVal
 
 function gradeFill(item: Extract<FormItem, { type: "fill" }>, value: AnswerValue): boolean {
   if (item.answer === undefined) return false;
-  return compareFillAnswer(item.answer, value);
+  return compareFillAnswer(item.answer, value, item.fillModes);
 }
 
 function gradeNumber(item: Extract<FormItem, { type: "number" }>, value: AnswerValue): boolean {

@@ -201,7 +201,7 @@ function BlankInput({
   readonly dispatch: (action: AnswerAction) => void;
 }): JSX.Element {
   const raw = stringValue(answers, plan.id);
-  const filledBlanks = raw.trim() === "" ? 0 : splitBlanks(raw).length;
+  const filledBlanks = raw.includes("／") ? splitBlanks(raw).filter(Boolean).length : 0;
 
   return (
     <>

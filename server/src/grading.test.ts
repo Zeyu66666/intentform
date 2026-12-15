@@ -135,6 +135,16 @@ describe("gradeSubmission", () => {
  * 这两组用例是那条约束的执行器——谁把 `judgeItem` 改坏，判分与看板会同时红。
  */
 describe("judgeItem", () => {
+  it("逐空按十进制和比值判定，最简比可单独约束", () => {
+    const item = {
+      id: "q_fill", type: "fill", title: "电压、比值", required: true,
+      answer: ["0.40 V", "2:3"], fillModes: ["decimal", "ratio"],
+    } as const;
+    expect(judgeItem(item, ["0.4 V", "4:6"])).toBe(true);
+    expect(judgeItem(item, "0.4 V/4:6")).toBe(true);
+    expect(judgeItem({ ...item, fillModes: ["decimal", "simplestRatio"] }, "0.4 V/4:6")).toBe(false);
+    expect(judgeItem(item, ["0.4 mV", "4:6"])).toBe(false);
+  });
   const byId = new Map(schema.items.map((item) => [item.id, item]));
 
   function judge(itemId: string, value: string | string[]): boolean {

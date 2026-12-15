@@ -21,6 +21,7 @@
 
 import {
   SCHEMA_VERSION,
+  LIMITS,
   publicView,
   type FormItem,
   type FormSchema,
@@ -145,7 +146,7 @@ export function toFillRenderPlan(item: PublicFormItem): FillRenderPlan {
         required: item.required,
         description: null,
         image: item.image ?? null,
-        control: { kind: "text", maxLength: 200, multiline: false },
+        control: { kind: "text", maxLength: LIMITS.fillInputMax, multiline: false },
       };
 
     case "number":

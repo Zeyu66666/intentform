@@ -40,7 +40,7 @@ import { collectMissingRequired, type MissingField } from "./validate";
  * 多空填空题的分隔符：全角「／」。
  *
  * 为什么不用半角 `/`：数学答案里 `1/2`、`3/4` 很常见，按半角切会把一个答案
- * 切成两个空，学生莫名其妙得 0 分。服务端同样只认同全角（两边口径一致）。
+ * 切成两个空，学生莫名其妙得 0 分。没有全角分隔符时保留原文，由服务端按实际空数区分分数与分隔符。
  */
 export const BLANK_SEPARATOR = "／";
 
@@ -81,7 +81,13 @@ export function toWireAnswers(
 
     if (item.type === "fill") {
       // 填空题界面是一个多行输入，交上去要按空位切开；服务端按下标逐个比。
-      wire[item.id] = typeof value === "string" ? [...splitBlanks(value)] : [...value];
+      if (typeof value === "string") {
+        wire[item.id] = value.includes("/") && !value.includes(BLANK_SEPARATOR)
+          ? value.trim()
+          : [...splitBlanks(value)];
+      } else {
+        wire[item.id] = [...value];
+      }
       continue;
     }
     wire[item.id] = value;
