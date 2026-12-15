@@ -12,6 +12,7 @@
 
 import {
   BLOOM_LEVELS,
+  objectiveLabel,
   formItemSchema,
   type BloomLevel,
   type FormItem,
@@ -141,8 +142,24 @@ export function parseSupplementItem(
 
 /** mock：确定性单选题，题干带上知识点名称，证明链路通电，不假装模型理解。 */
 export function mockSupplementItem(input: SupplementInput): FormItem {
-  const objective = input.schema.meta.objectives.find((entry) => entry.id === input.knowledgePoint);
-  const name = objective?.name ?? "本节内容";
+  const index = input.schema.meta.objectives.findIndex(entry => entry.id === input.knowledgePoint);
+  const objective = input.schema.meta.objectives[index];
+  const name = objective ? objectiveLabel(objective, index) : "本节内容";
+  if (name === "基础运算") {
+    return formItemSchema.parse({
+      id: "q_supp", type: "single", required: true, score: DEFAULT_SCORE,
+      title: "小明把 $18-3\\times4$ 算成了 60。他错在哪里？",
+      knowledgePoint: input.knowledgePoint, bloom: input.bloom,
+      options: [
+        { id: "a", text: "应该先算减法，再算乘法" },
+        { id: "b", text: "应该先算乘法，再算减法" },
+        { id: "c", text: "应该把减法改成加法" },
+        { id: "d", text: "他没有算错" },
+      ],
+      answer: "b",
+      explanation: "没有括号时先算乘法。$3\\times4=12$，所以 $18-12=6$。先算减法才会得到 60。",
+    });
+  }
   const vertex = /二次函数|抛物线|顶点/u.test(name);
   return formItemSchema.parse({
     id: "q_supp",

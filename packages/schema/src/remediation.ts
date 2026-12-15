@@ -10,6 +10,7 @@
  */
 
 import { z } from "zod";
+import { objectiveLabel } from "./coverage.ts";
 import {
   BLOOM_LEVELS,
   LIMITS,
@@ -394,10 +395,10 @@ export function buildRemedialPlan(input: RemedialAggregateInput): RemedialPlanRe
   const totalScore = totalCount * SCORE_PER_ITEM;
 
   const objectiveNameMap = new Map<string, string>();
-  for (const obj of input.objectives) {
+  for (const [index, obj] of input.objectives.entries()) {
     const id = obj.id.trim();
     if (id.length > 0 && !objectiveNameMap.has(id)) {
-      objectiveNameMap.set(id, obj.name.trim());
+      objectiveNameMap.set(id, objectiveLabel(obj, index));
     }
   }
   const rowById = new Map<string, MasteryMatrixRow>();
@@ -679,7 +680,8 @@ export function compareMasteryMatrices(
   before.rows.forEach((row, index) => {
     if (usedBeforeIndices.has(index)) return;
     const key = normalizeObjectiveName(row.objectiveName);
-    if (key.length === 0) return;
+    // 自动编号仅在单张卷内有意义，跨卷比较仍须按稳定编号匹配。
+    if (key.length === 0 || /^知识点\s*\d+$/u.test(key)) return;
     const bucket = beforeByNormalizedName.get(key);
     if (bucket === undefined) {
       beforeByNormalizedName.set(key, [{ index, row }]);

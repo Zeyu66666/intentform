@@ -16,6 +16,7 @@ import {
   CSV_CONTENT_TYPE,
   compareMasteryMatrices,
   coverageMatrixOf,
+  objectiveLabel,
   formSchema,
   redactRosterLabel,
   type BloomLevel,
@@ -318,7 +319,7 @@ export function masteryMatrixOf(
     answers: parseAnswers(row.answers_json),
   }));
 
-  const matrixRows: MasteryMatrixRow[] = objectives.map((obj) => {
+  const matrixRows: MasteryMatrixRow[] = objectives.map((obj, index) => {
     let rowEarned = 0;
     let rowPossible = 0;
 
@@ -382,7 +383,7 @@ export function masteryMatrixOf(
 
     return {
       objectiveId: obj.id,
-      objectiveName: obj.name,
+      objectiveName: objectiveLabel(obj, index),
       overallRate: rowPossible === 0 ? null : round4(rowEarned / rowPossible),
       cells,
     };

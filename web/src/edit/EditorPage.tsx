@@ -15,6 +15,7 @@
  * 撤销用 `fromVersionId` 而不是「第几版」：版本号是给人看的，指针才是真的身份。
  */
 
+import { objectiveLabel } from "@intentform/schema";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
@@ -374,6 +375,8 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
     });
   };
 
+  const objectiveIndex = detail.schema.meta.objectives.findIndex(point => point.id === supplement?.knowledgePoint);
+  const supplementPoint = detail.schema.meta.objectives[objectiveIndex];
   const questionCount = preview.items.filter((item) => item.type !== "section").length;
   const missingFigureItems = findMissingFigureItems(preview.items);
   const selectedBatchResult = selected === null ? undefined : batchResults[selected.id];
@@ -563,11 +566,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
               formId={formId}
               baseVersionId={edit.baseVersionId}
               knowledgePoint={supplement.knowledgePoint}
-              objectiveName={
-                detail.schema.meta.objectives.find(
-                  (objective) => objective.id === supplement.knowledgePoint,
-                )?.name ?? "所选知识点"
-              }
+              objectiveName={supplementPoint ? objectiveLabel(supplementPoint, objectiveIndex) : "所选知识点"}
               bloom={supplement.bloom}
               onManual={handleManualSupplement}
               onGenerated={handleGeneratedSupplement}

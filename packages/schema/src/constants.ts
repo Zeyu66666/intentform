@@ -66,6 +66,16 @@ export const BLOOM_LEVELS = [
 
 export type BloomLevel = (typeof BLOOM_LEVELS)[number];
 
+/** 题目预览、编辑差异和统计表共用同一组教学用语。 */
+export const BLOOM_LABELS: Readonly<Record<BloomLevel, string>> = {
+  remember: "背诵",
+  understand: "解释",
+  apply: "套用",
+  analyze: "拆解",
+  evaluate: "判断",
+  create: "设计",
+};
+
 /** 表单种类：`quiz` 判分出看板；`survey` 只收集，禁止出现 `answer` / `score`。 */
 export const FORM_KINDS = ["quiz", "survey"] as const;
 

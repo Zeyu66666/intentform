@@ -6,6 +6,7 @@
  * 所以"学生视角"不可能因为某个 props 传错而漏出答案。
  */
 
+import { collectObjectives } from "../publish/build-draft";
 import { useMemo, useRef, useState } from "react";
 
 import {
@@ -133,6 +134,10 @@ export function PreviewPanel({
   onRemoveFigure,
   blueprint,
 }: PreviewPanelProps): JSX.Element {
+  const namedObjectives = useMemo(() => {
+    const used = collectObjectives(fields.map(entry => entry.node), objectives);
+    return [...used, ...objectives.filter(point => !used.some(entry => entry.id === point.id))];
+  }, [fields, objectives]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const effectiveDisputes = useMemo(
     () => disputes ?? extractDisputes(fields, errors, EMPTY_RESOLVED_IDS),
@@ -472,7 +477,7 @@ export function PreviewPanel({
                   <ItemView
                     item={entry.node}
                     mode={mode}
-                    objectives={objectives}
+                    objectives={namedObjectives}
                     editing={editingId === entry.node.id}
                     onToggleEdit={
                       onFieldChange === undefined || mode !== "edit"

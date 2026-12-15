@@ -8,6 +8,7 @@
  * 教学标注（考什么/知识点）默认折叠：它们是分析口径，不是每题必填项。
  */
 
+import { objectiveLabel } from "@intentform/schema";
 import { useEffect, useRef, useState } from "react";
 
 import {
@@ -686,9 +687,9 @@ export function GeneratedItemEditor({
                 }}
               >
                 <option value="">（无）</option>
-                {knowledgeOptions.map((objective) => (
+                {knowledgeOptions.map((objective, index) => (
                   <option key={objective.id} value={objective.id}>
-                    {objective.name}
+                    {objectiveLabel(objective, index)}
                   </option>
                 ))}
               </select>

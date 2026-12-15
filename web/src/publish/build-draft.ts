@@ -21,6 +21,7 @@ import {
   type FormBlueprint,
   type ChoiceOption,
   type CreateFormRequest,
+  objectiveLabel,
   type FormItem,
   type FormKind,
   type Objective,
@@ -225,9 +226,9 @@ type WireObjective = CreateFormRequest["schema"]["meta"]["objectives"][number];
  * 把题目引用到的知识点登记成 `objectives`。
  *
  * 生成流没有 objectives 事件，而 R8 要求引用必须能解析——不登记，草稿一定被门禁挡下。
- * 名字优先取教师确认过的蓝图；跳过蓝图时没有第二份可读文本，才退回 id。
+ * 优先使用教师确认的名称，未命名的考点按首次出现顺序编号。
  */
-function collectObjectives(
+export function collectObjectives(
   fields: readonly FormItem[],
   planned: readonly Objective[],
 ): WireObjective[] {
@@ -238,7 +239,7 @@ function collectObjectives(
     const id = knowledgePointOf(item);
     if (id === undefined || seen.has(id)) continue;
     seen.add(id);
-    objectives.push({ id, name: names.get(id) ?? id });
+    objectives.push({ id, name: objectiveLabel({ id, name: names.get(id) ?? id }, objectives.length) });
   }
   return objectives;
 }

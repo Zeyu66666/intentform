@@ -241,6 +241,20 @@ describe("buildPublishDraft — quiz", () => {
     expect(at(result.request.schema.items, 4)).toMatchObject({ answer: { value: 1, tolerance: 0 } });
   });
 
+  it("旧示例和未命名知识点使用可读名称，保存时仍保留原编号", () => {
+    const fields = ["kp_basic", "kp_other", "kp_other", "kp_three", "kp_four"].map((knowledgePoint, index) => ({
+      type: "number" as const, id: `num${index}`, title: "运算", score: 1, required: true,
+      answer: { value: 1, tolerance: 0 }, knowledgePoint,
+    }));
+    const result = buildPublishDraft(fields, REQUIREMENT, "quiz", [{ id: "kp_four", name: "DNA" }]);
+    expect(result.ok && result.request.schema.meta.objectives).toEqual([
+      { id: "kp_basic", name: "基础运算" },
+      { id: "kp_other", name: "知识点 2" },
+      { id: "kp_three", name: "知识点 3" },
+      { id: "kp_four", name: "DNA" },
+    ]);
+  });
+
   it("knowledgePoint 去重后登记进 meta.objectives（R8 的前提）", () => {
     const result = buildPublishDraft(QUIZ_FIELDS, REQUIREMENT, "quiz");
     if (!result.ok) throw new Error(result.message);

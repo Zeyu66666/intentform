@@ -17,6 +17,7 @@
  * 预览与保存仍走同一条 `applyPatch`。
  */
 
+import { objectiveLabel } from "@intentform/schema";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
@@ -664,9 +665,9 @@ export function ItemEditor({
                   }}
                 >
                   <option value="">（无）</option>
-                  {objectives.map((objective) => (
+                  {objectives.map((objective, index) => (
                     <option key={objective.id} value={objective.id}>
-                      {objective.name}
+                      {objectiveLabel(objective, index)}
                     </option>
                   ))}
                 </select>

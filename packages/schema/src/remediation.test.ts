@@ -312,6 +312,13 @@ describe("buildRemedialPlan", () => {
 });
 
 describe("compareMasteryMatrices", () => {
+  it("两份试卷的默认名称相同不能说明考点相同", () => {
+    const before = makeMatrix([makeRow("kp_old", "知识点 1", 0.4)]);
+    const after = makeMatrix([makeRow("kp_new", "知识点 1", 0.8)]);
+    expect(compareMasteryMatrices(before, after)[0]).toMatchObject({ beforeRate: null, delta: null });
+  });
+
+
   it("优先按 objectiveId 匹配并精确到 4 位小数", () => {
     const before = makeMatrix([
       makeRow("kp_1", "二次函数顶点", 0.4),
