@@ -3,6 +3,8 @@ import {
   type FigureSpec, type M01FigureSpec, type P07FigureSpec,
 } from "./figure.ts";
 
+import { piecewisePlot, samePieces } from "./piecewise.ts";
+
 export interface Quadratic {
   readonly a: number;
   readonly b: number;
@@ -214,6 +216,19 @@ export function plotMismatch(stem: string, spec: Readonly<FigureSpec>): PlotMism
     const q = parseQuadratic(stem);
     if (q && (["a", "b", "c"] as const).some((k) => Math.abs(spec[k] - q[k]) > 1e-8)) {
       return mismatch("spec", "重新展开题干里的二次函数，逐项核对系数 a、b、c，不要取用选项中的式子");
+    }
+  }
+  if (spec.templateId === "M02") {
+    const plot = piecewisePlot(stem);
+    if (plot && !samePieces(plot.segments, spec.segments)) {
+      return mismatch("spec.segments", "逐段核对斜率、截距、定义域和空心或实心端点");
+    }
+    if (plot && spec.segments.some(seg => seg.xStart < spec.xMin || seg.xEnd > spec.xMax ||
+        [seg.xStart,seg.xEnd].some(x => {
+          const y = seg.k*x+seg.b;
+          return (spec.yMin !== undefined && y < spec.yMin) || (spec.yMax !== undefined && y > spec.yMax);
+        }))) {
+      return mismatch("spec.xMin", "扩大坐标范围，保证题干中的各段端点完整可见");
     }
   }
   if (spec.templateId === "P07" && MOTION_GRAPH_PATTERN.test(stem)) {

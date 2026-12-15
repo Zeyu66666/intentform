@@ -88,6 +88,12 @@ export const LIMITS = {
   optionTextMax: 200,
   /** 精确数值运算的单个输入上限，避免无界大整数。 */
   numericInputMax: 500,
+  linearSegmentsMax: 4,
+  linearSlopeMax: 20,
+  plotXMax: 50,
+  plotYMax: 200,
+  parabolaAMax: 10,
+  parabolaTermMax: 20,
   motionPointsMin: 2,
   motionPointsMax: 8,
   motionTimeMax: 1000,

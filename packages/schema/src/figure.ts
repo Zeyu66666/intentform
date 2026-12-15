@@ -143,13 +143,13 @@ export type FigureAnnotation = z.infer<typeof figureAnnotationSchema>;
 /** M01：二次函数图像 `y = a x^2 + b x + c`。 */
 export const m01FigureSpecSchema = z.object({
   templateId: z.literal("M01"),
-  a: z.number().finite().min(-10).max(10),
-  b: z.number().finite().min(-20).max(20),
-  c: z.number().finite().min(-20).max(20),
-  xMin: z.number().finite().min(-50).max(50),
-  xMax: z.number().finite().min(-50).max(50),
-  yMin: z.number().finite().min(-200).max(200).optional(),
-  yMax: z.number().finite().min(-200).max(200).optional(),
+  a: z.number().finite().min(-LIMITS.parabolaAMax).max(LIMITS.parabolaAMax),
+  b: z.number().finite().min(-LIMITS.parabolaTermMax).max(LIMITS.parabolaTermMax),
+  c: z.number().finite().min(-LIMITS.parabolaTermMax).max(LIMITS.parabolaTermMax),
+  xMin: z.number().finite().min(-LIMITS.plotXMax).max(LIMITS.plotXMax),
+  xMax: z.number().finite().min(-LIMITS.plotXMax).max(LIMITS.plotXMax),
+  yMin: z.number().finite().min(-LIMITS.plotYMax).max(LIMITS.plotYMax).optional(),
+  yMax: z.number().finite().min(-LIMITS.plotYMax).max(LIMITS.plotYMax).optional(),
   showAxisOfSymmetry: z.boolean().default(true),
   showVertex: z.boolean().default(true),
   showRoots: z.boolean().default(true),
@@ -160,8 +160,8 @@ export const m01FigureSpecSchema = z.object({
     .array(
       z.object({
         label: z.string().trim().min(1).max(16),
-        x: z.number().finite().min(-50).max(50),
-        y: z.number().finite().min(-200).max(200),
+        x: z.number().finite().min(-LIMITS.plotXMax).max(LIMITS.plotXMax),
+        y: z.number().finite().min(-LIMITS.plotYMax).max(LIMITS.plotYMax),
       }),
     )
     .max(6)
@@ -174,26 +174,26 @@ export const m02FigureSpecSchema = z.object({
   segments: z
     .array(
       z.object({
-        k: z.number().finite().min(-20).max(20),
-        b: z.number().finite().min(-50).max(50),
-        xStart: z.number().finite().min(-50).max(50),
-        xEnd: z.number().finite().min(-50).max(50),
+        k: z.number().finite().min(-LIMITS.linearSlopeMax).max(LIMITS.linearSlopeMax),
+        b: z.number().finite().min(-LIMITS.plotXMax).max(LIMITS.plotXMax),
+        xStart: z.number().finite().min(-LIMITS.plotXMax).max(LIMITS.plotXMax),
+        xEnd: z.number().finite().min(-LIMITS.plotXMax).max(LIMITS.plotXMax),
         startOpen: z.boolean().optional(),
         endOpen: z.boolean().optional(),
       }),
     )
     .min(1)
-    .max(4),
-  xMin: z.number().finite().min(-50).max(50),
-  xMax: z.number().finite().min(-50).max(50),
-  yMin: z.number().finite().min(-200).max(200).optional(),
-  yMax: z.number().finite().min(-200).max(200).optional(),
+    .max(LIMITS.linearSegmentsMax),
+  xMin: z.number().finite().min(-LIMITS.plotXMax).max(LIMITS.plotXMax),
+  xMax: z.number().finite().min(-LIMITS.plotXMax).max(LIMITS.plotXMax),
+  yMin: z.number().finite().min(-LIMITS.plotYMax).max(LIMITS.plotYMax).optional(),
+  yMax: z.number().finite().min(-LIMITS.plotYMax).max(LIMITS.plotYMax).optional(),
   highlightPoints: z
     .array(
       z.object({
         label: z.string().trim().min(1).max(16),
-        x: z.number().finite().min(-50).max(50),
-        y: z.number().finite().min(-200).max(200),
+        x: z.number().finite().min(-LIMITS.plotXMax).max(LIMITS.plotXMax),
+        y: z.number().finite().min(-LIMITS.plotYMax).max(LIMITS.plotYMax),
       }),
     )
     .max(6)
@@ -918,6 +918,9 @@ export function protectFigureAnswer(stem: string, spec: Readonly<FigureSpec>): P
   const hide = (safe: FigureSpec, alt: string): ProtectedFigure => ({
     spec: safe, alt, legend: [], annotations: [],
   });
+  if (spec.templateId === "M02" && question) {
+    return hide({ ...spec, highlightPoints: [] }, spec.segments.length === 1 ? "一次函数图像" : "分段函数图像");
+  }
   if (spec.templateId === "M01" && question) {
     return hide({ ...spec, showCoordinates: false, highlightPoints: [],
       showVertex: spec.showVertex && /标[出记示明].{0,10}顶点|顶点.{0,6}标记/u.test(stem),
