@@ -67,7 +67,8 @@ export const DEFAULT_REASONING_EFFORT: LlmReasoningEffort = "medium";
  * 蓝图带 `items` 时追加到用户消息里；没有规格的请求与 v7 逐字节相同。
  * 升版是强制的：同一份需求在旧版下生成的输出与新版不同，两者不能共用一个回放键。
  */
-export const DEFAULT_PROMPT_VERSION = "generate.v8";
+// v9 统一整卷、分批和单题的审题要求，并支持显式逐空判分。
+export const DEFAULT_PROMPT_VERSION = "generate.v9";
 
 /**
  * 回放读取的**兼容版本链**：当前提示词版本 → 允许只读回放的旧版本。
@@ -77,6 +78,7 @@ export const DEFAULT_PROMPT_VERSION = "generate.v8";
  * 生成链路与规划接口据此如实说明「本次按旧录像回放，不含新提示词的能力」。
  */
 export const LEGACY_PROMPT_VERSIONS: Readonly<Record<string, readonly string[]>> = {
+  "generate.v9": ["generate.v8", "generate.v7"],
   "generate.v8": ["generate.v7"],
   "plan.v4": ["plan.v3"],
 };

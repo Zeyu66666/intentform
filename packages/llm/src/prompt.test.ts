@@ -163,6 +163,20 @@ describe("buildUserPrompt · 蓝图块（R-06）", () => {
 });
 
 describe("提示词版本选择能力（质量改善）", () => {
+  it("v9 复用逐题要求，分批和重生成不会被要求同时写整卷和分节", () => {
+    const full = buildSystemPrompt("generate.v9");
+    const targeted = buildSystemPrompt("generate.v9", "items");
+    expect(full).toContain("分节必须逐节兑现");
+    for (const prompt of [full, targeted]) {
+      for (const key of ["最短解", "fillModes", "simplestRatio", "折点", "评分要点", "单选恰好一个"]) {
+        expect(prompt).toContain(key);
+      }
+    }
+    expect(targeted).toContain("不要 section");
+    expect(targeted).not.toContain("分节必须逐节兑现");
+    expect(targeted).not.toContain("第一行建议是 section");
+    expect(buildSystemPrompt("generate.v8")).not.toContain("fillModes");
+  });
   it("系统提示不随版本漂移：v8 与 v7 除版本号外逐字节相同（新能力只在用户消息里按版本追加）", () => {
     const v8 = buildSystemPrompt("generate.v8").replace("generate.v8", "<version>");
     const v7Raw = buildSystemPrompt("generate.v7");
