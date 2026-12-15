@@ -301,6 +301,14 @@ describe("物理新增 7 类确定性 SVG 渲染器（P01 / P02 / P04 / P06 / P0
       expect(out.svg).toContain(">甲车<");
     });
 
+    it("按折点优先标出非整刻度时间和速度，并投影到两轴", () => {
+      const out = renderP07({ templateId: "P07", graphType: "v-t", points: [[0, 3.25], [3.5, 6.75], [8, -1]] });
+      expect(out.svg).toContain(">3.5<");
+      expect(out.svg).toContain(">6.75<");
+      expect(out.svg).toContain(">3.25<");
+      expect(out.svg.match(/stroke-dasharray="4 4"/gu)).toHaveLength(4);
+    });
+
     it("P07-2 x-t 分段折线图像", () => {
       const spec: P07FigureSpec = {
         templateId: "P07",

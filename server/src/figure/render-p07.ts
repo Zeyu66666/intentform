@@ -9,16 +9,15 @@
  * - 可选 `annotateSegments`（自动标注匀速/加速/减速/静止等运动阶段）与 `seriesLabel`
  */
 
-import type { P07FigureSpec } from "@intentform/schema";
+import { motionViewport, type P07FigureSpec } from "@intentform/schema";
 
+import { plotLabels, ticks } from "./cartesian.ts";
 import {
   clamp,
   FIGURE_COLORS,
   FIGURE_HEIGHT,
   FIGURE_WIDTH,
   fmt,
-  fmtNum,
-  niceStep,
   svgArrow,
   svgCircle,
   svgDocument,
@@ -40,20 +39,6 @@ const PLOT_BOTTOM = 290;
 const PLOT_WIDTH = PLOT_RIGHT - PLOT_LEFT;
 const PLOT_HEIGHT = PLOT_BOTTOM - PLOT_TOP;
 
-function generateTicks(min: number, max: number, step: number): readonly number[] {
-  const ticks: number[] = [];
-  const start = Math.ceil(min / step) * step;
-  const maxCount = 24;
-  for (let i = 0; i < maxCount; i += 1) {
-    const val = start + i * step;
-    if (val > max + step * 1e-6) break;
-    if (val >= min - step * 1e-6) {
-      ticks.push(Math.abs(val) < step * 1e-6 ? 0 : val);
-    }
-  }
-  return ticks;
-}
-
 function classifySegment(
   graphType: P07FigureSpec["graphType"],
   y1: number,
@@ -61,8 +46,8 @@ function classifySegment(
 ): string {
   const dy = y2 - y1;
   if (graphType === "v-t") {
-    if (Math.abs(dy) < 1e-6) {
-      return Math.abs(y1) < 1e-6 ? "静止" : "匀速";
+    if (dy === 0) {
+      return y1 === 0 ? "静止" : "匀速";
     }
     if (y1 >= 0 && y2 >= 0) {
       return dy > 0 ? "匀加速" : "匀减速";
@@ -70,10 +55,10 @@ function classifySegment(
     if (y1 <= 0 && y2 <= 0) {
       return dy < 0 ? "反向加速" : "反向减速";
     }
-    return dy > 0 ? "正加速度" : "负加速度";
+    return "先减速后反向加速";
   }
   // x-t
-  if (Math.abs(dy) < 1e-6) return "静止";
+  if (dy === 0) return "静止";
   return dy > 0 ? "正向匀速" : "反向匀速";
 }
 
@@ -81,36 +66,9 @@ export function renderP07(spec: Readonly<P07FigureSpec>): FigureRenderOutput {
   const warnings: string[] = [];
   const sortedPoints = [...spec.points].sort((a, b) => a[0] - b[0]);
 
-  const firstPt = sortedPoints[0];
-  const lastPt = sortedPoints[sortedPoints.length - 1];
-  const rawTMin = firstPt !== undefined ? firstPt[0] : 0;
-  const rawTMax = lastPt !== undefined ? lastPt[0] : 10;
-
-  let tMin = rawTMin > 0 && rawTMin <= (rawTMax - rawTMin) * 0.6 ? 0 : Math.min(0, rawTMin);
-  let tMax = rawTMax;
-  if (tMax <= tMin) {
-    warnings.push("时间坐标跨度为零，已自动扩展横轴范围");
-    tMax = tMin + 5;
-  }
-  const tPad = (tMax - tMin) * 0.08;
-  tMax += tPad;
-  if (tMin > 0) tMin = 0;
-
-  let rawYMin = 0;
-  let rawYMax = 0;
-  for (const pt of sortedPoints) {
-    if (pt[1] < rawYMin) rawYMin = pt[1];
-    if (pt[1] > rawYMax) rawYMax = pt[1];
-  }
-  if (Math.abs(rawYMax - rawYMin) < 1e-6) {
-    const expand = Math.max(2, Math.abs(rawYMax) * 0.4);
-    rawYMin = Math.min(0, rawYMin - expand);
-    rawYMax = Math.max(expand, rawYMax + expand);
-  }
-  const yRawSpan = Math.max(1, rawYMax - rawYMin);
-  const yMin = rawYMin < 0 ? rawYMin - yRawSpan * 0.16 : 0;
-  const yMax = rawYMax > 0 ? rawYMax + yRawSpan * 0.16 : yRawSpan * 0.2;
-
+  const { tMax, yMin, yMax } = motionViewport(sortedPoints);
+  const tMin = 0;
+  const labels = plotLabels();
   const tSpan = tMax - tMin;
   const ySpan = yMax - yMin;
 
@@ -123,30 +81,22 @@ export function renderP07(spec: Readonly<P07FigureSpec>): FigureRenderOutput {
   ];
   const body: string[] = [];
 
-  // 1. 网格线与外框
-  const tStep = niceStep(tSpan, 7);
-  const yStep = niceStep(ySpan, 6);
-  const tTicks = generateTicks(tMin, tMax - tPad * 0.2, tStep);
-  const yTicks = generateTicks(yMin, yMax, yStep);
-
+  // 次要刻度淡化；折点在横纵两轴的投影优先，防止学生只能从示意图猜数。
+  const tTicks = ticks(tMin, tMax, 7);
+  const yTicks = ticks(yMin, yMax, 6);
   for (const t of tTicks) {
-    const sx = toSvgX(t);
-    body.push(svgLine(sx, PLOT_TOP, sx, PLOT_BOTTOM, { stroke: FIGURE_COLORS.grid, strokeWidth: 0.9 }));
+    const x = toSvgX(t);
+    body.push(svgLine(x, PLOT_TOP, x, PLOT_BOTTOM, { stroke: FIGURE_COLORS.grid, strokeWidth: 0.6, opacity: 0.65 }));
   }
-  for (const y of yTicks) {
-    const sy = toSvgY(y);
-    body.push(svgLine(PLOT_LEFT, sy, PLOT_RIGHT, sy, { stroke: FIGURE_COLORS.grid, strokeWidth: 0.9 }));
+  for (const v of yTicks) {
+    const y = toSvgY(v);
+    body.push(svgLine(PLOT_LEFT, y, PLOT_RIGHT, y, { stroke: FIGURE_COLORS.grid, strokeWidth: 0.6, opacity: 0.65 }));
   }
-  body.push(
-    `<rect x="${fmt(PLOT_LEFT)}" y="${fmt(PLOT_TOP)}" width="${fmt(PLOT_WIDTH)}" height="${fmt(PLOT_HEIGHT)}" fill="none" stroke="${FIGURE_COLORS.grid}" stroke-width="1"/>`,
-  );
 
   // 2. 可选面积阴影（在折线与坐标轴下方绘制，正负穿越自动拆分）
   const zeroY = toSvgY(0);
-  if (spec.showArea === true) {
-    if (spec.graphType === "x-t") {
-      warnings.push("x-t 图像下方阴影面积不代表位移，已按请求绘制参考填充");
-    }
+  if (spec.showArea && spec.graphType === "x-t") warnings.push("位置时间图的面积不代表位移，未绘制阴影");
+  if (spec.showArea && spec.graphType === "v-t") {
     for (let i = 0; i < sortedPoints.length - 1; i += 1) {
       const p1 = sortedPoints[i];
       const p2 = sortedPoints[i + 1];
@@ -218,62 +168,51 @@ export function renderP07(spec: Readonly<P07FigureSpec>): FigureRenderOutput {
     }),
   );
 
-  // 刻度与数字
-  for (const t of tTicks) {
-    if (Math.abs(t) < 1e-9) continue;
-    const sx = toSvgX(t);
-    body.push(svgLine(sx, zeroY - 3, sx, zeroY + 3, { stroke: FIGURE_COLORS.ink, strokeWidth: 1.2 }));
-    const labelY = zeroY + 16 > FIGURE_HEIGHT - 10 ? zeroY - 13 : zeroY + 16;
-    body.push(svgText(sx, labelY, fmtNum(t), { fontSize: 11, fill: FIGURE_COLORS.muted, halo: true }));
-  }
-  for (const y of yTicks) {
-    if (Math.abs(y) < 1e-9) continue;
-    const sy = toSvgY(y);
-    body.push(svgLine(yAxisX - 3, sy, yAxisX + 3, sy, { stroke: FIGURE_COLORS.ink, strokeWidth: 1.2 }));
-    body.push(svgText(yAxisX - 10, sy, fmtNum(y), { fontSize: 11, fill: FIGURE_COLORS.muted, anchor: "end", halo: true }));
-  }
-  body.push(
-    svgText(yAxisX - 10, zeroY + 14, "O", {
-      fontSize: 12,
-      fontStyle: "italic",
-      fill: FIGURE_COLORS.ink,
-      anchor: "end",
-      halo: true,
-    }),
-  );
-
-  // 4. 分段折线与折点
+  labels.label("O", [[yAxisX - 12, zeroY + 15]], { fontStyle: "italic" });
+  labels.reserve(PLOT_RIGHT + 4, zeroY + 14, 13);
   const svgPts: Point2D[] = sortedPoints.map(([t, v]) => ({ x: toSvgX(t), y: toSvgY(v) }));
+  for (const p of svgPts) labels.reserve(p.x, p.y, 5);
+  function scaleLabels(values: number[], key: number[], horizontal: boolean): void {
+    const positions: number[] = [];
+    for (const value of new Set([...key, ...values])) {
+      if (value === 0) continue;
+      const pos = horizontal ? toSvgX(value) : toSvgY(value);
+      const important = key.includes(value);
+      if (positions.some(prev => Math.abs(pos-prev) < (important ? 3 : 18))) continue;
+      const style = { fontSize: 12, fill: important ? FIGURE_COLORS.ink : FIGURE_COLORS.muted };
+      const text = String(value);
+      const dx = Math.max(16, text.length * 3.9 + 12);
+      const placed = horizontal
+        ? labels.label(text, [[pos,zeroY+16],[pos,zeroY-16]], style)
+        : labels.label(text, [[yAxisX-dx,pos],[yAxisX+dx,pos]], style);
+      if (placed) {
+        positions.push(pos);
+        body.push(horizontal
+          ? svgLine(pos,zeroY,pos,zeroY-4,{strokeWidth:1})
+          : svgLine(yAxisX,pos,yAxisX+4,pos,{strokeWidth:1}));
+      }
+    }
+  }
+  scaleLabels(tTicks, sortedPoints.map(p => p[0]), true);
+  scaleLabels(yTicks, sortedPoints.map(p => p[1]), false);
+  const projection = { stroke: FIGURE_COLORS.muted, strokeWidth: 1, dashArray: "4 4", opacity: 0.8 };
+  for (const p of svgPts) {
+    if (Math.abs(p.y - zeroY) < 1 || Math.abs(p.x - yAxisX) < 1) continue;
+    body.push(svgLine(p.x, p.y, p.x, zeroY, projection));
+    body.push(svgLine(p.x, p.y, yAxisX, p.y, projection));
+  }
+
+  // 4. 实心点代表已知时刻的值。避免把阶段交接误读成空心端点。
   body.push(
     svgPolyline(svgPts, {
-      stroke: FIGURE_COLORS.accent,
-      strokeWidth: 2.5,
+      stroke: FIGURE_COLORS.ink,
+      strokeWidth: 2.3,
       clipPath: "p07-clip",
     }),
   );
 
-  for (let i = 0; i < sortedPoints.length; i += 1) {
-    const pt = sortedPoints[i];
-    const spt = svgPts[i];
-    if (pt === undefined || spt === undefined) continue;
-    // 关键折点虚线投影到 t 轴（非起点且非落在 t 轴上）
-    if (i > 0 && Math.abs(pt[1]) > 1e-6) {
-      body.push(
-        svgLine(spt.x, spt.y, spt.x, zeroY, {
-          stroke: FIGURE_COLORS.muted,
-          strokeWidth: 1,
-          dashArray: "3 3",
-          opacity: 0.7,
-        }),
-      );
-    }
-    body.push(
-      svgCircle(spt.x, spt.y, 3.8, {
-        fill: FIGURE_COLORS.white,
-        stroke: FIGURE_COLORS.accent,
-        strokeWidth: 2,
-      }),
-    );
+  for (const p of svgPts) {
+    body.push(svgCircle(p.x, p.y, 3.4, { fill: FIGURE_COLORS.ink }));
   }
 
   // 5. 可选分段标签
@@ -293,33 +232,16 @@ export function renderP07(spec: Readonly<P07FigureSpec>): FigureRenderOutput {
       const upSign = normal.y <= 0 ? 1 : -1;
       const lx = clamp(midX + normal.x * upSign * 14, PLOT_LEFT + 28, PLOT_RIGHT - 28);
       const ly = clamp(midY + normal.y * upSign * 14, PLOT_TOP + 14, PLOT_BOTTOM - 14);
-      body.push(
-        svgText(lx, ly, tag, {
-          fontSize: 11,
-          fontWeight: "600",
-          fill: FIGURE_COLORS.ink,
-          halo: true,
-        }),
-      );
+      if (!labels.label(tag, [[lx, ly], [midX, midY + 22], [midX, midY - 22]], { fontWeight: "600" })) {
+        warnings.push("阶段标注过密，请增大相邻折点的时间间隔");
+      }
     }
   }
-
-  // 6. 可选图线名称
-  if (spec.seriesLabel !== undefined) {
-    const lastSvg = svgPts[svgPts.length - 1] ?? { x: PLOT_RIGHT - 40, y: PLOT_TOP + 20 };
-    const lx = clamp(lastSvg.x - 6, PLOT_LEFT + 44, PLOT_RIGHT - 16);
-    const ly = clamp(lastSvg.y - 16, PLOT_TOP + 14, PLOT_BOTTOM - 16);
-    body.push(
-      svgText(lx, ly, spec.seriesLabel, {
-        fontSize: 12,
-        fontWeight: "700",
-        fill: FIGURE_COLORS.accent,
-        anchor: "end",
-        halo: true,
-      }),
-    );
+  const lastSvg = svgPts.at(-1);
+  if (spec.seriesLabel && lastSvg && !/^[vx]\(t\)$/u.test(spec.seriesLabel)) {
+    labels.near(lastSvg.x, lastSvg.y, spec.seriesLabel);
   }
-
+  body.push(...labels.lines);
   return {
     svg: svgDocument(body, defs),
     width: FIGURE_WIDTH,
