@@ -10,7 +10,7 @@
  * - 填空：一行一个空；数值：值 + 容差；
  * - 分节：只有标题与说明，其余栏目结构上就不存在。
  *
- * 题干与解析下方各有一块**渲染预览**：输入框里写的是 `$...$` 原文，预览用 MathText
+ * 题干与解析下方各有一块**显示效果**：输入框里写的是 `$...$` 原文，预览用 MathText
  * 立刻显示学生看到的样子。改公式时不用保存、发布、再打开学生页去确认。
  *
  * 组件本身**不拼 Schema、不算总分**：所有回调都落到 `patch-plan` 的纯函数，
@@ -346,7 +346,6 @@ export function ItemEditor({
           {TYPE_LABELS[item.type]}
         </span>
         <span className="text-sm font-semibold text-ink">{isSection ? "分节" : question}</span>
-        <span className="text-xs text-muted">{item.id}</span>
         <div className="ml-auto flex flex-wrap items-center gap-1">
           {score === null ? null : (
             <span className="rounded-sm border border-line px-2 py-1 text-xs tabular-nums text-muted">
@@ -381,7 +380,7 @@ export function ItemEditor({
         />
         <div className="rounded-sm border border-dashed border-line bg-surface p-2">
           <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
-            <span className={LABEL}>渲染预览</span>
+            <span className={LABEL}>显示效果</span>
             <span className="text-xs text-muted">学生看到的样子</span>
           </div>
           <div className="text-base text-ink">
@@ -424,7 +423,7 @@ export function ItemEditor({
         </div>
       </Group>
 
-      <Group title="配图" hint="几何图形、实验装置等需要看图作答的题目">
+      <Group title="配图" hint="可上传图片，也可根据题干绘制">
         <ItemImageEditor
           formId={formId}
           api={api}
@@ -513,7 +512,7 @@ export function ItemEditor({
             ? "显示在分节标题下方"
             : item.type === "short"
               ? "写清参考答案与分步评分要点，批改时对照使用"
-              : "学生开启答案解析后才可见"
+              : "开启「提交后展示答案解析」后，学生交卷即可查看"
         }
       >
         {showRewriteBar ? (
@@ -572,7 +571,7 @@ export function ItemEditor({
         </div>
         {draft.explanation.trim() === "" ? null : (
           <div className="rounded-sm border border-dashed border-line bg-surface p-2">
-            <div className="mb-1 text-xs text-muted">渲染预览</div>
+            <div className="mb-1 text-xs text-muted">显示效果</div>
             <div className="text-sm text-ink">
               <MathText text={draft.explanation} />
             </div>
@@ -688,7 +687,7 @@ export function ItemEditor({
               }}
             />
             <span>必答</span>
-            <span className="text-xs text-muted">不填会提示学生，但不会阻止保存</span>
+            <span className="text-xs text-muted">学生必须回答这道题才能提交</span>
           </label>
         )}
       </Group>

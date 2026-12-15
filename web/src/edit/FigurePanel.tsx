@@ -344,12 +344,12 @@ export function FigurePanel({
                 setRecipeNotice(null);
                 onRecipeSaved?.(saved.data.recipe);
               } else {
-                setRecipeNotice("配图已采用，配方暂未保存");
+                setRecipeNotice("配图已采用，但未能保存绘图设置。下次可能需要重新绘制。");
               }
             })
             .catch(() => {
               if (!sameImage()) return;
-              setRecipeNotice("配图已采用，配方暂未保存");
+              setRecipeNotice("配图已采用，但未能保存绘图设置。下次可能需要重新绘制。");
             });
         }
       } catch (err: unknown) {
@@ -378,14 +378,14 @@ export function FigurePanel({
     <div className="flex flex-col gap-2 rounded-sm border border-line bg-surface p-2" data-testid="figure-panel">
       <div className="flex flex-wrap items-center gap-2">
         <label className="min-w-0 flex-1">
-          <span className="sr-only">配图补充意图</span>
+          <span className="sr-only">补充绘图要求</span>
           <input
             type="text"
             data-testid="figure-intent"
             value={intent}
             maxLength={300}
             disabled={busy}
-            placeholder="补充配图要求（可选，如：标出顶点与对称轴）"
+            placeholder="绘图要求（可选）"
             className={INPUT}
             onChange={(event) => {
               setIntent(event.target.value);
@@ -411,7 +411,7 @@ export function FigurePanel({
         </button>
         {currentImage === null ? null : (
           <span className="text-xs text-muted" data-testid="figure-replace-hint">
-            当前已配图，采用新图后将替换
+            采用后会替换原图
           </span>
         )}
       </div>
@@ -422,7 +422,7 @@ export function FigurePanel({
           data-testid="figure-saved-recipe"
         >
           <span className="text-muted">
-            {`已有上次配方（${savedRecipeMeta.name}）`}
+            {`上次的绘图设置（${savedRecipeMeta.name}）`}
           </span>
           <button
             type="button"
@@ -431,7 +431,7 @@ export function FigurePanel({
             disabled={busy}
             onClick={handleRestoreRecipe}
           >
-            恢复配方重画
+            按上次设置重画
           </button>
         </div>
       ) : null}
@@ -450,7 +450,7 @@ export function FigurePanel({
 
       {phase.status === "loading" ? (
         <p className="m-0 text-xs text-muted" role="status" data-testid="figure-loading">
-          正在生成学科配图…
+          正在绘图…
         </p>
       ) : null}
 
@@ -483,7 +483,7 @@ export function FigurePanel({
           <p className="m-0 text-xs text-muted">{phase.suggestion}</p>
           <div className="mt-1 flex flex-wrap gap-2">
             <button type="button" className={BUTTON} onClick={handleFallback}>
-              退回手工上传
+              改为上传图片
             </button>
           </div>
         </div>
@@ -508,7 +508,7 @@ export function FigurePanel({
             className={BUTTON}
             onClick={handleFallback}
           >
-            退回手工上传
+            改为上传图片
           </button>
         </div>
       ) : null}
@@ -593,7 +593,7 @@ function ReadyCandidateView({
           >
             {SUBJECT_LABELS[templateMeta.subject]}
           </span>
-          <span data-testid="figure-template-label">{`${templateMeta.id} · ${templateMeta.name}`}</span>
+          <span data-testid="figure-template-label">{templateMeta.name}</span>
         </div>
         {candidate.source === "mock" || candidate.source === "replay" ? (
           <span data-testid="figure-source">{candidate.source === "mock" ? "演示" : "回放"}</span>
@@ -663,7 +663,7 @@ function ReadyCandidateView({
 
       {locked ? (
         <p className="m-0 text-xs text-muted" data-testid="figure-protection">
-          为避免提示答案，图内标注已关闭。替代文本为“{draftAlt}”。
+          为避免透露答案，已隐藏图内提示。图片说明为“{draftAlt}”。
         </p>
       ) : <details
         className="rounded-sm border border-line bg-bg"
@@ -671,8 +671,8 @@ function ReadyCandidateView({
       >
         <summary className="cursor-pointer select-none px-2 py-1.5 text-xs font-medium text-muted hover:text-ink">
           {draftAnnotations.length > 0
-            ? `高级：手动添加图内文字标注（已添加 ${String(draftAnnotations.length)} 条）`
-            : "高级：手动添加图内文字标注"}
+            ? `图内文字标注（已添加 ${String(draftAnnotations.length)} 条）`
+            : "添加图内文字"}
         </summary>
         <div className="border-t border-line p-2">
           <AnnotationsEditor
@@ -690,7 +690,7 @@ function ReadyCandidateView({
       ) : null}
 
       {!locked && <label className="flex flex-col gap-1">
-        <span className="text-xs text-muted">替代文本</span>
+        <span className="text-xs text-muted">图片说明</span>
         <input
           type="text"
           data-testid="figure-alt"
@@ -727,7 +727,7 @@ function ReadyCandidateView({
           disabled={busy || needsPreview || !specValidation.ok}
           onClick={onAdopt}
         >
-          {adopting ? "导出上传中…" : needsPreview ? "请先更新预览" : "采用配图"}
+          {adopting ? "正在保存图片…" : needsPreview ? "请先更新预览" : "采用配图"}
         </button>
         <button
           type="button"

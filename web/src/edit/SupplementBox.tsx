@@ -15,6 +15,7 @@ import type { BloomLevel, FormItem, SupplementItemResponse } from "@intentform/s
 import { describeFailure } from "../api/failures";
 import type { TeacherApi } from "../api/teacher";
 import { bloomLabel } from "../bloom";
+import { MathText } from "../render/Latex";
 import { TYPE_LABELS } from "../render/FieldRegistry";
 
 export interface SupplementBoxProps {
@@ -63,7 +64,7 @@ export function SupplementBox({
     <section
       data-testid="edit-supplement"
       className="rounded-md border border-accent bg-bg p-2"
-      aria-label="覆盖矩阵补题"
+      aria-label="按知识点补题"
     >
       <div className="flex flex-wrap items-baseline gap-2">
         <h3 className="m-0 text-sm font-semibold text-ink">补题</h3>
@@ -72,7 +73,7 @@ export function SupplementBox({
         </p>
       </div>
       <p className="m-0 mt-1 text-xs text-muted">
-        先手动填，或让模型按这一格生成一道题；两道都只进草稿，确认保存前不会写库。
+        新题先加入草稿，保存并发布后学生才能看到。
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
         <button
@@ -90,7 +91,7 @@ export function SupplementBox({
           disabled={busy}
           onClick={generate}
         >
-          {busy ? "生成中…" : "用模型生成这题"}
+          {busy ? "生成中…" : "生成一道题"}
         </button>
       </div>
 
@@ -103,13 +104,13 @@ export function SupplementBox({
       {proposal === null ? null : (
         <div className="mt-2 rounded-sm border border-line bg-surface p-2" data-testid="edit-supplement-proposal">
           <p className="m-0 text-xs text-muted" data-testid="edit-supplement-source">
-            {`${TYPE_LABELS[proposal.item.type]} · ${proposal.source} · ${proposal.promptVersion}`}
+            {`${TYPE_LABELS[proposal.item.type]} · ${proposal.source === "mock" ? "离线演示" : proposal.source === "record" ? "在线生成并保存记录" : "在线生成"}`}
           </p>
-          <p className="m-0 mt-1 text-sm font-medium text-ink">{proposal.item.title}</p>
+          <p className="m-0 mt-1 text-sm font-medium text-ink"><MathText text={proposal.item.title} /></p>
           {"options" in proposal.item ? (
             <ol className="m-0 mt-1 list-none p-0 text-xs text-muted">
-              {proposal.item.options.map((option) => (
-                <li key={option.id}>{`${option.id}. ${option.text}`}</li>
+              {proposal.item.options.map((option, i) => (
+                <li key={option.id}>{String.fromCharCode(65+i)}. <MathText text={option.text} /></li>
               ))}
             </ol>
           ) : null}

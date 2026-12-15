@@ -213,7 +213,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
         );
   const publishedCurrent = detail.form.publishedVersionId === edit.baseVersionId;
   const publishBlockedReason = !plan.ok
-    ? "改动预览有错误，先修正再发布"
+    ? "请先修正下方问题，再发布"
     : plan.hasChanges
       ? "先保存当前改动，再发布"
       : null;
@@ -269,7 +269,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
         // 保存后停在同一题：连续打磨一道题时，回到第一题等于每保存一次就打断一次。
         edit: withSelection(initialEditState(outcome.data.schema, outcome.data.version.id), selected?.id ?? null),
       });
-      setNotice({ tone: "success", text: `已生成 v${String(outcome.data.version.n)}`, needsReload: false });
+      setNotice({ tone: "success", text: `已保存第 ${String(outcome.data.version.n)} 版`, needsReload: false });
     });
   };
 
@@ -308,7 +308,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
       );
       setNotice({
         tone: "success",
-        text: `已发布 v${String(detail.version.n)}，学生可以开始填写`,
+        text: `已发布第 ${String(detail.version.n)} 版，学生可以开始填写`,
         needsReload: false,
       });
     });
@@ -339,7 +339,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
       });
       setNotice({
         tone: "success",
-        text: `已撤销，当前草稿 v${String(outcome.data.version.n)}`,
+        text: `已撤销，当前是第 ${String(outcome.data.version.n)} 版`,
         needsReload: false,
       });
     });
@@ -368,7 +368,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
       });
       setNotice({
         tone: "success",
-        text: `已重做，当前草稿 v${String(outcome.data.version.n)}`,
+        text: `已重做，当前是第 ${String(outcome.data.version.n)} 版`,
         needsReload: false,
       });
     });
@@ -402,8 +402,8 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
             </Link>
             <div className="flex min-w-0 items-baseline gap-1 sm:gap-2">
               <h1 className="m-0 shrink-0 text-base font-semibold text-ink">编辑表单</h1>
-              <p className="m-0 truncate text-sm text-muted" title={detail.form.title} data-testid="edit-form-meta">
-                {`${detail.form.title} · 当前草稿 v${String(detail.version.n)} · ${String(questionCount)} 题`}
+              <p className="m-0 truncate text-sm text-muted" title={detail.form.title} data-testid="edit-form-meta" data-version={detail.version.n}>
+                {`${detail.form.title} · 草稿第 ${String(detail.version.n)} 版 · ${String(questionCount)} 题`}
               </p>
             </div>
             {studentView === null ? null : (
@@ -418,7 +418,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
                   <span className="hidden sm:inline">{formatStudentUrl(studentView.path, window.location.origin)}</span>
                 </Link>
                 <span className="text-muted">
-                  {publishedCurrent ? "已发布当前草稿" : "当前草稿未发布"}
+                  {publishedCurrent ? "当前版本已发布" : "学生仍看到已发布版本"}
                 </span>
               </div>
             )}
@@ -566,7 +566,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
               objectiveName={
                 detail.schema.meta.objectives.find(
                   (objective) => objective.id === supplement.knowledgePoint,
-                )?.name ?? supplement.knowledgePoint
+                )?.name ?? "所选知识点"
               }
               bloom={supplement.bloom}
               onManual={handleManualSupplement}
@@ -574,7 +574,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
             />
           )}
           {selected === null ? (
-            <p className="m-0 text-sm text-muted">这份表单还没有题目，点左侧「加题」开始。</p>
+            <p className="m-0 text-sm text-muted">这份表单还没有题目，点「加题」开始。</p>
           ) : (
             <>
               {/* 单题建议条属于"正在编辑的这题"：它在面板顶部，作用域写着这题的 id。 */}

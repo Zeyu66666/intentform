@@ -126,7 +126,7 @@ export function ItemImageEditor({
 
       <QuestionImage image={image} />
       {image === null ? (
-        <p className="m-0 text-xs text-muted">几何图形、实验装置等需要看图作答的题目，在这里上传 PNG / JPEG / WebP。</p>
+        <p className="m-0 text-xs text-muted">支持 PNG、JPEG、WebP 图片，最大 5 MB。</p>
       ) : null}
     </div>
   );

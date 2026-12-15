@@ -666,7 +666,7 @@ function nextArtifactName(kind) {
 /** 当前草稿版本号（`edit-form-meta` 里的 `v3`），读不到给 null。 */
 async function draftVersionOf(page) {
   return page.evaluate(
-    "var el = byTestId('edit-form-meta'); if (el === null) return null; var m = el.textContent.match(/v(\\d+)/); return m === null ? null : Number(m[1]);",
+    "var el = byTestId('edit-form-meta'); if (el === null) return null; return Number(el.dataset.version);",
   );
 }
 
@@ -1633,7 +1633,7 @@ async function main() {
       const before = await page.evaluate(
         "var el = byTestId('edit-form-meta'); return el === null ? '' : el.textContent.trim();",
       );
-      must(before.includes("v1"), `刚打开应停在 v1，实际「${before}」`);
+      must(before.includes("草稿第 1 版"), `刚打开应停在 v1，实际「${before}」`);
       artifacts.push(await page.screenshot("09-editor.png"));
 
       const typed = await page.evaluate(
@@ -1659,7 +1659,7 @@ async function main() {
       const adopted = await page.tap('[data-testid="edit-suggest-adopt"]');
       must(adopted.ok === true, `点不到「采用」：${JSON.stringify(adopted)}`);
       await waitFor(
-        async () => (await page.evaluate("var el = byTestId('edit-form-meta'); return el !== null && el.textContent.indexOf('v2') >= 0;")),
+        async () => (await page.evaluate("var el = byTestId('edit-form-meta'); return el !== null && el.textContent.indexOf('草稿第 2 版') >= 0;")),
         "采用后版本号变成 v2",
         20_000,
       );
@@ -1667,7 +1667,7 @@ async function main() {
       const undone = await page.tap('[data-testid="edit-undo"]');
       must(undone.ok === true, `点不到「撤销上一步」：${JSON.stringify(undone)}`);
       await waitFor(
-        async () => (await page.evaluate("var el = byTestId('edit-form-meta'); return el !== null && el.textContent.indexOf('v1') >= 0;")),
+        async () => (await page.evaluate("var el = byTestId('edit-form-meta'); return el !== null && el.textContent.indexOf('草稿第 1 版') >= 0;")),
         "撤销后回到 v1",
         20_000,
       );
@@ -1680,7 +1680,7 @@ async function main() {
       const redo = await page.tap('[data-testid="edit-redo"]');
       must(redo.ok === true, `点不到「重做」：${JSON.stringify(redo)}`);
       await waitFor(
-        async () => (await page.evaluate("var el = byTestId('edit-form-meta'); return el !== null && el.textContent.indexOf('v2') >= 0;")),
+        async () => (await page.evaluate("var el = byTestId('edit-form-meta'); return el !== null && el.textContent.indexOf('草稿第 2 版') >= 0;")),
         "重做后回到 v2",
         20_000,
       );

@@ -61,7 +61,8 @@ describe("FigurePanel（#6 标注默认折叠与空图例隐藏）", () => {
     );
 
     expect(markup).toContain('data-testid="figure-annotations-details"');
-    expect(markup).toContain("高级：手动添加图内文字标注");
+    expect(markup).toContain("添加图内文字");
+    expect(markup).not.toContain("M01 ·");
     expect(markup).not.toMatch(/<details[^>]*\bopen\b[^>]*data-testid="figure-annotations-details"/);
     expect(markup).not.toMatch(/data-testid="figure-annotations-details"[^>]*\bopen\b/);
     expect(markup).not.toContain('data-testid="figure-legend"');

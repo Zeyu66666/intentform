@@ -4,6 +4,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { MathText } from "../render/Latex";
 import type { TeacherApi } from "../api/teacher";
 import {
   MAX_FIGURE_BATCH,
@@ -45,9 +46,9 @@ function statusBadge(
   }
   switch (result.status) {
     case "ready":
-      return { label: "已出图", toneClass: "border-success text-success" };
+      return { label: "查看配图", toneClass: "border-success text-success" };
     case "clarify":
-      return { label: "需补充", toneClass: "border-line text-muted" };
+      return { label: "需补条件", toneClass: "border-line text-muted" };
     case "unsupported":
       return { label: "需上传", toneClass: "border-line text-muted" };
     case "error":
@@ -170,7 +171,7 @@ export function MissingFigureBatchPanel({
 
   return (
     <section
-      aria-label="缺图清单与批量生成"
+      aria-label="未配图的题目"
       data-testid="missing-figure-batch-panel"
       className="border-b border-line bg-surface"
     >
@@ -184,13 +185,13 @@ export function MissingFigureBatchPanel({
             setOpen((prev) => !prev);
           }}
         >
-          <span>{`缺图清单与批量生成（${String(missingItems.length)} 题）`}</span>
+          <span>{`未配图的题目（${String(missingItems.length)} 题）`}</span>
           <span className="text-muted">{open ? "收起" : "展开"}</span>
         </button>
 
         {readyCount > 0 ? (
           <span className="text-xs text-success" data-testid="missing-figure-ready-count">
-            {`已备好 ${String(readyCount)} 题候选`}
+            {`已备好 ${String(readyCount)} 题配图`}
           </span>
         ) : null}
 
@@ -216,7 +217,7 @@ export function MissingFigureBatchPanel({
                 disabled={missingItems.length === 0 || selectedIds.length === 0}
                 onClick={handleRun}
               >
-                批量生成候选
+                批量绘图
               </button>
             )}
           </div>
@@ -261,7 +262,7 @@ export function MissingFigureBatchPanel({
                         onSelectItem(item.itemId);
                       }}
                     >
-                      {`第 ${String(item.ordinal)} 题 · ${item.stem}`}
+                      第 {item.ordinal} 题 · <MathText text={item.stem} />
                     </button>
                     {item.recommended ? (
                       <span

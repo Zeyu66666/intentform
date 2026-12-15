@@ -163,8 +163,8 @@ const C04_METHODS: readonly SelectOption<C04FigureSpec["method"]>[] = [
 ];
 
 const C04_TUBE_DEPTHS: readonly SelectOption<NonNullable<C04FigureSpec["tubeDepth"]>>[] = [
-  { value: "deep", label: "伸至瓶底 (deep)" },
-  { value: "shallow", label: "瓶口浅插 (shallow)" },
+  { value: "deep", label: "伸至瓶底" },
+  { value: "shallow", label: "浅插瓶口" },
 ];
 
 const C05_OPERATIONS: readonly SelectOption<C05FigureSpec["operation"]>[] = [
@@ -241,7 +241,7 @@ export function FigureTweakFields({ spec, stem = "", disabled, onChange }: Figur
       return (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" data-testid="figure-controls-m03">
           <NumberParamInput
-            label="xMin"
+            label="横轴最小值"
             value={spec.xMin}
             min={-20}
             max={20}
@@ -251,7 +251,7 @@ export function FigureTweakFields({ spec, stem = "", disabled, onChange }: Figur
             onCommit={(xMin) => onChange({ ...spec, xMin })}
           />
           <NumberParamInput
-            label="xMax"
+            label="横轴最大值"
             value={spec.xMax}
             min={-20}
             max={20}
@@ -261,7 +261,7 @@ export function FigureTweakFields({ spec, stem = "", disabled, onChange }: Figur
             onCommit={(xMax) => onChange({ ...spec, xMax })}
           />
           <NumberParamInput
-            label="底数 base"
+            label="底数"
             value={firstCurve.base}
             min={0.05}
             max={20}
@@ -1096,7 +1096,7 @@ function CustomSpecFields({
       {spec.coordinateSystem === "cartesian" ? (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           <NumberParamInput
-            label="xMin"
+            label="横轴最小值"
             value={spec.xMin ?? -10}
             min={-100}
             max={100}
@@ -1106,7 +1106,7 @@ function CustomSpecFields({
             onCommit={(xMin) => onChange({ ...spec, xMin })}
           />
           <NumberParamInput
-            label="xMax"
+            label="横轴最大值"
             value={spec.xMax ?? 10}
             min={-100}
             max={100}
@@ -1116,7 +1116,7 @@ function CustomSpecFields({
             onCommit={(xMax) => onChange({ ...spec, xMax })}
           />
           <NumberParamInput
-            label="yMin"
+            label="纵轴最小值"
             value={spec.yMin ?? -10}
             min={-100}
             max={100}
@@ -1126,7 +1126,7 @@ function CustomSpecFields({
             onCommit={(yMin) => onChange({ ...spec, yMin })}
           />
           <NumberParamInput
-            label="yMax"
+            label="纵轴最大值"
             value={spec.yMax ?? 10}
             min={-100}
             max={100}

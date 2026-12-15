@@ -14,11 +14,12 @@ import type { FormSchema, PatchChange, PatchIssue, SuggestPatchResponse } from "
 
 import { describeFailure, isUnauthorized, isVersionConflict } from "../api/failures";
 import { createHttpClient } from "../api/http";
+import { MathText } from "../render/Latex";
 import { createTeacherApi } from "../api/teacher";
 
 const PLACEHOLDER = "用一句话说你想怎么改，例如：把第二题的分值改成 8 分";
-const MOCK_HINT = "本次由 mock 脚本产生，不是模型读懂了这句话";
-const REPLAY_HINT = "本次来自录制回放（patch.v2）";
+const MOCK_HINT = "离线演示使用固定示例，不会按输入的要求修改。";
+const REPLAY_HINT = "这条建议来自之前保存的生成记录。";
 const CONFLICT_TEXT = "这份表单已被改动，请刷新后重试";
 const MAX_INSTRUCTION = 200;
 
@@ -91,8 +92,8 @@ export function SuggestBox({
         setPhase({
           status: "error",
           text: scoped
-            ? "这句要求用这题的受限改动表达不了（可改题干/选项/答案/解析/分值/必答/标注/字数上限）"
-            : "这句要求用受限改动表达不了（可改题干/选项/答案/解析/分值/必答/标注/字数上限，或加、删、移动题目）",
+            ? "没有生成修改建议。请写明要改的内容，例如“把这道题改成 5 分”。"
+            : "没有生成修改建议。请写明题号和改法，例如“把第 2 题改成 8 分”。",
           needsReload: false,
         });
         return;
@@ -123,7 +124,7 @@ export function SuggestBox({
           versionId: outcome.data.version.id,
           versionN: outcome.data.version.n,
         });
-        onNotice(`已按建议生成 v${String(outcome.data.version.n)}`, "success", false);
+        onNotice(`已按建议保存第 ${String(outcome.data.version.n)} 版`, "success", false);
       });
   };
 
@@ -263,13 +264,13 @@ function ChangeList({
   return (
     <ul className="m-0 flex list-none flex-wrap gap-x-3 gap-y-1 p-0" data-testid={`${prefix}-changes`}>
       {changes.map((change, index) => (
-        <li key={`${String(index)}-${change.op}-${change.where}`} className="flex items-baseline gap-1 text-sm">
+        <li key={`${String(index)}-${change.op}-${change.where}`} className="flex min-w-0 flex-wrap items-baseline gap-1 text-sm [overflow-wrap:anywhere]">
           <span className="text-muted">{change.where}</span>
-          <span className="tabular-nums text-ink">{change.before}</span>
+          <span className="min-w-0 tabular-nums text-ink"><MathText text={change.before} /></span>
           <span aria-hidden="true" className="text-muted">
             →
           </span>
-          <span className="tabular-nums text-ink">{change.after}</span>
+          <span className="min-w-0 tabular-nums text-ink"><MathText text={change.after} /></span>
         </li>
       ))}
     </ul>
@@ -277,6 +278,6 @@ function ChangeList({
 }
 
 function issueText(issue: PatchIssue | undefined): string {
-  if (issue === undefined) return "有未通过的校验";
-  return `${issue.path} ${issue.message}`;
+  if (issue === undefined) return "请检查题目、答案和分值";
+  return issue.message;
 }
