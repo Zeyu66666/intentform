@@ -10,6 +10,7 @@
  */
 
 import { z } from "zod";
+import { remedialItems, REVIEW_ITEM_SCORE } from "./remedial-items.ts";
 import { objectiveLabel } from "./coverage.ts";
 import {
   BLOOM_LEVELS,
@@ -152,7 +153,6 @@ const BLOOM_LABELS: Readonly<Record<BloomLevel, string>> = {
   create: "创造",
 };
 
-const SCORE_PER_ITEM = 5;
 const TARGET_MIN_RATIO = 0.7;
 const STYLE_NOTES_MAX = 500;
 const KP_NAME_MAX = 64;
@@ -300,6 +300,12 @@ function allocateCounts(
   }
   let remaining = budget - items.length;
   const prioritized = [...items].sort(compareByWeakness);
+  // 同一知识点下选了几种能力，尽量给每种能力至少一道题。
+  for (const point of prioritized) {
+    const extra = Math.min(remaining, Math.max(0, point.blooms.length - 1));
+    counts.set(point.blueprintId, 1 + extra);
+    remaining -= extra;
+  }
   let cursor = 0;
   while (remaining > 0) {
     const pick = prioritized[cursor % prioritized.length];
@@ -315,6 +321,7 @@ function buildQuotas(
   orderedObjectives: readonly ResolvedObjective[],
   countsByKp: ReadonlyMap<string, number>,
   typeMix: Readonly<Record<QuotaType, number>>,
+  reviewCount: number,
 ): readonly BlueprintQuota[] {
   const typeOrder: readonly QuotaType[] = ["single", "multi", "fill", "number", "short"];
   const slots: QuotaType[] = [];
@@ -325,6 +332,8 @@ function buildQuotas(
     }
   }
 
+  // 把关联复习的名额留给单选，简答留给教师选中的重点。
+  slots.push(...slots.splice(0, Math.min(typeMix.single, reviewCount)));
   let slotIndex = 0;
   const quotas: BlueprintQuota[] = [];
   for (const obj of orderedObjectives) {
@@ -390,7 +399,7 @@ function buildStyleNotes(
  */
 export function buildRemedialPlan(input: RemedialAggregateInput): RemedialPlanResult {
   const totalCount = clampTotalCount(input.totalCount);
-  const totalScore = totalCount * SCORE_PER_ITEM;
+  const totalScore = totalCount * REVIEW_ITEM_SCORE;
 
   const objectiveNameMap = new Map<string, string>();
   for (const [index, obj] of input.objectives.entries()) {
@@ -505,7 +514,8 @@ export function buildRemedialPlan(input: RemedialAggregateInput): RemedialPlanRe
 
   // 2. 分配目标薄弱点题量（严格 >= 70%）与关联巩固题量
   const minTargetCount = Math.ceil(totalCount * TARGET_MIN_RATIO);
-  const desiredTargetCount = Math.max(minTargetCount, activeTargets.length);
+  const selectedCount = activeTargets.reduce((sum, point) => sum + Math.max(1, point.blooms.length), 0);
+  const desiredTargetCount = Math.max(minTargetCount, Math.min(totalCount, selectedCount));
   const canIncludeReview = nonTargetIds.length > 0 && desiredTargetCount < totalCount;
   const targetCount = canIncludeReview ? desiredTargetCount : totalCount;
   const reviewCount = totalCount - targetCount;
@@ -543,7 +553,7 @@ export function buildRemedialPlan(input: RemedialAggregateInput): RemedialPlanRe
   // 3. 题型、难度、分节与配额
   const typeMix = buildTypeMix(totalCount);
   const difficultyMix = buildDifficultyMix(totalCount);
-  const quotas = buildQuotas(orderedObjectives, combinedCounts, typeMix);
+  const quotas = buildQuotas(orderedObjectives, combinedCounts, typeMix, reviewCount);
 
   const sections: readonly BlueprintSection[] =
     reviewCount > 0
@@ -589,6 +599,7 @@ export function buildRemedialPlan(input: RemedialAggregateInput): RemedialPlanRe
     knowledgePoints,
     quotas,
     difficultyMix,
+    items: remedialItems({ points: orderedObjectives, quotas, sections, difficultyMix, mistakes: usedStems }),
     styleNotes,
   });
 

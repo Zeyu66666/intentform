@@ -58,6 +58,9 @@ function assertBlueprintInvariants(result: ReturnType<typeof buildRemedialPlan>,
   const bp = result.blueprint;
   expect(bp.kind).toBe("quiz");
   expect(bp.totalScore).toBe(bp.totalCount * 5);
+  expect(bp.items).toHaveLength(bp.totalCount);
+  expect(bp.items?.every(item => item.score === 5 && item.action.trim() !== "")).toBe(true);
+  expect(bp.items?.every(item => item.type === "short" ? item.rubric?.includes("2 分") : !item.rubric)).toBe(true);
 
   const sectionSum = bp.sections.reduce((acc, s) => acc + s.count, 0);
   expect(sectionSum).toBe(bp.totalCount);
@@ -250,6 +253,33 @@ describe("buildRemedialPlan", () => {
     const kpIds = result.blueprint.knowledgePoints.map((kp) => kp.id);
     expect(kpIds.filter((id) => id === "kp_vertex")).toHaveLength(1);
     expect(result.blueprint.styleNotes).toContain("应用/分析");
+  });
+
+  it("按所选能力逐题安排，简答考查重点，错选只用于相关题目", () => {
+    const result = buildRemedialPlan({ ...baseInput, targets: [
+      { objectiveId: "kp_vertex", bloom: "apply" }, { objectiveId: "kp_vertex", bloom: "analyze" },
+      { objectiveId: "kp_vertex", bloom: "evaluate" }, { objectiveId: "kp_vertex", bloom: "create" },
+      { objectiveId: "kp_axis", bloom: "understand" },
+    ] });
+    const items = result.blueprint.items ?? [];
+    expect(items.filter(item => item.knowledgePoint === "kp_vertex")).toHaveLength(4);
+    expect(items.some(item => item.action.includes("构造"))).toBe(true);
+    expect(items.find(item => item.type === "short")?.section).toBe(1);
+    expect(items.filter(item => item.section === 2).map(item => item.knowledgePoint)).toEqual(["kp_zero"]);
+    expect(items.filter(item => item.pitfall?.includes("(-2, -3)")).map(item => item.knowledgePoint)).toEqual(["kp_vertex"]);
+    expect(JSON.stringify(items)).not.toContain("1 个实根");
+  });
+
+  it("单个考点连续练习 3 至 20 题时，题目要求有区分，题数、分值、难度与题型逐条对应", () => {
+    for (let count = 3; count <= LIMITS.remedialQuestionsMax; count++) {
+      const result = buildRemedialPlan({ ...baseInput, objectives: baseInput.objectives.slice(0, 1),
+        targets: [{ objectiveId: "kp_vertex", bloom: "apply" }], totalCount: count,
+        masteryMatrix: makeMatrix(baseInput.masteryMatrix.rows.slice(0, 1)),
+      });
+      assertBlueprintInvariants(result, new Set(["kp_vertex"]));
+      expect(new Set(result.blueprint.items?.map(item => item.action)).size).toBe(count);
+      expect(result.blueprint.items?.filter(item => item.pitfall)).toHaveLength(1);
+    }
   });
 
   it("在 3..20 全部合法题量与越界钳制下均满足 >= 70% 目标占比与 blueprintSchema 契约", () => {

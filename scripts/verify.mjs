@@ -1940,6 +1940,11 @@ async function vc21RemedialLoop(request, ctx) {
     `VC21 巩固蓝图接口失败（${String(remedial.status)}）：${firstLine(remedial.text)}`,
   );
   const blueprint = remedial.json.blueprint;
+  must(blueprint?.items?.length === 6 &&
+    blueprint.items.every(item => item.score === 5 && item.action.trim().length > 1) &&
+    blueprint.items.some(item => item.type === "short" && item.knowledgePoint === "kp-root" && item.rubric) &&
+    blueprint.items.some(item => item.pitfall && item.knowledgePoint === "kp-root"),
+  "VC21 巩固练习需要完整的逐题要求、相关错选和重点简答评分说明");
   const kpRootQuota = (blueprint?.quotas ?? [])
     .filter((quota) => quota.knowledgePoint === "kp-root")
     .reduce((sum, quota) => sum + quota.count, 0);
