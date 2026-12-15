@@ -23,3 +23,14 @@ it("编辑旧卷给出针对性建议，原有判分仍然选中，可单独试�
   expect(html).toContain("采用建议 · 最简二次根式");
   expect(html).toContain("try-fill");
 });
+
+it("逐空区分等值分数和最简分数，教师采用前保留原判分方式", () => {
+  const html = renderToStaticMarkup(createElement(FillModeFields, {
+    stem: "第一空只填分数，第二空必须写为最简分数。____、____",
+    blanks:["1/2","2/3"], modes:["text","fraction"], onChange:()=>undefined,
+  }));
+  expect(html).toContain("采用建议 · 只收分数，允许等值写法");
+  expect(html).toContain("采用建议 · 只收最简分数");
+  expect(html).toContain('value="fraction" selected=""');
+  expect(html).toContain('value="text" selected=""');
+});

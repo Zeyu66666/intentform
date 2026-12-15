@@ -1,6 +1,6 @@
 import { compareExplicitFill, type FillMode } from "./fill-comparison.ts";
 import { missingPositiveSign, signRule, withoutSignRestriction } from "./fill-sign.ts";
-import { fractionRule, restrictFractionMode } from "./fill-fractions.ts";
+import { fractionOnlyMode, fractionRule, restrictFractionMode } from "./fill-fractions.ts";
 export { missingPositiveSign } from "./fill-sign.ts";
 export { fractionAdvice, fractionCandidateAllowed, fractionRule, type FractionAdvice } from "./fill-fractions.ts";
 
@@ -83,6 +83,9 @@ export interface FillModeCorrection {
 
 /** 只收紧模型给出的过宽规则。编辑旧题时只提示，判分永远读快照里的模式。 */
 export function fillModeCorrection(title: string, answer: string, mode: FillMode): FillModeCorrection | undefined {
+  if (mode === "signedDecimal" && /保留.{0,6}位|小数点后.{1,4}位|精确到|有效数字/u.test(title)) {
+    return { mode:"text", reason:"带符号数值判分不检查小数位数，请核对标准答案的精度" };
+  }
   if ((mode === "decimal" || mode === "quantity" || mode === "rational" || mode === "reducedRational") &&
       signRule(title) === "required" && compareExplicitFill(answer,answer,"signedDecimal")) {
     return { mode: /保留|精确到|有效数字/u.test(title) ? "text" : "signedDecimal",
@@ -115,7 +118,8 @@ export function suggestFillModes(title: string, answers: readonly string[]): Fil
     const mode = basicFillMode(withoutSignRestriction(instruction), a, answers.length, sign === "required");
     if (sign === "required" && (mode === "signedDecimal" || mode === "text")) return mode;
     const rule = fractionRule(instruction);
-    if (rule === "fractionOnly" || rule === "conflict" || rule === "precision") return "text";
+    if (rule === "fractionOnly") return fractionOnlyMode(instruction,a);
+    if (rule === "conflict" || rule === "precision") return "text";
     if (mode === "rational" && !rule) return "text";
     if (!FORBID.test(instruction) && !/^[$]?[+-]?0\d/u.test(a.trim())) {
       if (SIMPLE_ROOT.test(instruction) && compareExplicitFill(a,a,"simplestRadical")) return "simplestRadical";

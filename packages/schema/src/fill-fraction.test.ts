@@ -11,8 +11,10 @@ describe("按题干约束分数和小数", () => {
       expect(fractionRule(title)).toBe("fractionOnly");
       expect(suggestFillModes(title,["0.5"])).toEqual(["text"]);
       expect(fractionAdvice(title,"0.5","decimal")?.reason).toContain("标准答案");
-      expect(fractionAdvice(title,"1/2","text")).toBeUndefined();
-      expect(fillModeCorrection(title,"1/2","rational")?.mode).toBe("text");
+      const target = format.includes("最简") ? "simplestFraction" : "fraction";
+      expect(suggestFillModes(title,["1/2"])).toEqual([target]);
+      expect(fractionAdvice(title,"1/2","text")?.mode).toBe(target);
+      expect(fillModeCorrection(title,"1/2","rational")?.mode).toBe(target);
       expect(compareFillAnswer(["1/2"],["0.5"],["text"])).toBe(false);
       expect(compareFillAnswer(["1/2"],["2/4"],["text"])).toBe(false);
     });
@@ -62,7 +64,7 @@ describe("按题干约束分数和小数", () => {
 
   it("两空的格式要求互不影响，禁止分数的空仍按小数位检查", () => {
     const title = "第一空只接受最简分数，第二空保留两位小数。结果为____、____";
-    expect(suggestFillModes(title,["1/2","0.50"])).toEqual(["text","text"]);
+    expect(suggestFillModes(title,["1/2","0.50"])).toEqual(["simplestFraction","text"]);
     const allowed = fractionAdvice("只能写小数，结果保留两位","0.50","rational");
     expect(allowed?.mode).not.toBe("decimal");
     expect(fillModeCorrection("不接受分数，保留两位小数","0.50","rational")?.mode).toBe("text");
@@ -86,4 +88,22 @@ describe("只接受分数的判分方式", () => {
     expect(compareFillAnswer(["1/2"],["0.5"],["rational"])).toBe(true);
     expect(compareFillAnswer(["1/2"],["0.5"],["reducedRational"])).toBe(true);
   });
+});
+
+it.each(["请写成分数","用分数表示","结果化为最简分数","分数形式作答"])("明确要求分数 · %s", rule=>{
+  const stem = "计算结果为____，"+rule+"。";
+  expect(fractionRule(stem)).toEqual("fractionOnly");
+  const [mode] = suggestFillModes(stem,["1/2"]);
+  expect(mode).toBe(rule.includes("最简") ? "simplestFraction" : "fraction");
+  expect(fractionAdvice(stem,"1/2",mode ?? "text")).toBeUndefined();
+});
+it.each(["写成最简分数后，分子是____","用最简分数的性质解答，分母为____",
+  "把0.5写成分数形式后，分子与分母的和为____","用分数表示概率的方法有____种",
+  "写成最简分数的个数为____"])("问的是分子、分母或个数 · %s", stem=>{
+  expect(fractionRule(stem)).toBeUndefined();
+  expect(fractionAdvice(stem,"3","text")).toBeUndefined();
+});
+it("不为带有精度或正号限制的题目放宽判分",()=>{
+  expect(suggestFillModes("结果为____，只能写成分数，正号不可省略",["+1/2"])).toEqual(["text"]);
+  expect(fillModeCorrection("计算结果为____，保留两位小数，正号不可省略","+1.00","signedDecimal")?.mode).toBe("text");
 });

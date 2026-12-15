@@ -1752,7 +1752,7 @@ it("用三门样卷验证 v11 按题意纠正过宽的模型判分，实际命�
   const events = await collect({ config:MOCK_CONFIG,source:scriptedSource([delta]) },"数学测验");
   expect(events.filter(e=>e.type==="field").map(e=>e.node)).toMatchObject([
     {fillModes:["quantity","decimal"]}, {fillModes:["signedDecimal"]},
-    {fillModes:["text"]},{fillModes:["decimal"]},
+    {fillModes:["fraction"]},{fillModes:["decimal"]},
     {fillModes:["simplestRadical"]},{fillModes:["signedDecimal","decimal"]},{fillModes:["reducedRational"]},{fillModes:["text"]},
   ]);
   const source: DeltaSource = {

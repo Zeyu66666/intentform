@@ -4,7 +4,7 @@ import { signRule } from "./fill-sign.ts";
 type FractionRule = "noFraction" | "fractionOnly" | "conflict" | "precision" | "rational" | "reducedRational";
 export interface FractionAdvice {
   readonly reason: string;
-  readonly mode?: "rational" | "reducedRational" | "decimal" | "text";
+  readonly mode?: "rational" | "reducedRational" | "decimal" | "text" | "fraction" | "simplestFraction";
 }
 
 const precision = /保留|点后.{0,4}位|精确|舍入|近似|约等于|有效数字/u;
@@ -18,6 +18,8 @@ const exclusive = /(?:只能|只|仅|必须)(?:允许|接受|支持|收|能)?(?:
 export function fractionRule(instruction: string): FractionRule | undefined {
   const text = instruction.normalize("NFKC").replace(/[\s$]/gu,"");
   if (!/小数|分数/u.test(text)) return;
+  // “化成最简分数后，分子是多少”要求填的是整数，不是分数。
+  if (/(?:写成|写为|化[为成]|用|以)(?:最简)?分数(?:形式)?(?:表示)?[^。;_]{0,25}(?:分[子母]|个数|种数|性质|方法|定义)[^。;_]{0,18}_{2,}/u.test(text)) return;
   let mixed = false;
   let noFraction = false;
   let onlyFraction = false;
@@ -37,7 +39,10 @@ export function fractionRule(instruction: string): FractionRule | undefined {
     if (denied.test(before) || rejected.test(after)) {
       if (fraction) noFraction = true;
       else if (text.includes("分数")) onlyFraction = true;
-    } else if (exclusive.test(before) || /(?:用|以|写成|写为)$/u.test(before) && (after.startsWith("形式") || /^(?:作答|表示|填写|回答)/u.test(after))) {
+    } else if (exclusive.test(before) ||
+        /(?:写成|写为|化成|化为)$/u.test(before) && /^(?:形式)?(?:[。,;)]|$|作答|表示)/u.test(after) ||
+        /(?:用|以)$/u.test(before) && /^(?:形式|作答|表示|填写|回答)/u.test(after) ||
+        /^(?:形式)?(?:作答|填写|回答)/u.test(after)) {
       if (fraction) onlyFraction = true;
       else noFraction = true;
     } else if (fraction && (/(?:允许|接受|也可(?:以)?|还可(?:以)?)(?:使用|写成|用|填)?$/u.test(before) ||
@@ -56,6 +61,19 @@ export function fractionRule(instruction: string): FractionRule | undefined {
   return reduce ? "reducedRational" : "rational";
 }
 
+type FractionMode = "fraction" | "simplestFraction";
+function requestedFraction(instruction: string): FractionMode {
+  return /最简分数|(?:必须|应当|须|需要|要)约分/u.test(instruction) ? "simplestFraction" : "fraction";
+}
+
+/** 限定分数时不接受任何十进制写法。明确的其他格式限制仍需教师复核。 */
+export function fractionOnlyMode(instruction: string, answer: string): FractionMode | "text" {
+  if (precision.test(instruction) || otherFormat.test(instruction) || /指定分母|分母(?:必须|为|是)|真分数|假分数|带分数/u.test(instruction) ||
+      signRule(instruction) || /^\$?[+-]?0\d/u.test(answer.trim())) return "text";
+  const target = requestedFraction(instruction);
+  return compareExplicitFill(answer,answer,target) ? target : "text";
+}
+
 /** 即使数值也变了，替换答案前仍要检查老师写明的格式。 */
 export function fractionCandidateAllowed(instruction: string, value: string): boolean {
   const rule = fractionRule(instruction);
@@ -64,14 +82,21 @@ export function fractionCandidateAllowed(instruction: string, value: string): bo
   const decimal = compareExplicitFill(value,value,"decimal");
   if (rule === "noFraction") return decimal;
   if (rule === "reducedRational") return compareExplicitFill(value,value,"reducedRational");
-  return !decimal && compareExplicitFill(value,value,/最简分数|约分/u.test(instruction) ? "reducedRational" : "rational");
+  return fractionOnlyMode(instruction,value) !== "text";
 }
 
 /** 新卷只收紧明确过宽的比较方式。答案本身与要求冲突时保留文字，交给教师复核。 */
 export function restrictFractionMode(instruction: string, answer: string, mode: FillMode): FillMode | undefined {
-  if (mode !== "rational" && mode !== "reducedRational" && mode !== "decimal") return;
   const rule = fractionRule(instruction);
-  if (rule === "fractionOnly" || rule === "conflict") return "text";
+  if (mode === "fraction" || mode === "simplestFraction") {
+    if (rule === "conflict" || rule === "noFraction" || rule === "precision") return "text";
+    if (rule !== "fractionOnly" || mode === "simplestFraction") return;
+    const next = fractionOnlyMode(instruction,answer);
+    return next === mode ? undefined : next;
+  }
+  if (mode !== "rational" && mode !== "reducedRational" && mode !== "decimal") return;
+  if (rule === "fractionOnly") return fractionOnlyMode(instruction,answer);
+  if (rule === "conflict") return "text";
   if (rule !== "noFraction" || mode === "decimal") return;
   return compareExplicitFill(answer,answer,"decimal") && !precision.test(instruction) &&
     !otherFormat.test(instruction) && !signRule(instruction) ? "decimal" : "text";
@@ -80,18 +105,23 @@ export function restrictFractionMode(instruction: string, answer: string, mode: 
 /** 不改写老师保存的版本。存在多重要求时，优先让老师确认标准答案。 */
 export function fractionAdvice(instruction: string, answer: string, mode: FillMode): FractionAdvice | undefined {
   const rule = fractionRule(instruction);
-  if (!rule || !compareExplicitFill(answer,answer,"rational") || /^\$?[+-]?0\d/u.test(answer.trim())) return;
+  if (!rule || !(compareExplicitFill(answer,answer,"rational") || compareExplicitFill(answer,answer,"fraction")) || /^\$?[+-]?0\d/u.test(answer.trim())) return;
   const decimal = compareExplicitFill(answer,answer,"decimal");
   if (rule === "precision") {
     return {reason:"题干同时要求小数位数并接受等值分数，现有判分方式无法同时检查这两项"};
   }
   if (rule === "conflict") return {reason:"小数和分数的填写要求有冲突，请明确可以使用哪种写法"};
   if (rule === "fractionOnly") {
-    if (decimal || (/最简分数|约分/u.test(instruction) && !compareExplicitFill(answer,answer,"reducedRational"))) {
+    if (!compareExplicitFill(answer,answer,requestedFraction(instruction))) {
       return {reason:"请按题干要求把标准答案改为分数，并检查是否需要约分"};
     }
-    if (mode !== "text") return {reason:"题干只接受分数，当前判分也接受小数",mode:"text"};
-    return;
+    const next = fractionOnlyMode(instruction,answer);
+    if (next === mode) return;
+    if (next === "text") return {reason:"请同时核对分数写法和题干中的其他格式要求"};
+    if (mode === "text") return {reason:"逐字判分可能漏掉等值的分数写法",mode:next};
+    if (mode === "fraction") return {reason:"题干要求最简分数，当前也接受未约分的写法",mode:next};
+    if (mode === "simplestFraction") return {reason:"当前只接受最简分数，请确认题干是否要求约分",mode:next};
+    return {reason:"题干只接受分数，请核对判分方式",mode:next};
   }
   if (rule === "noFraction") {
     if (!decimal) return {reason:"题干不接受分数，请先改正分数形式的标准答案"};
@@ -99,7 +129,7 @@ export function fractionAdvice(instruction: string, answer: string, mode: FillMo
     if (!next) return;
     return {reason:"题干不接受分数，当前判分却允许分数",...(next === "decimal" && {mode:next})};
   }
-  if (mode !== "text" && mode !== "decimal") return;
+  if (mode !== "text" && mode !== "decimal" && mode !== "fraction" && mode !== "simplestFraction") return;
   if (!compareExplicitFill(answer,answer,rule)) return;
   return {reason:"题干允许等值分数，当前判分可能将正确写法判错",mode:rule};
 }
