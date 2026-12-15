@@ -70,7 +70,9 @@ export async function checkEditableFigures({ page, must, waitFor, artifacts, des
   await check("byTestId('figure-incident-only') && !byTestId('figure-param-phenomenon') && byTestId('figure-param-incident-angle').validity.valid",
     "仅入射光线和有效的小数角度");
   const near = await opticalImage();
-  must(near.arrows === 1 && near.labels.includes("41.8°") && near.labels.includes("玻璃") && near.labels.includes("空气") &&
+  await check("!byTestId('figure-param-n1') && !byTestId('figure-param-n2') && byTestId('figure-protection').textContent.includes('请在题干中补充折射率')",
+    "不把绘图参考值当成题目的已知条件");
+  must(!near.shaded && !/n[12]=|1\.5/u.test(near.labels) && near.arrows === 1 && near.labels.includes("41.8°") && near.labels.includes("玻璃") && near.labels.includes("空气") &&
     !/全反射|θ2=|θ1'|临界角/u.test(near.labels + near.alt),"接近临界角时只标入射条件");
   await capture("figure-preview-paper","qa-optical-angle");
   await put("figure-param-incident-angle","55");
