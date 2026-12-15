@@ -69,3 +69,11 @@ it("按原直线拆分不改变图文匹配，挖掉中点则应报错", () => {
   expect(plotMismatch(stem,split)).toBeUndefined();
   expect(plotMismatch(stem,{ ...split, segments:split.segments.map((s,i)=>i===1 ? {...s,startOpen:true} : s) })).toBeDefined();
 });
+
+it("没有问号的直接设问也移除标注，独立绘图指令保留手工信息", () => {
+  const spec = piecewisePlot(stem)!;
+  for (const title of ["求值域。","求零点。","求定义域。","求最小值。"]) {
+    expect(protectFigureAnswer(title,spec)).toMatchObject({annotations:[],legend:[]});
+  }
+  expect(protectFigureAnswer("请画出分段图像并标注区间",spec)).toBeUndefined();
+});

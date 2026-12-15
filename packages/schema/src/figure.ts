@@ -917,7 +917,7 @@ interface ProtectedFigure {
 export function protectFigureAnswer(stem: string, spec: Readonly<FigureSpec>): ProtectedFigure | undefined {
   const quadratic = protectQuadraticVertex(stem, spec);
   if (quadratic) return quadratic;
-  const question = /下列|正确的是|错误的是|判断|求出|求其|计算|说明|分析|多少|哪[个项]|[?？_＿]|填空|[（(]\s*[）)]/u.test(stem);
+  const question = /下列|正确的是|错误的是|判断|求出|求其|求(?:值域|定义域|零点|交点|函数值|最[大小]值|斜率|截距|参数|[a-zA-Z])|计算|说明|分析|多少|哪[个项]|[?？_＿]|填空|[（(]\s*[）)]/u.test(stem);
   const hide = (safe: FigureSpec, alt: string): ProtectedFigure => ({
     spec: safe, alt, legend: [], annotations: [],
   });
