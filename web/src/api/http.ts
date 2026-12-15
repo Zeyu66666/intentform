@@ -13,6 +13,7 @@
  * 契约里的路径就是线缆上的路径，二次拼接只会拼出 `/api/api/...`。
  */
 
+import { readableMessage } from "../feedback";
 import { isApiErrorBody, type ApiErrorCode } from "@intentform/schema";
 
 /** 与 `server` 的 CSRF 中间件约定的头；`submit.test.ts` 断言它确实出现在请求里。 */
@@ -22,7 +23,7 @@ export const CSRF_HEADER_VALUE = "1" as const;
 /** 连不上、被 CORS 挡下、被用户取消 —— 都没有状态码可用，统一这一句。 */
 export const NETWORK_MESSAGE = "网络异常，请检查连接后重试" as const;
 /** 拿到了 200 但响应体不是 JSON：属于契约违约，如实报，不假装成功。 */
-export const BAD_RESPONSE_MESSAGE = "服务端返回了无法解析的响应" as const;
+export const BAD_RESPONSE_MESSAGE = "未收到有效结果，请稍后重试" as const;
 
 export interface ApiFailure {
   /** HTTP 状态码；`null` 表示请求根本没到达服务端。 */
@@ -72,9 +73,9 @@ async function readJson(response: Response): Promise<unknown> {
 
 function failureFromStatus(status: number, payload: unknown): ApiFailure {
   if (isApiErrorBody(payload)) {
-    return { status, code: payload.error, message: payload.message };
+    return { status, code: payload.error, message: readableMessage(payload.message) };
   }
-  return { status, code: null, message: `请求失败（HTTP ${String(status)}）` };
+  return { status, code: null, message: "操作失败，请稍后重试" };
 }
 
 export function createHttpClient(options: HttpClientOptions = {}): HttpClient {

@@ -27,14 +27,16 @@ import {
   type SchemaError,
 } from "@intentform/schema";
 
+import { QUESTION_ISSUE } from "../feedback";
+
 /** `title` 取需求首行，最多这么多个字符（码点计，emoji 不会被劈成半个）。 */
 export const DRAFT_TITLE_MAX = 40;
 /** 优先从首个生成分节提取表单标题时的长度上限（码点计）。 */
 export const SECTION_TITLE_MAX = 20;
 /** 需求为空时的兜底标题。 */
 export const DEFAULT_FORM_TITLE = "未命名表单" as const;
-/** 与服务端 `describeFormErrors` 同一句话的开头，让"谁抓到的"不影响用户看到的文案。 */
-export const PREFLIGHT_PREFIX = "表单未通过发布校验：" as const;
+/** 保存前检查提示。 */
+export const PREFLIGHT_PREFIX = "请先修改以下问题：" as const;
 /** 门禁错误里最多列几处（与服务端一致：多的折成"（共 N 处）"）。 */
 const MAX_SHOWN_ERRORS = 3;
 
@@ -339,15 +341,22 @@ function toWireItem(item: FormItem, kind: FormKind): WireItem {
   }
 }
 
-/**
- * 门禁错误 → `E_X@items[3].answer` 这种一行字（与服务端 `describeFormErrors` 同格式）。
- * 超过 3 处折成"（共 N 处）"，避免一屏红字把真正要看的那条挤掉。
- */
-export function formatGateErrors(errors: readonly SchemaError[]): string {
-  const shown = errors
-    .slice(0, MAX_SHOWN_ERRORS)
-    .map((error) => `${error.code}@${error.path}`)
-    .join("、");
+/** 按学生看到的题号提示，分节单独标注，不把标题算作一道题。 */
+export function formatGateErrors(
+  errors: readonly SchemaError[], items?: readonly Pick<FormItem, "type">[],
+): string {
+  const shown = errors.slice(0, MAX_SHOWN_ERRORS).map(error => {
+    const indexText = /^items\[(\d+)\]/u.exec(error.path)?.[1];
+    const issue = error.code === "E_SCORE_SUM" && error.path.endsWith(".score")
+      ? "请填写有效分值" : QUESTION_ISSUE[error.code];
+    if (indexText === undefined) return issue;
+    const index = Number(indexText);
+    const item = items?.[index];
+    if (!item || !items) return `第 ${index + 1} 项 · ${issue}`;
+    const section = item.type === "section";
+    const ordinal = items.slice(0, index + 1).filter(row => (row.type === "section") === section).length;
+    return `第 ${ordinal} ${section ? "节" : "题"} · ${issue}`;
+  }).join("；");
   return errors.length > MAX_SHOWN_ERRORS ? `${shown}（共 ${String(errors.length)} 处）` : shown;
 }
 
@@ -371,7 +380,7 @@ export function buildPublishDraft(
     return {
       ok: false,
       reason: "empty-fields",
-      message: "还没有可发布的字段：先生成一份表单，再点「保存为草稿」。",
+      message: "还没有可保存的题目，请先生成表单。",
     };
   }
 
@@ -411,7 +420,7 @@ export function buildPublishDraft(
     return {
       ok: false,
       reason: "invalid-schema",
-      message: `${PREFLIGHT_PREFIX}${formatGateErrors(verdict.errors)}`,
+      message: `${PREFLIGHT_PREFIX}${formatGateErrors(verdict.errors, fields)}`,
     };
   }
 

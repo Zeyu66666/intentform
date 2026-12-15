@@ -163,7 +163,7 @@ describe("buildPublishDraft — 失败是可判定的", () => {
     if (result.ok) throw new Error("unreachable");
     expect(result.reason).toBe("invalid-schema");
     expect(result.message.startsWith(PREFLIGHT_PREFIX)).toBe(true);
-    expect(result.message).toContain("E_ANSWER_MISSING@items[0].answer");
+    expect(result.message).toContain("第 1 题 · 请补全答案并检查允许误差");
   });
 
   it("quiz 缺分值：报 E_SCORE_SUM（不静默清零，那会把 0 分题洗成合法）", () => {
@@ -181,7 +181,7 @@ describe("buildPublishDraft — 失败是可判定的", () => {
     const result = buildPublishDraft([noScore], REQUIREMENT, "quiz");
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error("unreachable");
-    expect(result.message).toContain("E_SCORE_SUM@items[0].score");
+    expect(result.message).toContain("第 1 题 · 请填写有效分值");
   });
 });
 
@@ -489,10 +489,14 @@ describe("formatGateErrors", () => {
     repair: code,
   });
 
-  it("三条以内原样列出，格式与服务端一致（code@path）", () => {
+  it("题号跳过分节，仍能准确指出缺答案的题", () => {
+    expect(formatGateErrors([error("E_ANSWER_MISSING", "items[1].answer")],
+      [{ type: "section" }, { type: "single" }])).toBe("第 1 题 · 请补全答案并检查允许误差");
+  });
+  it("缺少题目清单时用条目位置和修改提示", () => {
     expect(
       formatGateErrors([error("E_ANSWER_MISSING", "items[0].answer"), error("E_SCORE_SUM", "meta.totalScore")]),
-    ).toBe("E_ANSWER_MISSING@items[0].answer、E_SCORE_SUM@meta.totalScore");
+    ).toBe("第 1 项 · 请补全答案并检查允许误差；题目分值之和与总分不一致");
   });
 
   it("超过三条折成（共 N 处），不把真正要看的那条挤掉", () => {
@@ -503,7 +507,7 @@ describe("formatGateErrors", () => {
       error("E_SCORE_SUM", "items[3].score"),
     ]);
     expect(text).toBe(
-      "E_ANSWER_MISSING@items[0].answer、E_ANSWER_MISSING@items[1].answer、E_ANSWER_MISSING@items[2].answer（共 4 处）",
+      "第 1 项 · 请补全答案并检查允许误差；第 2 项 · 请补全答案并检查允许误差；第 3 项 · 请补全答案并检查允许误差（共 4 处）",
     );
   });
 });

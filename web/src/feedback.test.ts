@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ERROR_CODES } from "@intentform/schema";
-import { generationFailure, progressSummary, QUESTION_ISSUE } from "./feedback";
+import { generationFailure, progressSummary, QUESTION_ISSUE, readableMessage } from "./feedback";
 import { TimelinePanel } from "./panels/TimelinePanel";
 import { initialGenerateState } from "./stream/generate-machine";
 
@@ -36,4 +36,12 @@ describe("生成过程用教师可读的文字说明问题", () => {
     expect(markup).toContain("请重新选择这道题考查的能力");
     expect(markup).not.toMatch(/q_broken|E_BLOOM|bad frame|internal detail|private content/u);
   });
+});
+
+it("保留旧服务返回的可用位置，避免显示程序路径和配置名", () => {
+  expect(readableMessage("表单未通过发布校验：E_SCORE_SUM@meta.totalScore、E_ANSWER_MISSING@items[2].answer"))
+    .toBe("请先修改以下问题：题目分值之和与总分不一致、第 3 项 · 请补全答案并检查允许误差");
+  expect(readableMessage("请检查第 2 题的单位")).toBe("请检查第 2 题的单位");
+  expect(readableMessage("缺少必答项 q_abc")).not.toContain("q_abc");
+  expect(readableMessage("LLM_API_KEY is empty")).toContain("检查服务地址和模型密钥");
 });

@@ -94,7 +94,7 @@ describe("createHttpClient", () => {
     if (result.ok) return;
     expect(result.failure.status).toBe(502);
     expect(result.failure.code).toBeNull();
-    expect(result.failure.message).toBe("请求失败（HTTP 502）");
+    expect(result.failure.message).toBe("操作失败，请稍后重试");
   });
 
   it("连不上服务端：status=null + 可操作提示", async () => {

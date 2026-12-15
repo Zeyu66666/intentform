@@ -7,6 +7,7 @@
  * 而登录页遇到 401 只是"邮箱或密码不对"。把这些判断散在 `.tsx` 里会写歪。
  */
 
+import { REPLAY_HELP } from "../feedback";
 import type { ApiFailure } from "./http";
 
 export function isNetworkFailure(failure: ApiFailure): boolean {
@@ -64,6 +65,7 @@ export function describeFailure(failure: ApiFailure, options: DescribeOptions): 
   if (isNotFound(failure)) return options.notFound;
   if (isUnauthorized(failure)) return options.unauthorized ?? failure.message;
   if (failure.code === "rate_limited") return "操作太频繁，请稍后再试";
-  if (failure.status !== null && failure.status >= 500) return "服务端出错了，请稍后重试";
+  if (failure.message === REPLAY_HELP) return REPLAY_HELP;
+  if (failure.status !== null && failure.status >= 500) return "服务暂不可用，请稍后重试";
   return failure.message;
 }

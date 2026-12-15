@@ -49,3 +49,30 @@ export function progressSummary(summary: string): string {
     .replace(/校验完成：(\d+) 个节点通过，(\d+) 行失败/u, "已检查题目和分节，$1 项通过，$2 项需修正。")
     .replace(/未落位/gu, "尚未生成").replace(/输出被截断/gu, "内容过长").replace(/请求波动/gu, "连接中断");
 }
+
+/** 兼容旧服务的 code@path 描述，位置按原表单的条目计（其中包含分节）。 */
+export function readableMessage(message: string): string {
+  if (/回放未命中|LLM_MODE=mock|缺少匹配录像/iu.test(message)) return REPLAY_HELP;
+  if (/仅在 live \/ mock/u.test(message)) return "请切换到在线生成或离线演示后再试。";
+  if (/LLM_API_KEY|API Key|apiKey|API 端点/iu.test(message)) {
+    return "请在「模型设置」中检查服务地址和模型密钥。更换地址后需要重新填写密钥。";
+  }
+  if (/搜索端点|SEARCH_API/iu.test(message)) return "请在「模型设置」中检查搜索服务地址和密钥。";
+  if (/ADMIN_EMAIL/u.test(message)) return "仅管理员可修改设置，请联系管理员。";
+  if (/^未知字段/u.test(message)) return "有些题目已变更，请刷新页面后重新检查作答内容。";
+  if (/^缺少必答项/u.test(message)) return "还有必答题未完成，请检查后再提交。";
+  if (/^多选题答案有重复选项/u.test(message)) return "多选题有重复选择，请重新勾选。";
+  if (/Origin|CSRF|请求头/iu.test(message)) return "请从原链接重新打开页面，再试一次。";
+  if (/请求体超过/u.test(message)) return "内容过多，请缩短文字或压缩图片后再试。";
+  if (/^蓝图不合法|请求品类/u.test(message)) return "出题计划与本次要求不符，请检查题型和分值后重新生成计划。";
+  const readable = message.replace(/表单未通过发布校验：/gu, "请先修改以下问题：")
+    .replace(/(E_[A-Z_]+)@([\w.[\]-]+)/gu, (_, code: string, path: string) => {
+      const index = /^items\[(\d+)\]/u.exec(path)?.[1];
+      const issue = Object.hasOwn(QUESTION_ISSUE, code) ? QUESTION_ISSUE[code as ErrorCode] : "请检查题目设置";
+      return index === undefined ? issue : `第 ${Number(index) + 1} 项 · ${issue}`;
+    });
+  if (!readable.trim() || /^(?:Failed to fetch|NetworkError|HTTP |TypeError|Error:)|schema|JSON|Zod|LLM_|[a-z]+\.v\d|[a-z]+Override|(?:q|kp|sec)_[a-z\d_-]+|items\[|\bE_[A-Z_]+|(?:live|mock|replay|record) 模式|字段|上游|端点|请求体|服务器返回了空响应/iu.test(readable)) {
+    return "操作未完成。请检查填写的内容和设置，稍后再试。";
+  }
+  return readable;
+}
