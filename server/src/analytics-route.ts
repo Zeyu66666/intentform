@@ -17,6 +17,7 @@ import {
   compareMasteryMatrices,
   coverageMatrixOf,
   objectiveLabel,
+  demoTitleForDisplay,
   formForDisplay,
   formSchema,
   redactRosterLabel,
@@ -42,12 +43,11 @@ import {
 import {
   getCollectionControl,
   listRosterEntries,
-  listSubmissionIdentities,
-  type SubmissionIdentityRecord,
 } from "./db/classroom.ts";
 import { findForm, findFormDerivation, findVersion } from "./db/forms.ts";
 import type { Db } from "./db/index.ts";
-import { listManualGrades, listSubmissionsByVersion, type SubmissionRow } from "./db/submissions.ts";
+import { listManualGrades, type SubmissionRow } from "./db/submissions.ts";
+import { submissionsForAnalysis } from "./submission-selection.ts";
 import { requireOwnedForm } from "./forms-route.ts";
 import { parseAnswers } from "./grade-route.ts";
 import {
@@ -421,17 +421,12 @@ function resolveDerivedFromComparison(
   }
   const parsed = formSchema.safeParse(raw);
   if (!parsed.success) return undefined;
-  const rawSourceRows = listSubmissionsByVersion(db, sourceForm.id, sourceVersion.id);
-  const sourceIdentities = listSubmissionIdentities(db, sourceForm.id, sourceVersion.id);
-  const sourceRows =
-    sourceIdentities.length > 0
-      ? selectLatestRows(rawSourceRows, mapIdentitiesBySubmission(sourceIdentities))
-      : rawSourceRows;
+  const { effectiveRows: sourceRows } = submissionsForAnalysis(db, sourceForm.id, sourceVersion.id);
   const sourceGrades = loadGradesBySubmission(db, sourceRows);
   const sourceMatrix = masteryMatrixOf(parsed.data, sourceRows, sourceGrades);
   return {
     sourceFormId: sourceForm.id,
-    sourceFormTitle: sourceForm.title,
+    sourceFormTitle: demoTitleForDisplay(sourceForm.title, parsed.data),
     sourceVersionN: sourceVersion.n,
     sourceSubmissionCount: sourceRows.length,
     currentSubmissionCount,
@@ -515,45 +510,6 @@ function collectionStatsOf(
   });
 }
 
-function mapIdentitiesBySubmission(
-  identities: readonly SubmissionIdentityRecord[],
-): ReadonlyMap<string, SubmissionIdentityRecord> {
-  return new Map(identities.map((item) => [item.submissionId, item]));
-}
-
-/**
- * `rows` 已按 `created_at ASC, id ASC` 排序，故同一名单成员最后出现的一条即为最新有效提交。
- */
-function latestSubmissionByRosterEntry(
-  rows: readonly SubmissionRow[],
-  identityBySubmission: ReadonlyMap<string, SubmissionIdentityRecord>,
-): ReadonlyMap<string, string> {
-  const latestByEntry = new Map<string, string>();
-  for (const row of rows) {
-    const identity = identityBySubmission.get(row.id);
-    if (identity !== undefined) {
-      latestByEntry.set(identity.rosterEntryId, row.id);
-    }
-  }
-  return latestByEntry;
-}
-
-function selectLatestRows(
-  rows: readonly SubmissionRow[],
-  identityBySubmission: ReadonlyMap<string, SubmissionIdentityRecord>,
-  latestByEntry: ReadonlyMap<string, string> = latestSubmissionByRosterEntry(
-    rows,
-    identityBySubmission,
-  ),
-): readonly SubmissionRow[] {
-  return rows.filter((row) => {
-    const identity = identityBySubmission.get(row.id);
-    return (
-      identity === undefined || latestByEntry.get(identity.rosterEntryId) === row.id
-    );
-  });
-}
-
 function buildRosterStatus(
   rosterEntries: readonly RosterEntry[],
   allowResubmit: boolean,
@@ -613,31 +569,25 @@ export async function handleSubmissions(ctx: RouteContext): Promise<void> {
   if (form === undefined) return;
   const resolved = resolveAnalyticsVersion(ctx, form.id, form.published_version_id);
   if (resolved === undefined) return;
-  const rows = listSubmissionsByVersion(ctx.db, form.id, resolved.versionId);
+  const { rows, effectiveRows, identityBySubmission, isLatest } =
+    submissionsForAnalysis(ctx.db, form.id, resolved.versionId);
   const gradesBySubmission = loadGradesBySubmission(ctx.db, rows);
   const rosterEntries = listRosterEntries(ctx.db, form.id);
   const control = getCollectionControl(ctx.db, form.id);
-  const identities = listSubmissionIdentities(ctx.db, form.id, resolved.versionId);
-  const hasRosterContext = rosterEntries.length > 0 || identities.length > 0;
+  const hasRosterContext = rosterEntries.length > 0 || identityBySubmission.size > 0;
 
   let dtos: readonly SubmissionRowDto[];
-  let effectiveRows: readonly SubmissionRow[];
   let effectiveDtos: readonly SubmissionRowDto[];
   let rosterStatus: RosterStatusSummary | undefined;
 
   if (!hasRosterContext) {
     // 纯匿名表单：严格维持既有 7 键与省略 rosterStatus 的向后兼容契约。
     dtos = rows.map((row) => toDto(row, gradesBySubmission.get(row.id) ?? {}, resolved.schema));
-    effectiveRows = rows;
     effectiveDtos = dtos;
   } else {
-    const identityBySubmission = mapIdentitiesBySubmission(identities);
-    const latestByEntry = latestSubmissionByRosterEntry(rows, identityBySubmission);
     dtos = rows.map((row) => {
       const base = toDto(row, gradesBySubmission.get(row.id) ?? {}, resolved.schema);
       const identity = identityBySubmission.get(row.id);
-      const isLatest =
-        identity === undefined || latestByEntry.get(identity.rosterEntryId) === row.id;
       return {
         ...base,
         ...(identity === undefined
@@ -646,10 +596,9 @@ export async function handleSubmissions(ctx: RouteContext): Promise<void> {
               rosterEntryId: identity.rosterEntryId,
               rosterLabel: identity.labelSnapshot,
             }),
-        isLatest,
+        isLatest: isLatest(row),
       };
     });
-    effectiveRows = selectLatestRows(rows, identityBySubmission, latestByEntry);
     effectiveDtos = dtos.filter((dto) => dto.isLatest !== false);
     rosterStatus = buildRosterStatus(rosterEntries, control.rosterAllowResubmit, dtos);
   }
@@ -742,12 +691,10 @@ export async function handleSubmissionsCsv(ctx: RouteContext): Promise<void> {
   if (form === undefined) return;
   const resolved = resolveAnalyticsVersion(ctx, form.id, form.published_version_id);
   if (resolved === undefined) return;
-  const rows = listSubmissionsByVersion(ctx.db, form.id, resolved.versionId);
+  const { effectiveRows: exportRows, identityBySubmission } =
+    submissionsForAnalysis(ctx.db, form.id, resolved.versionId);
   const rosterEntries = listRosterEntries(ctx.db, form.id);
-  const identities = listSubmissionIdentities(ctx.db, form.id, resolved.versionId);
-  const hasRosterContext = rosterEntries.length > 0 || identities.length > 0;
-  const identityBySubmission = mapIdentitiesBySubmission(identities);
-  const exportRows = hasRosterContext ? selectLatestRows(rows, identityBySubmission) : rows;
+  const hasRosterContext = rosterEntries.length > 0 || identityBySubmission.size > 0;
   const redact = ctx.url.searchParams.get("redact") === "1";
 
   // CSV 的 score 列与看板同口径（自动分 + 人工分）：同一份数据两处不同数字，
