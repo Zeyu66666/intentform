@@ -16,13 +16,17 @@ import {
   type BloomLevel,
   type ChoiceOption,
   type FormItem,
+  type FillMode,
   type Objective,
   type RewriteExplanationResponse,
 } from "@intentform/schema";
 
 import type { ApiResult } from "../api/http";
+import { FillModeFields } from "../edit/FillModeFields";
 import { BLOOM_LABELS } from "../bloom";
 import {
+  alignFillModes,
+  fillModePayload,
   answerSignatureOfItem,
   isRewriteSnapshotEqual,
   resolveManualRewriteDecision,
@@ -60,6 +64,7 @@ interface Draft {
   readonly single: string;
   readonly multi: readonly string[];
   readonly fill: string;
+  readonly fillModes: readonly FillMode[];
   readonly numberValue: string;
   readonly tolerance: string;
   readonly maxLength: string;
@@ -105,6 +110,7 @@ function draftOf(item: FormItem): Draft {
     options,
     single: item.type === "single" ? item.answer ?? "" : "",
     multi: item.type === "multi" ? item.answer ?? [] : [],
+    fillModes: item.type === "fill" ? item.fillModes ?? [] : [],
     fill: item.type === "fill" ? (item.answer ?? []).join("\n") : "",
     numberValue: item.type === "number" ? String(item.answer?.value ?? "") : "",
     tolerance: item.type === "number" ? String(item.answer?.tolerance ?? 0) : "0",
@@ -131,6 +137,10 @@ function optionalCommon(draft: Draft): OptionalCommon {
     ...(draft.bloom === "" ? {} : { bloom: draft.bloom }),
     ...(draft.knowledgePoint === "" ? {} : { knowledgePoint: draft.knowledgePoint }),
   };
+}
+
+function fillLines(text: string): readonly string[] {
+  return text.split(/\r?\n/u).map((line) => line.trim()).filter(Boolean);
 }
 
 function buildItem(original: FormItem, draft: Draft): FormItem {
@@ -161,12 +171,10 @@ function buildItem(original: FormItem, draft: Draft): FormItem {
       };
     }
     case "fill": {
-      const answer = draft.fill
-        .split(/\r?\n/u)
-        .map((line) => line.trim())
-        .filter((line) => line !== "");
+      const answer = fillLines(draft.fill);
       return {
         type: "fill",
+        ...fillModePayload(draft.fillModes),
         ...common,
         ...optional,
         ...(answer.length === 0 ? {} : { answer }),
@@ -492,16 +500,25 @@ export function GeneratedItemEditor({
       ) : null}
 
       {item.type === "fill" ? (
-        <label className="flex flex-col gap-1 text-xs text-muted">
-          答案（每行一个空）
-          <textarea
-            className={`${INPUT} min-h-[64px] py-1`}
-            value={draft.fill}
-            onChange={(event) => {
-              update({ ...draft, fill: event.target.value });
-            }}
+        <div className="grid min-w-0 gap-1">
+          <label className="flex flex-col gap-1 text-xs text-muted">
+            答案（每行一个空）
+            <textarea
+              className={`${INPUT} min-h-[64px] py-1`}
+              value={draft.fill}
+              onChange={(event) => {
+                const fill = event.target.value;
+                const fillModes = alignFillModes(fillLines(draft.fill), fillLines(fill), draft.fillModes);
+                update({ ...draft, fill, fillModes });
+              }}
+            />
+          </label>
+          <FillModeFields
+            blanks={fillLines(draft.fill)}
+            modes={draft.fillModes}
+            onChange={(fillModes) => update({ ...draft, fillModes })}
           />
-        </label>
+        </div>
       ) : null}
 
       {item.type === "number" ? (

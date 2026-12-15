@@ -36,6 +36,8 @@ import type { TeacherApi } from "../api/teacher";
 import type { ReadyFigureCandidate } from "../figure/figure-state";
 import { BLOOM_LABELS } from "../bloom";
 import { TYPE_LABELS } from "../render/FieldRegistry";
+import { FillModeFields } from "./FillModeFields";
+import { alignFillModes, fillModePayload } from "./answer-input";
 import { ItemImageEditor } from "./ItemImageEditor";
 import { MathText } from "../render/Latex";
 import {
@@ -172,7 +174,7 @@ function buildItemFromDraft(item: FormItem, draft: ItemDraft): FormItem | null {
       if (draft.answer?.type !== "fill") return null;
       const blanks = draft.answer.blanks.map((b) => b.trim()).filter((b) => b !== "");
       if (blanks.length === 0) return null;
-      return { type: "fill", ...common, answer: blanks };
+      return { type: "fill", ...common, answer: blanks, ...fillModePayload(draft.answer.fillModes) };
     }
     case "number": {
       if (draft.answer?.type !== "number") return null;
@@ -456,8 +458,15 @@ export function ItemEditor({
             value={answer.blanks.join("\n")}
             className={FIELD}
             onChange={(event) => {
-              handleAnswerChange({ type: "fill", blanks: event.target.value.split("\n") });
+              const blanks = event.target.value.split("\n");
+              const modes = alignFillModes(answer.blanks, blanks, answer.fillModes);
+              handleAnswerChange({ type: "fill", blanks, ...fillModePayload(modes) });
             }}
+          />
+          <FillModeFields
+            blanks={answer.blanks}
+            modes={answer.fillModes}
+            onChange={(fillModes) => handleAnswerChange({ ...answer, fillModes })}
           />
         </Group>
       ) : null}

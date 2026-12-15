@@ -11,6 +11,7 @@ import {
   type AnswerPayload,
   type ChoiceOption,
   type FormItem,
+  type FillMode,
   type RewriteExplanationResponse,
 } from "@intentform/schema";
 
@@ -21,8 +22,30 @@ import type { ApiResult } from "../api/http";
 export type AnswerDraft =
   | { readonly type: "single"; readonly id: string }
   | { readonly type: "multi"; readonly ids: readonly string[] }
-  | { readonly type: "fill"; readonly blanks: readonly string[] }
+  | { readonly type: "fill"; readonly blanks: readonly string[]; readonly fillModes?: readonly FillMode[] }
   | { readonly type: "number"; readonly value: string; readonly tolerance: string };
+
+export function fillModePayload(modes: readonly FillMode[] | undefined): { fillModes?: FillMode[] } {
+  return modes && modes.length > 0 ? { fillModes: [...modes] } : {};
+}
+
+/** 教师增删一行时保留前后未动的答案规则，新增空默认按文本比较。 */
+export function alignFillModes(
+  before: readonly string[], after: readonly string[], modes: readonly FillMode[] | undefined,
+): readonly FillMode[] {
+  if (!modes?.length) return [];
+  if (before.length === after.length) return modes;
+  let prefix = 0;
+  while (prefix < Math.min(before.length, after.length) && before[prefix] === after[prefix]) prefix++;
+  let suffix = 0;
+  while (suffix < Math.min(before.length, after.length) - prefix &&
+    before[before.length - 1 - suffix] === after[after.length - 1 - suffix]) suffix++;
+  return after.map((_, i) => {
+    if (i < prefix) return modes[i] ?? "text";
+    if (i >= after.length - suffix) return modes[i + before.length - after.length] ?? "text";
+    return "text";
+  });
+}
 
 /** 这道题能不能编辑答案（只有四种自动判分题型）。 */
 export function supportsAnswer(item: FormItem): boolean {
@@ -37,7 +60,7 @@ export function answerDraftOf(item: FormItem): AnswerDraft | null {
     case "multi":
       return { type: "multi", ids: item.answer ?? [] };
     case "fill":
-      return { type: "fill", blanks: item.answer ?? [""] };
+      return { type: "fill", blanks: item.answer ?? [""], ...fillModePayload(item.fillModes) };
     case "number":
       return {
         type: "number",
@@ -59,7 +82,7 @@ export function answerDraftOfPayload(payload: AnswerPayload): AnswerDraft {
     case "multi":
       return { type: "multi", ids: payload.answer };
     case "fill":
-      return { type: "fill", blanks: payload.answer };
+      return { type: "fill", blanks: payload.answer, ...fillModePayload(payload.fillModes) };
     case "number":
       return {
         type: "number",
@@ -77,7 +100,7 @@ export function toAnswerPayload(draft: AnswerDraft): AnswerPayload {
     case "multi":
       return { type: "multi", answer: [...draft.ids] };
     case "fill":
-      return { type: "fill", answer: draft.blanks.map((blank) => blank.trim()) };
+      return { type: "fill", answer: draft.blanks.map((blank) => blank.trim()), ...fillModePayload(draft.fillModes) };
     case "number":
       return {
         type: "number",

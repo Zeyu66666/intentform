@@ -11,7 +11,7 @@
  * 分派处是穷举 `switch` + `assertNever`，没有 `default: return null` 这种静默漏渲染。
  */
 
-import { type FormItem } from "@intentform/schema";
+import { FILL_MODE_LABELS, type FormItem } from "@intentform/schema";
 
 import { BLOOM_LABELS } from "../bloom";
 import { MathText } from "./Latex";
@@ -208,7 +208,10 @@ const EDIT_REGISTRY: {
             </span>
           ))}
         </AnswerLine>
-        <p className="mt-1 text-xs text-muted">共 {item.answer.length} 个空，按空序作答。</p>
+        <p className="mt-1 text-xs text-muted">
+          {item.fillModes?.map((mode) => FILL_MODE_LABELS[mode]).join(" ／ ") ??
+            `共 ${item.answer.length} 个空，按空序作答。`}
+        </p>
       </>
     ),
   number: (item) =>
