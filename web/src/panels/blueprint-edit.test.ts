@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { blueprintIssues, parseBlueprint, type FormBlueprint } from "@intentform/schema";
+import { blueprintIssues, parseBlueprint, planDifferences, requestedStructure, type FormBlueprint } from "@intentform/schema";
 
 import {
   addItemSpecs,
@@ -457,6 +457,34 @@ describe("逐题规格编辑", () => {
     expect(parseBlueprint(survey).ok).toBe(true);
 
     expect(withTotalScore(BASE, Number.NaN).totalScore).toBe(0);
+  });
+
+  it.each([
+    ["每题5分", [5,5,5,5,5]],
+    ["2道单选题每题3分，填空2题每题4分，简答1题每题11分", [3,3,4,4,11]],
+    ["选择题两道每题3分，填空题两道每题4分，解答题一道", [3,3,4,4,11]],
+    ["选择题每题3分，填空题每题4分，简答题每题11分", [3,3,4,4,11]],
+  ] as const)("补全逐题设置时沿用要求中的分值 %s", (requirement,scores) => {
+    const request = requestedStructure(requirement);
+    const resolved = addItemSpecs(BASE, request);
+    expect(resolved.items?.map(item => item.score)).toEqual(scores);
+    expect(planDifferences(request,resolved)).toEqual([]);
+  });
+  it("教师改过总分或已编辑逐题分值后不再强加原分数", () => {
+    const request = requestedStructure("每题8分");
+    const resolved = addItemSpecs(BASE, request);
+    expect(resolved.items?.reduce((sum,item) => sum+item.score, 0)).toBe(BASE.totalScore);
+    expect(planDifferences(request,resolved).length).toBeGreaterThan(0);
+    expect(addItemSpecs(WITH_SPECS,request)).toBe(WITH_SPECS);
+  });
+  it("总分较高时单题不突破分值上限，确实分不下时提示调整", () => {
+    const solved = addItemSpecs({...BASE,totalScore:480});
+    expect(solved.items?.every(item => item.score <= 100)).toBe(true);
+    expect(solved.items?.reduce((sum,item) => sum + item.score,0)).toBe(480);
+    const impossible = {...BASE,totalScore:501};
+    expect(canAddItemSpecs(impossible)).toBe(false);
+    expect(blueprintIssues(impossible).map(x=>x.message).join(" ")).toContain("最多 500 分");
+    expect(canAddItemSpecs({...BASE,kind:"survey",totalScore:0})).toBe(false);
   });
 
   it("补全骨架：关键动作留空、其余字段已按蓝图摊开", () => {

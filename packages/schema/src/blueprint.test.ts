@@ -810,6 +810,22 @@ describe("blueprintSchema · 逐题规格", () => {
 });
 
 describe("defaultItemSpecs", () => {
+  it("多种题量和总分下，逐题分值均为允许范围内的整数且总分不变", () => {
+    for (const totalCount of [2,3,7,20,100]) {
+      for (const totalScore of [0,1,totalCount,totalCount * 4 + 1,totalCount * 99,totalCount * 100]) {
+        const plan = {
+          title:"混合练习", kind:"quiz", totalCount, totalScore, typeMix:{single:1,short:totalCount-1},
+          sections:[{title:"练习",count:totalCount}], knowledgePoints:[{id:"kp_a",name:"计算"}],
+        } as const;
+        for (const score of [undefined,0,3,100,101]) {
+          const rows = defaultItemSpecs(plan, type => type === "single" ? score : undefined);
+          expect(rows.length).toBe(totalCount);
+          expect(rows.every(row => Number.isInteger(row.score) && row.score >= 0 && row.score <= 100)).toBe(true);
+          expect(rows.reduce((sum,row) => sum + row.score,0)).toBe(totalScore);
+        }
+      }
+    }
+  });
   it("按章节、题型、难度摊开骨架，关键动作留空", () => {
     const blueprint = blueprintSchema.parse(
       blueprintJson({ difficultyMix: { basic: 3, standard: 3, comprehensive: 1, advanced: 1 } }),

@@ -152,6 +152,10 @@ export function requestedStructure(input: string): RequestedStructure {
   const choicePoints = scores.get("choices");
   for (const [type, n] of quantities) if (type !== "choices" && n !== null) counts[type] = n;
   for (const [type, n] of scores) if (type !== "choices" && n !== null) typeScores[type] = n;
+  if (choicePoints && !choiceCount) {
+    typeScores.single ??= choicePoints;
+    typeScores.multi ??= choicePoints;
+  }
   const statedCount = "(?:总题数|总题量|题量|合计|一共|共计?|全卷)[:为=]?(" + NUMBER + ")(?:" + UNIT + "|(?=[,;。]|$))" + EXACT;
   const totalCount = new RegExp(statedCount, "u").test(text)
     ? unique(text, statedCount)
@@ -173,6 +177,11 @@ export function requestedStructure(input: string): RequestedStructure {
   };
 }
 
+export function requestedItemScore(request: RequestedStructure, type: QuestionType): number | undefined {
+  const choice = type === "single" || type === "multi" ? request.choices?.perItem : undefined;
+  return request.typeScores?.[type] ?? choice ?? request.perItem;
+}
+
 /** 提醒教师核对，不改计划、不阻止教师按修改后的结构生成。 */
 export function planDifferences(request: RequestedStructure, plan: FormBlueprint): readonly string[] {
   const differences: string[] = [];
@@ -191,8 +200,7 @@ export function planDifferences(request: RequestedStructure, plan: FormBlueprint
     compare("总分", score, plan.totalScore, "分");
     for (const type of FIELD_TYPES) {
       if (type === "section") continue;
-      const choice = type === "single" || type === "multi" ? request.choices?.perItem : undefined;
-      const points = request.typeScores?.[type] ?? choice ?? request.perItem;
+      const points = requestedItemScore(request, type);
       if (!points) continue;
       const mismatch = plan.items?.filter(item => item.type === type && item.score !== points);
       if (mismatch?.length) {

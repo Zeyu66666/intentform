@@ -244,7 +244,7 @@ export function BlueprintCard({
                 disabled={!canAddItemSpecs(blueprint)}
                 className="rounded-sm border border-line px-2 py-1 text-xs text-muted disabled:opacity-40"
                 onClick={() => {
-                  const next = addItemSpecs(blueprint);
+                  const next = addItemSpecs(blueprint, requested);
                   setSkeletonHint(
                     (next.items?.length ?? 0) > 0 && blueprint.knowledgePoints.length > 1,
                   );
@@ -288,7 +288,7 @@ export function BlueprintCard({
           </div>
           {skeletonHint && items.length > 0 && blueprint.knowledgePoints.length > 1 ? (
             <p className="m-0 text-xs text-muted" data-testid="plan-items-skeleton-hint">
-              已按总分平均分配分值。请核对每道题的分值和考点。
+              请核对每道题的分值和考点，补充学生需要完成的步骤。
             </p>
           ) : null}
           {(() => {

@@ -292,6 +292,14 @@ export const blueprintSchema = z
         message: `题型分布之和 ${String(typeSum)} ≠ 总题量 ${String(blueprint.totalCount)}`,
       });
     }
+    const scoredCount = Math.max(0, blueprint.totalCount - (blueprint.typeMix.scale ?? 0));
+    if (blueprint.kind === "quiz" && blueprint.totalScore > scoredCount * LIMITS.scoreMax) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["totalScore"],
+        message: `每道题最多 ${LIMITS.scoreMax} 分，当前 ${scoredCount} 道计分题最多 ${scoredCount * LIMITS.scoreMax} 分。请降低总分或增加计分题。`,
+      });
+    }
     if (blueprint.kind === "survey" && blueprint.totalScore !== 0) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -698,6 +706,41 @@ function difficultySequence(
   );
 }
 
+/** 先保留能与当前总分同时满足的原要求。其余分数按题型分配，遇到上限时重新分摊。 */
+function distributeItemScores(
+  total: number,
+  types: readonly QuotaType[],
+  requested?: (type: QuotaType) => number | undefined,
+): readonly number[] {
+  const scores = types.map(type => requested?.(type));
+  const available = scores.filter(score => score === undefined).length;
+  const balance = total - scores.reduce<number>((sum, score) => sum + (score ?? 0), 0);
+  const min = total >= types.length ? 1 : 0;
+  if (balance < min * available || balance > available * LIMITS.scoreMax ||
+      scores.some(score => score !== undefined && (!Number.isSafeInteger(score) || score < min || score > LIMITS.scoreMax))) {
+    // 教师调过总分或题量时，以当前计划为准。与原要求的差异仍由计划页列出。
+    scores.fill(undefined);
+  }
+
+  let remaining = total - scores.reduce<number>((sum, score) => sum + (score ?? 0), 0);
+  let free = types.map((type,index) => ({ index, weight:type === "short" ? 2 : 1 }))
+    .filter(({index}) => scores[index] === undefined);
+  while (free.length > 0) {
+    const proposed = distributeIntegers(remaining, free.map(slot => slot.weight));
+    const capped = free.filter((_,index) => (proposed[index] ?? 0) > LIMITS.scoreMax);
+    if (capped.length === 0) {
+      free.forEach((slot,index) => { scores[slot.index] = proposed[index]; });
+      break;
+    }
+    for (const slot of capped) {
+      scores[slot.index] = LIMITS.scoreMax;
+      remaining -= LIMITS.scoreMax;
+    }
+    free = free.filter(slot => scores[slot.index] === undefined);
+  }
+  return scores.map(score => score ?? 0);
+}
+
 /**
  * 按现有蓝图摊开一份**逐题规格骨架**：题型、分节、分值、考点、难度都能算出来，
  * **关键动作留空**——那是命题意图，只能由人（或模型）写。
@@ -705,7 +748,11 @@ function difficultySequence(
  * 因此返回值不一定能通过 `blueprintSchema`：动作没写的规格本来就不该确认生成。
  * 返回空数组表示这份蓝图摊不出规格（没有知识点、含量表题、题型/章节自相矛盾等）。
  */
-export function defaultItemSpecs(blueprint: FormBlueprint): readonly BlueprintItemSpec[] {
+export function defaultItemSpecs(
+  blueprint: FormBlueprint,
+  requested?: (type: QuotaType) => number | undefined,
+): readonly BlueprintItemSpec[] {
+  if (blueprint.kind !== "quiz" || blueprint.totalScore > blueprint.totalCount * LIMITS.scoreMax) return [];
   if (blueprint.knowledgePoints.length === 0) return [];
   if ((blueprint.typeMix.scale ?? 0) > 0) return [];
 
@@ -792,10 +839,7 @@ export function defaultItemSpecs(blueprint: FormBlueprint): readonly BlueprintIt
     cursor += 1;
   }
 
-  const scores = distributeIntegers(
-    blueprint.totalScore,
-    types.map((type) => (type === "short" ? 2 : 1)),
-  );
+  const scores = distributeItemScores(blueprint.totalScore, types, requested);
   const levels = difficultySequence(blueprint.totalCount, blueprint.difficultyMix);
 
   return types.map((type, index) => ({

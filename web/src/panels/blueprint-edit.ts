@@ -18,6 +18,8 @@ import {
   QUOTA_TYPES,
   assessBlueprintFigureEligibility,
   defaultItemSpecs,
+  requestedItemScore,
+  type RequestedStructure,
   expectedTypesOfSection,
   isAutoGradedType,
   type BlueprintFigurePlanItem,
@@ -752,9 +754,9 @@ export function withItemNote(
  * 按现有章节/题型/难度摊开逐题规格骨架。关键动作留空——那是命题意图，由教师补。
  * 摊不出（没有知识点、含量表题、章节与题型矛盾）时原样返回。
  */
-export function addItemSpecs(blueprint: FormBlueprint): FormBlueprint {
+export function addItemSpecs(blueprint: FormBlueprint, request?: RequestedStructure): FormBlueprint {
   if ((blueprint.items?.length ?? 0) > 0) return blueprint;
-  const items = defaultItemSpecs(blueprint);
+  const items = defaultItemSpecs(blueprint, request && (type => requestedItemScore(request, type)));
   if (items.length === 0) return blueprint;
   return { ...blueprint, items };
 }
