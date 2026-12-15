@@ -25,6 +25,7 @@ import { LineSplitter } from "./line-splitter.ts";
 import { silentLogger, type LlmLogger } from "./logger.ts";
 import {
   buildSystemPrompt,
+  promptMajor,
   formatDifficultyTierLines,
   REQUIREMENT_CLOSE,
   REQUIREMENT_OPEN,
@@ -37,7 +38,7 @@ import {
 } from "./provider.ts";
 import { validateLine } from "./validate-line.ts";
 
-export const REGENERATE_ITEMS_PROMPT_VERSION = "regenerate.v3";
+export const REGENERATE_ITEMS_PROMPT_VERSION = "regenerate.v4";
 
 export interface RegenerateItemsDeps {
   readonly config: LlmRuntimeConfig;
@@ -270,6 +271,7 @@ export async function regenerateItems(
 ): Promise<RegenerateItemsResult> {
   const logger = deps.logger ?? silentLogger;
   const targets = resolveRegenerateTargets(input);
+  const promptVersion = promptMajor(deps.config.promptVersion) >= 11 ? REGENERATE_ITEMS_PROMPT_VERSION : "regenerate.v3";
 
   if (deps.config.mode === "mock") {
     const items: RegeneratedItemEntry[] = targets.map((target) => {
@@ -294,7 +296,7 @@ export async function regenerateItems(
       mode: input.mode,
       items,
       source: "mock",
-      promptVersion: REGENERATE_ITEMS_PROMPT_VERSION,
+      promptVersion,
     };
   }
 
@@ -486,6 +488,6 @@ export async function regenerateItems(
     mode: input.mode,
     items: orderedEntries,
     source: "live",
-    promptVersion: REGENERATE_ITEMS_PROMPT_VERSION,
+    promptVersion,
   };
 }

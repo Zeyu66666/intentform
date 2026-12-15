@@ -18,6 +18,8 @@ import {
   compareWithBlueprint,
   formItemSchema,
   suggestLegacyFillModes,
+  fillModeCorrection,
+  suggestFillModes,
   formatVerifySummary,
   inferFormKind,
   serializeDisputePayload,
@@ -175,8 +177,19 @@ export function reconcileGeneratedItemConsistency(
   if (result.status === "corrected" && item.fillModes && !formItemSchema.safeParse(item).success) {
     return { status: "conflict", note: "推导结论与逐空判分方式不符，请同时复查答案与格式" };
   }
-  if (promptMajor(version) < 10 || item.fillModes || !item.answer) return result;
-  const fillModes = suggestLegacyFillModes(item.title, item.answer);
+  const major = promptMajor(version);
+  if (major < 10 || !item.answer) return result;
+  if (item.fillModes) {
+    if (major < 11) return result;
+    // 只校正新题，不扩大已有模式。显式 text 以及历史录像保持原样。
+    const answers = item.answer;
+    const fillModes = item.fillModes.map((mode,i) =>
+      fillModeCorrection(item.title,answers[i] ?? "",mode)?.mode ?? mode);
+    if (fillModes.every((mode,i) => mode === item.fillModes?.[i])) return result;
+    return { ...result, node:{ ...item, fillModes } };
+  }
+  const suggest = major >= 11 ? suggestFillModes : suggestLegacyFillModes;
+  const fillModes = suggest(item.title, item.answer);
   if (fillModes.every(mode => mode === "text")) return result;
   return { ...result, node: { ...item, fillModes } };
 }

@@ -296,3 +296,13 @@ it("v10 整卷与局部出题明确逐空规则和学科条件，v9 对照不变
     }
   }
 });
+
+it("v11 整卷和单题明确最简形式与单位限制，v10 仍可对照", () => {
+  for (const scope of ["paper","items"] as const) {
+    const prompt = buildSystemPrompt("generate.v11",scope);
+    for (const text of ["simplestRadical","reducedRational","只有题干允许换算","不得再列小计"]) {
+      expect(prompt).toContain(text);
+      expect(buildSystemPrompt("generate.v10",scope)).not.toContain(text);
+    }
+  }
+});

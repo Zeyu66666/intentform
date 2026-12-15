@@ -1729,3 +1729,27 @@ describe("逐空判分建议按实际命中的版本执行", () => {
     expect(event).not.toHaveProperty("node.fillModes");
   });
 });
+
+it("用三门样卷验证 v11 按题意纠正过宽的模型判分，实际命中 v10 时保持原卷", async () => {
+  const base = { type:"fill",score:6,bloom:"apply",knowledgePoint:"kp_math" };
+  const items = [
+    { ...base, id:"geo",title:"则 AC = ____。（结果化为最简根式）",answer:["2\\sqrt{3}"],fillModes:["radical"] },
+    { ...base, id:"phy",title:"位移与路程的单位均为 m，位移必须带正负号。____、____",answer:["-2 m","14 m"],fillModes:["quantity","quantity"] },
+    { ...base, id:"avg",title:"求平均数 ____，可写成小数或最简分数", answer:["83.6"],fillModes:["rational"] },
+    { ...base, id:"txt",title:"计算长度，结果化为最简根式",answer:["2\\sqrt{3}"],fillModes:["text"] },
+  ];
+  const delta = items.map(i => JSON.stringify(i)).join("\n");
+  const events = await collect({ config:MOCK_CONFIG,source:scriptedSource([delta]) },"数学测验");
+  expect(events.filter(e=>e.type==="field").map(e=>e.node)).toMatchObject([
+    {fillModes:["simplestRadical"]},{fillModes:["signedDecimal","decimal"]},{fillModes:["reducedRational"]},{fillModes:["text"]},
+  ]);
+  const source: DeltaSource = {
+    label:"replay",
+    async *stream(): AsyncGenerator<SourceDelta,void,undefined> {
+      yield { kind:"meta", promptVersion:"generate.v10", tMs:0 };
+      yield { kind:"content", delta, tMs:0 };
+    },
+  };
+  const legacy = await collect({config:MOCK_CONFIG,source},"数学测验");
+  expect(legacy.filter(e=>e.type==="field").map(e=>e.node)).toMatchObject(items);
+});

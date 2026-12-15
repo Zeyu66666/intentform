@@ -30,9 +30,9 @@ import {
 import type { DeltaSource, StreamInput } from "./sources.ts";
 
 /** 与主生成提示词配对，不让新版本修复覆盖历史修复录像。 */
-export const REPAIR_PROMPT_VERSION = "repair.v2";
+export const REPAIR_PROMPT_VERSION = "repair.v3";
 function repairVersion(version: string): string {
-  return promptMajor(version) >= 10 ? REPAIR_PROMPT_VERSION : "repair.v1";
+  return promptMajor(version) >= 11 ? REPAIR_PROMPT_VERSION : promptMajor(version) >= 10 ? "repair.v2" : "repair.v1";
 }
 
 export interface FailedLine {
