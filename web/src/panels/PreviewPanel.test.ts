@@ -764,6 +764,17 @@ it("教师清单按非分节题号列出复算差异，学生预览、问卷、�
   }
 });
 
+it("统计题在教师预览中提示加权结果，填写预览不包含计算过程", () => {
+  const node:FormItem = {type:"fill",id:"stats",title:"甲组80分，权重25%；乙组90分，权重75%。加权平均数为____。",
+    required:true,score:4,answer:["85"],explanation:"求出结果。"};
+  const fields = [{seq:1,index:0,node,tMs:1}];
+  const teacher = render({fields,status:"done"});
+  expect(teacher).toContain("加权平均数验算");
+  expect(teacher).toContain("87.5");
+  expect(teacher).toContain("review-jump-stats");
+  expect(render({fields,status:"done",mode:"fill"})).not.toMatch(/验算|87\.5|review-jump/u);
+});
+
 it("问卷的教师预览保留选项，编辑时不出现正确答案、评分或知识点", () => {
   const item: FormItem = { type: "single", id: "pref", title: "偏好哪种形式？", required: true,
     options: [{ id: "a", text: "小组练习" }, { id: "b", text: "个人练习" }] };

@@ -60,7 +60,7 @@ function checkChoices(item: Choice, report: Report): void {
     report("multiCredit", "题干承诺部分给分，系统要求全部选对", "删除部分给分承诺，说明全部选对才得分");
   }
   if (item.answer && (item.answer.length < 2 || item.answer.length === choices.length)) {
-    report("multiCount", "多选题只有一个正确项或没有干扰项", "保留至少两个正确项和一个可辨析的错误项");
+    report("multiCount", "多选题只有一个正确项或没有干扰项", "请设置至少两个正确选项，并保留一个容易混淆的错误选项");
   }
 }
 
@@ -151,9 +151,12 @@ export function reviewQuizItems(
     const stem = compact(item.title).replace(/^(?:第\d+题[.、：:]?|\d+[.、．](?!\d))/u, "");
     const prior = titles.get(stem);
     const quadratic = parseQuadratic(item.title);
-    const check = quadratic && item.type === "fill" ? checkSubjectData(item) : undefined;
+    const check = item.type === "fill" && (quadratic || item.title.includes("加权平均"))
+      ? checkSubjectData(item) : undefined;
     if (check?.discrepancy) {
-      report("calculationConflict", check.discrepancy, "核查定义域、顶点和两端取值，重新计算答案与解析");
+      report("calculationConflict", check.discrepancy, check.source === "weightedScore"
+        ? "核对各组分数与对应的权重，重新计算答案与解析"
+        : "核查定义域、顶点和两端取值，重新计算答案与解析");
     }
     // 展开顶点式。只合并机器舍入噪声，避免把带参数的表达式截断成同一函数。
     const formula = quadratic && [quadratic.a, quadratic.b, quadratic.c].map(n => n.toPrecision(14)).join(",");
@@ -166,7 +169,7 @@ export function reviewQuizItems(
     if (prior === undefined) titles.set(stem, ordinal);
     const hasFigure = Boolean(item.image) || options.figures?.has(item.id);
     if (!hasFigure && (stemReferencesFigure(item.title) || materialRequiresFigure(spec?.material))) {
-      report("missingFigure", "题干或蓝图需要配图，当前未附图", "写清所有作图条件，配图前题干也能独立求解");
+      report("missingFigure", "题干或出题计划要求配图，当前还没有图", "写清所有作图条件，配图前题干也能独立求解");
     }
     if (!hasFigure && /(?:如下表|下表|表中数据|见表|根据表格)/u.test(item.title) &&
       !/[|｜\t]|\d\s*(?:[,，、;；]\s*|\s+)[+-]?\d/u.test(item.title)) {
@@ -184,7 +187,7 @@ export function reviewQuizItems(
     if (spec?.difficulty === "advanced" && (
       item.bloom === "remember" || item.bloom === "understand" ||
       /(?:选择|选用|确定).{0,12}(?:模型|方法|思路|路径).{0,6}(?:如|例如)|(?:提示|建议|不妨|可先)[：:，、\s]*(?:利用|使用|考虑|画出|采用|求出|设|从)|先.{1,28}再.{1,28}最后/u.test(item.title))) {
-      report("guidedChallenge", "压轴题可能已提示关键路径，请检查最短解", "把策略选择或分类标准留给学生，去掉方法提示并保留必要条件");
+      report("guidedChallenge", "压轴题可能已给出关键解法，请检查是否还需要学生独立思考", "把策略选择或分类标准留给学生，去掉方法提示并保留必要条件");
     }
     const explanation = item.explanation?.trim() ?? "";
     if (!explanation && (item.score ?? 0) > 0) {
