@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { createClarifyApi } from "./clarify";
+import { createPlanApi } from "./plan";
 
 import {
   BAD_RESPONSE_MESSAGE,
@@ -28,6 +30,18 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 describe("createHttpClient", () => {
+  it("撤回出题要求可以中止追问和出题计划", async () => {
+    const captured: Captured[] = [];
+    const client = createHttpClient({fetchImpl:recordingFetch(jsonResponse({ok:true}), captured)});
+    const controller = new AbortController();
+    const request = {requirement:"出一份数学练习"};
+    await createClarifyApi(client).clarify(request, controller.signal);
+    await createPlanApi(client).plan(request, controller.signal);
+    controller.abort();
+    expect(captured).toHaveLength(2);
+    expect(captured.every(entry => entry.init.signal?.aborted)).toBe(true);
+  });
+
   it("写操作带 CSRF 头、JSON 请求体、credentials=include", async () => {
     const captured: Captured[] = [];
     const client = createHttpClient({ fetchImpl: recordingFetch(jsonResponse({ ok: true }), captured) });

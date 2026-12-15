@@ -9,15 +9,16 @@ import { API_PATHS, type PlanRequest, type PlanResponse } from "@intentform/sche
 import type { ApiResult, HttpClient } from "./http";
 
 export interface PlanApi {
-  readonly plan: (request: PlanRequest) => Promise<ApiResult<PlanResponse>>;
+  readonly plan: (request: PlanRequest, signal?: AbortSignal) => Promise<ApiResult<PlanResponse>>;
 }
 
 export function createPlanApi(client: HttpClient): PlanApi {
   return {
-    plan: (request) =>
+    plan: (request, signal) =>
       client.request<PlanResponse>(API_PATHS.plan, {
         method: "POST",
         body: request,
+        ...(signal && { signal }),
         csrf: true,
       }),
   };

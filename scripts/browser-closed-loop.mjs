@@ -3988,6 +3988,7 @@ async function main() {
       return {cancelKeepsAnswers:true, unchangedRetained:1, changedCleared:1, score:10};
     });
 
+    let practiceFormId;
     const practice = await step("名单重交、按看板版本导出、选择考点并发布巩固练习", async () => {
       const title = "整数加法随堂测验";
       const schema = {
@@ -4067,6 +4068,7 @@ async function main() {
       must(await page.evaluate("return !!byTestId('accept-score-deviation') && byTestId('save-draft').disabled"),
         "保存前没有提示实际卷面与计划的分值差异");
       const practiceForm = await saveDraftAndPublishViaEditor(page, webBase);
+      practiceFormId = practiceForm.formId;
       const publicView = await request("GET", "/f/" + practiceForm.slug);
       must(publicView.status === 200 && !publicView.text.includes(versionId) &&
         !/derivedFrom|reviewPlan|检查练习用文字|练习同学/.test(publicView.text), "学生卷不应包含巩固练习来源或教师计划");
@@ -4085,6 +4087,46 @@ async function main() {
       detailScreenshots.push(await page.screenshot("detail-practice-comparison.png", '[data-testid="dash-derived-from"]'));
       return { attempts:2, pending:1, exportedRows:1, sourceVersion:1, plannedItems:6, distinctActions:6,
         canUnlink:true, scoreDifferenceConfirmed:true, studentViewClean:true, comparedAfterSubmit:true };
+    });
+
+    const requirementChange = await step("修改要求或清空页面时撤回旧追问、旧计划和巩固关联", async () => {
+      const type = async value => {
+        const changed = await page.evaluate(`return setValue('#requirement-input', ${JSON.stringify(value)});`);
+        must(changed.ok, "无法修改出题要求");
+      };
+      const start = async () => must((await page.tap('[data-testid="generate-start"]')).ok, "无法重新开始出题");
+      const fresh = () => page.evaluate(`return !!byTestId("generate-start") && !byTestId("plan-card") &&
+        !byTestId("clarify-loading") && !byTestId("practice-source") && !byTestId("plan-loading");`);
+      await page.goto(webBase + "/dashboard/" + practiceFormId);
+      await waitFor(() => page.evaluate("return !!byTestId('generate-remedial')"), "打开巩固练习看板");
+      await page.tap('[data-testid="generate-remedial"]');
+      await waitFor(() => page.evaluate("return !!byTestId('practice-source') && !!byTestId('plan-card')"),
+        "恢复巩固计划");
+      await type(REQUIREMENT);
+      must(await fresh(), "改成新要求后仍可套用旧巩固计划或原卷关联");
+      // 在浏览器第一次显示加载提示时修改要求，避免依赖接口耗时或固定等待。
+      for (const waitingFor of ["clarify-loading", "plan-loading"]) {
+        await type(REQUIREMENT);
+        await page.evaluate(`
+          const change = new MutationObserver(() => {
+            if (!byTestId("${waitingFor}")) return;
+            change.disconnect();
+            setValue("#requirement-input", "给我一份英语词汇测验");
+          });
+          change.observe(document.body, {childList:true, subtree:true, attributes:true, attributeFilter:["data-testid"]});
+        `);
+        await start();
+        await waitFor(() => page.evaluate(`return document.querySelector('#requirement-input').value === "给我一份英语词汇测验"`),
+          "在请求中更改需求 " + waitingFor);
+        must(await fresh(), "修改要求后旧请求仍在阻塞页面");
+      }
+      await type(REQUIREMENT);
+      await start();
+      await waitFor(() => page.evaluate("return !!byTestId('plan-card')"), "新的出题计划可确认");
+      must(await page.evaluate("return clickButtonByText('^清空重来$')"), "无法清空计划");
+      must(await fresh() && await page.evaluate("return document.querySelector('#requirement-input').value === ''"),
+        "清空后仍残留出题计划");
+      return {practiceDetached:true, staleClarificationDropped:true, stalePlanDropped:true, resetClearsPlan:true};
     });
 
     const replayFigure = await step("零 Key 实录回放：求顶点题出图、发布、手机交卷与双格式导出", async () => {
@@ -4202,6 +4244,7 @@ async function main() {
       studentConflict,
       multipleBlanks,
       practice,
+      requirementChange,
       dashboard,
       graded,
       steps,

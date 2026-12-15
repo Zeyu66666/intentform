@@ -189,6 +189,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   const [referenceUpload, setReferenceUpload] = useState<ReferenceUploadState>({ status: "idle" });
   /** 上传解析的序号：连着换文件时，迟到的结果不能覆盖后选的那一份。 */
   const referenceTokenRef = useRef(0);
+  const preparation = useRef<AbortController | null>(null);
   /** 请求级联网开关；服务端四道闸会再判一次。 */
   const [webSearch, setWebSearch] = useState(false);
   /**
@@ -353,6 +354,8 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
+      preparation.current?.abort();
+      referenceTokenRef.current++;
       autoFigureAbortRef.current?.abort();
       autoFigureAbortRef.current = null;
       autoFigurePromiseRef.current = null;
@@ -423,15 +426,27 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
     };
   }, [hasPropRuntimeMode]);
   const [plan, setPlan] = useState<PlanState>({ status: "idle" });
-  const planTokenRef = useRef(0);
   /** 最近一次规划用的补答：规划失败重试时不能把教师刚答的东西弄丢。 */
   const lastClarificationsRef = useRef<readonly Clarification[]>([]);
 
   // 澄清（R-05）：状态与草稿都留在 App，左栏只负责画。
   const [clarify, setClarify] = useState<ClarifyState>({ status: "idle" });
   const [drafts, setDrafts] = useState<ClarifyDrafts>(EMPTY_DRAFTS);
-  /** 澄清请求的序号：需求被改动后，迟到的追问不再覆盖界面。 */
-  const clarifyTokenRef = useRef(0);
+  // 追问与规划先后执行。开始新请求、修改要求或离开页面后，旧结果一律失效。
+  const startPreparation = useCallback((): AbortSignal => {
+    preparation.current?.abort();
+    const controller = new AbortController();
+    preparation.current = controller;
+    return controller.signal;
+  }, []);
+  const cancelPreparation = useCallback((): void => {
+    preparation.current?.abort();
+    preparation.current = null;
+    lastClarificationsRef.current = [];
+    setClarify({ status: "idle" });
+    setPlan({ status: "idle" });
+    setDrafts(EMPTY_DRAFTS);
+  }, []);
 
   // 从看板「生成补救卷」跳转过来时，消费单次交接包并预填需求与蓝图。
   useEffect(() => {
@@ -514,6 +529,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       blueprint?: FormBlueprint,
       savedQuizBlueprint?: FormBlueprint,
     ): void => {
+      preparation.current?.abort();
       invalidateWorkspaceState();
       setObjectives(blueprint?.knowledgePoints ?? []);
       setActiveBlueprint(blueprint ?? null);
@@ -544,8 +560,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
    */
   const requestPlan = useCallback(
     (requirementText: string, clarifications: readonly Clarification[]): void => {
-      const token = planTokenRef.current + 1;
-      planTokenRef.current = token;
+      const signal = startPreparation();
       lastClarificationsRef.current = clarifications;
       setClarify({ status: "idle" });
       setPlan({ status: "loading" });
@@ -557,9 +572,9 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
           clarifications: [...clarifications],
           ...(trimmedReference === "" ? {} : { reference: trimmedReference }),
           ...(webSearch && runtimeMode === "live" ? { webSearch: true } : {}),
-        })
+        }, signal)
         .then((outcome) => {
-          if (planTokenRef.current !== token) return;
+          if (signal.aborted) return;
           if (!outcome.ok) {
             setPlan({
               status: "error",
@@ -585,7 +600,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
           });
         });
     },
-    [planApi, kind, reference, webSearch, runtimeMode],
+    [planApi, kind, reference, webSearch, runtimeMode, startPreparation],
   );
 
   /**
@@ -600,11 +615,10 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       beginGeneration(requirementText, []);
       return;
     }
-    const token = clarifyTokenRef.current + 1;
-    clarifyTokenRef.current = token;
+    const signal = startPreparation();
     setClarify({ status: "loading" });
-    void clarifyApi.clarify({ requirement: requirementText, kind }).then((outcome) => {
-      if (clarifyTokenRef.current !== token) return;
+    void clarifyApi.clarify({ requirement: requirementText, kind }, signal).then((outcome) => {
+      if (signal.aborted) return;
       if (!outcome.ok) {
         setClarify({
           status: "error",
@@ -623,7 +637,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       setDrafts(EMPTY_DRAFTS);
       setClarify({ status: "ready", questions: outcome.data.questions });
     });
-  }, [requirement, mode, clarifyApi, kind, requestPlan, beginGeneration, planFirst]);
+  }, [requirement, mode, clarifyApi, kind, requestPlan, beginGeneration, planFirst, startPreparation]);
 
   const rawFields = selectPreviewFields(state);
   const mergedBackfill = useMemo(
@@ -1409,9 +1423,9 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
     ) : null;
 
   const handleKindChange = useCallback((nextKind: FormKind): void => {
+    if (kind === nextKind) return;
     setKind(nextKind);
-    clarifyTokenRef.current += 1;
-    planTokenRef.current += 1;
+    preparation.current?.abort();
     setClarify((current) => (current.status === "idle" ? current : { status: "idle" }));
     setPlan((current) => {
       if (current.status === "loading" || current.status === "error") {
@@ -1439,7 +1453,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
         savedQuizBlueprint: transition.quizDraft ?? undefined,
       };
     });
-  }, []);
+  }, [kind]);
 
   // 生成前的两步共用左栏同一块位置：先追问（若缺槽位），再蓝图确认。
   const preStepSlot =
@@ -1487,7 +1501,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       </div>
     ) : plan.status === "loading" ? (
       <p className="m-0 text-sm text-muted" data-testid="plan-loading" aria-live="polite">
-        正在规划结构…
+        正在准备出题计划…
       </p>
     ) : plan.status === "error" ? (
       <section className="flex flex-col gap-1 rounded-sm border border-danger bg-surface p-2" role="alert">
@@ -1547,12 +1561,18 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
               onKindChange={handleKindChange}
               onRequirementChange={(value) => {
                 setRequirement(value);
-                // 需求改了，上一轮的追问就不再对应当前文本：收起，下次重新检查。
-                if (clarify.status !== "idle") setClarify({ status: "idle" });
+                if (value.trim() === requirement.trim()) return;
+                cancelPreparation();
+                setPracticeSource(null);
+                // 保留当前已生成的题目，禁用针对旧要求的一键重试。
+                setLastGeneration(null);
               }}
               onStart={requestStart}
-              onCancel={cancel}
+              preparing={plan.status === "loading" || clarify.status === "loading"}
+              onCancel={state.status === "streaming" ? cancel : cancelPreparation}
               onReset={() => {
+                cancelPreparation();
+                referenceTokenRef.current++;
                 invalidateWorkspaceState();
                 reset();
                 setRequirement("");
@@ -1563,23 +1583,29 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
                 setObjectives([]);
                 setPracticeSource(null);
                 setActiveBlueprint(null);
-                setClarify({ status: "idle" });
-                setPlan({ status: "idle" });
-                setDrafts(EMPTY_DRAFTS);
                 lastGenerationRef.current = null;
                 setLastGeneration(null);
               }}
               demoNotice={mode === "fixture" ? DEMO_NOTICE : null}
               preStepSlot={preStepSlot}
               planFirst={planFirst}
-              onPlanFirstChange={setPlanFirst}
+              onPlanFirstChange={(next) => {
+                if (plan.status !== "idle" || clarify.status === "loading") cancelPreparation();
+                setPlanFirst(next);
+              }}
               verifyAnswers={kind === "survey" ? false : verifyAnswers}
               onVerifyAnswersChange={setVerifyAnswers}
               reference={reference}
               referenceUpload={referenceUpload}
-              onReferenceFileChange={handleReferenceFile}
+              onReferenceFileChange={(file) => {
+                cancelPreparation();
+                handleReferenceFile(file);
+              }}
               webSearch={webSearch}
-              onWebSearchChange={setWebSearch}
+              onWebSearchChange={(enabled) => {
+                cancelPreparation();
+                setWebSearch(enabled);
+              }}
               webSearchDisabled={webSearchDisabled}
               webSearchHint={webSearchHint}
             />
@@ -1588,7 +1614,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
           (state.status === "done" || state.status === "error" || state.status === "cancelled") ? (
             <SaveDraftPanel
               fields={fieldNodes}
-              requirementText={requirement}
+              requirementText={lastGenerationRef.current?.requirement ?? requirement}
               kind={kind}
               objectives={objectives}
               api={api}
@@ -1700,7 +1726,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
         >
           <TimelinePanel
             state={state}
-            onRetry={retryGeneration}
+            {...(lastGeneration && !preStepSlot && referenceUpload.status !== "loading" && { onRetry: retryGeneration })}
             retryLabel={retryLabel}
             recoveredComplete={recoveredComplete}
             {...(mode === "fixture" || previewMode !== "edit"

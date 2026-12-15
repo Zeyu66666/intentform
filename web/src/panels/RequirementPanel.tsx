@@ -39,6 +39,7 @@ export interface RequirementPanelProps {
   readonly onKindChange: (kind: FormKind) => void;
   readonly onRequirementChange: (value: string) => void;
   readonly onStart: () => void;
+  readonly preparing?: boolean;
   readonly onCancel: () => void;
   readonly onReset: () => void;
   /** 假数据模式的提示语；生产（live）为 null。 */
@@ -94,6 +95,7 @@ export function RequirementPanel({
   onKindChange,
   onRequirementChange,
   onStart,
+  preparing = false,
   onCancel,
   onReset,
   demoNotice,
@@ -113,8 +115,9 @@ export function RequirementPanel({
   const length = requirement.length;
   const overLimit = length > LIMITS.requirementMaxChars;
   const streaming = status === "streaming";
-  const canStart = requirement.trim() !== "" && !overLimit && !streaming;
-  const canReset = status !== "idle" && !streaming;
+  const readingReference = referenceUpload.status === "loading";
+  const canStart = requirement.trim() !== "" && !overLimit && !streaming && !readingReference;
+  const canReset = !streaming && (status !== "idle" || requirement !== "" || preStepSlot != null || referenceUpload.status !== "idle");
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 overflow-y-auto p-2">
@@ -345,16 +348,16 @@ export function RequirementPanel({
             data-testid="generate-start"
             className="w-full rounded-sm bg-accent px-2 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
           >
-            {streaming ? "生成中…" : "生成表单"}
+            {streaming ? "生成中…" : readingReference ? "等待参考卷解析…" : "生成表单"}
           </button>
         )}
         <button
           type="button"
           onClick={onCancel}
-          disabled={!streaming}
+          disabled={!streaming && !preparing}
           className="w-full rounded-sm border border-danger px-2 py-1 text-sm text-danger disabled:cursor-not-allowed disabled:opacity-30"
         >
-          取消生成
+          {preparing ? "取消准备" : "取消生成"}
         </button>
         <button
           type="button"
