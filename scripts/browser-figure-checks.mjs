@@ -108,6 +108,19 @@ export async function checkEditableFigures({ page, must, waitFor, artifacts, des
   await check("!byTestId('figure-param-n1') && !byTestId('figure-param-n2') && byTestId('figure-protection').textContent.includes('只示意折射方向')","定性光路提示");
   await capture("figure-preview-paper","qa-optical-sketch");
   artifacts.push(await page.screenshot("optical-sketch.png",'[data-testid="figure-preview-paper"]'));
+  await put("figure-intent","玻璃折射率为 1.6");
+  await generate("光从空气射入玻璃，入射角 45°，请精确绘制折射光路并标明折射角。","p06");
+  await check("byTestId('figure-protection').textContent.includes('已按补充条件')","显示定量光路的参数来源");
+  for (const step of ["预览","重绘"]) {
+    if (step === "重绘") {
+      await tap("figure-rerender");
+      await check("!byTestId('figure-rerender').disabled && !byTestId('figure-adopt').disabled","定量光路重新绘制完毕");
+    }
+    const exact = await opticalImage();
+    must(exact.arrows === 2 && /θ2=26(?:\.\d+)?°/u.test(exact.labels) &&
+      !/折射方向示意|n[12]=|1\.6/u.test(exact.labels+exact.alt),step+"保留按折射定律算出的角度且隐藏题干外参数");
+  }
+  await put("figure-intent","");
   await generate("光从玻璃射向空气，入射角为 41.8°，求折射角。","p06");
   await check("byTestId('figure-incident-only') && !byTestId('figure-param-phenomenon') && byTestId('figure-param-incident-angle').validity.valid",
     "仅入射光线和有效的小数角度");
