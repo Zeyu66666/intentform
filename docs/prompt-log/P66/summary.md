@@ -22,4 +22,14 @@
 
 离线复核　`pnpm exec vitest run packages/schema/src/quiz-review packages/schema/src/fill-equivalence packages/llm/src/optics server/src/figure/physics web/src/edit/FigurePanel`。
 
+### 教师补充条件与重新绘图
+
+继续核对光路时，发现给出介质名称并不能确定折射率。先区分示意与定量绘图（`a0fabb5`）。教师在补充要求中明确给出唯一有效的折射率时，允许用于预览与重绘。只保留匹配的绘图参数依据，不存补充原文。折射角本身是待求量时，仍需隐藏。
+
+新增检查最初 6 项失败。第一版修改引起 2 项旧测试失败，收紧适用条件后 327 项相关测试通过。首次提交说明超过长度限制，缩短标题并重新核对暂存文件后提交 `1ba1c36`。
+
+在 Chrome 里输入空气入射角 45°、玻璃折射率 1.6，要求标出折射角。预览和重绘都显示约 26°，图中文字和替代说明均不显示额外给出的折射率。见 `890974b` 及 [30 步验收](../../evidence/browser-20261215.json)。复核命令为 `node scripts/browser-closed-loop.mjs`。
+
+以上为基于已有样卷和测试记录的补充整理，未增加在线调用。详见[检查记录](../checks-20261215.md)。
+
 脱敏情况　正文无需替换。未附原始运行日志、私人链接或答卷。

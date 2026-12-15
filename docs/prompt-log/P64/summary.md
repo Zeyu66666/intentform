@@ -22,4 +22,16 @@
 
 离线复核　`pnpm exec vitest run packages/schema/src/subject-check.test.ts web/src/panels/PreviewPanel.test.ts packages/schema/src/weighted-score.test.ts`。
 
+### 从已有试卷重新计算
+
+根据继续改善出题质量的要求，先检查统计和物理卷的题意。把所有数字直接代入平均公式会误解筛选题。仅当数据完整、题目直接求全体平均数时才提示结果。首批用例有 21 项未通过，补充条件后另一次有 16 项未通过。修改后相关 96 项通过，见 `5766f58`。
+
+统计卷的两组均值为 5、6，总体方差为 8、4，比值为 2∶1。明确要求样本方差、缺数据或再作变换的题留给教师。新增检查先有 3 项失败，修改后相关 117 项通过，见 `88e54f2`。
+
+分段匀速应按每段速度乘时长。速度图像用折线连接时才在相邻点间插值。物理三份旧卷第 5 题的位移和路程分别为 +10 与 18 米、+7 与 11 米、−2 与 14 米。新增检查先有 9 项失败，修改后相关 144 项通过，见 `2ef4dc3`。
+
+复核命令　`pnpm exec vitest run packages/schema/src/weighted-score packages/schema/src/variance packages/schema/src/uniform-motion packages/schema/src/subject-check`。
+
+以上为基于已有样卷和测试记录的补充整理，未增加在线调用。详见[检查记录](../checks-20261215.md)。
+
 脱敏情况　正文无需替换。未附原始运行日志、私人链接或答卷。
