@@ -2900,7 +2900,7 @@ export async function generateFigurePlan(
   if (options.deltaSource === undefined && options.config.mode === "mock") {
     const plan = mockFigurePlan(options.input);
     return plan.status === "ready"
-      ? { ...plan, ...protectFigureAnswer(options.input.stem, plan.spec) }
+      ? { ...plan, ...protectFigureAnswer(options.input.stem, plan.spec, options.input.intent ?? "") }
       : plan;
   }
 
@@ -2936,7 +2936,7 @@ export async function generateFigurePlan(
     if (parsed.ok) {
       const plan = toFigurePlanResult(parsed.payload, source.label, usedVersion);
       return plan.status === "ready"
-        ? { ...plan, ...protectFigureAnswer(options.input.stem, plan.spec) }
+        ? { ...plan, ...protectFigureAnswer(options.input.stem, plan.spec, options.input.intent ?? "") }
         : plan;
     }
 

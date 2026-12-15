@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { plotMismatch } from "@intentform/schema";
+import { plotMismatch, protectFigureAnswer } from "@intentform/schema";
 import { resolveLlmRuntimeConfig } from "./config.ts";
 import { generateFigurePlan } from "./figure.ts";
 
@@ -109,4 +109,28 @@ describe("光路图与题干一致", () => {
     const plan = await draw("光从玻璃射向空气，画出光的折射。", "入射角为 23°");
     expect(plan).toMatchObject({status:"ready",spec:{n1:1.5,n2:1,medium1Label:"玻璃",medium2Label:"空气",incidentAngleDeg:23}});
   });
+});
+
+describe("教师补充的绘图条件", () => {
+  const stem = "光从空气射入玻璃，入射角 45°，请精确绘制折射光路并标明折射角。";
+  it.each(["玻璃折射率为1.6","折射角为30°"])("明确的补充数据用于定量光路，重绘保持一致 · %s", async intent=>{
+    const result = await draw(stem,intent);
+    if (result.status !== "ready" || result.spec.templateId !== "P06") throw Error("缺少定量光路");
+    expect(result.spec.schematicRefraction).not.toBe(true);
+    expect(result.spec.hideIndices).toBe(true);
+    expect(protectFigureAnswer(stem,result.spec)?.spec).toEqual(result.spec);
+    expect(protectFigureAnswer(stem,{...result.spec,n2:1.8})?.spec).toMatchObject({schematicRefraction:true});
+  });
+  it("补充的参数不能覆盖题干中待求的角度或光线", async ()=>{
+    const result = await draw("光从空气射入玻璃，入射角45°，求折射角。","玻璃折射率为1.6，标出折射角");
+    expect(result).toMatchObject({status:"ready",spec:{incidentOnly:true,hideIndices:true}});
+  });
+  it("只补充入射角不能把示意图的玻璃折射率当成已知数", async ()=>{
+    expect(await draw("光从空气射入玻璃，画出折射光路。","入射角为30°"))
+      .toMatchObject({status:"ready",spec:{schematicRefraction:true,hideIndices:true}});
+  });
+  it.each(["折射角为25°或30°","入射角为45°或60°","玻璃折射率为1.4或1.5","玻璃折射率为1.5厘米"])(
+    "多值和不合法单位不能作为精确条件 · %s",async intent=>{
+      expect(await draw(stem,intent)).toMatchObject({status:"clarify"});
+    });
 });

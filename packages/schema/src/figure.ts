@@ -516,6 +516,12 @@ export const p06FigureSpecSchema = z.object({
   hideIndices: z.boolean().optional(),
   /** 介质已知但缺少定量条件时，只示意折射方向。 */
   schematicRefraction: z.boolean().optional(),
+  /** 只记教师补充条件对应的定量光路，不保存补充要求原文。修改任一参数后重新判断。 */
+  suppliedRay: z.object({
+    incidentAngleDeg:z.number().finite().min(5).max(85),
+    n1:z.number().finite().min(1).max(2.5),
+    n2:z.number().finite().min(1).max(2.5),
+  }).optional(),
 });
 
 /** P07：运动图像（x-t / v-t）。 */
@@ -937,7 +943,7 @@ export function asksRefractiveIndex(stem: string): boolean {
 }
 
 /** 提取、重绘、读取配方和采用共用。图例与替代文字也仅描述已知条件。 */
-export function protectFigureAnswer(stem: string, spec: Readonly<FigureSpec>): ProtectedFigure | undefined {
+export function protectFigureAnswer(stem: string, spec: Readonly<FigureSpec>, intent?: string): ProtectedFigure | undefined {
   const quadratic = protectQuadraticVertex(stem, spec);
   if (quadratic) return quadratic;
   const question = /下列|正确的是|错误的是|判断|求出|求其|求(?:值域|定义域|零点|交点|函数值|最[大小]值|斜率|截距|参数|[a-zA-Z])|计算|说明|分析|多少|哪[个项]|[?？_＿]|填空|[（(]\s*[）)]/u.test(stem);
@@ -972,8 +978,16 @@ export function protectFigureAnswer(stem: string, spec: Readonly<FigureSpec>): P
     const data = opticalConditions(stem);
     const unknown = !knownOpticalIndices(data);
     // 题面只给出介质名称时，不把用于示意方向的参考值当作学生已知条件。
-    const incomplete = unknown && data.incidentAngleDeg !== undefined;
-    const illustrative = incomplete && data.refractedAngleDeg === undefined &&
+    const supplied = intent ? opticalConditions(stem,intent) : undefined;
+    const { suppliedRay: previous, ...base } = spec;
+    const incomplete = unknown && (data.incidentAngleDeg !== undefined || supplied?.incidentAngleDeg !== undefined ||
+      previous !== undefined || spec.schematicRefraction === true);
+    // 第一次生成时仅从已核对的绘图要求确认条件。重绘时对照上次的数值，不能只信一个开关。
+    const exact = intent !== undefined
+      ? supplied && !supplied.conflict && supplied.incidentAngleDeg !== undefined &&
+        (knownOpticalIndices(supplied) || supplied.refractedAngleDeg !== undefined)
+      : previous && previous.incidentAngleDeg === spec.incidentAngleDeg && previous.n1 === spec.n1 && previous.n2 === spec.n2;
+    const illustrative = incomplete && !exact && data.refractedAngleDeg === undefined &&
       spec.phenomenon !== "reflection" && !asksIndex && !asksIncident;
     // 从玻璃或水射向空气，未说明是否有折射光时，不用参考值判断临界角的哪一侧。
     const uncertain = /^(?:玻璃|水)$/u.test(data.medium1Label ?? "") &&
@@ -983,7 +997,10 @@ export function protectFigureAnswer(stem: string, spec: Readonly<FigureSpec>): P
     const schematic = illustrative && !incidentOnly;
     const hideIndices = asksIndex || incomplete || ((incidentOnly || asksIncident) && unknown);
     if (incidentOnly || hideIndices || asksIncident) return hide({
-      ...spec,
+      ...base,
+      ...(exact && incomplete && !incidentOnly && !asksIncident && !asksIndex && {
+        suppliedRay:{incidentAngleDeg:spec.incidentAngleDeg,n1:spec.n1,n2:spec.n2},
+      }),
       ...(incidentOnly && {incidentOnly:true}),
       ...(hideIndices && {hideIndices:true}),
       ...(schematic && {schematicRefraction:true}),

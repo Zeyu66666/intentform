@@ -21,7 +21,7 @@ const indexPattern = /^(?:\\frac\{(\d+)\}\{(\d+)\}|(\d+)\/(\d+)|\\sqrt\{(\d+(?:\
 
 function readIndex(rest: string): { readonly value: number; readonly rest: string } | undefined {
   const match = indexPattern.exec(rest);
-  if (!match) return undefined;
+  if (!match || /^(?:千米|厘米|毫米|纳米|米|秒|度|千克|克|伏|安培|牛顿|欧姆|焦耳|瓦特)/u.test(rest.slice(match[0].length))) return undefined;
   const [,top,bottom,numerator,denominator,latex,root,decimal] = match;
   const value = decimal ? Number(decimal) : latex || root ? Math.sqrt(Number(latex ?? root))
     : Number(top ?? numerator) / Number(bottom ?? denominator);
@@ -92,11 +92,12 @@ export function opticalConditions(stem: string, intent = ""): OpticalConditions 
   const [medium1Label] = before;
   const [medium2Label] = after;
   const {n1,n2,invalidIndex} = readIndices(text,medium1Label,medium2Label);
-  const multiple = /入射角[^。；,\n]{0,10}?\d+(?:°|度)(?:和|或|与|、|,|至|~|到)\d+(?:\.\d+)?(?:°|度)/u.test(text);
+  const multipleIndex = /(?:折射率|n[12])(?:为|是|取|=)\d+(?:\.\d+)?(?:或|和|与|、|至|~|到)\d/u.test(text);
+  const multiple = /(?:入射角|折射角)[^。；,\n]{0,10}?\d+(?:°|度)(?:和|或|与|、|,|至|~|到)\d+(?:\.\d+)?(?:°|度)/u.test(text);
   return {
     incidentAngleDeg:[...angles][0], n1:[...n1][0], n2:[...n2][0], medium1Label, medium2Label,
     refractedAngleDeg, toleranceDeg,
-    conflict:invalidIndex || multiple || [angles,refracted,before,after,n1,n2].some(values => values.size > 1)
+    conflict:invalidIndex || multipleIndex || multiple || [angles,refracted,before,after,n1,n2].some(values => values.size > 1)
       || (refractedAngleDeg !== undefined && (refractedAngleDeg <= 0 || refractedAngleDeg > 90)),
   };
 }

@@ -733,7 +733,9 @@ function ReadyCandidateView({
             ? "图中只标入射条件。需要学生计算时，请在题干中补充折射率。"
             : draftSpec.templateId === "P06" && draftSpec.schematicRefraction
               ? "题目没有给全折射率，图中只示意折射方向。要标明折射角，请在题干中补充条件。"
-              : `为避免透露答案，已隐藏图内提示。图片说明为“${draftAlt}”。`}
+              : draftSpec.templateId === "P06" && draftSpec.suppliedRay
+                ? "已按补充条件绘制光路。题干未给出的折射率不会标在图中。"
+                : `为避免透露答案，已隐藏图内提示。图片说明为“${draftAlt}”。`}
         </p>
       ) : <details
         className="rounded-sm border border-line bg-bg"
