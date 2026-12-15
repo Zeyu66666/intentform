@@ -12,6 +12,7 @@
 
 import { describe, expect, it } from "vitest";
 
+import { validateFigureSpec } from "@intentform/schema";
 import type {
   P01FigureSpec,
   P02FigureSpec,
@@ -217,6 +218,28 @@ describe("物理新增 7 类确定性 SVG 渲染器（P01 / P02 / P04 / P06 / P0
   });
 
   describe("P06 光的反射与折射", () => {
+    it.each([41.8, Math.asin(1/1.5)*180/Math.PI, 41.82])("校验和绘图对临界角两侧作相同判断 %s", angle => {
+      const crit = Math.asin(1/1.5)*180/Math.PI;
+      const spec = {templateId:"P06",phenomenon:"refraction",incidentAngleDeg:angle,n1:1.5,n2:1} as const;
+      expect(validateFigureSpec(spec).ok).toBe(angle <= crit);
+      const result = renderP06({...spec,phenomenon:"both"});
+      assertValidPhysicsSvg(result);
+      if (angle > crit) {
+        expect(result.svg).toContain("全反射");
+        expect(result.svg).not.toContain("θ2=");
+      } else {
+        const expected = Math.asin(1.5*Math.sin(angle*Math.PI/180))*180/Math.PI;
+        expect(result.svg).toContain(angle === crit ? "θ2=90°" : "θ2="+expected.toFixed(2)+"°");
+        expect(result.svg).not.toContain("全反射");
+      }
+    });
+    it("介质名称用中文显示，保留未知介质的自定义符号", () => {
+      const spec = {templateId:"P06",phenomenon:"both",incidentAngleDeg:45,n1:1,n2:1.5} as const;
+      const svg = renderP06({...spec,medium1Label:"air",medium2Label:"glass"}).svg;
+      expect(svg).toContain("空气 (n1=1)");
+      expect(svg).toContain("玻璃 (n2=1.5)");
+      expect(renderP06({...spec,medium1Label:"A",medium2Label:"B"}).svg).toContain("B (n2=1.5)");
+    });
     it("P06-1 空气入玻璃反射+折射（both，验证斯涅尔折射角）", () => {
       const spec: P06FigureSpec = {
         templateId: "P06",

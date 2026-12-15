@@ -9,7 +9,7 @@
  * - 标注入射角、反射角与折射角圆弧及角度值
  */
 
-import type { P06FigureSpec } from "@intentform/schema";
+import { refractionAngle, type P06FigureSpec } from "@intentform/schema";
 
 import {
   clamp,
@@ -39,6 +39,15 @@ const BOX_TOP = 24;
 const BOX_BOTTOM = 316;
 const INTERFACE_Y = 170;
 const HIT_X = 280;
+
+function mediumName(label: string | undefined, fallback: string): string {
+  switch (label?.trim().toLowerCase()) {
+    case "air": return "空气";
+    case "water": return "水";
+    case "glass": return "玻璃";
+    default: return label ?? fallback;
+  }
+}
 
 function midRayChevron(from: Point2D, to: Point2D, color: string): string {
   const mid = vecAdd(from, vecScale(vecSub(to, from), 0.52));
@@ -103,8 +112,8 @@ export function renderP06(spec: Readonly<P06FigureSpec>): FigureRenderOutput {
   body.push(svgLine(BOX_LEFT, INTERFACE_Y, BOX_RIGHT, INTERFACE_Y, { stroke: FIGURE_COLORS.ink, strokeWidth: 2.2 }));
 
   // 介质标签
-  const m1Name = spec.medium1Label ?? "介质 1";
-  const m2Name = spec.medium2Label ?? "介质 2";
+  const m1Name = mediumName(spec.medium1Label, "介质 1");
+  const m2Name = mediumName(spec.medium2Label, "介质 2");
   body.push(
     svgText(BOX_LEFT + 12, BOX_TOP + 18, `${m1Name} (n1=${fmtNum(spec.n1)})`, {
       fontSize: 12,
@@ -159,16 +168,13 @@ export function renderP06(spec: Readonly<P06FigureSpec>): FigureRenderOutput {
 
   // 5. 折射光线（refraction 或 both，含全反射边界处理）
   const wantRefraction = spec.phenomenon === "refraction" || spec.phenomenon === "both";
-  let refractedAngleDeg: number | null = null;
-  let totalInternalReflection = false;
+  const refractedAngleDeg = wantRefraction ? refractionAngle(spec) : undefined;
 
   if (wantRefraction) {
-    const sinTheta2 = (spec.n1 / spec.n2) * Math.sin(theta1Rad);
-    if (sinTheta2 >= 0.999) {
-      totalInternalReflection = true;
+    if (refractedAngleDeg === undefined) {
       const criticalDeg = (Math.asin(clamp(spec.n2 / spec.n1, 0, 1)) * 180) / Math.PI;
       warnings.push(
-        `发生全反射（入射角 ${fmtNum(spec.incidentAngleDeg)}° ≥ 临界角 ${fmtNum(criticalDeg)}°），无折射出射光线`,
+        `发生全反射（入射角 ${fmtNum(spec.incidentAngleDeg)}° > 临界角 ${fmtNum(criticalDeg)}°），无折射出射光线`,
       );
       // 沿分界面虚线提示无折射出射
       body.push(
@@ -195,8 +201,7 @@ export function renderP06(spec: Readonly<P06FigureSpec>): FigureRenderOutput {
         body.push(midRayChevron(hit, tirEnd, FIGURE_COLORS.ink));
       }
     } else {
-      const theta2Rad = Math.asin(clamp(sinTheta2, 0, 1));
-      refractedAngleDeg = (theta2Rad * 180) / Math.PI;
+      const theta2Rad = refractedAngleDeg * Math.PI / 180;
       const refractDir: Point2D = { x: Math.sin(theta2Rad), y: Math.cos(theta2Rad) };
       const refractLen = fitRayLength(hit, refractDir, 152);
       const refractEnd = vecAdd(hit, vecScale(refractDir, refractLen));
@@ -258,7 +263,7 @@ export function renderP06(spec: Readonly<P06FigureSpec>): FigureRenderOutput {
     }
 
     // 折射角 θ2（右下象限，下法线到折射光线逆时针）
-    if (refractedAngleDeg !== null && !totalInternalReflection) {
+    if (refractedAngleDeg !== undefined) {
       const theta2Rad = (refractedAngleDeg * Math.PI) / 180;
       const rRefr = 42;
       const refrArcStart: Point2D = { x: HIT_X, y: INTERFACE_Y + rRefr };

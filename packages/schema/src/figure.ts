@@ -57,7 +57,7 @@ export const FIGURE_ALL_TEMPLATE_IDS = [
 
 export type FigureAnyTemplateId = (typeof FIGURE_ALL_TEMPLATE_IDS)[number];
 
-export const FIGURE_ENGINE_VERSION = "svg-engine.v3" as const;
+export const FIGURE_ENGINE_VERSION = "svg-engine.v4" as const;
 
 export const FIGURE_SUBJECTS = ["math", "physics", "chemistry"] as const;
 
@@ -873,6 +873,18 @@ export type P03FigureSpec = z.infer<typeof p03FigureSpecSchema>;
 export type P04FigureSpec = z.infer<typeof p04FigureSpecSchema>;
 export type P05FigureSpec = z.infer<typeof p05FigureSpecSchema>;
 export type P06FigureSpec = z.infer<typeof p06FigureSpecSchema>;
+
+/** 斯涅尔定律。临界时折射角为 90°，超过临界角才没有折射光线。 */
+export function refractionAngle(
+  conditions: Readonly<Pick<P06FigureSpec,"incidentAngleDeg"|"n1"|"n2">>,
+): number | undefined {
+  const sine = conditions.n1 * Math.sin(conditions.incidentAngleDeg * Math.PI / 180) / conditions.n2;
+  // 只容纳浮点运算的末位误差，不能把接近临界角的实际折射当成全反射。
+  const epsilon = Number.EPSILON * 8;
+  if (sine > 1 + epsilon) return undefined;
+  return sine >= 1 - epsilon ? 90 : Math.asin(sine) * 180 / Math.PI;
+}
+
 export type P07FigureSpec = z.infer<typeof p07FigureSpecSchema>;
 export type P08FigureSpec = z.infer<typeof p08FigureSpecSchema>;
 export type P09FigureSpec = z.infer<typeof p09FigureSpecSchema>;
@@ -1717,14 +1729,12 @@ export function validateFigureSpec(spec: Readonly<FigureSpec>): FigureValidation
     }
 
     case "P06": {
-      const sinRefracted =
-        (spec.n1 / spec.n2) * Math.sin((spec.incidentAngleDeg * Math.PI) / 180);
-      if (spec.phenomenon === "refraction" && sinRefracted >= 0.999) {
+      if (spec.phenomenon === "refraction" && refractionAngle(spec) === undefined) {
         errors.push({
           code: "E_FIG_TOTAL_INTERNAL_REFLECTION",
           path: "incidentAngleDeg",
           message: `入射角 ${String(spec.incidentAngleDeg)}° 在 n1=${String(spec.n1)} -> n2=${String(spec.n2)} 条件下已发生全反射，不存在折射光线`,
-          repair: "减小入射角、调整折射率使 (n1/n2)*sin(θ) < 0.999，或将 phenomenon 改为 reflection/both",
+          repair: "保持入射角和两侧折射率不变，改用 phenomenon=both 表示全反射。若题目明确要求折射光线则请教师核对条件",
         });
       }
       break;
