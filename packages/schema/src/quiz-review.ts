@@ -159,12 +159,13 @@ export function reviewQuizItems(
     const stem = compact(item.title).replace(/^(?:第\d+题[.、：:]?|\d+[.、．](?!\d))/u, "");
     const prior = titles.get(stem);
     const quadratic = parseQuadratic(item.title);
-    const check = item.type === "fill" && (quadratic || item.title.includes("加权平均"))
+    const check = item.type === "fill" && (quadratic || /加权平均|方差/u.test(item.title))
       ? checkSubjectData(item) : undefined;
     if (check?.discrepancy) {
       report("calculationConflict", check.discrepancy, check.source === "weightedScore"
         ? "核对各组分数与对应的权重，重新计算答案与解析"
-        : "核查定义域、顶点和两端取值，重新计算答案与解析");
+        : check.source === "variance" ? "核对两组数据、方差的计算方法与比的顺序"
+          : "核查定义域、顶点和两端取值，重新计算答案与解析");
     }
     // 展开顶点式。只合并机器舍入噪声，避免把带参数的表达式截断成同一函数。
     const formula = quadratic && [quadratic.a, quadratic.b, quadratic.c].map(n => n.toPrecision(14)).join(",");

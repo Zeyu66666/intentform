@@ -1,12 +1,13 @@
 import { compareExplicitFill } from "./fill-comparison.ts";
 import { analyzeMotion } from "./motion.ts";
 import { explicitMotionType, motionPlot, parseMotion, parseQuadratic, type Quadratic } from "./plot-data.ts";
+import { checkVariance } from "./variance.ts";
 import { checkWeightedScore } from "./weighted-score.ts";
 import type { FormItem } from "./types.ts";
 
 /** 仅供教师查看。计算从题干取数，不使用解析，不推断没有写出的条件。 */
 export interface SubjectCheck {
-  readonly source: "quadratic" | "motion" | "weightedScore";
+  readonly source: "quadratic" | "motion" | "weightedScore" | "variance";
   readonly title: string;
   readonly facts: readonly string[];
   /** 仅在设问可严格定位时比对，不据此自动修改标准答案。 */
@@ -109,5 +110,5 @@ export function checkSubjectData(item: FormItem): SubjectCheck | undefined {
   if (item.type === "section" || item.type === "scale") return undefined;
   const q = parseQuadratic(item.title);
   if (q) return checkParabola(item, q);
-  return checkWeightedScore(item) ?? checkMotion(item.title);
+  return checkWeightedScore(item) ?? checkVariance(item) ?? checkMotion(item.title);
 }
