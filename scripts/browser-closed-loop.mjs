@@ -3988,6 +3988,105 @@ async function main() {
       return {cancelKeepsAnswers:true, unchangedRetained:1, changedCleared:1, score:10};
     });
 
+    const practice = await step("名单重交、按看板版本导出、选择考点并发布巩固练习", async () => {
+      const title = "整数加法随堂测验";
+      const schema = {
+        meta: { title, version: 1, kind: "quiz", totalScore: 10, objectives: [{id:"kp_basic", name:"整数加法"}] },
+        items: [
+          { id:"addition", type:"single", title:"3 加 4 得多少？", required:true, score:5,
+            bloom:"apply", knowledgePoint:"kp_basic",
+            options:[{id:"first", text:"7"}, {id:"second", text:"12"}], answer:"first" },
+          { id:"method", type:"short", title:"说说怎样检查你的答案。", required:false, score:5 },
+        ],
+      };
+      const created = await request("POST", "/api/forms", {cookie, json:{title, kind:"quiz", schema}});
+      must(created.status === 201, "创建原测验失败");
+      const base = "/api/forms/" + created.json.form.id;
+      const versionId = created.json.version.id;
+      const publishVersion = id => request("POST", base + "/publish", {cookie, json:{versionId:id}});
+      const initial = await publishVersion(versionId);
+      must(initial.status === 200, "原测验发布失败");
+      const roster = await request("POST", base + "/roster", {cookie, json:{text:"练习同学"}});
+      const settings = await request("POST", base + "/settings", {
+        cookie, json:{showAnswersAfterSubmit:false, rosterAllowResubmit:true},
+      });
+      must(roster.status === 200 && settings.status === 200, "名单与重交设置失败");
+      const {slug} = initial.json;
+      for (const choice of ["first", "second"]) {
+        const view = await request("GET", "/f/" + slug);
+        const submitted = await request("POST", "/api/submissions", {json:{
+          slug, formVersionId:versionId, answers:{addition:choice, method:"检查练习用文字"},
+          rosterSubmitCode:roster.json.entries[0].submitCode, submitToken:view.json.submitToken,
+        }});
+        must(submitted.status === 201, "名单提交或重交失败");
+      }
+      const tap = async id => must((await page.tap('[data-testid="' + id + '"]')).ok, "未能操作 " + id);
+      const open = async () => {
+        await page.goto(webBase + "/dashboard/" + created.json.form.id);
+        await waitFor(() => page.evaluate("return !!byTestId('generate-remedial')"), "看板显示巩固练习");
+      };
+      const prepare = async () => {
+        await tap("generate-remedial");
+        await waitFor(() => page.evaluate("return !!byTestId('practice-source') && !!byTestId('plan-card')"),
+          "显示巩固练习来源和出题计划");
+      };
+      await open();
+      must(await page.evaluate(`return document.querySelectorAll('[data-testid=dash-row]').length === 2 &&
+        document.querySelectorAll('[data-testid^=dash-grade-]').length === 1 &&
+        document.querySelector('section[aria-label="提交概览"]').lastElementChild.lastElementChild.textContent === "1" &&
+        byTestId("mastery-cell-kp_basic-apply").getAttribute("aria-pressed") === "true";`),
+        "两次提交应只计一次待批改，自动选中需要练习的考点");
+      await tap("mastery-cell-kp_basic-apply");
+      must(await page.evaluate("return byTestId('generate-remedial').disabled"), "未选考点时应先让教师选择");
+      await tap("mastery-cell-kp_basic-apply");
+      await prepare();
+      must(await page.evaluate("return clickButtonByText('^取消关联$')"), "未找到取消关联按钮");
+      must(await page.evaluate("return !byTestId('practice-source') && !!byTestId('plan-card')"),
+        "取消关联应保留教师可编辑的出题计划");
+      await open();
+      const edited = await request("PATCH", base, {cookie, json:{baseVersionId:versionId,
+        ops:[{op:"setStem", itemId:"addition", title:"求 4 与 3 的和。"}]}});
+      must(edited.status === 200 && (await publishVersion(edited.json.version.id)).status === 200, "原卷换版失败");
+      await tap("dash-csv-redact");
+      const exportPath = await page.evaluate("return byTestId('dash-csv').getAttribute('href')");
+      const exported = await request("GET", exportPath, {cookie});
+      must(exported.status === 200 && exported.text.includes("3 加 4 得多少") && !exported.text.includes("练习同学") &&
+        exported.text.trim().split("\r\n").length === 2, "换版后看板导出必须使用原卷的有效答卷和学生代号");
+      await prepare();
+      must(await page.evaluate(`const items = Array.from(document.querySelectorAll('[data-testid=plan-item]'));
+        const actions = items.map(el => el.querySelector('[aria-label$="解题步骤"]').value);
+        return byTestId('practice-source').innerText.includes("整数加法随堂测验") &&
+          byTestId("plan-confirm").disabled === false && !byTestId("plan-differences") &&
+          items.length === 6 && new Set(actions).size === 6 && actions.every(a => a.includes("整数加法")) &&
+          document.querySelector('[aria-label="第 1 题常见错因"]').value.includes("12") &&
+          !/练习同学|检查练习用文字|kp_basic|mock/.test(document.getElementById('requirement-input').value);`),
+        "巩固练习应有六个不同任务和相应的错选，且不包含学生身份与作答原文");
+      await tap("plan-confirm");
+      await waitFor(() => page.evaluate("return !!byTestId('save-draft')"), "演示题目生成完毕", 20_000);
+      // 离线演示固定生成五题，和六题计划的差异须由教师确认。
+      must(await page.evaluate("return !!byTestId('accept-score-deviation') && byTestId('save-draft').disabled"),
+        "保存前没有提示实际卷面与计划的分值差异");
+      const practiceForm = await saveDraftAndPublishViaEditor(page, webBase);
+      const publicView = await request("GET", "/f/" + practiceForm.slug);
+      must(publicView.status === 200 && !publicView.text.includes(versionId) &&
+        !/derivedFrom|reviewPlan|检查练习用文字|练习同学/.test(publicView.text), "学生卷不应包含巩固练习来源或教师计划");
+      await page.goto(webBase + "/dashboard/" + practiceForm.formId);
+      await waitFor(() => page.evaluate(`return byTestId("dash-derived-from")?.innerText.includes("本次对比使用原测验第 1 版") &&
+        byTestId("dash-derived-from").innerText.includes("原 1 份") && byTestId("derived-kp-kp_basic")?.innerText.includes("0%");`),
+        "巩固练习仍与第一版的一份有效答卷对比");
+      const response = await request("POST", "/api/submissions", {json:{
+        slug:practiceForm.slug, formVersionId:publicView.json.versionId, submitToken:publicView.json.submitToken,
+        answers:{q_single:"b", q_repair_demo:"a", q_fill:["5"], q_number:"9"},
+      }});
+      must(response.status === 201, "巩固练习交卷失败");
+      await tap("dash-refresh");
+      await waitFor(() => page.evaluate(`return byTestId("derived-kp-kp_basic")?.innerText.includes("提高 100 个百分点")
+        && byTestId("dash-derived-from").innerText.includes("本次对比使用原测验第 1 版");`), "已提交的演示练习与原版对比");
+      detailScreenshots.push(await page.screenshot("detail-practice-comparison.png", '[data-testid="dash-derived-from"]'));
+      return { attempts:2, pending:1, exportedRows:1, sourceVersion:1, plannedItems:6, distinctActions:6,
+        canUnlink:true, scoreDifferenceConfirmed:true, studentViewClean:true, comparedAfterSubmit:true };
+    });
+
     const replayFigure = await step("零 Key 实录回放：求顶点题出图、发布、手机交卷与双格式导出", async () => {
       const modeChange = await request("POST", "/api/settings/llm", {
         cookie,
@@ -4102,6 +4201,7 @@ async function main() {
       draftConflict,
       studentConflict,
       multipleBlanks,
+      practice,
       dashboard,
       graded,
       steps,
