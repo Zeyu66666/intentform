@@ -449,6 +449,25 @@ describe("mock 既有四类模板细节、clarify 与 unsupported", () => {
     expect(validateFigureSpec(concave.spec).ok).toBe(true);
   });
 
+  it.each(["live", "replay"] as const)("配图说明隐藏内部名称，保留老师能直接使用的条件 %s", async label => {
+    const ask = async (payload: unknown) => generateFigurePlan({
+      config:mockConfig,input:{stem:"试画光路图"},deltaSource:scriptedSource([JSON.stringify(payload)],[],label),
+    });
+    const unsupported = await ask({status:"unsupported",reason:"CUSTOM primitives 超限",suggestion:"change templateId"});
+    expect(unsupported.status).toBe("unsupported");
+    if (unsupported.status !== "unsupported") throw new Error("expected unsupported");
+    expect(unsupported.reason + unsupported.suggestion).not.toMatch(/CUSTOM|primitive|templateId/u);
+    expect(unsupported.suggestion).toContain("上传");
+    const more = await ask({status:"clarify", question:"P06 缺 incidentAngleDeg，请补充 JSON",
+      hints:["请填写 templateId","入射角 30°，从空气射向玻璃","y=x^2+1","电流 5 mA"]});
+    expect(more.status).toBe("clarify");
+    if (more.status !== "clarify") throw new Error("expected clarify");
+    expect(more.question).not.toMatch(/P06|incidentAngleDeg|JSON/u);
+    expect(more.hints).toEqual(["入射角 30°，从空气射向玻璃","y=x^2+1","电流 5 mA"]);
+    const specific = await ask({status:"clarify",question:"请写明光从哪种介质射入哪种介质",hints:["从水中射入空气"]});
+    expect(specific).toMatchObject({question:"请写明光从哪种介质射入哪种介质",hints:["从水中射入空气"]});
+  });
+
   it("模糊指令返回 clarify 并给出可点击 hints", async () => {
     for (const stem of ["画一个图", "请画一张图", "函数图像"]) {
       const result = await generateFigurePlan({
@@ -476,7 +495,8 @@ describe("mock 既有四类模板细节、clarify 与 unsupported", () => {
       expect(result.ok).toBe(true);
       expect(result.status).toBe("unsupported");
       if (result.status !== "unsupported") throw new Error("expected unsupported");
-      expect(result.reason.length).toBeGreaterThan(0);
+      expect(result.reason).toContain("照片");
+      expect(result.reason + result.suggestion).not.toMatch(/CUSTOM|受约束|长尾|模板|图元|原语/u);
       expect(result.suggestion).toContain("上传");
     }
   });

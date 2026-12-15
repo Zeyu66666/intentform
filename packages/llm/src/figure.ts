@@ -184,6 +184,15 @@ export type ParseFigurePayloadResult =
   | { readonly ok: true; readonly payload: FigureModelPayload }
   | { readonly ok: false; readonly issues: readonly FigurePayloadIssue[] };
 
+const DRAWING_QUESTION = "请补充画图需要的条件，例如函数解析式、几何关系、电路连接方式或实验装置名称。";
+const UPLOAD_SUGGESTION = "可以直接上传已有图片，支持 PNG、JPEG 和 WebP 格式。";
+
+// 只检查系统生成的追问与原因，题干、教师标注和回放原件保持原样。
+function usableFigureHint(text: string): boolean {
+  return !/(?:受约束|长尾组合|图元|原语|模板编号|回喂|蓝图|校验失败|参数提取|\b(?:CUSTOM|JSON|schema|templateId|primitives?|[MPC]0\d|E_FIG_\w+|figure\.v\d+|mock|replay|[a-z]{2,}[A-Z][a-z]\w*)\b)/u.test(text)
+    && (/[\u4e00-\u9fff]/u.test(text) || /[=≤≥±°∠√]/u.test(text));
+}
+
 const DEFAULT_CLARIFY_HINTS: readonly string[] = [
   "二次函数 y = x^2 - 2x - 3 的图像，标出顶点与对称轴",
   "三角形 ABC 过顶点 A 作 BC 边上的高 AD",
@@ -2752,8 +2761,8 @@ function mockFigurePlan(input: FigurePromptInput): FigurePlanResult {
       ok: true,
       status: "unsupported",
       reason:
-        "当前 AI 配图仅支持 24 类数学、物理与化学标准示意图模板及受约束长尾组合图（CUSTOM），暂不支持实景照片、人像、历史地图或显微解剖等图像。",
-      suggestion: "请通过「上传配图」手动上传 PNG/JPEG/WebP 图片，或改用受支持的数理化示意图模板。",
+        "目前只能绘制数学、物理和化学示意图，不能生成照片、历史地图、显微图或解剖图。",
+      suggestion: UPLOAD_SUGGESTION,
       source: "mock",
       promptVersion: FIGURE_PROMPT_VERSION,
     };
@@ -2807,8 +2816,7 @@ function mockFigurePlan(input: FigurePromptInput): FigurePlanResult {
   return {
     ok: true,
     status: "clarify",
-    question:
-      "请补充更具体的配图类型或关键参数（如函数解析式、几何图形条件、电路/力学/光路参数或化学实验装置类型）。",
+    question: DRAWING_QUESTION,
     hints: DEFAULT_CLARIFY_HINTS,
     source: "mock",
     promptVersion: FIGURE_PROMPT_VERSION,
@@ -2891,8 +2899,8 @@ function toFigurePlanResult(
       return {
         ok: true,
         status: "clarify",
-        question: payload.question,
-        hints: payload.hints,
+        question: usableFigureHint(payload.question) ? payload.question : DRAWING_QUESTION,
+        hints: payload.hints.filter(usableFigureHint),
         source,
         promptVersion: FIGURE_PROMPT_VERSION,
       };
@@ -2900,8 +2908,8 @@ function toFigurePlanResult(
       return {
         ok: true,
         status: "unsupported",
-        reason: payload.reason,
-        suggestion: payload.suggestion,
+        reason: usableFigureHint(payload.reason) ? payload.reason : "暂时无法绘制这种图。",
+        suggestion: usableFigureHint(payload.suggestion) ? payload.suggestion : UPLOAD_SUGGESTION,
         source,
         promptVersion: FIGURE_PROMPT_VERSION,
       };
@@ -2980,8 +2988,7 @@ export async function generateFigurePlan(
   return {
     ok: true,
     status: "clarify",
-    question:
-      "AI 暂时未能提取出满足学科规范的配图参数，请补充更明确的函数解析式、几何条件、物理参数或化学实验装置后重试。",
+    question: DRAWING_QUESTION,
     hints: DEFAULT_CLARIFY_HINTS,
     source: source.label,
     promptVersion: FIGURE_PROMPT_VERSION,
