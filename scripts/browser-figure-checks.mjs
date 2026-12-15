@@ -35,6 +35,34 @@ export async function checkEditableFigures({ page, must, waitFor, artifacts, des
   }
   await page.tap('[data-testid="try-fill"] > summary');
 
+  const trial = async (value, expected) => {
+    const opened = await page.evaluate("return byTestId('try-fill').open");
+    if (!opened) await page.tap('[data-testid="try-fill"] > summary');
+    await page.evaluate(`return setValue('[data-testid=try-fill] input',${JSON.stringify(value)});`);
+    await check(`byTestId('try-fill').textContent.includes('${expected}')`,"核对实际判分 "+value);
+  };
+  const selectMode = async mode => {
+    await page.evaluate(`return setSelectAt('[data-testid=fill-mode-1]',0,'${mode}');`);
+    await check(`byTestId('fill-mode-1')?.value === '${mode}'`,"切换判分方式 "+mode);
+  };
+  await put("edit-stem","计算结果为____，只允许填写分数。");
+  await put("edit-answer-fill","1/2");
+  await selectMode("rational");
+  await check("byTestId('suggest-fill-1')?.textContent.includes('文本')","只接受分数时提醒收紧判分");
+  await tap("suggest-fill-1");
+  await trial("0.5","判错");
+  await trial("1/2","判对");
+  await put("edit-stem","计算位移为____，正号不能省略。");
+  await put("edit-answer-fill","+2 m");
+  await selectMode("decimal");
+  await check("byTestId('suggest-fill-1')?.textContent.includes('正负号')","提示正号要求");
+  await tap("suggest-fill-1");
+  await trial("2 m","判错");
+  await trial("+2.0 m","判对");
+  await page.tap('[data-testid="try-fill"] > summary');
+  await put("edit-answer-fill","5");
+  await selectMode("rational");
+
   await generate("已知二次函数 $y=(x-2)^2+3$，求顶点坐标。","m01");
   must(await page.evaluate(`return byTestId('figure-param-showCoordinates').disabled &&
     byTestId('figure-param-showVertex').disabled && byTestId('parabola-check').textContent.includes('(2, 3)');`),
@@ -66,6 +94,13 @@ export async function checkEditableFigures({ page, must, waitFor, artifacts, des
     return {labels:doc.documentElement.textContent, alt:img.alt,
       shaded:svg.includes('url(#p06-dense-hatch)'), arrows:doc.querySelectorAll('polygon').length};
   `);
+  await generate("光从空气斜射向玻璃，入射角为 45°，画出反射与折射光路，标出法线。","p06");
+  const sketch = await opticalImage();
+  must(sketch.arrows === 3 && sketch.labels.includes("折射方向示意") && sketch.labels.includes("45°") &&
+    !sketch.shaded && !/θ2=|n[12]=|1\.5/u.test(sketch.labels + sketch.alt),"定性光路不得编造折射角与折射率");
+  await check("!byTestId('figure-param-n1') && !byTestId('figure-param-n2') && byTestId('figure-protection').textContent.includes('只示意折射方向')","定性光路提示");
+  await capture("figure-preview-paper","qa-optical-sketch");
+  artifacts.push(await page.screenshot("optical-sketch.png",'[data-testid="figure-preview-paper"]'));
   await generate("光从玻璃射向空气，入射角为 41.8°，求折射角。","p06");
   await check("byTestId('figure-incident-only') && !byTestId('figure-param-phenomenon') && byTestId('figure-param-incident-angle').validity.valid",
     "仅入射光线和有效的小数角度");
@@ -135,5 +170,5 @@ export async function checkEditableFigures({ page, must, waitFor, artifacts, des
   // 继续检验普通配图的手动标注及跨版本配方。此处对称轴已直接给出，所求为 5。
   await put("edit-stem","已知二次函数 $y=(x-2)^2+3$，对称轴为 $x=2$。填写 $x=3$ 时函数值与 1 的和。");
   await check("!byTestId('figure-ready')","清除过期折线");
-  return { localTrial:true, protectedVertex:true, splitAndRender:true, touchDrag:true, opticalProtection:true, reviewMismatch:true };
+  return { localTrial:true, protectedVertex:true, splitAndRender:true, touchDrag:true, opticalProtection:true, reviewMismatch:true, strictFormats:true, opticalSketch:true };
 }
