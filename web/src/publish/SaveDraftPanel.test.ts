@@ -83,7 +83,7 @@ describe("SaveDraftPanel", () => {
         onSaved: () => undefined,
       }),
     );
-    expect(markup).toContain("草稿 v1 已保存");
+    expect(markup).toContain("已保存第 1 版草稿");
     expect(markup).toContain("/forms/form-1/edit");
     expect(markup).toContain("去编辑并发布");
     expect(markup).not.toContain("/publish");
@@ -258,7 +258,7 @@ describe("persistPreviewFigures（#5 保存草稿自动上传落盘）", () => {
     ]);
     expect(recipeCalls).toEqual(["q_1:asset_fig_1"]);
     expect(result.saved.version.n).toBe(2);
-    expect(result.notice).toContain("1 张自动配图");
+    expect(result.notice).toContain("1 张配图");
     expect(result.notice).toContain("1 张上传失败");
   });
 
@@ -400,7 +400,7 @@ describe("persistPreviewFigures（#5 保存草稿自动上传落盘）", () => {
     ]);
     expect(recipeCalls).toEqual(["q_1:asset_1", "q_2:asset_2"]);
     expect(outcome.saved.version.n).toBe(2);
-    expect(outcome.notice).toContain("2 张自动配图");
+    expect(outcome.notice).toContain("2 张配图");
   });
 
   it("Round 3：采纳答案后解析重写仍在途时点击保存，等待重写收口后再调 createForm 且落库新解析而非旧解析", async () => {
@@ -550,8 +550,8 @@ describe("persistPreviewFigures（#5 保存草稿自动上传落盘）", () => {
     expect(initialSave.saved.version.n).toBe(1);
     expect(initialSave.pendingItemIds).toEqual(["q_1"]);
     // 绝不静默漏存：明确提示仍有配图在生成中并将在就绪后自动同步
-    expect(initialSave.notice).toContain("1 张配图仍在生成中");
-    expect(initialSave.notice).toContain("自动同步");
+    expect(initialSave.notice).toContain("1 张配图正在生成");
+    expect(initialSave.notice).toContain("自动保存到草稿");
     expect(patchCalls).toHaveLength(0);
 
     // 2) 超时后 q_1 终于变为 ready，自动补写使用最新 saved.version.id 落盘
@@ -576,7 +576,7 @@ describe("persistPreviewFigures（#5 保存草稿自动上传落盘）", () => {
     ]);
     expect(recipeCalls).toEqual(["q_1:asset_late_1"]);
     expect(lateSync.saved.version.n).toBe(2);
-    expect(lateSync.notice).toContain("已同步落盘 1 张自动配图");
+    expect(lateSync.notice).toContain("已保存 1 张配图");
 
     // 3) 同一候选再次触发不会重复上传
     const secondPass = await syncLateReadyPreviewFigures({
@@ -643,8 +643,8 @@ describe("persistPreviewFigures（#5 保存草稿自动上传落盘）", () => {
     if (initialSave.ok !== true) return;
     expect(initialSave.pendingExplanationIds).toEqual(["q_slow_exp"]);
     expect(initialSave.syncedExplanations["q_slow_exp"]).toBe("旧解析：误选 a");
-    expect(initialSave.notice).toContain("1 题解析仍在生成中");
-    expect(initialSave.notice).toContain("自动同步");
+    expect(initialSave.notice).toContain("1 道题的解析正在生成");
+    expect(initialSave.notice).toContain("自动保存到草稿");
 
     // 2) 稍后重写完成：自动带 baseVersionId 补写 setExplanation 到同一草稿
     const updatedFields: readonly FormItem[] = [
@@ -664,7 +664,7 @@ describe("persistPreviewFigures（#5 保存草稿自动上传落盘）", () => {
     expect(lateExp.resolvedItemIds).toEqual(["q_slow_exp"]);
     expect(lateExp.saved.version.id).toBe("version-2");
     expect(lateExp.saved.version.n).toBe(2);
-    expect(lateExp.notice).toContain("已自动同步 1 题最新解析");
+    expect(lateExp.notice).toContain("已将 1 道题的新解析保存到草稿");
     expect(patchCalls).toHaveLength(1);
     expect(patchCalls[0]?.baseVersionId).toBe("version-1");
     expect(patchCalls[0] && "ops" in patchCalls[0] ? patchCalls[0].ops : []).toEqual([
@@ -717,7 +717,7 @@ describe("persistPreviewFigures（#5 保存草稿自动上传落盘）", () => {
     });
     expect(expConflict.failed).toBe(true);
     expect(expConflict.versionConflict).toBe(true);
-    expect(expConflict.notice).toContain("刷新版本并同步");
+    expect(expConflict.notice).toContain("更新草稿并补充内容");
 
     const expRecovered = await syncLateUpdatedExplanations({
       saved: expConflict.saved,
@@ -862,12 +862,12 @@ describe("persistPreviewFigures（#5 保存草稿自动上传落盘）", () => {
 
     expect(firstAttempt.failed).toBe(true);
     expect(firstAttempt.versionConflict).toBe(true);
-    expect(firstAttempt.notice).toContain("版本冲突");
-    expect(firstAttempt.notice).toContain("刷新版本并同步");
+    expect(firstAttempt.notice).toContain("草稿已在别处修改");
+    expect(firstAttempt.notice).toContain("更新草稿并补充内容");
     expect(uploadCalls).toBe(1);
     expect(patchBaseVersions).toEqual(["version-1"]);
 
-    // 2) 用户点击「刷新版本并同步」：拉取 v2、核对题目、复用已上传资产（uploadCalls 保持 1）、基于 version-2 成功关联到 v3
+    // 2) 用户点击「更新草稿并补充内容」：拉取 v2、核对题目、复用已上传资产（uploadCalls 保持 1）、基于 version-2 成功关联到 v3
     const retryAfterRefresh = await syncLateReadyPreviewFigures({
       saved: firstAttempt.saved,
       fields: [itemV1],
@@ -917,7 +917,7 @@ describe("persistPreviewFigures（#5 保存草稿自动上传落盘）", () => {
     });
     expect(skippedOnRemoteChange.failed).toBe(false);
     expect(skippedOnRemoteChange.saved.version.id).toBe("version-2");
-    expect(skippedOnRemoteChange.notice).toContain("已跳过关联");
+    expect(skippedOnRemoteChange.notice).toContain("未添加原配图");
   });
 
   it("Round 5：待补写解析绑定建稿快照——建稿期间改选 C 并手写解析立即作废补写，且 409 刷新发现远端已改解析时保留远端不覆盖（Major #3/#4）", async () => {
@@ -974,7 +974,7 @@ describe("persistPreviewFigures（#5 保存草稿自动上传落盘）", () => {
     expect(patchCalledForC).toBe(0);
     expect(invalidated.attempted).toBe(false);
     expect(invalidated.resolvedItemIds).toEqual(["q_r5_exp"]);
-    expect(invalidated.notice).toContain("已取消自动补写");
+    expect(invalidated.notice).toContain("未添加原解析");
 
     // 2) Major #4：409 刷新版本时，远端 v2 题干与答案 B 均未变，但另一窗口教师已手写修改了持久化解析 → 必须保留远端解析，绝不发 AI setExplanation 覆盖
     const aiRewrittenB: readonly FormItem[] = [
@@ -1013,7 +1013,7 @@ describe("persistPreviewFigures（#5 保存草稿自动上传落盘）", () => {
     expect(preserved.failed).toBe(false);
     expect(preserved.saved.version.id).toBe("version-2");
     expect(preserved.resolvedItemIds).toEqual(["q_r5_exp"]);
-    expect(preserved.notice).toContain("保留远端内容");
+    expect(preserved.notice).toContain("保留最新草稿里的解析");
   });
 
   it("P1-1：改主考点后 persistPreviewFigures 与 409 刷新重试均拒绝上传/关联旧图；仅改分值则继续正常落盘", async () => {

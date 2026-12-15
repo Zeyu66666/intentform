@@ -419,7 +419,7 @@ export function generateReducer(state: GenerateState, action: GenerateAction): G
         terminal: {
           kind: "cancelled",
           seq: state.lastSeq + 1,
-          message: "已取消本次生成（上游请求已中断）",
+          message: "已取消本次生成。",
         },
       };
     }

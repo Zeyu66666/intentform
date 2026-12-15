@@ -267,7 +267,7 @@ export async function persistPreviewFigures(options: {
   if (uploaded.length === 0) {
     return {
       saved: created,
-      notice: `草稿已保存，但 ${String(failedCount)} 张自动配图上传失败（可在编辑页补图）`,
+      notice: `草稿已保存，但 ${String(failedCount)} 张配图上传失败（可在编辑页补图）`,
       syncedCandidates: {},
       uploadedCount: 0,
       failedCount,
@@ -302,8 +302,8 @@ export async function persistPreviewFigures(options: {
     return {
       saved: created,
       notice: conflict
-        ? "草稿已在别处更新（版本冲突），请点击「刷新版本并同步」核对题目后再关联配图"
-        : "草稿已保存，但自动配图未能关联到题目（可点击重试或去编辑页补图）",
+        ? "草稿已在别处修改。点击「更新草稿并补充内容」后，只给未修改的题目补上配图。"
+        : "草稿已保存，但配图还没加到题目中。请重试或到编辑页补图。",
       syncedCandidates: {},
       uploadedCount: 0,
       failedCount: failedCount + uploaded.length,
@@ -342,8 +342,8 @@ export async function persistPreviewFigures(options: {
   };
   const notice =
     failedCount > 0
-      ? `已同步落盘 ${String(uploaded.length)} 张自动配图，另有 ${String(failedCount)} 张上传失败（可点击重试或在编辑页补图）`
-      : `已同步落盘 ${String(uploaded.length)} 张自动配图`;
+      ? `已保存 ${String(uploaded.length)} 张配图，另有 ${String(failedCount)} 张上传失败（可点击重试或在编辑页补图）`
+      : `已保存 ${String(uploaded.length)} 张配图`;
 
   return {
     saved: finalSaved,
@@ -504,12 +504,12 @@ export async function saveDraftWithFigures(options: {
   const pendingHints: string[] = [];
   if (pendingExplanationIds.length > 0) {
     pendingHints.push(
-      `另有 ${String(pendingExplanationIds.length)} 题解析仍在生成中，完成后将自动同步到草稿`,
+      `另有 ${String(pendingExplanationIds.length)} 道题的解析正在生成，完成后会自动保存到草稿`,
     );
   }
   if (pendingItemIds.length > 0) {
     pendingHints.push(
-      `另有 ${String(pendingItemIds.length)} 张配图仍在生成中，生成完成后将自动同步到草稿`,
+      `另有 ${String(pendingItemIds.length)} 张配图正在生成，完成后会自动保存到草稿`,
     );
   }
   let notice = persisted.notice;
@@ -618,7 +618,7 @@ export async function syncLateReadyPreviewFigures(options: {
         attempted: true,
         saved,
         syncedCandidates,
-        notice: "当前环境不支持自动刷新草稿版本，请去编辑页核对后补图",
+        notice: "无法读取最新草稿，请到编辑页核对后补图",
         failed: true,
         versionConflict: true,
         failedItemIds: targetIds,
@@ -641,7 +641,7 @@ export async function syncLateReadyPreviewFigures(options: {
         attempted: true,
         saved,
         syncedCandidates,
-        notice: "刷新草稿最新版本失败，请稍后重试或去编辑页检查",
+        notice: "未能打开最新草稿，请稍后重试或去编辑页检查",
         failed: true,
         versionConflict: true,
         failedItemIds: targetIds,
@@ -681,7 +681,7 @@ export async function syncLateReadyPreviewFigures(options: {
         attempted: true,
         saved: effectiveSaved,
         syncedCandidates,
-        notice: `已刷新到草稿 v${String(effectiveSaved.version.n)}，原待同步配图对应的 ${String(skippedRemoteMismatch)} 题内容已变更或删除，已跳过关联`,
+        notice: `已打开第 ${String(effectiveSaved.version.n)} 版草稿。另有 ${String(skippedRemoteMismatch)} 道题已修改或删除，未添加原配图`,
         failed: false,
         versionConflict: false,
         failedItemIds: [],
@@ -713,10 +713,10 @@ export async function syncLateReadyPreviewFigures(options: {
   ).length;
   let notice = persisted.notice;
   if (skippedRemoteMismatch > 0 && notice !== null) {
-    notice = `${notice}；另有 ${String(skippedRemoteMismatch)} 题在最新版本中已变更或删除，已跳过旧配图`;
+    notice = `${notice}；另有 ${String(skippedRemoteMismatch)} 道题已修改或删除，未添加原配图`;
   }
   if (stillLoadingCount > 0 && notice !== null) {
-    notice = `${notice}；另有 ${String(stillLoadingCount)} 张配图仍在生成中，生成完成后将自动同步到草稿`;
+    notice = `${notice}；另有 ${String(stillLoadingCount)} 张配图正在生成，完成后会自动保存到草稿`;
   }
 
   return {
@@ -822,7 +822,7 @@ export async function syncLateUpdatedExplanations(options: {
       failedItemIds: [],
       notice:
         invalidatedLocalIds.length > 0
-          ? `原待同步解析对应的 ${String(invalidatedLocalIds.length)} 题内容已变更，已取消自动补写`
+          ? `有 ${String(invalidatedLocalIds.length)} 道题已修改，未添加原解析`
           : null,
       failed: false,
       versionConflict: false,
@@ -841,7 +841,7 @@ export async function syncLateUpdatedExplanations(options: {
         syncedExplanations,
         resolvedItemIds: invalidatedLocalIds,
         failedItemIds: targets.map((t) => t.itemId),
-        notice: "当前环境不支持自动刷新草稿版本，请去编辑页核对最新解析",
+        notice: "无法读取最新草稿，请到编辑页核对最新解析",
         failed: true,
         versionConflict: true,
       };
@@ -866,7 +866,7 @@ export async function syncLateUpdatedExplanations(options: {
         syncedExplanations,
         resolvedItemIds: invalidatedLocalIds,
         failedItemIds: targets.map((t) => t.itemId),
-        notice: "刷新草稿最新版本失败，请稍后重试或去编辑页核对解析",
+        notice: "未能打开最新草稿，请稍后重试或去编辑页核对解析",
         failed: true,
         versionConflict: true,
       };
@@ -909,7 +909,7 @@ export async function syncLateUpdatedExplanations(options: {
         syncedExplanations,
         resolvedItemIds: [...invalidatedLocalIds, ...skippedRemoteIds],
         failedItemIds: [],
-        notice: `已刷新到草稿 v${String(effectiveSaved.version.n)}，原待同步解析对应的 ${String(skippedRemoteIds.length)} 题已在最新版本改动，已保留远端内容并跳过覆盖`,
+        notice: `已打开第 ${String(effectiveSaved.version.n)} 版草稿。另有 ${String(skippedRemoteIds.length)} 道题已修改，保留最新草稿里的解析`,
         failed: false,
         versionConflict: false,
       };
@@ -947,8 +947,8 @@ export async function syncLateUpdatedExplanations(options: {
       resolvedItemIds: [...invalidatedLocalIds, ...skippedRemoteIds],
       failedItemIds: validTargets.map((t) => t.itemId),
       notice: conflict
-        ? "草稿已在别处更新（版本冲突），请点击「刷新版本并同步」核对题目后再补写解析"
-        : "最新解析未能同步到草稿（可点击重试或去编辑页重写）",
+        ? "草稿已在别处修改。点击「更新草稿并补充内容」后，只给未修改的题目补上解析。"
+        : "最新解析保存失败，请重试或到编辑页重新填写。",
       failed: true,
       versionConflict: conflict,
     };
@@ -971,9 +971,9 @@ export async function syncLateUpdatedExplanations(options: {
   const remainingLoading = pendingItemIds.filter(
     (id) => !resolvedItemIds.includes(id) && explanationSync?.[id]?.status === "loading",
   ).length;
-  const parts: string[] = [`已自动同步 ${String(validTargets.length)} 题最新解析到草稿`];
+  const parts: string[] = [`已将 ${String(validTargets.length)} 道题的新解析保存到草稿`];
   if (skippedRemoteIds.length > 0) {
-    parts.push(`另有 ${String(skippedRemoteIds.length)} 题已在最新版本改动，已跳过覆盖`);
+    parts.push(`另有 ${String(skippedRemoteIds.length)} 道题已修改，保留最新草稿里的解析`);
   }
   if (remainingLoading > 0) {
     parts.push(`另有 ${String(remainingLoading)} 题解析仍在生成中`);
@@ -1152,7 +1152,7 @@ export function SaveDraftPanel({
           );
         } else if (invalidatedCount > 0 && pendingExplanationIdsRef.current.size === 0) {
           setFigureSaveNotice(
-            `原待同步解析对应的 ${String(invalidatedCount)} 题内容已变更，已取消自动补写`,
+            `有 ${String(invalidatedCount)} 道题已修改，未添加原解析`,
           );
         } else if (settledUnchangedCount > 0 && pendingExplanationIdsRef.current.size === 0) {
           setFigureSaveNotice((prev) =>
@@ -1437,15 +1437,15 @@ export function SaveDraftPanel({
       <div className="flex shrink-0 flex-col gap-1 border-t border-line p-2" data-testid="saved-draft">
         <h2 className="m-0 text-sm font-semibold">草稿已保存</h2>
         <p className="m-0 text-sm text-success" aria-live="polite">
-          {`${saved.form.title} · 草稿 v${String(saved.version.n)} 已保存`}
+          {`${saved.form.title} · 已保存第 ${String(saved.version.n)} 版草稿`}
         </p>
         {figureSaveNotice === null && lateSyncing === "idle" ? null : (
           <div className="flex flex-wrap items-center gap-2">
             <p className="m-0 text-xs text-muted" role="status" data-testid="saved-draft-figures-notice">
               {lateSyncing === "explanations"
-                ? "正在将最新解析同步到草稿…"
+                ? "正在保存新解析…"
                 : lateSyncing === "figures"
-                  ? "正在将新就绪的配图同步到草稿…"
+                  ? "正在保存新配图…"
                   : figureSaveNotice}
             </p>
             {lateSyncFailed && lateSyncing === "idle" ? (
@@ -1458,16 +1458,16 @@ export function SaveDraftPanel({
                 className="rounded-sm border border-accent px-2 py-0.5 text-xs text-accent hover:bg-bg"
               >
                 {lateSyncVersionConflict
-                  ? "刷新版本并同步"
+                  ? "更新草稿并补充内容"
                   : lateSyncFailedKind === "explanations"
-                    ? "重试同步解析"
-                    : "重试同步配图"}
+                    ? "重新保存解析"
+                    : "重新保存配图"}
               </button>
             ) : null}
           </div>
         )}
         <p className="m-0 text-xs text-muted">
-          修改题目、分值、解析都在编辑页完成；确认无误后再点「发布」，草稿不会自动发给学生。
+          在编辑页检查题目，点击「发布」后学生才能看到这份草稿。
         </p>
         <div className="flex flex-wrap gap-1">
           <Link
@@ -1494,11 +1494,11 @@ export function SaveDraftPanel({
 
       {draft.ok ? (
         <p className="m-0 text-xs text-muted">
-          将保存：{draft.title} · {FORM_KIND_LABELS[kind]} · {String(fields.length)} 项
+          将保存：{draft.title} · {FORM_KIND_LABELS[kind]} · {String(fields.filter(item => item.type !== "section").length)} 题
           {draft.totalScore === null ? "" : ` · 满分 ${String(draft.totalScore)} 分`}
         </p>
       ) : null}
-      <p className="m-0 text-xs text-muted">先保存，再在编辑器里改到满意后发布。</p>
+      <p className="m-0 text-xs text-muted">保存后可继续修改，学生暂时看不到这份草稿。</p>
 
       {scoreDiffers ? (
         <label className="flex items-start gap-2 text-xs text-ink">
@@ -1510,7 +1510,7 @@ export function SaveDraftPanel({
               setAcceptedScore(event.target.checked ? { actual: actualScore, planned: plannedTotalScore } : null);
             }}
           />
-          { `蓝图满分 ${String(plannedTotalScore)} 分，当前卷面 ${String(actualScore)} 分。确认按当前分值保存。` }
+          { `计划总分 ${String(plannedTotalScore)} 分，当前卷面 ${String(actualScore)} 分。确认按当前分值保存。` }
         </label>
       ) : null}
 
@@ -1534,7 +1534,7 @@ export function SaveDraftPanel({
         className="w-full rounded-sm bg-accent px-2 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
       >
         {savingPhase === "syncing_explanations"
-          ? "正在同步最新解析并保存草稿…"
+          ? "正在保存解析和草稿…"
           : savingPhase === "uploading_figures"
             ? "正在保存配图…"
             : savingPhase === "waiting_figures"
