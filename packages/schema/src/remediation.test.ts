@@ -211,6 +211,30 @@ describe("buildRemedialPlan", () => {
     expect(result.weakSummary).toContain("对称轴与单调性");
   });
 
+  it("只引用所选知识点与能力的误选，没数据时不拿其他题代替", () => {
+    const result = buildRemedialPlan({
+      ...baseInput, targets: [{ objectiveId: "kp_vertex", bloom: "understand" }],
+    });
+    expect(result.blueprint.styleNotes).toContain("暂无数据");
+    expect(result.requirement).not.toMatch(/顶点坐标」|判别式大于零|35%|高频误选/u);
+    expect(result.weakSummary).not.toContain("误选");
+  });
+
+  it("同一考点选择两种能力时按所占分值合算，不能把最低一格当作整体结果", () => {
+    const result = buildRemedialPlan({
+      ...baseInput,
+      targets: [{ objectiveId: "kp_vertex", bloom: "apply" }, { objectiveId: "kp_vertex", bloom: "analyze" }],
+      masteryMatrix: makeMatrix([makeRow("kp_vertex", "二次函数顶点坐标", 0.4, {
+        apply: { itemCount: 1, earnedScore: 2, possibleScore: 10, rate: 0.2 },
+        analyze: { itemCount: 3, earnedScore: 27, possibleScore: 30, rate: 0.9 },
+      })]),
+    });
+    expect(result.blueprint.styleNotes).toContain("72.5%");
+    expect(result.blueprint.styleNotes).toContain("65%");
+    expect(result.blueprint.styleNotes).not.toContain("错误率");
+    expect(result.requirement).not.toMatch(/聚合|配额|蓝图|kp_vertex/u);
+  });
+
   it("去重重复 target objectiveId 并合并同一知识点下的多个 bloom 层级", () => {
     const result = buildRemedialPlan({
       ...baseInput,

@@ -258,6 +258,16 @@ describe("POST /api/forms/:id/remedial-blueprint", () => {
     expect(v1Res.json.blueprint.styleNotes).toContain("选项二");
   });
 
+  it("目标不在当前测验中时请教师刷新，避免把内部编号写进标题", async () => {
+    const { app, cookie, quiz } = await boot();
+    const plan = await call(app, "POST", API_PATHS.remedialBlueprint(quiz.formId), {
+      cookie, body: { targets: [{ objectiveId: "kp_removed" }] },
+    });
+    expect(plan.status).toBe(422);
+    expect(plan.text).toContain("刷新");
+    expect(plan.text).not.toContain("kp_removed");
+  });
+
   it("未登录 401、越权 403、缺 CSRF 403、参数非法 400", async () => {
     const { app, cookie, quiz } = await boot();
 

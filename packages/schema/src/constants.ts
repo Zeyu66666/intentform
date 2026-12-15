@@ -117,6 +117,10 @@ export const LIMITS = {
   shortMaxLengthCap: 2000,
   scoreMax: 100,
   fieldsMax: 100,
+  remedialTargetsMax: 12,
+  remedialQuestionsMin: 3,
+  remedialQuestionsDefault: 6,
+  remedialQuestionsMax: 20,
   /** 选项数量（R4）。 */
   optionsMin: 2,
   optionsMax: 8,

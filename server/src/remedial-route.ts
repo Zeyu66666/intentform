@@ -108,6 +108,11 @@ export async function handleRemedialBlueprint(ctx: RouteContext): Promise<void> 
   const gradesBySubmission = loadGradesBySubmission(ctx.db, rows);
   const itemStats = itemStatsOf(schema, rows);
   const masteryMatrix = masteryMatrixOf(schema, rows, gradesBySubmission, itemStats);
+  const points = new Set(masteryMatrix.rows.map(row => row.objectiveId));
+  if (parsed.data.targets.some(target => !points.has(target.objectiveId))) {
+    sendApiError(ctx.res, "unprocessable", "这版测验中找不到所选知识点，请刷新看板后重新选择。");
+    return;
+  }
   const distractorStems = distractorStemsOf(itemStats);
 
   const planInput: RemedialAggregateInput = {
