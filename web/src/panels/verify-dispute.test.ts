@@ -261,6 +261,13 @@ describe("applySuggestedAnswer", () => {
 });
 
 describe("等值建议", () => {
+  it("另一空的精度要求不会阻止采用等值分数，保留原有严格判分", () => {
+    const item = { ...FILL_ITEM, type: "fill", title: "计算 ____、____。第二空保留两位小数",
+      answer: ["-2.5", "1.20"], fillModes: ["decimal", "text"] } as const;
+    const payload = { verdict: "disagree", itemType: "fill", suggestedAnswer: ["-5/2", "1.20"] } as const;
+    expect(disputeAction(item, payload)).toEqual({ kind: "allowRational", modes: ["rational", "text"] });
+    expect(disputeAction(item, { ...payload, suggestedAnswer: ["-2.5", "6/5"] }).kind).toBe("editFirst");
+  });
   it.each([["7.2","36/5"],["-2.5","-5/2"]])("实卷 %s 与 %s 等值，只调整该空规则", (value,candidate) => {
     const item = { ...FILL_ITEM, type: "fill", title:"填写数值", answer:[value,"4"], fillModes:["decimal","decimal"], explanation:"保留" } as const;
     const payload = { verdict:"disagree", itemType:"fill", suggestedAnswer:[candidate,"4"] } as const;

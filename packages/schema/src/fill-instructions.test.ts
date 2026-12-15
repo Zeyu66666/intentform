@@ -37,6 +37,38 @@ describe("多空题的书写要求", () => {
     expect(compareFillAnswer(["0.5", "0.75"], ["2/4", "6/8"], modes)).toBe(false);
   });
 
+  it("三空题只对指定的一空执行精度要求", () => {
+    expect(suggestFillModes("计算速度、位移与路程。第三空保留两位小数", ["1", "2", "3.00"]))
+      .toEqual(["decimal", "decimal", "text"]);
+  });
+
+  it("直线运动样卷要求带符号时定位漏写正号的标准答案，不改旧卷", () => {
+    const item = { type: "fill", id: "motion", required: true,
+      title: "请按正方向带符号并写单位填空：(1) 4 s 末物体的速度；(2) 前 6 s 内物体的位移。",
+      answer: ["2 m/s", "14 m"] } as const;
+    expect(reviewQuizItems([item]).get(item.id)).toMatchObject([
+      { kind: "signFormat", evidence: "题干要求带符号，第 1、2 空的标准答案缺少正号" },
+    ]);
+    expect(suggestFillModes(item.title, item.answer)).toEqual(["text", "text"]);
+    expect(item.answer).toEqual(["2 m/s", "14 m"]);
+    for (const title of ["位移必须带正负号，路程含单位", "两空不用带符号", "正数可省略正号"]) {
+      const issues = reviewQuizItems([{...item, title, answer: ["+2 m", "14 m"]}]).get(item.id) ?? [];
+      expect(issues.map(issue => issue.kind)).not.toContain("signFormat");
+    }
+  });
+
+  it("位移前的格式示例不会让另一空的路程也必须带正号", () => {
+    const title = "第 1 空填位移（须写出正负号与单位，格式如「+10 m」）：____；第 2 空填路程（须写出单位，格式如「18 m」）：____。";
+    const item = { type: "fill", id: "example", title, required: true, answer: ["+10 m", "18 m"] } as const;
+    const issues = reviewQuizItems([item]).get(item.id)?.map(issue => issue.kind) ?? [];
+    expect(issues).toContain("answerExample");
+    expect(issues).not.toContain("signFormat");
+    expect(suggestFillModes(title, item.answer)).toEqual(["signedDecimal", "decimal"]);
+    const unsigned = { ...item, answer: ["10 m", "18 m"] };
+    expect(reviewQuizItems([unsigned]).get(item.id)?.find(issue => issue.kind === "signFormat")?.evidence)
+      .toBe("题干要求带符号，第 1 空的标准答案缺少正号");
+  });
+
   it("不猜测共同要求、题空数量不符或范围有歧义的要求", () => {
     for (const title of [
       "计算长度 ____ 和 ____（两空均保留两位小数）", "计算长度，第一空和第二空允许单位换算",

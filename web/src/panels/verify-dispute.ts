@@ -10,6 +10,7 @@ import {
   assertNever,
   compareExplicitFill,
   compareFillAnswer,
+  fillInstructionsByBlank,
   type FillMode,
   parseDisputePayload,
   type AnswerDisputePayload,
@@ -97,7 +98,8 @@ export function disputeAction(item: FormItem, payload: AnswerDisputePayload): Di
   if (next.length !== item.answer.length) {
     return { kind:"editFirst", reason:"建议答案的空数与原题不同，请先编辑题目" };
   }
-  const restricted = /保留|精确|舍入|小数(?:点后|形式|位)|有效数字|必须|正负号|最简|指定格式|科学[计记]数|编号|整数形式|只填整数|用小数|用分数/u.test(item.title);
+  const instructions = fillInstructionsByBlank(item.title, item.answer.length);
+  const restricted = /保留|精确|舍入|小数(?:点后|形式|位)|有效数字|必须|正负号|正号|带符号|最简|指定格式|科学[计记]数|编号|整数形式|只填整数|用小数|用分数/u;
   const modes: FillMode[] = [];
   let equivalent = true;
   let widened = false;
@@ -108,7 +110,7 @@ export function disputeAction(item: FormItem, payload: AnswerDisputePayload): Di
     if (compareFillAnswer([answer], [candidate], [mode])) {
       modes.push(mode);
     } else if ((mode === "text" || mode === "decimal") && compareExplicitFill(answer, candidate, "rational")) {
-      if (restricted || /^[+-]?0\d/u.test(answer.trim())) {
+      if (restricted.test(instructions[i] ?? item.title) || /^[+-]?0\d/u.test(answer.trim())) {
         return { kind: "editFirst", reason: "题目可能限定了书写格式，请先检查判分方式" };
       }
       modes.push("rational");

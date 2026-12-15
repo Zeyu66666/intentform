@@ -30,7 +30,7 @@ const FIXED_UNIT = /(?:单位(?:均|都)?(?:为|是|用|统一|取|[：:])|(?:�
 const CONVERT = /允许.{0,6}(?:换算|不同单位)|可(?:以)?(?:使用|换算成|换用)(?:其他|其它|不同|等值)单位/u;
 const FORBID = /禁止|不得|不(?:能|允许|可)|必须.{0,5}位小数|保留|精确到|有效数字|只填整数|编号|序号|代码|科学[记计]数/u;
 
-const FORMAT_WORD = /单位|换算|分数|小数|正负号|正号|根式|整数比|有效数字|精确到|只填|数值|保留|格式|编号|序号|代码/u;
+const FORMAT_WORD = /单位|换算|分数|小数|正负号|正号|带符号|根式|整数比|有效数字|精确到|只填|数值|保留|格式|编号|序号|代码/u;
 const SHARED_RULE = /(?:各|每|所有|两|三|四|全部|这几)(?:个)?空|均(?:要|须|可|用|填|写|带|需|保留)|一律|统一/u;
 
 /** 只拆明确写明第几空的要求和紧跟空格的括注。其余文字按全题要求处理。 */
@@ -49,8 +49,8 @@ export function fillInstructionsByBlank(title: string, count: number): readonly 
   // “第一空和第二空”及连续列举不能可靠地分配给单个空，保留原句。
   if (/空\s*[、和与及]\s*第/u.test(title)) return shared();
   let ambiguous = false;
-  let common = title.replace(/第\s*(\d+|[一二三四五六七八九十])\s*(?:个)?空[^，,。；;！？()（）\n_＿]*/gu, (clause: string, number: string) => {
-    if (!FORMAT_WORD.test(clause) || SHARED_RULE.test(clause)) return clause;
+  const assign = (clause: string, number: string): string => {
+    if (!FORMAT_WORD.test(clause) || SHARED_RULE.test(clause.replace(ordinal, ""))) return clause;
     const index = /^\d+$/u.test(number) ? Number(number) - 1 : "一二三四五六七八九十".indexOf(number);
     if (index < 0 || index >= count || (clause.match(ordinal)?.length ?? 0) !== 1) {
       ambiguous = true;
@@ -58,17 +58,32 @@ export function fillInstructionsByBlank(title: string, count: number): readonly 
     }
     add(index, clause);
     return "";
-  });
+  };
+  // “第 1 空填位移（须写出正负号与单位，格式如…）：____”的括注也属于第 1 空。
+  let common = title.replace(/第\s*(\d+|[一二三四五六七八九十])\s*(?:个)?空[^，,。；;！？()（）\n_＿]*(?:[（(][^()（）\n_＿]+[）)])?/gu, assign);
   if (ambiguous) return shared();
   let index = 0;
   common = common.replace(/([_＿]{2,})(?:\s*[（(]([^（）()\n_＿]+)[）)])?/gu, (part: string, blank: string, note?: string) => {
     const current = index++;
     if (!note || !FORMAT_WORD.test(note) || SHARED_RULE.test(note) || note.match(ordinal)) return part;
-    add(current, note);
+    add(current, `第 ${current + 1} 空${note}`);
     return blank;
   });
   if (!local.size) return shared();
   return Array.from({ length: count }, (_, i) => [common, ...(local.get(i) ?? [])].join("。"));
+}
+
+/** 明确要求正数写出正号时，未带正号的标准答案本身也需要教师检查。 */
+export function missingPositiveSign(instruction: string, answer: string, count: number): boolean {
+  if (!compareExplicitFill(answer, answer, "decimal")) return false;
+  const number = /^\s*\$?\s*(\d+(?:\.\d*)?|\.\d+)/u.exec(answer)?.[1];
+  if (!number || !/[1-9]/u.test(number)) return false;
+  if (/(?:无须|无需|不用|不必|不要|禁止|不带|可不|不要求|可省略).{0,5}(?:正号|正负号|符号)|正号.{0,4}(?:省略|可选)/u.test(instruction)) return false;
+  const sign = /(?:带|写|标|加|含).{0,4}(?:正负号|正号|符号)|正数.{0,8}[+＋]/u;
+  if (!sign.test(instruction)) return false;
+  if (count === 1) return true;
+  // “位移带符号”不能推断路程也要正号。多空只处理明确逐空或整组要求。
+  return /(?:各空|每空|两空|所有空|均|都|第\s*[一二三四五六七八九十\d]+\s*空|按正方向).{0,9}(?:正负号|正号|符号)|(?:正负号|正号|符号).{0,6}填空/u.test(instruction);
 }
 
 export interface FillModeCorrection {
@@ -98,6 +113,7 @@ export function fillModeCorrection(title: string, answer: string, mode: FillMode
 export function suggestFillModes(title: string, answers: readonly string[]): FillMode[] {
   return fillInstructionsByBlank(title, answers.length).map((instruction, i) => {
     const a = answers[i] ?? "";
+    if (missingPositiveSign(instruction, a, answers.length)) return "text";
     const mode = basicFillMode(instruction, a, answers.length);
     if (!FORBID.test(instruction) && !/^[$]?[+-]?0\d/u.test(a.trim())) {
       if (SIMPLE_ROOT.test(instruction) && compareExplicitFill(a,a,"simplestRadical")) return "simplestRadical";

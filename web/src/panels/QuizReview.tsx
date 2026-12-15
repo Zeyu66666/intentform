@@ -22,7 +22,7 @@ export function QuizReview({
       className="mb-1 flex flex-col gap-1 border-l-2 border-accent bg-bg px-2 py-1 text-sm text-ink"
     >
       {visible.map((issue) => (
-        <p key={issue.kind} className="m-0 break-words">
+        <p key={`${issue.kind}-${issue.evidence}`} className="m-0 break-words">
           {issue.evidence}。<span className="text-muted">{issue.correction}。</span>
         </p>
       ))}

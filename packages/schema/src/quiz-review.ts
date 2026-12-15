@@ -2,7 +2,7 @@ import { auditRubric } from "./rubric.ts";
 import { materialRequiresFigure, stemReferencesFigure, type BlueprintItemBinding } from "./blueprint.ts";
 import { assertNever, LIMITS } from "./constants.ts";
 import { compareExplicitFill } from "./fill-comparison.ts";
-import { fillInstructionsByBlank, fillModeCorrection, suggestFillModes } from "./fill-suggestion.ts";
+import { fillInstructionsByBlank, fillModeCorrection, missingPositiveSign, suggestFillModes } from "./fill-suggestion.ts";
 import { checkSubjectData } from "./subject-check.ts";
 import { parseQuadratic } from "./plot-data.ts";
 import type { FormItem, FormSchema } from "./types.ts";
@@ -85,6 +85,12 @@ function checkFill(item: Fill, report: Report): void {
   }
   const instructions = fillInstructionsByBlank(item.title, item.answer.length);
   const modes = suggestFillModes(item.title, item.answer);
+  const unsigned = new Set(item.answer.flatMap((value, i) =>
+    missingPositiveSign(instructions[i] ?? item.title, value, instructions.length) ? [i + 1] : []));
+  if (unsigned.size) {
+    report("signFormat", `题干要求带符号，第 ${[...unsigned].join("、")} 空的标准答案缺少正号`,
+      "请核对正方向，在正数前补上 +，再选择必须带正负号的判分方式");
+  }
   const reported = new Set<string>();
   for (const [i,mode] of (item.fillModes ?? []).entries()) {
     const conflict = fillModeCorrection(instructions[i] ?? item.title, item.answer[i] ?? "", mode);
@@ -94,14 +100,14 @@ function checkFill(item: Fill, report: Report): void {
     }
   }
   const strict = item.answer.findIndex((a, i) =>
-    (item.fillModes?.[i] ?? "text") === "text" && (
+    !unsigned.has(i + 1) && (item.fillModes?.[i] ?? "text") === "text" && (
       modes[i] !== "text" ||
       (!/保留|小数点后|精确到|有效数字|最简|带[正负符]|必须写|按.{0,4}格式|不允许|不得|禁止/u.test(instructions[i] ?? item.title) &&
         (compareExplicitFill(a, a, "ratio") || (/[.a-zA-Z]/u.test(a) && compareExplicitFill(a, a, "decimal"))))));
   if (strict >= 0) {
     report("strictNumeric", "第 " + (strict + 1) + " 空按文本匹配，等值写法可能失分", "指明精度与单位，允许等值时选用相应判分方式");
   }
-  if (item.fillModes?.some((mode, i) => mode !== "text" && mode !== "signedDecimal" && modes[i] === "signedDecimal" && /^[\s$]*\+/u.test(item.answer?.[i] ?? ""))) {
+  if (!unsigned.size && item.fillModes?.some((mode, i) => mode !== "text" && mode !== "signedDecimal" && modes[i] === "signedDecimal" && /^[\s$]*\+/u.test(item.answer?.[i] ?? ""))) {
     report("signFormat", "题干要求正负号，当前判分可能接受缺少正号的答案", "需要显式正负号的空改用带符号数值判分");
   }
   const precision = item.fillModes?.findIndex((mode, i) =>
