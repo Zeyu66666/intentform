@@ -1847,9 +1847,9 @@ async function main() {
 
       // 发布：与第 3 步同一入口（生成页保存草稿 → 编辑器发布）。
       const surveyTitle = "本周课堂反馈";
-      must(await page.evaluate(`return setValue('[data-testid="draft-title"]', "   ");`), "未找到问卷标题");
+      must((await page.evaluate(`return setValue('[data-testid="draft-title"]', "   ");`)).ok, "未找到问卷标题");
       must(await page.evaluate(`return byTestId("save-draft").disabled;`), "标题为空时仍可保存");
-      must(await page.evaluate(`return setValue('[data-testid="draft-title"]', ${JSON.stringify(surveyTitle)});`), "无法编辑标题");
+      must((await page.evaluate(`return setValue('[data-testid="draft-title"]', ${JSON.stringify(surveyTitle)});`)).ok, "无法编辑标题");
       const surveyPublish = await saveDraftAndPublishViaEditor(page, webBase);
       const slug = surveyPublish.slug;
       must(await page.evaluate(`return byTestId("edit-item-s_feedback")?.getAttribute("aria-current") === "true" &&
@@ -3805,6 +3805,52 @@ async function main() {
       };
     });
 
+    const multipleBlanks = await step("手机逐空作答、定位漏填、判分与教师导出", async () => {
+      const title = "分数和最简比";
+      const schema = {
+        meta: { title, version: 1, kind: "quiz", totalScore: 6, objectives: [] },
+        items: [
+          { id: "intro", type: "section", title: "计算" },
+          { id: "fraction", type: "fill", title: "写出 3 除以 6 的值和 4 比 6 的最简整数比。",
+            required: true, score: 6, answer: ["1/2", "2:3"], fillModes: ["rational", "simplestRatio"],
+            explanation: "教师用约分说明" },
+        ],
+      };
+      const created = await request("POST", "/api/forms", { cookie, json: { title, kind: "quiz", schema } });
+      must(created.status === 201, `无法创建双空题（${created.status}）`);
+      const path = `/api/forms/${created.json.form.id}`;
+      const published = await request("POST", `${path}/publish`, { cookie, json: { versionId: created.json.version.id } });
+      must(published.status === 200, "双空题发布失败");
+      const url = `/f/${published.json.slug}`;
+      const view = await request("GET", url);
+      must(view.status === 200 && view.json.form.items[1].blankCount === 2 &&
+        !/fillModes|simplestRatio|1\/2|2:3|教师用约分说明|explanation|reviewPlan/u.test(view.text),
+        "学生应收到空数，不能收到评分信息或答案");
+      await page.viewport(MOBILE_VIEWPORT);
+      await page.goto(webBase + url);
+      await waitFor(async () => page.evaluate("return byTestId('fill-fraction-blank-2') !== null"), "呈现两个输入框");
+      must(await page.evaluate(`return document.querySelectorAll('[data-testid^="fill-fraction-blank-"]').length === 2 &&
+        document.documentElement.scrollWidth <= window.innerWidth;`), "双空题数量或手机页面宽度有误");
+      const first = await page.evaluate(`return setValue('[data-testid="fill-fraction-blank-1"]', "3/6");`);
+      must(first.ok && first.value === "3/6", "分数斜杠被错误分隔");
+      must((await page.tap('[data-testid="fill-submit"]')).ok, "无法提交部分答案");
+      await waitFor(async () => page.evaluate("return byTestId('fill-missing-fraction') !== null"), "提示第二空未填");
+      must((await page.tap('[data-testid="fill-missing-fraction"] button')).ok, "无法跳到漏填题");
+      must(await page.evaluate(`return document.activeElement === byTestId("fill-fraction-blank-2") &&
+        byTestId("fill-fraction-blank-1").value === "3/6";`), "漏答定位应聚焦第二空并保留第一空");
+      const second = await page.evaluate(`return setValue('[data-testid="fill-fraction-blank-2"]', "2:3");`);
+      must(second.ok && second.value === "2:3", "最简比被错误拆开");
+      await waitFor(async () => page.evaluate("return byTestId('fill-missing') === null"), "补答后消除漏答提示");
+      artifacts.push(await page.screenshot("46-two-blanks.png"));
+      must((await page.tap('[data-testid="fill-submit"]')).ok, "无法提交双空题");
+      await waitFor(async () => (await page.text()).includes("答案已记录"), "双空交卷成功");
+      must(/6\s*\/\s*6/u.test(await page.text()), "等值分数与最简比未取得满分");
+      const csv = await request("GET", `${path}/submissions.csv?format=teacher`, { cookie });
+      must(csv.status === 200 && csv.text.includes("3/6 ／ 2:3"), "教师导出未保留两个空的实际作答");
+      await page.viewport(DESKTOP_VIEWPORT);
+      return { blankCount: 2, focusBlank: 2, score: 6, originalAnswersExported: true };
+    });
+
     const replayFigure = await step("零 Key 实录回放：求顶点题出图、发布、手机交卷与双格式导出", async () => {
       const modeChange = await request("POST", "/api/settings/llm", {
         cookie,
@@ -3916,6 +3962,7 @@ async function main() {
       aiFigure: aiFigureStep,
       itemBlueprint: itemBlueprintStep,
       replayFigure,
+      multipleBlanks,
       dashboard,
       graded,
       steps,
