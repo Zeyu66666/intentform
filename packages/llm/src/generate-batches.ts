@@ -62,19 +62,25 @@ export function formatQuestionId(number: number): string {
 }
 
 /** 估算单题生成耗时权重：解答题与压轴题篇幅及推理开销远高于基础单选题。 */
-function estimateItemWeight(spec: BlueprintItemSpec): number {
+function estimateItemWeight(spec: BlueprintItemSpec, compact: boolean): number {
   let base = 1.0;
   if (spec.type === "short") base = 2.0;
   else if (spec.type === "multi") base = 1.3;
-  if (spec.difficulty === "advanced") base += spec.type === "short" ? 0.5 : 0.25;
+  if (spec.difficulty === "advanced") base += spec.type === "short" ? (compact ? 1.7 : 0.5) : 0.25;
   else if (spec.difficulty === "comprehensive" && spec.type === "short") base += 0.3;
   return base;
 }
 
-function chooseBatchCount(itemCount: number, maxBatches: number): number {
-  const cap = Math.max(1, Math.min(maxBatches, MAX_PARALLEL_BATCHES));
+function chooseBatchCount(items: readonly PlannedBatchItem[], maxBatches: number): number {
+  const itemCount = items.length;
+  const cap = Math.max(1, Math.min(Math.trunc(maxBatches), MAX_PARALLEL_BATCHES));
   if (itemCount < PARALLEL_BATCH_MIN_ITEMS) return 1;
-  if (itemCount <= 10) return Math.min(2, cap);
+  // 八题实卷中，两道长解答挤进同一批，压轴在两次输出中均被截断。
+  // 短卷也按推理负担预留批次，普通知识小测继续用两批。
+  const long = items.filter(({ spec }) => spec.type === "short");
+  if (itemCount <= 10) {
+    return Math.min(long.length >= 2 && long.some(({ spec }) => spec.difficulty === "advanced") ? 3 : 2, cap);
+  }
   if (itemCount <= 14) return Math.min(3, cap);
   return cap;
 }
@@ -147,12 +153,12 @@ export function planBlueprintBatches(
     return null;
   }
 
-  const batchCount = chooseBatchCount(plannedItems.length, maxBatches);
+  const batchCount = chooseBatchCount(plannedItems, maxBatches);
   if (batchCount <= 1) {
     return null;
   }
 
-  const weights = plannedItems.map((entry) => estimateItemWeight(entry.spec));
+  const weights = plannedItems.map((entry) => estimateItemWeight(entry.spec, plannedItems.length <= 10));
   const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
   const batches: GenerationBatch[] = [];
   let start = 0;

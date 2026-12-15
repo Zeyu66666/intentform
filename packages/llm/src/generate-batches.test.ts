@@ -566,3 +566,48 @@ describe("generateForm · B1 live 蓝图分批并行生成", () => {
     }
   });
 });
+
+it("八题实卷中将两道长解答分开，仍保留全部槽位并服从并发上限", () => {
+  const fixture = buildGaokaoBlueprint19();
+  const items: BlueprintItemSpec[] = Array.from({ length: 8 }, (_, i) => ({
+    number: i + 1, section: i < 3 ? 1 : i === 3 ? 2 : i < 6 ? 3 : 4,
+    type: i < 3 ? "single" : i === 3 ? "multi" : i < 6 ? "fill" : "short",
+    score: i < 6 ? 4 : 8, difficulty: i < 2 ? "basic" : i < 5 ? "standard" : i === 7 ? "advanced" : "comprehensive",
+    action: "根据区间和参数求解", knowledgePoint: "kp_func",
+  }));
+  const bp: FormBlueprint = {
+    ...fixture, totalCount: 8, totalScore: 40, items,
+    typeMix: { single: 3, multi: 1, fill: 2, short: 2 },
+    difficultyMix: { basic: 2, standard: 3, comprehensive: 2, advanced: 1 },
+    sections: fixture.sections.map((s, i) => ({ ...s, count: [3,1,2,2][i] ?? 0 })),
+  };
+  const plan = planBlueprintBatches(bp);
+  expect(plan?.batches).toHaveLength(3);
+  expect(plan?.batches.at(-1)?.entries.map(e => e.spec.number)).toEqual([8]);
+  expect(plan?.batches.flatMap(b => b.entries.map(e => e.spec.number))).toEqual([1,2,3,4,5,6,7,8]);
+  expect(planBlueprintBatches(bp, 2)?.batches).toHaveLength(2);
+  expect(planBlueprintBatches(bp, 1)).toBeNull();
+});
+
+it("长度截断前最后一题恰好闭合但无换行，重试仅补未落位题", async () => {
+  const blueprint = buildGaokaoBlueprint19();
+  const calls: number[][] = [];
+  const source: DeltaSource = {
+    label: "live",
+    async *stream(input: StreamInput): AsyncGenerator<SourceDelta, void, undefined> {
+      const specs = extractBatchSpecs(input);
+      calls.push(specs.map(s => s.number));
+      if (specs[0]?.number === 1) {
+        yield { kind: "content", delta: makeItemLine(specs[0]), tMs: 1 };
+        throw new LlmError("llm_invalid_output", "截断", { detail: "finish_reason=length" });
+      }
+      for (const spec of specs) yield { kind: "content", delta: makeItemLine(spec) + "\n", tMs: 2 };
+    },
+  };
+  const events: SseEventBody[] = [];
+  const config = resolveLlmRuntimeConfig("mock", {}, {});
+  for await (const e of generateForm({ config, source }, { requirement: "数学测验", blueprint })) events.push(e);
+  expect(calls.filter(ns => ns.includes(1))).toHaveLength(1);
+  expect(events.at(-1)).toMatchObject({ type: "done", stats: { fields: 23, errors: 0 } });
+  expect(events.some(e => e.type === "thinking" && e.delta.includes("输出被截断"))).toBe(true);
+});

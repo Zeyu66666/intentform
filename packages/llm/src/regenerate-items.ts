@@ -444,6 +444,9 @@ export async function regenerateItems(
       ) {
         throw error;
       }
+      for (const tail of splitter.flush()) {
+        if (tail.trimEnd().endsWith("}") && validateLine(tail, { kind: input.kind }).ok) acceptStreamLine(tail);
+      }
       lastError = error;
       errors.push(error instanceof Error ? error.message : String(error));
     }

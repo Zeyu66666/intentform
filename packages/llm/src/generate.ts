@@ -632,14 +632,22 @@ export async function* generateForm(
               batchController.abort();
               return;
             }
+            // 流可能在完整 JSON 的末尾、下一次换行前断开。只处理已闭合的对象，
+            // 半行不可送入修复环，更不能在槽位上盖过已接收的题。
+            for (const tail of batchSplitter.flush()) {
+              if (tail.trimEnd().endsWith("}") && validateLine(tail, { kind }).ok) {
+                handleRawLine(tail, Math.max(0, clock() - startedAt));
+              }
+            }
             const stillMissing = batch.entries.filter((entry) => !filledSlots.has(entry.slotIndex));
             if (attempt === 1 && stillMissing.length > 0 && !batchController.signal.aborted) {
-              const reason = attemptError instanceof Error ? attemptError.message : String(attemptError);
+              const lengthLimited = attemptError instanceof LlmError && attemptError.detail?.includes("finish_reason=length");
+              const reason = lengthLimited ? "模型达到长度上限，请缩短推导，保留关键检验与完整评分点" : "请求中断";
               retryFeedback = `上一轮请求中断（${reason}），请仅补齐：${stillMissing.map((entry) => `第 ${String(entry.spec.number)} 题→${entry.recommendedId}`).join("、")}`;
               queue.push({
                 type: "thinking",
                 kind: "summary",
-                delta: `第 ${String(batch.batchIndex + 1)} 批请求波动，正在单独重试剩余 ${String(stillMissing.length)} 题…`,
+                delta: `第 ${String(batch.batchIndex + 1)} 批${lengthLimited ? "输出被截断" : "请求波动"}，正在单独重试剩余 ${String(stillMissing.length)} 题…`,
               });
               continue;
             }

@@ -359,3 +359,22 @@ it("单题重生成与整卷使用同一数值填空缺省规则", async () => {
   );
   expect(result.items[0]?.item).toMatchObject({ type: "fill", fillModes: ["decimal"] });
 });
+
+it("上游在完整对象末尾截断且没有换行，已校验的单题不重复请求", async () => {
+  let calls = 0;
+  const row = { type: "single", id: "q02", title: "数据完整", required: true, score: 5,
+    bloom: "apply", knowledgePoint: "kp_func", options: [{id:"a",text:"是"},{id:"b",text:"否"}],
+    explanation: "选 a", answer: "a" };
+  const config = resolveLlmRuntimeConfig("live", { LLM_API_KEY: "test-key-not-a-real-secret" }, {}); // secret-scan:allow 单测假 Key
+  const result = await regenerateItems({
+    config, fetchImpl: async () => {
+      calls++;
+      const frames = [{delta:{content:JSON.stringify(row)}},{delta:{},finish_reason:"length"}];
+      return new Response(frames.map(choice => "data: "+JSON.stringify({choices:[choice]})+"\n\n").join(""),
+        { status: 200, headers: { "content-type": "text/event-stream" } });
+    },
+  }, { mode: "single", targetItemId: "q02", kind: "quiz", requirement: "数学测验",
+    existingItems: EXISTING_ITEMS, blueprint: SAMPLE_BLUEPRINT });
+  expect(result.items[0]?.item).toMatchObject(row);
+  expect(calls).toBe(1);
+});
