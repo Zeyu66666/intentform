@@ -41,6 +41,7 @@ export type ExternalExplanationSyncStatus =
   | { readonly status: "error"; readonly message: string };
 
 export interface GeneratedItemEditorProps {
+  readonly survey?: boolean;
   readonly item: FormItem;
   readonly objectives: readonly Objective[];
   readonly onChange: (item: FormItem) => void;
@@ -208,6 +209,7 @@ function buildItem(original: FormItem, draft: Draft): FormItem {
     case "section":
       return {
         type: "section",
+        ...(original.image === undefined ? {} : { image: original.image }),
         id: original.id,
         title: draft.title,
         ...(draft.explanation.trim() === "" ? {} : { description: draft.explanation }),
@@ -217,6 +219,7 @@ function buildItem(original: FormItem, draft: Draft): FormItem {
       const max = Number(draft.max);
       return {
         type: "scale",
+        ...(original.image === undefined ? {} : { image: original.image }),
         id: original.id,
         title: draft.title,
         required: draft.required,
@@ -247,6 +250,7 @@ type RewriteState =
   | { readonly status: "error"; readonly message: string };
 
 export function GeneratedItemEditor({
+  survey = false,
   item,
   objectives,
   onChange,
@@ -401,7 +405,7 @@ export function GeneratedItemEditor({
   return (
     <div className="flex flex-col gap-2" data-testid={`preview-editor-${item.id}`}>
       <label className="flex flex-col gap-1 text-xs text-muted">
-        题干
+        {item.type === "section" ? "分节标题" : "题干"}
         <textarea
           data-testid={`preview-title-${item.id}`}
           className={`${INPUT} min-h-[64px] py-1`}
@@ -413,7 +417,7 @@ export function GeneratedItemEditor({
       </label>
 
       <div className="flex flex-wrap items-end gap-2">
-        {"score" in item ? (
+        {!survey && item.type !== "scale" && item.type !== "section" ? (
           <label className="flex flex-col gap-1 text-xs text-muted">
             分值
             <input
@@ -444,10 +448,11 @@ export function GeneratedItemEditor({
 
       {item.type === "single" || item.type === "multi" ? (
         <fieldset className="m-0 flex flex-col gap-1 border-0 p-0">
-          <legend className="text-xs text-muted">选项（勾选正确答案）</legend>
+          <legend className="text-xs text-muted">{survey ? "选项" : "选项（勾选正确答案）"}</legend>
           {draft.options.map((option, index) => (
             <div key={option.id} className="flex items-center gap-2">
-              <input
+              {survey ? null : <input
+                aria-label={`选项 ${index + 1} 是正确答案`}
                 type={item.type === "single" ? "radio" : "checkbox"}
                 name={`answer-${item.id}`}
                 className="size-4 accent-accent"
@@ -463,7 +468,7 @@ export function GeneratedItemEditor({
                     });
                   }
                 }}
-              />
+              />}
               <input
                 className={INPUT}
                 value={option.text}
@@ -500,7 +505,7 @@ export function GeneratedItemEditor({
         </fieldset>
       ) : null}
 
-      {item.type === "fill" ? (
+      {!survey && item.type === "fill" ? (
         <div className="grid min-w-0 gap-1">
           <label className="flex flex-col gap-1 text-xs text-muted">
             答案（每行一个空）
@@ -523,7 +528,7 @@ export function GeneratedItemEditor({
         </div>
       ) : null}
 
-      {item.type === "number" ? (
+      {!survey && item.type === "number" ? (
         <div className="flex flex-wrap gap-2">
           <label className="flex flex-col gap-1 text-xs text-muted">
             正确答案
@@ -602,7 +607,7 @@ export function GeneratedItemEditor({
             }}
           />
         </label>
-      ) : (
+      ) : survey || item.type === "scale" ? null : (
         <div className="flex flex-col gap-1">
           {showRewriteBar ? (
             <div
@@ -656,7 +661,7 @@ export function GeneratedItemEditor({
         </div>
       )}
 
-      {item.type === "section" || item.type === "scale" ? null : (
+      {survey || item.type === "section" || item.type === "scale" ? null : (
         <details className="rounded-sm border border-line px-2 py-1">
           <summary className="cursor-pointer text-xs text-muted">教学标注（可选）</summary>
           <div className="mt-2 flex flex-wrap gap-2">

@@ -300,21 +300,21 @@ export function RequirementPanel({
           先确认出题计划
         </label>
         <p className="m-0 text-xs text-muted">
-          {planFirst ? "可先调整题型、题量和分值" : "按当前要求直接生成题目"}
+          {planFirst ? kind === "survey" ? "可先调整题型和题量" : "可先调整题型、题量和分值" : "按当前要求直接生成题目"}
         </p>
-        <label className="flex min-h-[44px] items-center gap-2 text-sm text-ink">
+        {kind === "survey" ? null : <label className="flex min-h-[44px] items-center gap-2 text-sm text-ink">
           <input
             type="checkbox"
             data-testid="verify-answers"
             className="size-4 accent-accent"
             checked={verifyAnswers}
-            disabled={streaming || kind === "survey"}
+            disabled={streaming}
             onChange={(event) => {
               onVerifyAnswersChange?.(event.target.checked);
             }}
           />
           独立核对答案
-        </label>
+        </label>}
       </section>
 
       <section className="flex flex-col gap-1">

@@ -713,7 +713,7 @@ export function mockBlueprint(requirement: string, reference?: string): FormBlue
       : `已收到参考卷（${String(trimmedReference.length)} 字）。离线演示不解析原文。`;
 
   return {
-    title: requirement.trim().slice(0, LIMITS.formTitleMax) || "未命名需求",
+    title: kind === "survey" ? "课程反馈问卷" : "课堂练习",
     kind,
     sections: [{ title: "全部题目", count: totalCount }],
     totalCount,

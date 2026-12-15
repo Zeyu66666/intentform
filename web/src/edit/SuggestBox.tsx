@@ -31,6 +31,7 @@ type Phase =
   | { readonly status: "error"; readonly text: string; readonly needsReload: boolean };
 
 export interface SuggestBoxProps {
+  readonly survey?: boolean;
   readonly formId: string;
   /** 乐观锁基准：建议与保存都声明"我是基于这一版"。 */
   readonly baseVersionId: string;
@@ -53,6 +54,7 @@ export interface SuggestBoxProps {
 }
 
 export function SuggestBox({
+  survey = false,
   formId,
   baseVersionId,
   scopeItemId,
@@ -92,7 +94,7 @@ export function SuggestBox({
         // 空建议不是失败：模型认为受限 op 表达不了，如实说出来比硬凑一条改动好。
         setPhase({
           status: "error",
-          text: scoped
+          text: survey ? "没有生成修改建议。请写清要修改的问题和改法。" : scoped
             ? "没有生成修改建议。请写明要改的内容，例如“把这道题改成 5 分”。"
             : "没有生成修改建议。请写明题号和改法，例如“把第 2 题改成 8 分”。",
           needsReload: false,
@@ -147,7 +149,8 @@ export function SuggestBox({
             type="text"
             data-testid={`${prefix}-input`}
             className="min-h-[44px] w-full rounded-sm border border-line bg-surface px-2 text-sm text-ink"
-            placeholder={scoped ? "只改这题，例如：把正确项改成第三个选项" : PLACEHOLDER}
+            placeholder={survey ? scoped ? "例如，把问题改得更简短" : "例如，把最后一题改为选答"
+              : scoped ? "例如，把这道题改成 5 分" : PLACEHOLDER}
             maxLength={MAX_INSTRUCTION}
             value={instruction}
             disabled={busy}

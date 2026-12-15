@@ -99,6 +99,7 @@ function Group({
 }
 
 export interface ItemEditorProps {
+  readonly survey?: boolean;
   readonly item: FormItem;
   /** 当前版本已落库的题目快照，用于跨切题检测未保存的答案变更（#3）。 */
   readonly savedItem?: FormItem | null;
@@ -196,6 +197,7 @@ function buildItemFromDraft(item: FormItem, draft: ItemDraft): FormItem | null {
 }
 
 export function ItemEditor({
+  survey = false,
   item,
   savedItem,
   draft,
@@ -229,8 +231,8 @@ export function ItemEditor({
   const question = `第 ${String(index + 1)} 题`;
   const isChoice = item.type === "single" || item.type === "multi";
   // 拽成局部常量，事件回调里才能保住判别联合的窄化（`draft` 是可变的属性）。
-  const answer = draft.answer;
-  const score = scoreOfItem(item);
+  const answer = survey ? null : draft.answer;
+  const score = survey ? null : scoreOfItem(item);
   const options = draft.options ?? [];
 
   const baselineSource = savedItem ?? item;
@@ -348,7 +350,7 @@ export function ItemEditor({
         <span className="rounded-sm bg-accent px-2 py-1 text-xs font-medium text-white">
           {TYPE_LABELS[item.type]}
         </span>
-        <span className="text-sm font-semibold text-ink">{isSection ? "分节" : question}</span>
+        {isSection ? null : <span className="text-sm font-semibold text-ink">{question}</span>}
         <div className="ml-auto flex flex-wrap items-center gap-1">
           {score === null ? null : (
             <span className="rounded-sm border border-line px-2 py-1 text-xs tabular-nums text-muted">
@@ -447,7 +449,8 @@ export function ItemEditor({
         <OptionsEditor
           item={item}
           options={options}
-          answer={draft.answer}
+          survey={survey}
+          answer={answer}
           onOptions={handleOptionsChange}
           onAnswer={handleAnswerChange}
         />
@@ -476,7 +479,7 @@ export function ItemEditor({
       ) : null}
 
       {item.type === "number" && answer?.type === "number" ? (
-        <Group title="正确答案" hint="判分时按容差比较绝对值">
+        <Group title="正确答案" hint="学生答案与正确答案的差不超过允许误差就得分">
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <label className="flex flex-col gap-1">
               <span className={LABEL}>值</span>
@@ -492,7 +495,7 @@ export function ItemEditor({
               />
             </label>
             <label className="flex flex-col gap-1">
-              <span className={LABEL}>容差</span>
+              <span className={LABEL}>允许误差</span>
               <input
                 data-testid="edit-answer-tolerance"
                 type="number"
@@ -509,7 +512,7 @@ export function ItemEditor({
         </Group>
       ) : null}
 
-      <Group
+      {!isSection && (survey || item.type === "scale") ? null : <Group
         title={isSection ? "分节说明" : "解析 / 参考答案"}
         hint={
           isSection
@@ -581,13 +584,11 @@ export function ItemEditor({
             </div>
           </div>
         )}
-      </Group>
+      </Group>}
 
-      <Group title="评分与标注" hint="分值会计入整卷总分">
+      {isSection ? null : <Group title={score === null ? "作答设置" : "分值与考点"}>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          {score === null ? (
-            <p className="m-0 text-sm text-muted">这题不计分（分节/量表），没有分值可改。</p>
-          ) : (
+          {score === null ? null : (
             <label className="flex flex-col gap-1">
               <span className={LABEL}>{`分值（0–${String(LIMITS.scoreMax)}）`}</span>
               <input
@@ -629,7 +630,7 @@ export function ItemEditor({
             </label>
           ) : null}
 
-          {item.type === "scale" || item.type === "section" ? null : (
+          {survey || item.type === "scale" ? null : (
             <>
               <label className="flex flex-col gap-1">
                 <span className={LABEL}>考什么</span>
@@ -694,7 +695,7 @@ export function ItemEditor({
             <span className="text-xs text-muted">学生必须回答这道题才能提交</span>
           </label>
         )}
-      </Group>
+      </Group>}
 
       <div className="flex flex-wrap items-center gap-2">
         <button
@@ -745,6 +746,7 @@ export function ItemEditor({
 
 /** 选项编辑器：单选用 radio、多选用 checkbox 标正确项；行内改文本、增删条目。 */
 function OptionsEditor({
+  survey,
   item,
   options,
   answer,
@@ -752,6 +754,7 @@ function OptionsEditor({
   onAnswer,
 }: {
   readonly item: FormItem;
+  readonly survey: boolean;
   readonly options: readonly ChoiceOption[];
   readonly answer: AnswerDraft | null;
   readonly onOptions: (options: readonly ChoiceOption[]) => void;
@@ -800,8 +803,8 @@ function OptionsEditor({
 
   return (
     <Group
-      title="选项与正确答案"
-      hint={multiple ? "勾选所有正确答案（可多选）" : "选中唯一正确答案"}
+      title={survey ? "选项" : "选项与正确答案"}
+      hint={survey ? (multiple ? "可多选" : "只能选一项") : multiple ? "勾选所有正确答案（可多选）" : "选中唯一正确答案"}
     >
       <ul className="m-0 flex list-none flex-col gap-1 p-0" data-testid="edit-options">
         {options.map((option, index) => {
@@ -813,7 +816,7 @@ function OptionsEditor({
                 correct ? "border-accent bg-surface" : "border-line bg-surface"
               }`}
             >
-              <input
+              {survey ? null : <input
                 data-testid={`edit-option-${String(index)}-correct`}
                 type={multiple ? "checkbox" : "radio"}
                 name={`edit-answer-${item.id}`}
@@ -823,7 +826,7 @@ function OptionsEditor({
                 onChange={(event) => {
                   toggle(option.id, event.target.checked);
                 }}
-              />
+              />}
               <span className="w-5 shrink-0 text-center text-sm font-medium text-muted">
                 {String.fromCharCode(65 + index)}
               </span>

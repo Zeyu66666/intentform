@@ -475,6 +475,7 @@ export function PreviewPanel({
                     </p>
                   )}
                   <ItemView
+                    survey={(kind ?? blueprint?.kind) === "survey"}
                     item={entry.node}
                     mode={mode}
                     objectives={namedObjectives}
@@ -638,6 +639,7 @@ function PreviewFigureBlock({
 }
 
 function ItemView({
+  survey,
   item,
   mode,
   objectives,
@@ -654,6 +656,7 @@ function ItemView({
   onRegenerateFigure,
   onRemoveFigure,
 }: {
+  readonly survey: boolean;
   readonly item: FormItem;
   readonly mode: PreviewMode;
   readonly objectives: readonly Objective[];
@@ -695,7 +698,7 @@ function ItemView({
               className="w-fit rounded-sm border border-line px-2 py-1 text-xs text-muted hover:border-accent hover:text-accent disabled:opacity-50"
               onClick={onToggleEdit}
             >
-              {editing ? "收起编辑" : "编辑这题"}
+              {editing ? "收起编辑" : item.type === "section" ? "编辑分节" : "编辑这题"}
             </button>
           )}
           {onRegenerateItem === undefined ? null : (
@@ -722,6 +725,7 @@ function ItemView({
       )}
       {editing && onFieldChange !== undefined ? (
         <GeneratedItemEditor
+          survey={survey}
           item={item}
           objectives={objectives}
           onChange={onFieldChange}
@@ -731,7 +735,7 @@ function ItemView({
           {...(onExplanationBaselineChange === undefined ? {} : { onExplanationBaselineChange })}
         />
       ) : (
-        <EditField item={item} figureSlot={figureNode}
+        <EditField item={item} survey={survey} figureSlot={figureNode}
           objectiveName={"knowledgePoint" in item ? objectives.find(point => point.id === item.knowledgePoint)?.name : undefined}
         />
       )}

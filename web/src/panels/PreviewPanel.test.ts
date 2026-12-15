@@ -763,3 +763,17 @@ it("教师清单按非分节题号列出复算差异，学生预览、问卷、�
     for (const flag of ["subject-facts","review-index","最大值 9","计算得 9"]) expect(safe).not.toContain(flag);
   }
 });
+
+it("问卷的教师预览保留选项，编辑时不出现正确答案、评分或知识点", () => {
+  const item: FormItem = { type: "single", id: "pref", title: "偏好哪种形式？", required: true,
+    options: [{ id: "a", text: "小组练习" }, { id: "b", text: "个人练习" }] };
+  const preview = render({ kind: "survey", fields: [{ seq: 1, index: 0, node: item, tMs: 0 }] });
+  const editor = renderToStaticMarkup(createElement(GeneratedItemEditor, {
+    item, survey: true, objectives: [], onChange: () => undefined,
+  }));
+  for (const html of [preview, editor]) {
+    expect(html).toContain("小组练习");
+    expect(html).toContain("个人练习");
+    expect(html).not.toMatch(/未设置|正确答案|分值|知识点|解析|preview-score-|preview-explanation-/u);
+  }
+});

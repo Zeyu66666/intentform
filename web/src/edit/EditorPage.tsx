@@ -463,6 +463,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
 
       {/* 建议是"只读"的一步：它只回 ops 与差异，点采用之后才会走 PATCH。 */}
       <SuggestBox
+        survey={preview.meta.kind === "survey"}
         formId={formId}
         baseVersionId={edit.baseVersionId}
         onNotice={(text, tone, needsReload) => {
@@ -585,8 +586,8 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
             <p className="m-0 text-sm text-muted">这份表单还没有题目，点「加题」开始。</p>
           ) : (
             <>
-              {/* 单题建议条属于"正在编辑的这题"：它在面板顶部，作用域写着这题的 id。 */}
-              <SuggestBox
+              {selected.type === "section" ? null : <SuggestBox
+                survey={preview.meta.kind === "survey"}
                 key={`item-suggest-${selected.id}`}
                 formId={formId}
                 baseVersionId={edit.baseVersionId}
@@ -609,11 +610,12 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
                     edit: withSelection(initialEditState(applied.schema, applied.versionId), selected.id),
                   });
                 }}
-              />
+              />}
               {review && <SubjectFacts item={selected} />}
               <QuizReview issues={review?.get(selected.id)} itemId={selected.id} />
               <ItemEditor
                 key={selected.id}
+                survey={preview.meta.kind === "survey"}
                 item={selected}
                 savedItem={edit.schema.items.find((entry) => entry.id === selected.id) ?? null}
                 draft={draftOf(edit, selected)}

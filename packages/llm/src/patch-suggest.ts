@@ -235,7 +235,7 @@ export function mockPatchOps(schema: FormSchema, targetItemId?: string): readonl
     const target = schema.items.find((item) => item.id === targetItemId);
     return target ? demoStem(target) : [];
   }
-  const first = schema.items[0];
+  const first = schema.items.find(item => item.type !== "section") ?? schema.items[0];
   const ops = first ? demoStem(first) : [];
   const scored = schema.items.find(
     (item) => "score" in item && typeof item.score === "number" && item.score < 10,

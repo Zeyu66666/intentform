@@ -224,7 +224,7 @@ export function findItem(items: readonly FormItem[], itemId: string): FormItem |
  */
 export function resolveSelection(schema: FormSchema, selectedItemId: string | null): FormItem | null {
   const found = selectedItemId === null ? null : findItem(schema.items, selectedItemId);
-  return found ?? schema.items[0] ?? null;
+  return found ?? schema.items.find(item => item.type !== "section") ?? schema.items[0] ?? null;
 }
 
 /** Schema 里现有的答案；没有答案时 `null`（与"答案是空串"区分开）。 */

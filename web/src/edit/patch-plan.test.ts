@@ -453,3 +453,11 @@ describe("填空判分方式", () => {
     }))).toMatchObject({ ok: false, kind: "invalid-input", message: expect.stringContaining("第 2 空") });
   });
 });
+
+it("首项是分节时默认选中第一道题，也可以明确选择分节", () => {
+  const section = itemById(QUIZ_SCHEMA, "sec-mid");
+  const schema = { ...QUIZ_SCHEMA, items: [section, itemById(QUIZ_SCHEMA, "q-single")] };
+  expect(resolveSelection(schema, null)?.id).toBe("q-single");
+  expect(resolveSelection(schema, "sec-mid")).toBe(section);
+  expect(resolveSelection({ ...schema, items: [section] }, null)).toBe(section);
+});

@@ -1181,7 +1181,7 @@ async function main() {
 
       // 发布前直接改题：点「编辑这题」→ 改题干 → 预览卡立即显示新文案。
       const editButton = await page.evaluate(
-        `var el = document.querySelector('[data-testid^="preview-edit-"]'); return el === null ? null : el.getAttribute('data-testid');`,
+        `var el = byTestId("preview-edit-q_single"); return el === null ? null : el.getAttribute('data-testid');`,
       );
       must(editButton !== null, "预览卡没有「编辑这题」入口");
       const editedItemId = editButton.slice("preview-edit-".length);
@@ -1195,7 +1195,7 @@ async function main() {
         "预览卡进入编辑态",
         10_000,
       );
-      const editedTitle = "就地改过的第一题";
+      const editedTitle = "两个 2 相加，结果是多少？";
       const titleTyped = await page.evaluate(
         `return setValue('[data-testid=${JSON.stringify(`preview-title-${editedItemId}`)}]', ${JSON.stringify(editedTitle)});`,
       );
@@ -1837,11 +1837,21 @@ async function main() {
       // kind 真的传到了生成链路：时间线上一句「判定为 问卷」来自服务端，不是前端写死的。
       const generatedText = await page.text();
       must(generatedText.includes("判定为 问卷"), "时间线没有把表单判成问卷（kind 没有传到生成链路）");
+      must(!generatedText.includes(SURVEY_REQUIREMENT) && !generatedText.includes("独立核对答案"),
+        "问卷预览包含原始需求或测验专用设置");
+      must((await page.tap('[data-testid="preview-edit-s_feedback"]')).ok, "无法编辑问卷");
+      must(await page.evaluate(`return !/正确答案|分值|解析|知识点/.test(byTestId("preview-editor-s_feedback").innerText);`),
+        "问卷编辑界面不应列出判分和答案");
+      must((await page.tap('[data-testid="preview-edit-s_feedback"]')).ok, "无法收起问卷编辑");
       artifacts.push(await page.screenshot("13-survey-generated.png"));
 
       // 发布：与第 3 步同一入口（生成页保存草稿 → 编辑器发布）。
       const surveyPublish = await saveDraftAndPublishViaEditor(page, webBase);
       const slug = surveyPublish.slug;
+      must(await page.evaluate(`return byTestId("edit-item-s_feedback")?.getAttribute("aria-current") === "true" &&
+        byTestId("edit-score") === null && byTestId("edit-explanation") === null &&
+        byTestId("edit-bloom") === null && byTestId("edit-required") !== null;`),
+        "问卷应从首个问题开始，且保留必答设置、隐藏解析与评分");
       const list = await request("GET", "/api/forms", { cookie });
       must(list.status === 200, `读取表单列表失败（${String(list.status)}）`);
       const surveyForm = (list.json.forms ?? []).find((form) => form.id === surveyPublish.formId);

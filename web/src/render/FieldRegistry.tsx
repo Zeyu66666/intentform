@@ -233,9 +233,11 @@ const EDIT_REGISTRY: {
 
 export function EditField({
   item,
+  survey = false,
   objectiveName,
   figureSlot,
 }: {
+  readonly survey?: boolean;
   readonly item: FormItem;
   readonly figureSlot?: React.ReactNode;
   readonly objectiveName?: string | undefined;
@@ -267,8 +269,8 @@ export function EditField({
           </span>
         ) : null}
         <div className="ml-auto flex flex-wrap gap-1">
-          {meta.score === null ? null : <Badge>{meta.score} 分</Badge>}
-          {objectiveName ? <Badge>{objectiveName}</Badge> : null}
+          {survey || meta.score === null ? null : <Badge>{meta.score} 分</Badge>}
+          {!survey && objectiveName ? <Badge>{objectiveName}</Badge> : null}
         </div>
       </header>
 
@@ -278,9 +280,11 @@ export function EditField({
       <QuestionImage image={item.image} />
       {figureSlot ?? null}
 
-      {renderEditBody(item)}
+      {survey && (item.type === "single" || item.type === "multi")
+        ? <OptionList options={item.options} answers={[]} />
+        : survey && item.type !== "scale" ? null : renderEditBody(item)}
 
-      {meta.explanation === null ? null : (
+      {survey || meta.explanation === null ? null : (
         <details className="mt-2 rounded-sm border border-line px-2 py-1">
           <summary className="cursor-pointer text-xs text-muted">解析</summary>
           <p className="mb-0 mt-1 text-sm text-ink">
