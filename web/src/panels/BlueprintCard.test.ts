@@ -161,6 +161,45 @@ describe("BlueprintCard 的逐题规格", () => {
     expect(markup).not.toContain(">kp_op<");
   });
 
+  function warningText(plan: FormBlueprint): string {
+    const markup = renderToStaticMarkup(createElement(BlueprintCard,{
+      blueprint:plan, onConfirm:()=>undefined, onSkip:()=>undefined, onChange:()=>undefined,
+    }));
+    return (markup.match(/data-testid="plan-summary"[^>]*>[^<]+|data-testid="plan-issues"[\s\S]*?<\/ul>/gu) ?? [])
+      .join("\n").replace(/<[^>]+>/gu, "");
+  }
+
+  it("保留出错题号和限制，不把英文错误、字段名或正则给教师看", () => {
+    const text = warningText({...SPEC_BLUEPRINT, items:[SPEC_BLUEPRINT.items[0],
+      {...SPEC_BLUEPRINT.items[1], action:"计算".repeat(61), score:101, knowledgePoint:"??"}]});
+    expect(text).toContain("第 2 题：解题步骤最多 120 个字");
+    expect(text).toContain("第 2 题：分值不能超过 100");
+    expect(text).toContain("第 2 题：请重新选择主考点");
+    expect(text).not.toMatch(/String must|Number must|Expected|需匹配| id |\^\[|knowledgePoint|规格/u);
+  });
+
+  it("按章节和知识点定位过长文本，不混淆整卷标题", () => {
+    const text = warningText({...SPEC_BLUEPRINT,title:"文".repeat(201),sections:[{title:"字".repeat(501),count:2}],
+      knowledgePoints:[{id:"kp_op",name:"字".repeat(65)}]});
+    expect(text).toContain("标题最多 200 个字");
+    expect(text).toContain("第 1 节：章节标题最多 500 个字");
+    expect(text).toContain("第 1 个知识点：名称最多 64 个字");
+  });
+
+  it("指定的出题数或配图引用了已经删除的知识点时不暴露编号", () => {
+    const text = warningText({...SPEC_BLUEPRINT,quotas:[{knowledgePoint:"kp_deleted",type:"single",count:1}],
+      figurePlan:[{knowledgePoint:"kp_missing",enabled:true}]});
+    expect(text).not.toMatch(/kp_deleted|kp_missing|配额/u);
+    expect(text).toContain("第 1 项题量要求");
+    expect(text).toContain("第 1 项配图计划");
+    expect(text).toContain("请重新选择知识点");
+  });
+
+  it("教师的章节名即使包含程序术语也要原样保留", () => {
+    const text = warningText({...SPEC_BLUEPRINT, sections:[{title:"蓝图与 items 的测试", count:1},{title:"阅读", count:1}]});
+    expect(text).toContain("「蓝图与 items 的测试」");
+  });
+
   it("关键动作没写时逐条点名，并挡住确认按钮", () => {
     const markup = renderToStaticMarkup(
       createElement(BlueprintCard, {

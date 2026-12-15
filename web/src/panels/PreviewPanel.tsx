@@ -30,10 +30,10 @@ import {
 import { svgToDataUrl } from "../figure/rasterize";
 import {
   assessPreviewMaterialStatus,
-  planMessage,
   summarizeBlueprintDiff,
   type PreviewMaterialNotice,
 } from "./blueprint-compare";
+import { planMessage } from "./plan-guidance";
 import { QuizReview, ReviewIndex, SubjectFacts, revealIssue, revisionInstruction } from "./QuizReview";
 import { GeneratedItemEditor } from "./GeneratedItemEditor";
 import {
@@ -370,7 +370,7 @@ export function PreviewPanel({
                       data-testid={`blueprint-item-mismatch-${entry.node.id}`}
                       className="mb-1 m-0 rounded-sm border border-danger bg-bg px-2 py-1 text-xs text-danger"
                     >
-                      {`第 ${String(itemMismatch.number)} 题与计划不同，${itemMismatch.reasons.map(planMessage).join("；")}`}
+                      {`第 ${String(itemMismatch.number)} 题与计划不同，${itemMismatch.reasons.map(reason => planMessage(reason, blueprint ?? undefined)).join("；")}`}
                     </p>
                   )}
                   {materialNotice === null ? null : (

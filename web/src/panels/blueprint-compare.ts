@@ -16,6 +16,7 @@ import {
   type FormBlueprint,
   type FormItem,
 } from "@intentform/schema";
+import { planMessage } from "./plan-guidance";
 
 export type BlueprintDiffKey = "count" | "score" | "typeMix" | "knowledgePoints" | "items";
 
@@ -202,7 +203,7 @@ function summarizeItemSpecItem(
     .slice(0, 2)
     .map(
       (entry) =>
-        `第 ${entry.number} 题${entry.missing ? "未生成" : planMessage(entry.reasons[0] ?? "")}`,
+        `第 ${entry.number} 题${entry.missing ? "未生成" : planMessage(entry.reasons[0] ?? "", blueprint)}`,
     );
   return {
     key: "items",
@@ -327,19 +328,4 @@ export function assessPreviewMaterialStatus(
     return { tone: "info", label: `材料要求：${specMaterial}`, needsFigureAction: false };
   }
   return null;
-}
-
-/** 仅改写程序对计划的检查结果。原始数据和提供给模型的修复说明保持不变。 */
-export function planMessage(value: string): string {
-  if (/问卷没有分值语义/u.test(value)) return "问卷不计分，请清空逐题设置。";
-  if (/^(?:Expected |Required|Invalid |String must|Number must|Array must)|\b(?:items|typeMix|knowledgePoints|difficultyMix|totalScore|totalCount)\b/u.test(value)) {
-    return "请检查题型、题量和分值是否填写完整。";
-  }
-  return value.replace(/主考点是[a-zA-Z0-9_-]+，/gu,"主考点不在计划中，")
-    .replace(/规格要求/gu, "计划为").replace(/逐题规格/gu,"逐题设置")
-    .replace(/关键动作至少要写清楚学生要做什么/gu,"请写清学生需要完成的步骤")
-    .replace(/关键动作/gu,"解题步骤").replace(/发布门禁/gu,"发布检查")
-    .replace(/未通过校验/gu, "有误").replace(/未得到完整规格/gu,"未能生成完整的逐题设置")
-    .replace(/逐题展开/gu, "生成逐题设置").replace(/规格/gu, "设置")
-    .replace(/蓝图/gu,"出题计划").replace(/配额/gu,"指定题量").replace(/承诺/gu,"计划安排");
 }

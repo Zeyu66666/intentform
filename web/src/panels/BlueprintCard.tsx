@@ -7,7 +7,7 @@
  */
 
 import { useMemo, useState } from "react";
-import { planMessage } from "./blueprint-compare";
+import { planMessage, reviewPlan } from "./plan-guidance";
 
 import {
   DIFFICULTY_LABELS,
@@ -16,11 +16,8 @@ import {
   FIELD_TYPES,
   QUOTA_TYPES,
   assessBlueprintFigureEligibility,
-  blueprintIssues,
-  parseBlueprint,
   requestedStructure,
   planDifferences,
-  summarizeBlueprint,
   type DifficultyLevel,
   type FieldType,
   type FormBlueprint,
@@ -87,18 +84,10 @@ export function BlueprintCard({
   const [showAllIssues, setShowAllIssues] = useState(false);
   const requested = useMemo(() => requestedStructure(requirement), [requirement]);
   const differences = planDifferences(requested, blueprint);
-  const checked = parseBlueprint(blueprint);
-  const summary = checked.ok ? summarizeBlueprint(checked.blueprint) : planMessage(checked.message);
-  const valid = checked.ok;
-  const issues = blueprintIssues(blueprint);
+  const { summary, issues } = useMemo(() => reviewPlan(blueprint), [blueprint]);
+  const valid = issues.length === 0;
   const items = blueprint.items ?? [];
-  const fallbackMessage = checked.ok ? "" : checked.message;
-  const visibleIssues =
-    issues.length === 0
-      ? [{ path: "blueprint", message: fallbackMessage }]
-      : showAllIssues
-        ? issues
-        : issues.slice(0, 6);
+  const visibleIssues = showAllIssues ? issues : issues.slice(0, 6);
   const quotas = blueprint.quotas ?? [];
   const quotaTypes = QUOTA_TYPES;
   const canAddQuota = blueprint.knowledgePoints.length > 0 && addQuota(blueprint) !== blueprint;
@@ -704,9 +693,8 @@ export function BlueprintCard({
       {valid ? null : (
         <ul className="m-0 flex list-none flex-col gap-0.5 p-0" data-testid="plan-issues" role="alert">
           {visibleIssues.map((issue, index) => (
-            // 同一个 `items` 路径下可能有多条跨字段错误，key 必须带上序号，否则 React 会重复。
-            <li key={`${issue.path}#${String(index)}`} className="m-0 text-xs text-danger">
-              {planMessage(issue.message)}
+            <li key={`${index}-${issue}`} className="m-0 text-xs text-danger">
+              {issue}
             </li>
           ))}
           {issues.length > 6 ? (

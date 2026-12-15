@@ -119,6 +119,15 @@ describe("summarizeBlueprintDiff · 逐题规格", () => {
     expect(row?.summary).toBe("2/2 题");
   });
 
+  it("保留真实英文考点名，未列入计划的考点不展示编号", () => {
+    const plan = {...WITH_SPECS, knowledgePoints:[{id:"kp_vertex",name:"API"},{id:"kp_json",name:"JSON"}]};
+    const changes = (knowledgePoint: string) => summarizeBlueprintDiff(plan, EXACT_FIELDS.map(item =>
+      item.type === "fill" ? {...item,knowledgePoint} : item)).items.find(row => row.key === "items")?.summary;
+    expect(changes("kp_json")).toContain("主考点是JSON，计划为API");
+    expect(changes("kp_other")).not.toContain("kp_other");
+    expect(changes("kp_other")).toContain("主考点不在计划中");
+  });
+
   it("某题分值没兑现时点名题号", () => {
     const fields = EXACT_FIELDS.map((item) =>
       item.type === "fill" ? { ...item, score: 8 } : item,
