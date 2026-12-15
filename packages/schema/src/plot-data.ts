@@ -4,7 +4,7 @@ import {
 } from "./figure.ts";
 
 import { LIMITS } from "./constants.ts";
-import { opticalConditions } from "./optics.ts";
+import { opticalConditions, opticalDifference } from "./optics.ts";
 import { piecewisePlot, samePieces } from "./piecewise.ts";
 
 export interface Quadratic {
@@ -288,14 +288,10 @@ export function plotMismatch(stem: string, spec: Readonly<FigureSpec>): PlotMism
     }
   }
   if (spec.templateId === "P06") {
-    const data = opticalConditions(stem);
-    if (data.conflict) return mismatch("spec.optics", "请核对两种介质的顺序、折射率和入射角");
-    for (const key of ["incidentAngleDeg","n1","n2"] as const) {
-      const value = data[key];
-      if (value !== undefined && Math.abs(value-spec[key]) > 1e-8) {
-        return mismatch("spec.optics","按题目给出的入射角和两侧折射率绘制，不能改数值或采用选项中的数据");
-      }
-    }
+    const issue = opticalDifference(opticalConditions(stem), spec);
+    if (issue === "conditions") return mismatch("spec.optics","按题目给出的入射角和两侧折射率绘制，不能改数值或采用选项中的数据");
+    if (issue === "media") return mismatch("spec.media","按光传播的先后顺序核对介质名和折射率");
+    if (issue === "refraction") return mismatch("spec.refraction","按折射定律核对折射角与题目已知条件");
   }
   if (spec.templateId === "P07" && MOTION_GRAPH_PATTERN.test(stem)) {
     const type = explicitMotionType(stem);

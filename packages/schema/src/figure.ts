@@ -928,6 +928,11 @@ interface ProtectedFigure {
   readonly annotations: readonly [];
 }
 
+export function asksRefractiveIndex(stem: string): boolean {
+  const text = stem.normalize("NFKC").replace(/[\s$]/gu,"");
+  return /(?:计算|求|判断|确定|比较|推断|写出|估算)[^，。；]{0,20}(?:折射率|光密|光疏)|折射率(?:之?比)?(?:是|为|等于)?(?:多少|几|哪|[?？_(])|(?:求|计算)(?:出)?n_?\{?[12]\}?($|[。？?,，])/u.test(text);
+}
+
 /** 提取、重绘、读取配方和采用共用。图例与替代文字也仅描述已知条件。 */
 export function protectFigureAnswer(stem: string, spec: Readonly<FigureSpec>): ProtectedFigure | undefined {
   const quadratic = protectQuadraticVertex(stem, spec);
@@ -957,7 +962,7 @@ export function protectFigureAnswer(stem: string, spec: Readonly<FigureSpec>): P
     return hide({ ...spec, showCurrentArrow: false }, "电路连接示意图");
   }
   if (spec.templateId === "P06") {
-    const asksIndex = /(?:计算|求|判断|确定|比较)[^，。；]{0,20}(?:折射率|光密|光疏)|折射率(?:是|为|等于|比)?(?:多少|几|哪|[?？_＿（(])/u.test(stem);
+    const asksIndex = asksRefractiveIndex(stem);
     const predicts = /(?:求|计算|确定|判断|画出|作出|补画|比较|说明)[^，。；]{0,20}(?:反射角|折射角|临界角|全反射|反射光线|折射光线|出射光线)|(?:是否|会不会|能否|有没有)[^，。；]{0,12}(?:射入|射出|全反射|发生折射|折射光)|(?:反射角|折射角|临界角|全反射)(?:是|为|等于|有)?(?:多少|几|哪|[?？_＿（(])/u.test(stem);
     const asksIncident = /(?:求|计算|确定)[^，。；]{0,10}入射角|入射角(?:是|为)?(?:多少|几|[?？_＿])/u.test(stem);
     if (predicts || asksIndex || asksIncident) return hide({

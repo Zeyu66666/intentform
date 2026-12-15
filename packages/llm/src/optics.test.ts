@@ -51,6 +51,45 @@ describe("光路图与题干一致", () => {
   ])("条件不完整、矛盾或超限时询问，不能改数或从选项猜 %s", async (stem,intent) => {
     expect(await draw(stem,intent)).toMatchObject({status:"clarify"});
   });
+  it.each([
+    ["光从空气射入玻璃，入射角 45°，折射角 30°，求玻璃的折射率。",1,Math.SQRT2],
+    ["光从玻璃射入空气，入射角 30°，折射角为 60°，该玻璃的折射率是多少？",Math.sqrt(3),1],
+    ["已知 n1=1，入射角 45°，折射角 30°，求第二种介质的折射率。",1,Math.SQRT2],
+  ] as const)("按题干给出的两个角绘图，不能用经验值覆盖题目 %s",async (stem,n1,n2) => {
+    const result = await draw(stem);
+    if (result.status !== "ready" || result.spec.templateId !== "P06") throw new Error("缺少入射和折射光路");
+    expect(result.spec.n1).toBeCloseTo(n1,9);
+    expect(result.spec.n2).toBeCloseTo(n2,9);
+    expect(result.spec.hideIndices).toBe(true);
+    expect(plotMismatch(stem,result.spec)).toBeUndefined();
+    expect(plotMismatch(stem,{...result.spec,n2:1.55})).toBeDefined();
+  });
+
+  it.each([
+    "光从空气射入玻璃，入射角 45°，求玻璃的折射率。",
+    "光从玻璃射入空气，入射角 60°，折射角 25°，已知 n1=1.5，n2=1。",
+    "光从玻璃射入空气，入射角 30°，折射角 0°。",
+    "光从玻璃射向空气，入射角 30°，折射角 60° 或折射角 45°。",
+  ])("条件不足或不能同时满足时先询问 %s",async stem => {
+    expect(await draw(stem)).toMatchObject({status:"clarify"});
+  });
+
+  it("明确介质名不能颠倒，新旧图可用中文或英文", () => {
+    const stem = "光从玻璃射入空气，入射角 42°。";
+    const spec = {templateId:"P06",incidentAngleDeg:42,phenomenon:"both",n1:1.5,n2:1} as const;
+    expect(plotMismatch(stem,{...spec,medium1Label:"glass",medium2Label:"air"})).toBeUndefined();
+    expect(plotMismatch(stem,{...spec,medium1Label:"空气",medium2Label:"玻璃"})).toBeDefined();
+    expect(plotMismatch(stem,{...spec,n1:1,n2:1.5})).toBeDefined();
+  });
+
+  it("允许题干中的折射角按给出的小数位四舍五入",async () => {
+    const stem = "光从空气射入玻璃，n2=1.5，入射角 45°，折射角 28.13°。";
+    const result = await draw(stem);
+    if (result.status !== "ready") throw new Error("合理的舍入误差");
+    expect(plotMismatch(stem,result.spec)).toBeUndefined();
+    expect(plotMismatch(stem.replace("28.13","28.15"),result.spec)).toBeDefined();
+  });
+
   it("题干和补充意图各自给出一部分数据时合并使用", async () => {
     const plan = await draw("光从玻璃射向空气，画出光的折射。", "入射角为 23°");
     expect(plan).toMatchObject({status:"ready",spec:{n1:1.5,n2:1,medium1Label:"玻璃",medium2Label:"空气",incidentAngleDeg:23}});

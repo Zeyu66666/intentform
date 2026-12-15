@@ -2735,7 +2735,9 @@ function mockFigurePlan(input: FigurePromptInput): FigurePlanResult {
     const spec = opticalPlot(input.stem, input.intent);
     if (!spec) return {
       ok:true, status:"clarify", source:"mock", promptVersion:FIGURE_PROMPT_VERSION,
-      question:"请核对入射角（5° 到 85°），并说明光从哪种介质射向哪种介质，或给出两侧的折射率。",
+      question:/折射角|折射率/u.test(input.stem)
+        ? "请核对入射角、折射角和两侧的折射率。要求折射率时，请提供两个角度和另一侧的介质或折射率。"
+        : "请核对入射角（5° 到 85°），并说明光从哪种介质射向哪种介质，或给出两侧的折射率。",
       hints:[],
     };
     return {

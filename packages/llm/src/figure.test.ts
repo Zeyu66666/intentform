@@ -893,6 +893,25 @@ describe("record → replay 临时目录双段往返与 checkFixtures", () => {
     }
   });
 
+  it("不能拿玻璃的常见折射率补出未知量，题干和补充要求可分别提供方向与数据", async () => {
+    const plan = (n2: number) => JSON.stringify({status:"ready",spec:{templateId:"P06",phenomenon:"refraction",
+      incidentAngleDeg:45,n1:1,n2},alt:"光路",legend:[]});
+    const stem = "光从空气射入玻璃，入射角 45°，求玻璃的折射率。";
+    const captured: (readonly ChatMessage[])[] = [];
+    const unclear = await generateFigurePlan({config:mockConfig,input:{stem},
+      deltaSource:scriptedSource([plan(1.5),plan(1.5)],captured)});
+    expect(unclear.status).toBe("clarify");
+    expect(captured).toHaveLength(2);
+    expect(captured[1]?.at(-1)?.content).toContain("spec.refraction");
+    const result = await generateFigurePlan({config:mockConfig,input:{stem,intent:"折射角为 30°"},
+      deltaSource:scriptedSource([plan(1.5),plan(Math.SQRT2)],[])});
+    expect(result).toMatchObject({status:"ready",spec:{hideIndices:true,n2:Math.SQRT2}});
+    const named = await generateFigurePlan({config:mockConfig,input:{
+      stem:"光从空气进入玻璃，入射角 45°，求折射角。",intent:"玻璃折射率为 1.6"},
+      deltaSource:scriptedSource([plan(1.5),plan(1.6)],[])});
+    expect(named).toMatchObject({status:"ready",spec:{incidentOnly:true,n2:1.6}});
+  });
+
   it("题设角度与配图不同时给出修复要求，重绘后隐藏待求的折射角", async () => {
     const captured: (readonly ChatMessage[])[] = [];
     const payload = (angle: number) => JSON.stringify({status:"ready",spec:{templateId:"P06",phenomenon:"both",
