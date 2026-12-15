@@ -42,6 +42,7 @@ export interface FailedLine {
 }
 
 export interface RepairRequest {
+  readonly signal?: AbortSignal;
   readonly requirement: string;
   /** 计划 §5：最多 2 轮。 */
   readonly round: 1 | 2;
@@ -150,6 +151,7 @@ export function createProviderRepairHook(
     return collectSourceLines(source, {
       requirement: repairReplayRequirement(request),
       startedAt: Date.now(),
+      ...(request.signal === undefined ? {} : { signal: request.signal }),
       promptVersion: REPAIR_PROMPT_VERSION,
       messages,
     });
@@ -168,6 +170,7 @@ export function createReplayRepairHook(config: LlmRuntimeConfig): RepairHook {
       return await collectSourceLines(source, {
         requirement: repairReplayRequirement(request),
         startedAt: 0,
+        ...(request.signal === undefined ? {} : { signal: request.signal }),
         promptVersion: REPAIR_PROMPT_VERSION,
       });
     } catch (error) {

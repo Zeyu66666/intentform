@@ -1650,3 +1650,50 @@ describe("generateForm · 出题 explanation 与 answer 高置信自洽纠偏/�
     expect(compareNote?.type === "thinking" ? compareNote.delta : "").toContain("完全对上");
   });
 });
+
+describe("多错行的收敛和取消", () => {
+  const broken = { id: "two_errors", type: "fill", title: "计算 2+2 的结果", bloom: "apply", knowledgePoint: "kp_add" };
+  const first = { ...broken, score: 4 };
+  const fixed = { ...first, answer: ["4"] };
+  const valid = { ...fixed, id: "another", title: "计算 1+3" };
+  const source = () => scriptedSource([JSON.stringify(broken) + "\n", JSON.stringify(valid)]);
+
+  it("缺答案且缺分，首次只补分不能消除故障，第二轮基于新行修复并落在原槽位", async () => {
+    const received: string[] = [];
+    const events = await collect({
+      config: MOCK_CONFIG, source: source(),
+      repair: async req => {
+        received.push(req.lines[0]?.raw ?? "");
+        return [JSON.stringify(req.round === 1 ? first : fixed)];
+      },
+    }, "数学测验");
+    expect(received).toEqual([JSON.stringify(broken), JSON.stringify(first)]);
+    expect(events.filter(e => e.type === "repair")).toMatchObject([
+      { round: 1, status: "failed", codesAfter: ["E_ANSWER_MISSING"] },
+      { round: 2, status: "fixed", codesBefore: ["E_ANSWER_MISSING"], codesAfter: [] },
+    ]);
+    expect(events.filter(e => e.type === "field")).toMatchObject([{ index: 1 }, { index: 0, node: fixed }]);
+    expect(events.at(-1)).toMatchObject({ type: "done", stats: { repairs: 1, errors: 0, fields: 2 } });
+  });
+
+  it("第二轮停滞仍计为失败，不得多出第三轮或把残缺行计为修复", async () => {
+    const events = await collect({ config: MOCK_CONFIG, source: source(), repair: async () => [JSON.stringify(first)] }, "数学测验");
+    expect(events.filter(e => e.type === "repair")).toMatchObject([{ status: "failed" }, { status: "failed" }]);
+    expect(events.at(-1)).toMatchObject({ type: "done", stats: { repairs: 0, errors: 1, fields: 1 } });
+  });
+
+  it("教师在修复中停止，向上游透传取消并阻止迟到的替换行", async () => {
+    const controller = new AbortController();
+    const events: SseEventBody[] = [];
+    for await (const event of generateForm({
+      config: MOCK_CONFIG, source: source(),
+      repair: async ({ signal }) => {
+        expect(signal).toBe(controller.signal);
+        controller.abort();
+        return [JSON.stringify(fixed)];
+      },
+    }, { requirement: "数学测验", signal: controller.signal })) events.push(event);
+    expect(events.at(-1)).toMatchObject({ type: "error", code: "llm_cancelled" });
+    expect(events.filter(e => e.type === "field")).toHaveLength(1);
+  });
+});

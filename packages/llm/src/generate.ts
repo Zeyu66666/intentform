@@ -761,21 +761,36 @@ export async function* generateForm(
 
     if (failures.length > 0) {
       yield { type: "phase", phase: "repair", ts: clock() };
+      let pending = failures.slice();
       for (const round of [1, 2] as const) {
-        const pending = failures.slice();
         if (pending.length === 0) break;
         let replacements: readonly string[];
         try {
-          replacements = await repair({ requirement, round, lines: pending });
+          options.signal?.throwIfAborted();
+          replacements = await repair({
+            requirement, round, lines: pending,
+            ...(options.signal === undefined ? {} : { signal: options.signal }),
+          });
+          options.signal?.throwIfAborted();
         } catch (error) {
+          if (options.signal?.aborted || (error instanceof LlmError && error.code === "llm_cancelled")) {
+            throw new LlmError("llm_cancelled", "生成已被取消");
+          }
           logger("warn", "repair hook failed", error instanceof Error ? error.message : String(error));
           break;
         }
         if (replacements.length === 0) break;
 
-        let progressed = false;
+        // 只重试本轮错误集合严格收缩的行。按原槽位记账，不用重复或空 id 删除其他行。
+        const retry: FailedLine[] = [];
+        const candidates = new Map<string, string>();
+        for (const line of replacements) {
+          const { id } = validateLine(line);
+          if (id && !candidates.has(id)) candidates.set(id, line);
+        }
         for (const failure of pending) {
-          const replacement = replacements.find((line) => validateLine(line).id === failure.id);
+          const replacement = fields.length < LIMITS.fieldsMax ? candidates.get(failure.id) : undefined;
+          candidates.delete(failure.id);
           const replacementOutcome =
             replacement === undefined ? undefined : validateLine(replacement, { seenIds, kind });
           const replacementReconciled =
@@ -801,22 +816,25 @@ export async function* generateForm(
                   : replacementSpecCompliance !== undefined && replacementSpecCompliance.codes.length > 0
                     ? replacementSpecCompliance.codes
                     : [];
-          const fixed = replacement !== undefined && isStrictSubset(afterCodes, failure.codes);
-          if (fixed && replacementOutcome !== undefined) {
-            if (
-              replacementOutcome.ok &&
-              replacementReconciled !== undefined &&
-              replacementReconciled.status !== "conflict" &&
-              afterCodes.length === 0
-            ) {
-              seenIds.add(replacementOutcome.id);
-              const field: AcceptedField = { index: failure.index, node: replacementReconciled.node };
-              fields.push(field);
-              repairs += 1;
-              progressed = true;
-              yield { type: "field", index: field.index, node: field.node, tMs: clock() - startedAt };
-            }
-            removeFailure(failures, failure.id);
+          const reduced = isStrictSubset(afterCodes, failure.codes);
+          const fixed = reduced && afterCodes.length === 0;
+          const slotIndex = failures.indexOf(failure);
+          if (fixed && replacementOutcome?.ok && replacementReconciled && replacementReconciled.status !== "conflict") {
+            seenIds.add(replacementOutcome.id);
+            const field: AcceptedField = { index: failure.index, node: replacementReconciled.node };
+            fields.push(field);
+            repairs += 1;
+            failures.splice(slotIndex, 1);
+            yield { type: "field", index: field.index, node: field.node, tMs: clock() - startedAt };
+          } else if (reduced && replacement && replacementOutcome) {
+            const partial: FailedLine = {
+              ...failure, codes: normalizeCodes(afterCodes), raw: replacement.slice(0, LIMITS.rawLineMax),
+              detail: !replacementOutcome.ok ? replacementOutcome.detail
+                : replacementReconciled?.status === "conflict" ? replacementReconciled.note
+                : (replacementSpecCompliance?.details ?? []).join("；"),
+            };
+            failures[slotIndex] = partial;
+            retry.push(partial);
           }
           yield {
             type: "repair",
@@ -827,7 +845,7 @@ export async function* generateForm(
             status: fixed ? "fixed" : "failed",
           };
         }
-        if (!progressed) break;
+        pending = retry;
       }
     }
 
@@ -1061,11 +1079,6 @@ function fieldErrorEvent(failure: FailedLine): SseEventBody {
     codes: [...failure.codes],
     raw: failure.raw.slice(0, LIMITS.rawLineMax),
   };
-}
-
-function removeFailure(failures: FailedLine[], id: string): void {
-  const index = failures.findIndex((failure) => failure.id === id);
-  if (index !== -1) failures.splice(index, 1);
 }
 
 /** 上游没给 usage 时的粗略估算：中文约 2 字符/token。只用于看板，不参与计费。 */
