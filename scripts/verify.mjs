@@ -49,7 +49,10 @@ const SESSION_SECRET = `verify-session-${randomUUID()}`;
 const DEMO_EMAIL = "teacher@example.com";
 const DEMO_PASSWORD = "intentform-demo";
 /** VC3 的关键字：这些字符串一旦出现在学生端响应体里，就是把答案泄出去了。 */
-const FORBIDDEN_STUDENT_KEYS = ["answer", "explanation", "bloom", "knowledgePoint", "objectives"];
+const FORBIDDEN_STUDENT_KEYS = [
+  "answer", "explanation", "bloom", "knowledgePoint", "objectives", "fillModes", "reviewPlan",
+  "blueprint", "rubric", "pitfall", "suggestedAnswer",
+];
 
 /**
  * VC4 用的需求文本。有两个刻意的约束：
@@ -4416,6 +4419,204 @@ async function vc28ItemBlueprintClosedLoop() {
   }
 }
 
+/** 每次独立创建课堂，确保前面用例的答卷和提交次数不会影响本组，不改服务端限额。 */
+function inClassroom(check) {
+  return async () => {
+    const workDir = mkdtempSync(join(tmpdir(), "intentform-classroom-"));
+    let service;
+    try {
+      const port = await findFreePort();
+      const env = {
+        PORT: String(port), APP_ORIGIN: `http://127.0.0.1:${port}`,
+        DATABASE_PATH: join(workDir, "classroom.db"), SESSION_SECRET: `verify-${randomUUID()}`,
+        SESSION_TTL_HOURS: "1", COOKIE_SECURE: "false", ARGON2_MEMORY_KIB: "8192",
+        LLM_MODE: "mock", LLM_API_KEY: "",
+      };
+      must((await runToCompletion(SEED_ENTRY, env)).code === 0, "初始化本地课堂失败");
+      service = await spawnServer(env, port);
+      const request = makeClient(env.APP_ORIGIN);
+      const login = await request("POST", "/api/auth/login", { json: { email: DEMO_EMAIL, password: DEMO_PASSWORD } });
+      must(login.status === 200, "教师登录失败");
+      const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0];
+      must(cookie.startsWith("intentform_session="), "登录未成功");
+      await check(request, { cookie });
+    } finally {
+      await stopServer(service?.child);
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  };
+}
+
+// 仅使用本地演示服务，题干和作答均为手写测试数据。
+async function createClassExercise(request, { cookie }) {
+  const title = "计算与说明";
+  const spec = {
+    number: 1, section: 1, type: "fill", score: 6, knowledgePoint: "kp_num",
+    difficulty: "standard", action: "化简两个数的比", rubric: "独立审题记录勿公开",
+  };
+  const schema = {
+    meta: {
+      title, version: 1, kind: "quiz", totalScore: 12, objectives: [{ id: "kp_num", name: "比与分数" }],
+      reviewPlan: [{ itemId: "fraction", spec }],
+    },
+    items: [
+      { id: "intro", type: "section", title: "第一部分" },
+      {
+        id: "fraction", type: "fill", title: "写出 3 除以 6 的值和 4 比 6 的最简整数比。",
+        required: true, score: 6, answer: ["1/2", "2:3"], fillModes: ["rational", "simplestRatio"],
+        explanation: "教师用约分说明", knowledgePoint: "kp_num", bloom: "apply",
+      },
+      {
+        id: "compare", type: "single", title: "哪一个数更大？", required: true, score: 2, answer: "second",
+        options: [{ id: "first", text: "三分之一" }, { id: "second", text: "二分之一" }],
+      },
+      { id: "reason", type: "short", title: "说明比较方法。", required: false, maxLength: 100, score: 4 },
+    ],
+  };
+  const created = await request("POST", "/api/forms", { cookie, json: { title, kind: "quiz", schema } });
+  must(created.status === 201, `无法创建逐空判分卷（${created.status}）`);
+  const path = `/api/forms/${created.json.form.id}`;
+  const versionId = created.json.version.id;
+  const publish = await request("POST", `${path}/publish`, { cookie, json: { versionId } });
+  must(publish.status === 200, "逐空判分卷发布失败");
+  const slug = publish.json.slug;
+  const submit = async (fraction, version = versionId) => {
+    const view = await request("GET", `/f/${slug}`);
+    must(view.status === 200 && view.json.versionId === version, "学生看到的试卷版本有误");
+    checkNoLeak("逐空判分学生页面", view.text);
+    must(!/教师用约分说明|独立审题记录勿公开|simplestRatio|1\/2|2:3/u.test(view.text), "学生页面带有判分提示或教师记录");
+    must(view.json.form.items[1].blankCount === 2, "没有为学生给出两个作答框");
+    const response = await request("POST", "/api/submissions", {
+      json: {
+        slug, formVersionId: version, submitToken: view.json.submitToken,
+        answers: { fraction, compare: "second", reason: "先通分，再比较分子。" },
+      },
+    });
+    must(response.status === 201, `提交逐空判分卷失败（${response.status}）`);
+    checkNoLeak("逐空判分交卷", response.text);
+    must(!Object.hasOwn(response.json, "review"), "未授权时不返回解析");
+    return response.json;
+  };
+  return { path, versionId, spec, submit };
+}
+
+async function vc29BlankGrading(request, ctx) {
+  const { cookie } = ctx;
+  const { path, submit, spec } = await createClassExercise(request, ctx);
+  const detail = await request("GET", path, { cookie });
+  must(detail.json.schema.meta.reviewPlan[0]?.spec.rubric === spec.rubric, "教师审题依据未保存");
+  must(detail.json.schema.items[1].fillModes.join() === "rational,simplestRatio", "逐空判分方式丢失");
+  const correct = await submit(["0.5", "2∶3"]);
+  const wrong = await submit(["1/2", "4:6"]);
+  must(correct.score === 8 && correct.maxScore === 12 && correct.pendingScore === 4, "等值分数或最简比判分不对");
+  must(wrong.score === 2 && wrong.pendingScore === 4, "没有约分的比不能得分");
+  const board = await request("GET", `${path}/submissions`, { cookie });
+  const stat = board.json.itemStats.find(row => row.itemId === "fraction");
+  must(stat?.rate === 0.5 && stat.total === 2 && stat.answered === 2, "逐空题作答统计与实际得分不一致");
+}
+
+async function vc30HistoricalGrades(request, ctx) {
+  const { cookie } = ctx;
+  const { path, versionId, submit } = await createClassExercise(request, ctx);
+  const before = await submit(["1/2", "2:3"]);
+  const edited = await request("PATCH", path, { cookie, json: { baseVersionId: versionId, ops: [
+    { op: "setStem", itemId: "fraction", title: "写出 9 除以 6 的值和 4 比 6 的最简整数比。" },
+    { op: "setAnswer", itemId: "fraction", answer: { type: "fill", answer: ["3/2", "2:3"], fillModes: ["rational", "simplestRatio"] } },
+    { op: "setScore", itemId: "reason", score: 2 },
+  ] } });
+  must(edited.status === 200 && edited.json.schema.meta.reviewPlan?.length === 1, "改题后审题依据丢失");
+  const next = edited.json.version.id;
+  const published = await request("POST", `${path}/publish`, { cookie, json: { versionId: next } });
+  must(published.status === 200 && next !== versionId, "新版本未发布");
+  const after = await submit(["1/2", "2:3"], next);
+  must(after.score === 2 && after.maxScore === 10 && after.pendingScore === 2, "新版仍按旧答案或旧分值判分");
+  const graded = await request("POST", `${path}/submissions/${before.submissionId}/grades`, {
+    cookie, json: { itemId: "reason", score: 4 },
+  });
+  must(graded.status === 200 && graded.json.submission.score === 12, "重发后无法按旧版满分批改旧卷");
+  const old = await request("GET", `${path}/submissions?versionId=${versionId}`, { cookie });
+  const current = await request("GET", `${path}/submissions`, { cookie });
+  must(old.json.rows.length === 1 && old.json.rows[0].score === 12 && old.json.rows[0].pendingScore === 0, "旧卷统计被新卷修改");
+  must(current.json.rows.length === 1 && current.json.rows[0].submissionId === after.submissionId &&
+    current.json.rows[0].pendingScore === 2, "当前卷混入旧答卷");
+}
+
+async function vc31TeacherExport(request, ctx) {
+  const { cookie } = ctx;
+  const { path, submit } = await createClassExercise(request, ctx);
+  const result = await submit(["1/2", "2:3"]);
+  const csv = await request("GET", `${path}/submissions.csv?format=teacher`, { cookie });
+  must(csv.status === 200 && csv.text.includes("提交时间（北京时间）,已得分,满分,待批改分值,第 1 题 · 写出") &&
+    csv.text.includes("第 3 题 · 说明比较方法。") && !csv.text.includes("第一部分"), "教师表头或连续题号不正确");
+  must(csv.text.includes(",8,12,4,1/2 ／ 2:3,B. 二分之一,先通分，再比较分子。"), "教师表格未保留实际输入、选项文字和待批分数");
+  must(!csv.text.includes(result.submissionId) && !csv.text.includes("second"), "教师表格展示了内部编号");
+  const legacy = await request("GET", `${path}/submissions.csv`, { cookie });
+  must(legacy.status === 200 && legacy.text.includes(result.submissionId) && legacy.text.includes("second"),
+    "原有导出格式不兼容");
+}
+
+async function vc32Regenerate(request, { cookie }) {
+  const blueprint = {
+    title: "函数课堂练习", kind: "quiz", sections: [{ title: "选择", count: 1 }, { title: "解答", count: 1 }],
+    totalCount: 2, typeMix: { single: 1, short: 1 }, totalScore: 12,
+    knowledgePoints: [{ id: "kp_func", name: "函数" }],
+    items: [
+      { number: 1, section: 1, score: 4, type: "single", knowledgePoint: "kp_func", difficulty: "basic", action: "代入求值" },
+      { number: 2, section: 2, score: 8, type: "short", knowledgePoint: "kp_func", difficulty: "advanced", action: "讨论函数最小值" },
+    ],
+  };
+  const old = {
+    id: "func1", type: "single", title: "求 f(1)", answer: "a", score: 4, required: true,
+    knowledgePoint: "kp_func", bloom: "apply", options: [{ id: "a", text: "1" }, { id: "b", text: "3" }],
+  };
+  const base = {
+    kind: "quiz", requirement: "函数课堂练习", blueprint,
+    existingItems: [{ id: "sec_1", type: "section", title: "选择" }, old],
+  };
+  const ask = input => request("POST", "/api/items/regenerate", { cookie, json: { ...base, ...input } });
+  const single = await ask({ mode: "single", targetItemId: old.id });
+  must(single.status === 200 && single.json.source === "mock" && single.json.items.length === 1, "单题换题失败");
+  const replacement = single.json.items[0].item;
+  must(replacement.id === old.id && replacement.title !== old.title && replacement.type === old.type &&
+    replacement.score === 4 && replacement.knowledgePoint === "kp_func" &&
+    replacement.options.some(option => option.id === replacement.answer), "换题时编号、题型、分值、考点或答案有误");
+  const missing = await ask({ mode: "missing", missingNumbers: [2] });
+  const added = missing.json.items?.[0];
+  must(missing.status === 200 && missing.json.items.length === 1 && added.number === 2 && added.section === 2 &&
+    added.item.type === "short" && added.item.score === 8 && added.item.knowledgePoint === "kp_func" &&
+    added.item.id !== old.id, "补题不符合原计划");
+  must(!/mock|重生成|补齐|占位题/iu.test(added.item.title + replacement.title), "生成结果含有内部标签");
+  must((await ask({ mode: "missing", missingNumbers: [3] })).status === 400, "越界题号应拒绝");
+}
+
+async function vc33Redraw(request, ctx) {
+  const { path, versionId } = await createClassExercise(request, ctx);
+  const shared = {
+    baseVersionId: versionId, itemId: "fraction", stemOverride: "已知二次函数 y=x²-4x+3，求顶点坐标和对称轴。",
+  };
+  const spec = {
+    templateId: "M01", a: 1, b: -4, c: 3, xMin: -2, xMax: 6,
+    showVertex: true, showAxisOfSymmetry: true, showCoordinates: true, showRoots: true, showYIntercept: true,
+    highlightPoints: [{ label: "待求顶点", x: 2, y: -1 }],
+  };
+  const alt = "顶点坐标为 (2, -1)，对称轴为 x=2";
+  const render = (suffix, body) => request("POST", `${path}/figure${suffix}`, {
+    cookie: ctx.cookie, json: { ...shared, ...body },
+  });
+  for (const response of [
+    await render("", { specOverride: spec, altOverride: alt }),
+    await render("/render", { spec, alt, legend: [{ symbol: "V", text: alt }], annotations: [{ text: "待求顶点", x: 0.5, y: 0.5 }] }),
+  ]) {
+    must(response.status === 200 && response.json.status === "ready", `重画失败（${response.status}）`);
+    const image = response.json;
+    assertSafeFigureSvg(image.svg, "VC33");
+    must(image.spec.showCoordinates === false && !image.spec.showVertex && !image.spec.showAxisOfSymmetry &&
+      !image.spec.showRoots && !image.spec.showYIntercept && image.spec.highlightPoints.length === 0, "重画时透露了待求量");
+    must(!image.legend.length && !image.annotations.length && !/待求顶点|顶点坐标为|x\s*=\s*2|\(2,\s*-1\)/u.test(image.alt + image.svg),
+      "配图、标注或图片说明直接给出答案");
+  }
+}
+
 // ── 主流程 ────────────────────────────────────────────────────────────────
 const CHECKS = [
   ["VC1 发布快照：改草稿不影响已发布版本的收集页", vc1Snapshot],
@@ -4446,6 +4647,11 @@ const CHECKS = [
   ["VC26 G3 长尾原语 CUSTOM、独立重渲染、跨会话配方隔离与图内中文闭环", vc26LongTailRenderRecipeAndCjkLoop],
   ["VC27 无 Key figure.v3 回放命中、未命中显式报错与学生端零泄漏", vc27ZeroKeyFigureReplayLoop],
   ["VC28 逐题蓝图与旧回放兼容：非法规格 400、逐题偏差定位到题、plan.v3/generate.v7 只读兼容", vc28ItemBlueprintClosedLoop],
+  ["VC29 逐空填分数与最简比、教师审题依据隔离和正确率", inClassroom(vc29BlankGrading)],
+  ["VC30 更新答案和分值后按答卷原版本批改与统计", inClassroom(vc30HistoricalGrades)],
+  ["VC31 中文教师表头、真实作答、待批分和原格式兼容", inClassroom(vc31TeacherExport)],
+  ["VC32 保持题号、分值、考点的单题换题与指定位置补题", inClassroom(vc32Regenerate)],
+  ["VC33 配图与重绘均隐藏所求特征、图例和答案标注", inClassroom(vc33Redraw)],
 ];
 
 async function main() {
