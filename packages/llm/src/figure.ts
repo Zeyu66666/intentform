@@ -47,6 +47,7 @@ import {
   p08FigureSpecSchema,
   p09FigureSpecSchema,
   protectFigureAnswer,
+  piecewisePlot,
   validateFigureSpec,
   type C01FigureSpec,
   type C02FigureSpec,
@@ -2758,6 +2759,24 @@ function mockFigurePlan(input: FigurePromptInput): FigurePlanResult {
     };
   }
 
+  const fromStem = piecewisePlot(input.stem);
+  const fromIntent = input.intent && piecewisePlot(input.intent);
+  const segments = fromStem || fromIntent;
+  if (segments && !conflictingPlots(input.stem, input.intent)) {
+    return {
+      ok: true, status: "ready", spec: segments, legend: [], alt: "分段函数图像",
+      source: "mock", promptVersion: FIGURE_PROMPT_VERSION,
+    };
+  }
+  if (/\\begin\{cases\}|(?:分段函数|分段一次|分段直线)[\s\S]*(?:[0-9]|[a-z]\s*=)/iu.test(primaryText) ||
+      (segments && conflictingPlots(input.stem, input.intent))) {
+    return {
+      ok:true, status:"clarify", source:"mock", promptVersion:FIGURE_PROMPT_VERSION,
+      question:"请确认各段的一次函数表达式、有限区间与端点开闭。",
+      hints:["每段给出两个端点，空心点与实心点不能和取值范围冲突"],
+    };
+  }
+
   const templateId = detectMockTemplateId(primaryText);
   if (templateId === "M01" || templateId === "P07") {
     const spec = templateId === "M01"
@@ -2780,7 +2799,7 @@ function mockFigurePlan(input: FigurePromptInput): FigurePlanResult {
     };
   }
   if (templateId !== null) {
-    const result = buildMockByTemplateId(templateId, fullText);
+    const result = buildMockByTemplateId(templateId, templateId === "M02" ? primaryText : fullText);
     assertValidMockSpec(result.spec);
     return result;
   }

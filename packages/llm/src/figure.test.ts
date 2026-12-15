@@ -916,3 +916,23 @@ describe("record → replay 临时目录双段往返与 checkFixtures", () => {
     expect(result.spec.showExtrema).toBe(false);
   });
 });
+
+describe("实卷分段函数与题面一致", () => {
+  const config = resolveLlmRuntimeConfig("mock", {}, {});
+  const stem = "已知 $f(x)=\\begin{cases}2x+1,&-2\\le x\\le0,\\\\-x+3,&0<x\\le2.\\end{cases}$，则值域为（ ）";
+  it("不采用干扰项中的假斜率、端点、标注", async () => {
+    const result = await generateFigurePlan({ config, input: { stem, options: ["y=4x+4","y=-3x-2"] } });
+    expect(result).toMatchObject({status:"ready",legend:[],annotations:[],spec:{
+      templateId:"M02",highlightPoints:[],segments:[
+        {k:2,b:1,xStart:-2,xEnd:0,endOpen:false},
+        {k:-1,b:3,xStart:0,xEnd:2,startOpen:true},
+      ],
+    }});
+  });
+  it("相互矛盾、非线性或端点缺失时请求补充，不套用示例折线", async () => {
+    for (const input of [{ stem, intent:stem.replace("2x","5x") },{ stem:stem.replace("2x","x^2") },
+      {stem:"分段函数在 x=2 处跳跃，如图求值。"}]) {
+      expect((await generateFigurePlan({ config, input })).status).toBe("clarify");
+    }
+  });
+});
