@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { formForDisplay, itemForDisplay } from "./display.ts";
+import { readableChoiceReason } from "./choice.ts";
 import { publicView } from "./public-view.ts";
 import { formSchema, type FormItem } from "./types.ts";
 
@@ -9,6 +10,13 @@ const sample: FormItem = {
   options: [{ id: "a", text: "3" }, { id: "b", text: "4" }], answer: "b",
   explanation: "mock：这道题的解析由演示脚本写入",
 };
+
+it("核对理由按选项顺序显示字母，保留程序代码、英文和数字结论", () => {
+  const options = [{id:"red_opt",text:"Red"},{id:"12",text:"Blue"},{id:"opt_green",text:"Green"}];
+  expect(readableChoiceReason(options,"故选 red_opt、OPT_GREEN。")).toBe("故选 A、C。");
+  const code = "变量 red_opt 与 opt_green，答案为 12。Select mock in the program.";
+  expect(readableChoiceReason(options,code)).toBe(code);
+});
 
 describe("旧演示卷显示", () => {
   it("教师、打印与学生看到同一题干，原卷、答案与编号不变", () => {

@@ -107,6 +107,46 @@ describe("buildRewriteExplanationMessages & parseRewriteExplanationOutput", () =
 });
 
 describe("rewriteItemExplanation · 四模式支持", () => {
+  const ordered = [
+    {id:"planet_red",text:"火星"},{id:"planet_blue",text:"地球"},{id:"planet_small",text:"水星"},
+  ];
+  const base = {id:"q_planet",required:true,title:"哪一项符合题意？",options:ordered};
+  it.each([
+    [{...base,type:"single",answer:"planet_blue"},["B（地球）"]],
+    [{...base,type:"multi",answer:["planet_red","planet_small"]},["A（火星）","C（水星）"]],
+    [{...base,type:"single",answer:"a",options:[{id:"b",text:"火星"},{id:"a",text:"地球"}]},["B（地球）"]],
+  ] satisfies [FormItem,string[]][])("重写解析按当前卷面顺序标字母 %j",async (item,labels) => {
+    const config = resolveLlmRuntimeConfig("mock", {}, {});
+    const output = await rewriteItemExplanation({config},{item});
+    expect(output.explanation).not.toMatch(/planet_/iu);
+    for (const label of labels) expect(output.explanation).toContain(label);
+  });
+
+  it("给模型的选项和已核对答案都用卷面字母，旧记录读取仍按原始编号查找",() => {
+    const item:FormItem = {...base,type:"single",answer:"planet_blue"};
+    const messages = buildRewriteExplanationMessages({item,verifyReason:"排除其他行星，故选 planet_blue。"});
+    expect(messages[1]?.content).not.toMatch(/planet_|q_planet/iu);
+    expect(messages[1]?.content).toContain('"answer":"B"');
+    expect(messages[1]?.content).toContain('"letter":"B","text":"地球"');
+    expect(messages[1]?.content).toContain("故选 B");
+    expect(canonicalRewriteExplanationInput(item)).toContain("planet_blue");
+  });
+
+  it("旧记录保持原始查找方式，按卷面翻译编号并报告原版本",async () => {
+    const item:FormItem = {...base,type:"single",answer:"planet_blue"};
+    const fixtureDir = await makeTempDir();
+    const config = resolveLlmRuntimeConfig("replay",{LLM_REPLAY_SPEED:"instant"},{fixtureDir});
+    const key = {requirement:canonicalRewriteExplanationInput(item),model:config.model,
+      schemaVersion:SCHEMA_VERSION,promptVersion:"explain.v1"};
+    const chunks = [{d:JSON.stringify({explanation:"正确选项 planet_blue，其余行星均不符合。"}),dt:1}];
+    await writeFixture(fixtureDir,replayKey(key),chunks,createFixtureMeta(chunks,{
+      ...key,upstream:"local-test",recordedAt:new Date(),usage:{promptTokens:20,completionTokens:10},
+    }));
+    await expect(rewriteItemExplanation({config},{item})).resolves.toEqual({
+      source:"replay",promptVersion:"explain.v1",explanation:"正确选项 B，其余行星均不符合。",
+    });
+  });
+
   it("mock 模式结合最新答案与 verifyReason 生成确定性解析", async () => {
     const config = resolveLlmRuntimeConfig("mock", {}, {});
     const withReason = await rewriteItemExplanation(
@@ -212,13 +252,13 @@ describe("rewriteItemExplanation · 四模式支持", () => {
       promptVersion: REWRITE_EXPLANATION_PROMPT_VERSION,
     });
 
-    // Round 2 回归（Major #5）：record 落盘的 explain.v1 录像必须通过 checkFixtures 门禁
+    // Round 2 回归（Major #5）：record 落盘的 explain.v2 录像必须通过 checkFixtures 门禁
     const report = await checkFixtures(fixtureDir);
     expect(report.ok, report.problems.join("\n")).toBe(true);
     expect(report.fixtures).toHaveLength(1);
     expect(report.fixtures[0]?.ok).toBe(true);
 
-    // 非法 explain.v1 录像（空 explanation）必须被 checkFixtures 拦截
+    // 非法 explain.v2 录像（空 explanation）必须被 checkFixtures 拦截
     const badDir = await makeTempDir();
     const badReq = canonicalRewriteExplanationInput(SINGLE_ITEM);
     const badHash = replayKey({

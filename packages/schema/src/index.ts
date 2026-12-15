@@ -28,6 +28,7 @@ export * from "./rules.ts";
 export * from "./latex.ts";
 export * from "./public-view.ts";
 export * from "./display.ts";
+export * from "./choice.ts";
 export * from "./sse-events.ts";
 export * from "./presets.ts";
 export * from "./clarify.ts";

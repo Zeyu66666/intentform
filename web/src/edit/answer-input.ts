@@ -8,6 +8,7 @@
 
 import {
   assertNever,
+  readableChoiceReason,
   type AnswerPayload,
   type ChoiceOption,
   type FormItem,
@@ -311,7 +312,8 @@ export function resolveDisputeRewriteDecision(options: {
   if (trimmedReason !== "") {
     return {
       kind: "fallback",
-      explanation: trimmedReason,
+      explanation: currentItem.type === "single" || currentItem.type === "multi"
+        ? readableChoiceReason(currentItem.options,trimmedReason) : trimmedReason,
       message: "暂时无法生成新解析，已改用答案核对时的解题步骤",
     };
   }

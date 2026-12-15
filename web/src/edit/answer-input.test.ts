@@ -224,6 +224,16 @@ describe("延迟 Promise 解析重写竞态守卫（#3 回归）", () => {
     score: 5,
   };
 
+  it("新解析没生成时，核对理由中的选项编号也要换成卷面字母", () => {
+    const currentItem:FormItem = {...BASE_CHOICE,options:[{id:"two",text:"2"},{id:"ans_3",text:"3"}],answer:"ans_3"};
+    const decision = resolveDisputeRewriteDecision({
+      currentItem, requestSnapshot:rewriteSnapshotOfItem(currentItem),
+      outcome:{ok:false,failure:{status:500,code:"internal",message:"失败"}},
+      verifyReason:"1+2=3，故选 ans_3。",
+    });
+    expect(decision).toMatchObject({kind:"fallback",explanation:"1+2=3，故选 B。"});
+  });
+
   it("采纳 B 后在途改选 C：无论重写失败走 fallback 还是晚到成功，都必须丢弃且绝不把 B 的理由写给 C", async () => {
     let latestItem: FormItem = BASE_CHOICE;
     const requestSnapshot = rewriteSnapshotOfItem(latestItem);

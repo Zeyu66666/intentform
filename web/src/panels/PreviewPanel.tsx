@@ -11,6 +11,7 @@ import { useMemo, useRef, useState } from "react";
 
 import {
   resolveBlueprintItemBindings,
+  readableChoiceReason,
   reviewQuizItems,
   type FormKind,
   type BlueprintItemMismatch,
@@ -425,7 +426,8 @@ export function PreviewPanel({
                       </div>
                       {dispute.payload.reason === undefined || dispute.payload.reason.trim() === "" ? null : (
                         <p className="m-0 text-xs text-muted">
-                          <MathText text={dispute.payload.reason} />
+                          <MathText text={dispute.item.type === "single" || dispute.item.type === "multi"
+                            ? readableChoiceReason(dispute.item.options,dispute.payload.reason) : dispute.payload.reason} />
                         </p>
                       )}
                       {action?.kind === "allowRational" && (
