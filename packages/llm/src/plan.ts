@@ -436,6 +436,10 @@ function repairMessages(
   ];
 }
 
+function checkPlanCancelled(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new LlmError("llm_cancelled", "已取消出题计划");
+}
+
 async function withChineseNames(
   deps: PlanDeps,
   source: DeltaSource,
@@ -443,6 +447,7 @@ async function withChineseNames(
   options: PlanOptions,
   clock: Clock,
 ): Promise<FormBlueprint> {
+  checkPlanCancelled(options.signal);
   const points = blueprint.knowledgePoints;
   if (!needsChineseName(points)) return blueprint;
   if (deps.config.mode === "replay") return blueprint;
@@ -469,6 +474,7 @@ async function withChineseNames(
     return blueprint;
   }
 
+  checkPlanCancelled(options.signal);
   const mapped = extractPlanJson(raw);
   if (mapped === undefined || typeof mapped !== "object" || mapped === null || Array.isArray(mapped)) {
     logger("warn", "plan 点名修复没给出 JSON 对象，保留原 name");
@@ -520,6 +526,7 @@ export async function planFormWithMeta(
   options: PlanOptions,
 ): Promise<PlanFormResult> {
   const clock = deps.clock ?? Date.now;
+  checkPlanCancelled(options.signal);
   // mock 不调模型，也不用生成脚本那几条"字段行"——蓝图有自己的确定性实现。
   if (deps.source === undefined && deps.config.mode === "mock") {
     return {
@@ -545,6 +552,7 @@ export async function planFormWithMeta(
     | undefined;
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    checkPlanCancelled(options.signal);
     const startedAt = clock();
     let raw = "";
     let usedPromptVersion = PLAN_PROMPT_VERSION;
@@ -556,12 +564,14 @@ export async function planFormWithMeta(
       ...(options.reference === undefined ? {} : { reference: options.reference }),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     })) {
+      checkPlanCancelled(options.signal);
       if (delta.kind === "meta") {
         usedPromptVersion = delta.promptVersion;
       } else if (delta.kind === "content") {
         raw += delta.delta;
       }
     }
+    checkPlanCancelled(options.signal);
     let legacyReplayNotice: string | undefined;
     if (usedPromptVersion !== PLAN_PROMPT_VERSION) {
       legacyReplayNotice = `回放说明：本机录制的是 ${usedPromptVersion}，当前提示词是 ${PLAN_PROMPT_VERSION}；本次按旧录像原样回放，蓝图不含逐题规格`;

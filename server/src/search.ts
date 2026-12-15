@@ -140,6 +140,7 @@ function toResult(value: unknown): SearchResult | undefined {
 export interface SearchWebOptions {
   readonly fetchImpl?: SearchFetch;
   readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
 }
 
 /**
@@ -151,6 +152,7 @@ export async function searchWeb(
   query: string,
   options: SearchWebOptions = {},
 ): Promise<readonly SearchResult[]> {
+  if (options.signal?.aborted) throw new SearchError("已取消联网参考");
   const baseUrl = credentials.baseUrl.trim();
   if (baseUrl === "" || credentials.apiKey.trim() === "") {
     throw new SearchError("搜索未配置");
@@ -188,7 +190,7 @@ export async function searchWeb(
         authorization: `Bearer ${credentials.apiKey}`,
       },
       body: JSON.stringify(requestBody),
-      signal: controller.signal,
+      signal: options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal,
     });
     if (!response.ok) {
       throw new SearchError(`搜索服务返回 HTTP ${String(response.status)}`);
@@ -252,6 +254,7 @@ export async function runWebSearch(
     const results = await searchWeb(input.credentials, query, options);
     return { status: results.length === 0 ? "empty" : "used", results };
   } catch (error) {
+    if (options.signal?.aborted) return { status: "off", results: [] };
     const message = error instanceof Error ? error.message : "未知错误";
     options.logger?.("warn", `联网参考搜索失败，已降级为不搜索：${message}`);
     return { status: "failed", results: [] };

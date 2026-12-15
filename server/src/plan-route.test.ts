@@ -9,7 +9,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as llm from "@intentform/llm";
 
 import {
   GENERATE_PRESETS,
@@ -23,7 +24,7 @@ import { createFixtureMeta, replayKey, resolveLlmRuntimeConfig, silentLogger, wr
 
 import { createApiApp } from "./app.ts";
 import { openDatabase } from "./db/index.ts";
-import { call, createTestEnv, startTestServer, type TestServer } from "./testing/harness.ts";
+import { call, createTestEnv, startTestServer, TEST_APP_ORIGIN, type TestServer } from "./testing/harness.ts";
 
 let server: TestServer | undefined;
 const tempDirs: string[] = [];
@@ -45,6 +46,35 @@ async function boot(): Promise<TestServer> {
 }
 
 describe("POST /api/plan", () => {
+  it("浏览器离开后把取消信号传给正在运行的出题计划", async () => {
+    const app = await boot();
+    const controller = new AbortController();
+    let signal: AbortSignal | undefined;
+    let finish: () => void = () => {};
+    const release = new Promise<void>(resolve => { finish = resolve; });
+    const planning = vi.spyOn(llm, "planFormWithMeta").mockImplementationOnce(async (_deps, options) => {
+      signal = options.signal;
+      await release;
+      throw Error("测试已结束");
+    });
+    const result = fetch(app.baseUrl + "/api/plan", {
+      method: "POST", signal: controller.signal,
+      headers: {origin: TEST_APP_ORIGIN, "content-type":"application/json", "x-intentform-csrf":"1"},
+      body: JSON.stringify({requirement: "初三数学五道题"}),
+    }).catch(() => null);
+    try {
+      await vi.waitFor(() => expect(signal?.aborted).toBe(false));
+      controller.abort();
+      await vi.waitFor(() => expect(signal?.aborted).toBe(true));
+      expect(await result).toBeNull();
+    } finally {
+      controller.abort();
+      finish();
+      planning.mockRestore();
+      await result;
+    }
+  });
+
   it("mock 模式给出确定性蓝图：题量/题型/总分从需求里读得出就读", async () => {
     const app = await boot();
     const response = await call<PlanResponse>(app, "POST", "/api/plan", {

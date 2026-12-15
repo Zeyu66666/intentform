@@ -43,6 +43,21 @@ const GOOD_RESULTS = [
 ] as const;
 
 describe("searchWeb", () => {
+  it("出题请求取消时，中止正在进行的参考搜索并跳过后续请求", async () => {
+    const controller = new AbortController();
+    let count = 0;
+    const fetchImpl: SearchFetch = async (_url, init) => {
+      count++;
+      controller.abort();
+      init.signal.throwIfAborted();
+      return responseOf({results: GOOD_RESULTS});
+    };
+    const options = {signal:controller.signal, fetchImpl};
+    await expect(searchWeb(CREDENTIALS, "测验", options)).rejects.toBeInstanceOf(SearchError);
+    await expect(searchWeb(CREDENTIALS, "测验", options)).rejects.toBeInstanceOf(SearchError);
+    expect(count).toBe(1);
+  });
+
   it("按薄契约发 POST：Bearer Key、{query,limit}、只取合规条目", async () => {
     const calls: { url: string; headers: Readonly<Record<string, string>>; body: string }[] = [];
     const fetchImpl: SearchFetch = (url, init) => {

@@ -46,6 +46,33 @@ const GOOD_BLUEPRINT = JSON.stringify({
   knowledgePoints: [{ id: "kp_vertex", name: "顶点坐标" }],
 });
 
+describe("取消出题计划", () => {
+  it("开始前已取消就不创建请求", async () => {
+    const calls = { count: 0 };
+    const source = scripted([GOOD_BLUEPRINT], calls);
+    await expect(planForm({ config: MOCK_CONFIG, source }, {
+      requirement: "数学练习", signal: AbortSignal.abort(),
+    })).rejects.toMatchObject({ code: "llm_cancelled" });
+    expect(calls.count).toBe(0);
+  });
+  it.each(["不完整", GOOD_BLUEPRINT])("请求中止后不展示计划也不重试 %#", async delta => {
+    const controller = new AbortController();
+    let calls = 0;
+    const source: DeltaSource = {
+      label: "mock",
+      async *stream() {
+        calls++;
+        yield { kind:"content", delta, tMs:1 };
+        controller.abort();
+      },
+    };
+    await expect(planForm({ config:MOCK_CONFIG, source }, {
+      requirement:"数学练习", signal:controller.signal,
+    })).rejects.toMatchObject({ code:"llm_cancelled" });
+    expect(calls).toBe(1);
+  });
+});
+
 describe("buildPlanMessages", () => {
   it("系统提示带 plan 版本，用户消息把需求包在定界块里", () => {
     const messages = buildPlanMessages("出一份测验");
