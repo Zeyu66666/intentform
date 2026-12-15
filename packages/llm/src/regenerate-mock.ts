@@ -20,13 +20,9 @@ function defaultBloomFor(difficulty: DifficultyLevel | undefined): "remember" | 
 export function mockRegenerateTarget(
   target: ResolvedRegenerateTarget,
   kind: FormKind,
-  mode: "single" | "missing",
+  _mode: "single" | "missing",
 ): ReturnType<typeof formItemSchema.parse> {
   const kpId = target.knowledgePoint ?? "kp_general";
-  const kpLabel = target.knowledgePointName ?? kpId;
-  const numLabel = target.number === undefined ? "" : `第 ${String(target.number)} 题`;
-  const tag = mode === "single" ? "重生成" : "补齐";
-  const stemPrefix = `${numLabel}${numLabel === "" ? "" : " · "}${kpLabel}（${tag}）`;
   const bloom = defaultBloomFor(target.difficulty);
   const score = target.score ?? 5;
 
@@ -36,7 +32,7 @@ export function mockRegenerateTarget(
         return formItemSchema.parse({
           type: "single",
           id: target.id,
-          title: `${stemPrefix}：你对本节掌握程度如何？`,
+          title: `你对本节掌握程度如何？`,
           required: true,
           options: [
             { id: "a", text: "完全掌握" },
@@ -48,7 +44,7 @@ export function mockRegenerateTarget(
         return formItemSchema.parse({
           type: "multi",
           id: target.id,
-          title: `${stemPrefix}：你希望重点复习哪些内容？`,
+          title: `你希望重点复习哪些内容？`,
           required: true,
           options: [
             { id: "a", text: "基础概念" },
@@ -60,21 +56,21 @@ export function mockRegenerateTarget(
         return formItemSchema.parse({
           type: "fill",
           id: target.id,
-          title: `${stemPrefix}：请写出你的核心疑问 ____。`,
+          title: `请写出你的核心疑问 ____。`,
           required: true,
         });
       case "number":
         return formItemSchema.parse({
           type: "number",
           id: target.id,
-          title: `${stemPrefix}：你本周预计投入多少分钟复习？`,
+          title: `你本周预计投入多少分钟复习？`,
           required: true,
         });
       case "scale":
         return formItemSchema.parse({
           type: "scale",
           id: target.id,
-          title: `${stemPrefix}：请为当前难度评分`,
+          title: `请为当前难度评分`,
           required: true,
           min: 1,
           max: 5,
@@ -84,7 +80,7 @@ export function mockRegenerateTarget(
         return formItemSchema.parse({
           type: "short",
           id: target.id,
-          title: `${stemPrefix}：请简述你的建议`,
+          title: `请简述你的建议`,
           required: false,
         });
       default:
@@ -97,7 +93,7 @@ export function mockRegenerateTarget(
       return formItemSchema.parse({
         type: "single",
         id: target.id,
-        title: `${stemPrefix}：设 $f(x)=x^2-2x+3$，则 $f(1)$ 的值为`,
+        title: `设 $f(x)=x^2-2x+3$，则 $f(1)$ 的值为`,
         required: true,
         score,
         bloom,
@@ -115,7 +111,7 @@ export function mockRegenerateTarget(
       return formItemSchema.parse({
         type: "multi",
         id: target.id,
-        title: `${stemPrefix}：关于函数 $g(x)=x^2-4$，下列说法正确的是`,
+        title: `关于函数 $g(x)=x^2-4$，下列说法正确的是`,
         required: true,
         score,
         bloom,
@@ -132,7 +128,7 @@ export function mockRegenerateTarget(
       return formItemSchema.parse({
         type: "fill",
         id: target.id,
-        title: `${stemPrefix}：若 $2x+1=7$，则 $x=$ ____。`,
+        title: `若 $2x+1=7$，则 $x=$ ____。`,
         required: true,
         score,
         bloom,
@@ -144,7 +140,7 @@ export function mockRegenerateTarget(
       return formItemSchema.parse({
         type: "number",
         id: target.id,
-        title: `${stemPrefix}：求 $3^2+4^2$ 的算术平方根。`,
+        title: `求 $3^2+4^2$ 的算术平方根。`,
         required: true,
         score,
         bloom,
@@ -156,7 +152,7 @@ export function mockRegenerateTarget(
       return formItemSchema.parse({
         type: "scale",
         id: target.id,
-        title: `${stemPrefix}：自评掌握度`,
+        title: `自评掌握度`,
         required: true,
         min: 1,
         max: 5,
@@ -165,12 +161,12 @@ export function mockRegenerateTarget(
       return formItemSchema.parse({
         type: "short",
         id: target.id,
-        title: `${stemPrefix}：已知二次函数 $f(x)=x^2-2ax+1$，试讨论其在区间 $[0,2]$ 上的最小值。`,
+        title: `已知二次函数 $f(x)=x^2-2ax+1$，试讨论其在区间 $[0,2]$ 上的最小值。`,
         required: true,
         score,
         bloom,
         knowledgePoint: kpId,
-        explanation: `参考答案与评分要点（满分 ${String(score)} 分）：写出对称轴 $x=a$ 并按 $a\\le 0$、$0<a<2$、$a\\ge 2$ 分三类讨论求得最小值。`,
+        explanation: `参考答案与评分要点（满分 ${String(score)} 分）：配方得 $f(x)=(x-a)^2+1-a^2$。当 $a\\le 0$ 时，最小值为 $f(0)=1$；当 $0<a<2$ 时为 $f(a)=1-a^2$；当 $a\\ge 2$ 时为 $f(2)=5-4a$。`,
       });
     default:
       return assertNever(target.type);

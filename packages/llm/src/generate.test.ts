@@ -539,6 +539,12 @@ describe("generateForm · 蓝图阶段（R-06）", () => {
 describe("generateForm · P45 答案独立核对", () => {
   it("mockLines 在 verifyAnswers 缺省或 false 时逐字节不变，仅 quiz + true 时追加 q_verify_demo", () => {
     const baseQuiz = mockLines("初二数学测验", "quiz");
+    for (const row of [...baseQuiz, ...mockLines("教师内部备注", "survey")]) {
+      const question = JSON.parse(row) as Record<string, unknown>;
+      for (const key of ["title", "description", "explanation"]) {
+        expect(String(question[key])).not.toMatch(/mock|联调|故意|修复环|bloom|教师内部备注|初二数学测验/iu);
+      }
+    }
     const falseQuiz = mockLines("初二数学测验", "quiz", { verifyAnswers: false });
     const verifyQuiz = mockLines("初二数学测验", "quiz", { verifyAnswers: true });
     expect(falseQuiz).toEqual(baseQuiz);

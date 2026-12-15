@@ -710,7 +710,7 @@ export function mockBlueprint(requirement: string, reference?: string): FormBlue
   const styleNotes =
     trimmedReference === ""
       ? undefined
-      : `mock 内置蓝图：已收到参考卷（${String(trimmedReference.length)} 字），离线模式不解析原文，仅用于验证参考回执。`;
+      : `已收到参考卷（${String(trimmedReference.length)} 字）。离线演示不解析原文。`;
 
   return {
     title: requirement.trim().slice(0, LIMITS.formTitleMax) || "未命名需求",

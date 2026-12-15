@@ -85,6 +85,11 @@ function fakeFetch(content: string): FetchLike {
 }
 
 describe("mock 的 ops", () => {
+  it("单题建议只调整作答提示，不把执行模式或调试文字写入题目和解析", () => {
+    const ops = mockPatchOps(sampleSchema(), "q_two");
+    expect(ops).toEqual([{ op: "setStem", itemId: "q_two", title: "请按题意作答。说说你的思路" }]);
+  });
+
   it("能原样应用，且差异非空", () => {
     const schema = sampleSchema();
     const ops = mockPatchOps(schema);

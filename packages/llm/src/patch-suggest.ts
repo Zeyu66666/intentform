@@ -15,7 +15,7 @@
  * `replay` 下缺少匹配录像时会显式报错而不是静默返回空改动。
  */
 
-import { formSchema, patchOpsSchema, applyPatch, ITEM_SCOPE_PATCH_OPS_SET } from "@intentform/schema";
+import { LIMITS, formSchema, patchOpsSchema, applyPatch, ITEM_SCOPE_PATCH_OPS_SET } from "@intentform/schema";
 import type { FormItem, FormSchema, PatchChange, PatchOp } from "@intentform/schema";
 
 import { LlmError } from "./errors.ts";
@@ -220,26 +220,23 @@ export function extractOpsJson(text: string): unknown {
   }
 }
 
-/**
- * mock 的确定性脚本：不改题干（那会让 demo 看起来像"模型真的懂了"），
- * 只做两件可验证的事——把第 1 题题干加一个后缀、把一个判分题的分值 +1（封顶 10）。
- * 它证明的是「链路能产出合法 ops 并算出差异」，不证明任何语义理解。
- */
+/** 离线演示只调整作答提示和分值，不向试卷写入程序标记，也不覆盖教师解析。 */
+function demoStem(item: FormItem): PatchOp[] {
+  const prefix = item.type === "section" ? "第一部分 · " :
+    item.type === "single" ? "选出一个正确答案。" :
+    item.type === "multi" ? "选出所有正确答案。" : "请按题意作答。";
+  const title = item.title.startsWith(prefix) ? item.title.slice(prefix.length) : prefix + item.title;
+  if (!title.trim() || title.length > LIMITS.titleMax) return [];
+  return [{ op: "setStem", itemId: item.id, title }];
+}
+
 export function mockPatchOps(schema: FormSchema, targetItemId?: string): readonly PatchOp[] {
-  // 单题模式：只产目标题的两条固定改动，保证 mock 也能走通"只改这题"的链路。
   if (targetItemId !== undefined) {
     const target = schema.items.find((item) => item.id === targetItemId);
-    if (target === undefined) return [];
-    return [
-      { op: "setStem", itemId: target.id, title: `${target.title}（mock 改写）` },
-      { op: "setExplanation", itemId: target.id, explanation: "mock：这道题的解析由演示脚本写入" },
-    ];
+    return target ? demoStem(target) : [];
   }
-  const ops: PatchOp[] = [];
   const first = schema.items[0];
-  if (first !== undefined) {
-    ops.push({ op: "setStem", itemId: first.id, title: `${first.title}（mock 改写）` });
-  }
+  const ops = first ? demoStem(first) : [];
   const scored = schema.items.find(
     (item) => "score" in item && typeof item.score === "number" && item.score < 10,
   );

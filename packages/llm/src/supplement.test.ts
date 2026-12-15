@@ -124,7 +124,7 @@ describe("parseSupplementItem", () => {
 describe("supplementItem", () => {
   it("replay 没有录像时明确报错，不回落 mock", async () => {
     const replay = resolveLlmRuntimeConfig("replay", {}, {});
-    await expect(supplementItem(input(replay))).rejects.toThrowError(/还没有回放录像/);
+    await expect(supplementItem(input(replay))).rejects.toThrowError(/没有可回放的补题记录。请切换到在线生成或离线演示/);
   });
 
   it("live 走假 fetch：抠 JSON 后仍做结构校验", async () => {
