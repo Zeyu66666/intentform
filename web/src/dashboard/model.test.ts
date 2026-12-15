@@ -209,7 +209,17 @@ describe("待批改（R-02）", () => {
     expect(text).toContain("待批改");
   });
 
-  it("needsGrading 只看 pendingScore：0 分但是批过的不再要求教师动手", () => {
+  it("重交前的历史作答不计入待批改，保留未评分分值供查看", () => {
+    const old = row({ submissionId: "old", pendingScore: 5, isLatest: false });
+    const current = row({ submissionId: "new", pendingScore: 0, isLatest: true });
+    const anonymous = row({ submissionId: "anon", pendingScore: 5 });
+    expect([old, current, anonymous].filter(needsGrading)).toEqual([anonymous]);
+    expect(rowScoreText(old)).toContain("5 分未批改");
+    expect(rowScoreText(old)).not.toContain("待批改");
+    expect(sortRowsNewestFirst([{ ...old, submissionId: "a" }, current])[0]).toBe(current);
+  });
+
+  it("已批 0 分不再要求教师动手", () => {
     expect(needsGrading(row({ submissionId: "s1", pendingScore: 5 }))).toBe(true);
     expect(needsGrading(row({ submissionId: "s2", pendingScore: 0, manualScores: { q03: 0 } }))).toBe(false);
   });

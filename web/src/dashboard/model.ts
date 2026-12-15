@@ -74,6 +74,7 @@ export interface DashboardStats {
   readonly averageIsUnknown: boolean;
   readonly maxScoreText: string;
   readonly versionLabel: string;
+  readonly versionId: string;
   readonly isEmpty: boolean;
 }
 
@@ -84,6 +85,7 @@ export function statsOf(summary: SubmissionSummary): DashboardStats {
       summary.avgScore === null ? NO_AVERAGE_TEXT : formatScoreNumber(summary.avgScore),
     averageIsUnknown: summary.avgScore === null,
     maxScoreText: formatScoreNumber(summary.maxScore),
+    versionId: summary.versionId,
     versionLabel: `第 ${String(summary.versionN)} 版`,
     isEmpty: summary.count === 0,
   };
@@ -109,7 +111,10 @@ export function pickInitialForm(
 export function sortRowsNewestFirst(rows: readonly SubmissionRow[]): readonly SubmissionRow[] {
   return [...rows].sort((left, right) => {
     const delta = new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime();
-    if (delta !== 0) return delta;
+    if (Number.isFinite(delta) && delta !== 0) return delta;
+    // 同一毫秒的重交也应先显示实际计分的一份。
+    const historyOrder = Number(left.isLatest === false) - Number(right.isLatest === false);
+    if (historyOrder !== 0) return historyOrder;
     return left.submissionId.localeCompare(right.submissionId);
   });
 }
@@ -122,7 +127,8 @@ export function sortRowsNewestFirst(rows: readonly SubmissionRow[]): readonly Su
  */
 export function pendingText(row: SubmissionRow): string {
   if (row.pendingScore <= 0) return "";
-  return `（另有 ${formatScoreNumber(row.pendingScore)} 分待批改）`;
+  const label = row.isLatest === false ? "未批改" : "待批改";
+  return `（另有 ${formatScoreNumber(row.pendingScore)} 分${label}）`;
 }
 
 /**
@@ -139,7 +145,7 @@ export function rowScoreText(row: SubmissionRow): string {
 
 /** 这条提交还需不需要教师动手。 */
 export function needsGrading(row: SubmissionRow): boolean {
-  return row.pendingScore > 0;
+  return row.isLatest !== false && row.pendingScore > 0;
 }
 
 /* ------------------------------ 每题正确率（R-04） ------------------------------ */

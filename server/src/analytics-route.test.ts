@@ -169,6 +169,12 @@ describe("GET /api/forms/:id/submissions", () => {
     expect(historical.json.summary.versionId).toBe(quiz.versionId);
     expect(historical.json.summary.count).toBe(1);
     expect(historical.json.summary.avgScore).toBe(20);
+    const csv = "/api/forms/" + quiz.formId + "/submissions.csv?format=teacher";
+    const recentExport = await call(app, "GET", csv, { cookie });
+    const previousExport = await call(app, "GET", csv + "&versionId=" + quiz.versionId, { cookie });
+    expect(previousExport.status).toBe(200);
+    expect(recentExport.text.trim().split("\r\n")).toHaveLength(1);
+    expect(previousExport.text.trim().split("\r\n")).toHaveLength(2);
     expect(historical.json.itemStats.map((stat) => stat.rate)).toEqual([1, 1, 1, 1]);
   });
 

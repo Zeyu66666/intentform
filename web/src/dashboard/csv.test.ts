@@ -5,6 +5,12 @@ import { API_PATHS, CSV_BASE_COLUMNS } from "@intentform/schema";
 import { CSV_HEADER_BASE, containsAnswerColumn, csvFileName, csvHref } from "./csv";
 
 describe("csvHref", () => {
+  it("教师下载保留看板所用版本，兼容用代号替换姓名", () => {
+    expect(csvHref("原卷", true, "v2/1 &")).toBe(
+      "/api/forms/%E5%8E%9F%E5%8D%B7/submissions.csv?redact=1&format=teacher&versionId=v2%2F1%20%26",
+    );
+  });
+
   it("与契约 API_PATHS.submissionsCsv 完全一致（不手拼路径）", () => {
     expect(csvHref("form-1")).toBe(API_PATHS.submissionsCsv("form-1", { readable: true }));
     expect(csvHref("form-1")).toBe("/api/forms/form-1/submissions.csv?format=teacher");

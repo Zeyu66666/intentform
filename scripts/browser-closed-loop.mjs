@@ -1960,7 +1960,7 @@ async function main() {
       // CSV 入口在页面上；内容用同一份会话从接口取（headless 下载不便断言）。
       must(await page.evaluate("return byTestId('dash-csv') !== null"), "survey 看板没有 CSV 入口");
       const exportPath = await page.evaluate("return byTestId('dash-csv').getAttribute('href')");
-      must(exportPath === `/api/forms/${surveyForm.id}/submissions.csv?format=teacher`, "未使用教师版导出");
+      must(exportPath === `/api/forms/${surveyForm.id}/submissions.csv?format=teacher&versionId=${surveyForm.publishedVersionId}`, "未使用看板所示版本导出");
       const table = await request("GET", exportPath, { cookie });
       must(table.status === 200 && table.text.includes("第 1 题 · 这次课程最有收获的一点是什么？"), "教师表格缺少中文问题");
       must(!/s_feedback|得分|满分|待批改|submission_id/u.test(table.text) &&

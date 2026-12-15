@@ -1158,7 +1158,7 @@ function RecordsCard({
               <span>用代号替换姓名或学号</span>
             </label>}
             <a
-              href={csvHref(formId, redactCsv)}
+              href={csvHref(formId, redactCsv, stats.versionId)}
               download={csvFileName(formId, redactCsv)}
               data-testid="dash-csv"
               className={SECONDARY_LINK}
@@ -1227,7 +1227,7 @@ function RecordsCard({
                           <span>{row.rosterLabel ?? "匿名"}</span>
                           {row.isLatest === false ? (
                             <span className="ml-1 rounded-sm border border-line px-1 text-xs text-muted">
-                              历史
+                              已重交，本次不计入统计
                             </span>
                           ) : null}
                         </td>

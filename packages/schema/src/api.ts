@@ -223,10 +223,15 @@ export const API_PATHS = {
   /** 表单级轻量名单管理（P47 N-10）。 */
   formRoster: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/roster`,
   submissions: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/submissions`,
-  submissionsCsv: (formId: string, options?: { readonly redact?: boolean; readonly readable?: boolean }) => {
+  submissionsCsv: (formId: string, options?: {
+    readonly redact?: boolean;
+    readonly readable?: boolean;
+    readonly versionId?: string;
+  }) => {
     const params: string[] = [];
     if (options?.redact) params.push("redact=1");
     if (options?.readable) params.push("format=teacher");
+    if (options?.versionId) params.push(`versionId=${encodeURIComponent(options.versionId)}`);
     return `/api/forms/${encodeURIComponent(formId)}/submissions.csv${params.length ? `?${params.join("&")}` : ""}`;
   },
   /** 教师给某条提交里的某道简答打分（省赛 R-02）。 */
