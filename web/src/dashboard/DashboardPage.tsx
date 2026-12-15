@@ -316,7 +316,7 @@ function FormHero({
               className={SECONDARY_LINK}
               data-testid="dash-print-link"
             >
-              打印版考卷
+              打印或下载试卷
             </Link>
             {/* `key` 必须跟着表单走：删掉当前表单后，看板会自动选中下一份，
                 同一个位置的组件会被 React 复用；没有 key 时 `busy` 会原样留在
@@ -546,7 +546,7 @@ function SettingsRow({
   return (
     <section className="mt-3 rounded-md border border-line bg-surface">
       <SectionHeader
-        title="收卷与收集控制"
+        title="提交设置"
         action={
           <span className="text-xs text-muted" data-testid="dash-collection-status">
             {collectionClosed === null
@@ -685,7 +685,7 @@ function FormsError({ failure }: { readonly failure: ApiFailure }): JSX.Element 
     <section className="mt-3 rounded-md border border-danger bg-surface p-3" role="alert">
       <p className="m-0 text-sm font-medium text-danger">加载表单列表失败</p>
       <p className="m-0 mt-1 text-sm text-danger">
-        {describeFailure(failure, { notFound: "表单列表接口不存在（服务端可能没启动）" })}
+        {describeFailure(failure, { notFound: "暂时无法读取表单，请稍后重试" })}
       </p>
       {needsLogin ? (
         <p className="m-0 mt-2 text-sm text-muted">
@@ -826,7 +826,7 @@ function SubmissionsSection({
 
 /**
  * 关键数字卡。四个数字回答四个问题：交了多少、均分多少、卷面多少、还要批多少。
- * 问卷没有均分与卷面，只留回收份数、可回收字段和版本——不要为了凑四格而造数字。
+ * 问卷没有均分与卷面，只留回收份数、问题数和版本——不要为了凑四格而造数字。
  */
 function StatsGrid({
   stats,
@@ -843,7 +843,7 @@ function StatsGrid({
     return (
       <section aria-label="回收概览" className="grid grid-cols-3 gap-2">
         <StatCard label="提交数" value={String(stats.count)} />
-        <StatCard label="可回收字段" value={String(collectionCount)} />
+        <StatCard label="问题数" value={String(collectionCount)} />
         <StatCard label="当前版本" value={stats.versionLabel} />
       </section>
     );
@@ -889,7 +889,7 @@ function CollectionCard({ stats }: { readonly stats: readonly CollectionStat[] }
     <section className="rounded-md border border-line bg-surface" data-testid="dash-collection-stats">
       <SectionHeader title="回收情况" />
       {stats.length === 0 ? (
-        <p className="m-0 px-3 py-3 text-sm text-muted">这份问卷没有可回收字段</p>
+        <p className="m-0 px-3 py-3 text-sm text-muted">这份问卷还没有需要填写的问题</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-sm">
@@ -897,7 +897,7 @@ function CollectionCard({ stats }: { readonly stats: readonly CollectionStat[] }
             <thead>
               <tr className="border-b border-line bg-bg text-left text-xs text-muted">
                 <th scope="col" className="px-3 py-2 font-medium">
-                  字段
+                  问题
                 </th>
                 <th scope="col" className="px-3 py-2 text-right font-medium">
                   已填写
@@ -1062,7 +1062,7 @@ function ItemStatsCard({ stats }: { readonly stats: readonly ItemStat[] }): JSX.
                               ) : null}
                               {option.isTopDistractor ? (
                                 <span className="rounded-sm border border-danger px-1 text-xs text-danger">
-                                  易错干扰项
+                                  最多人误选
                                 </span>
                               ) : null}
                               <span className="tabular-nums text-muted">
@@ -1141,7 +1141,7 @@ function RecordsCard({
                   setRedactCsv(event.target.checked);
                 }}
               />
-              <span>导出时脱敏</span>
+              <span>隐藏名单中的完整姓名或学号</span>
             </label>
             <a
               href={csvHref(formId, redactCsv)}
@@ -1149,7 +1149,7 @@ function RecordsCard({
               data-testid="dash-csv"
               className={SECONDARY_LINK}
             >
-              导出 CSV
+              导出表格
             </a>
           </div>
         }
@@ -1298,7 +1298,7 @@ function CoverageCard({
 
   return (
     <section className="rounded-md border border-line bg-surface" data-testid="dash-coverage">
-      <SectionHeader title="覆盖缺口" />
+      <SectionHeader title="还可以考查哪些能力" />
       <ul className="m-0 flex list-none flex-col divide-y divide-line" data-testid="dash-coverage-gaps">
         {gaps.map((gap) => {
           const open = openId === gap.objectiveId;
@@ -1307,7 +1307,7 @@ function CoverageCard({
             <li key={gap.objectiveId} className="flex flex-col" data-testid={`coverage-gap-${gap.objectiveId}`}>
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2">
                 <span className="text-sm font-medium text-ink">{gap.objectiveName}</span>
-                <span className="text-xs text-muted">{`还缺 ${gap.missingLabels.join("、")}`}</span>
+                <span className="text-xs text-muted">{`尚未考查：${gap.missingLabels.join("、")}`}</span>
                 <button
                   type="button"
                   data-testid={`coverage-add-${gap.objectiveId}`}

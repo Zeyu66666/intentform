@@ -234,8 +234,8 @@ export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
         <p className="m-0 mt-1 text-xs text-muted">
           {meta.kind === "quiz"
             ? meta.totalScore === undefined
-              ? "判分测验"
-              : `判分测验 · 满分 ${String(meta.totalScore)} 分`
+              ? "测验"
+              : `测验 · 满分 ${String(meta.totalScore)} 分`
             : "问卷 · 不计分"}
         </p>
         <p className="m-0 mt-1 text-xs text-muted">

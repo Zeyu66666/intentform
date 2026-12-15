@@ -59,7 +59,7 @@ export function RosterCard({
   const entries = load.kind === "ready" ? load.entries : [];
 
   const handleSave = (): void => {
-    if (busy || load.kind !== "ready") return;
+    if (busy || load.kind !== "ready" || draftSummary.problem || !draftSummary.count) return;
     setBusy(true);
     setError(null);
     void api.updateRoster(formId, { text: draftText }).then((outcome) => {
@@ -93,10 +93,10 @@ export function RosterCard({
   return (
     <section className="mt-3 rounded-md border border-line bg-surface" data-testid="dash-roster-card">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2">
-        <h2 className="m-0 text-base font-semibold text-ink">轻量名单</h2>
+        <h2 className="m-0 text-base font-semibold text-ink">提交名单</h2>
         {load.kind === "ready" ? (
           <span className="text-xs text-muted" data-testid="dash-roster-mode">
-            {entries.length === 0 ? "匿名收集" : `实名名单 · ${String(entries.length)} 人`}
+            {entries.length === 0 ? "匿名收集" : `按名单收集 · ${String(entries.length)} 人`}
           </span>
         ) : null}
       </div>
@@ -159,12 +159,14 @@ export function RosterCard({
                 成员名单
               </label>
               <span className="text-xs tabular-nums text-muted" data-testid="dash-roster-count">
-                {`已识别 ${String(draftSummary.count)} 人${draftSummary.truncated ? "（超出上限将截断）" : ""}`}
+                {`已识别 ${String(draftSummary.count)} 人`}
               </span>
             </div>
             <textarea
               id="dash-roster-input"
               data-testid="dash-roster-input"
+              aria-invalid={draftSummary.problem !== null}
+              aria-describedby={draftSummary.problem ? "roster-problem" : undefined}
               rows={4}
               value={draftText}
               disabled={busy}
@@ -175,11 +177,12 @@ export function RosterCard({
                 setError(null);
               }}
             />
+            {draftSummary.problem && <p id="roster-problem" className="mt-1 text-sm text-danger" role="alert">{draftSummary.problem}</p>}
           </div>
 
           {entries.length === 0 ? null : (
             <details className="rounded-sm border border-line p-2">
-              <summary className="cursor-pointer text-sm font-medium text-ink">个人提交码 · 逐人私发</summary>
+              <summary className="cursor-pointer text-sm font-medium text-ink">个人提交码，请分别发给对应学生</summary>
               <ul className="m-0 mt-2 list-none space-y-2 p-0">
                 {entries.map((entry) => (
                   <li key={entry.id} className="flex flex-col gap-1 text-sm">
@@ -207,7 +210,7 @@ export function RosterCard({
             <button
               type="button"
               data-testid="dash-roster-save"
-              disabled={busy}
+              disabled={busy || draftSummary.problem !== null || draftSummary.count === 0}
               className="min-h-[44px] rounded-sm bg-accent px-3 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
               onClick={handleSave}
             >
@@ -220,7 +223,7 @@ export function RosterCard({
               className="min-h-[44px] rounded-sm border border-line px-3 text-sm text-ink transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
               onClick={handleClear}
             >
-              清空恢复匿名
+              清空名单并改为匿名
             </button>
           </div>
         </div>

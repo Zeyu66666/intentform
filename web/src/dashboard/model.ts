@@ -38,7 +38,7 @@ export const FORM_STATUS_LABELS: Readonly<Record<FormStatus, string>> = {
 };
 
 export const FORM_KIND_LABELS: Readonly<Record<FormKind, string>> = {
-  quiz: "判分测验",
+  quiz: "测验",
   survey: "问卷",
 };
 
@@ -55,7 +55,7 @@ export function isPublished(form: FormSummary): boolean {
   return form.publishedVersionId !== undefined;
 }
 
-/** 下拉框一行：`第一单元小测 · 已发布 · 判分测验`。 */
+/** 下拉框一行：`第一单元小测 · 已发布 · 测验`。 */
 export function formOptionLabel(form: FormSummary): string {
   return `${form.title} · ${statusLabel(form.status)} · ${kindLabel(form.kind)}`;
 }
@@ -84,7 +84,7 @@ export function statsOf(summary: SubmissionSummary): DashboardStats {
       summary.avgScore === null ? NO_AVERAGE_TEXT : formatScoreNumber(summary.avgScore),
     averageIsUnknown: summary.avgScore === null,
     maxScoreText: formatScoreNumber(summary.maxScore),
-    versionLabel: `v${String(summary.versionN)}`,
+    versionLabel: `第 ${String(summary.versionN)} 版`,
     isEmpty: summary.count === 0,
   };
 }

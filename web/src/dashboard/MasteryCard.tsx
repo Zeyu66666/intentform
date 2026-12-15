@@ -149,7 +149,7 @@ export function MasteryCard({
           }}
           className="min-h-[36px] rounded-sm bg-accent px-3 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
         >
-          {generating ? "生成补救卷中…" : "生成补救卷"}
+          {generating ? "正在生成巩固练习…" : "生成巩固练习"}
         </button>
       </div>
 
@@ -256,7 +256,7 @@ export function DerivedFromCard({
             href={routeToPath({ name: "dashboard", formId: comparison.sourceFormId })}
             className="text-accent underline underline-offset-2"
           >
-            {`${comparison.sourceFormTitle} · v${String(comparison.sourceVersionN)}`}
+            {`${comparison.sourceFormTitle} · 第 ${String(comparison.sourceVersionN)} 版`}
           </Link>
           <span className="tabular-nums">
             {`原 ${String(comparison.sourceSubmissionCount)} 份 → 现 ${String(comparison.currentSubmissionCount)} 份`}

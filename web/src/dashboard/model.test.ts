@@ -77,7 +77,7 @@ describe("statsOf", () => {
     expect(stats.averageIsUnknown).toBe(false);
     expect(stats.isEmpty).toBe(false);
     expect(stats.maxScoreText).toBe("20");
-    expect(stats.versionLabel).toBe("v2");
+    expect(stats.versionLabel).toBe("第 2 版");
   });
 
   it("平均 0 分是真实数据，必须显示 0", () => {
@@ -133,11 +133,11 @@ describe("表单元信息", () => {
   it("状态/种类/下拉标签都用中文，未发布标记存在", () => {
     expect(statusLabel("draft")).toBe("草稿");
     expect(statusLabel("published")).toBe("已发布");
-    expect(kindLabel("quiz")).toBe("判分测验");
+    expect(kindLabel("quiz")).toBe("测验");
     expect(kindLabel("survey")).toBe("问卷");
     expect(UNPUBLISHED_TEXT).toBe("未发布");
     expect(formOptionLabel(form({ id: "f3", status: "published", publishedVersionId: "v1" }))).toBe(
-      "第一单元小测 · 已发布 · 判分测验",
+      "第一单元小测 · 已发布 · 测验",
     );
   });
 });

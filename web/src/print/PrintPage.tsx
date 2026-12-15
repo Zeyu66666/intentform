@@ -78,6 +78,8 @@ async function loadWordImages(
   return images;
 }
 
+class MissingImageError extends Error {}
+
 /**
  * 把刚生成的字节交给浏览器下载。
  *
@@ -92,7 +94,7 @@ async function downloadWord(
   const missing = rows.filter((row) => row.image !== null && !images.has(row.image.assetId));
   if (missing.length > 0) {
     const labels = missing.map((row) => row.kind === "question" ? `第 ${String(row.no)} 题` : row.title);
-    throw new Error(`${labels.join("、")}的图片无法导出，请检查图片后重试。`);
+    throw new MissingImageError(`${labels.join("、")}的图片无法导出，请检查图片后重试。`);
   }
   const blob = new Blob([buildDocx(schema, rows, images)], { type: DOCX_MIME });
   const url = URL.createObjectURL(blob);
@@ -223,7 +225,7 @@ export function PrintPage({ formId }: { readonly formId: string }): JSX.Element 
     } catch (error) {
       if (sheet.isConnected) {
         setExportError(type === "print" ? "卷面图片未能加载，请检查图片后重试。" :
-          (error instanceof Error ? error.message : "Word 导出失败，请重试。"));
+          (error instanceof MissingImageError ? error.message : "Word 导出失败，请重试。"));
       }
     } finally {
       setExporting(false);
@@ -244,7 +246,7 @@ export function PrintPage({ formId }: { readonly formId: string }): JSX.Element 
               setPrintVersion(event.target.value === "published" ? "published" : "draft");
             }}
           >
-            <option value="draft">当前草稿 v{String(load.draftVersionN)}</option>
+            <option value="draft">草稿第 {String(load.draftVersionN)} 版</option>
             <option value="published" disabled={load.publishedVersionId === undefined}>
               已发布版{load.publishedVersionId === undefined ? "（尚未发布）" : ""}
             </option>

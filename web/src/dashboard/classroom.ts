@@ -2,7 +2,7 @@
  * 课堂交付看板纯函数（P47：N-10 轻量名单 + N-12 收卷控制）。
  */
 
-import { ROSTER_MAX_ENTRIES, ROSTER_TEXT_MAX_CHARS, parseRosterText } from "@intentform/schema";
+import { ROSTER_LABEL_MAX_CHARS, ROSTER_MAX_ENTRIES, ROSTER_TEXT_MAX_CHARS, parseRosterText } from "@intentform/schema";
 
 import { formatDateTime } from "../format";
 
@@ -67,16 +67,22 @@ export function collectionStatusText(closed: boolean, closesAt: string | null): 
   return "收集中";
 }
 
-/** 统计名单文本去重后的人数与是否超出上限。 */
+/** 与保存接口使用相同的去重规则和限制，完整保留粘贴的文本，教师可直接修正。 */
 export function rosterDraftSummary(text: string): {
   readonly count: number;
-  readonly truncated: boolean;
+  readonly problem: string | null;
 } {
   const labels = parseRosterText(text);
-  const overEntries = labels.length > ROSTER_MAX_ENTRIES;
-  const overChars = text.length > ROSTER_TEXT_MAX_CHARS;
-  return {
-    count: overEntries ? ROSTER_MAX_ENTRIES : labels.length,
-    truncated: overEntries || overChars,
-  };
+  const count = labels.length;
+  if (text.length > ROSTER_TEXT_MAX_CHARS) {
+    return { count, problem: `名单内容过长，请至少减少 ${text.length - ROSTER_TEXT_MAX_CHARS} 个字符。` };
+  }
+  if (count > ROSTER_MAX_ENTRIES) {
+    return { count, problem: `名单最多 ${ROSTER_MAX_ENTRIES} 人，请减少 ${count - ROSTER_MAX_ENTRIES} 人。` };
+  }
+  const longEntry = labels.findIndex(label => label.length > ROSTER_LABEL_MAX_CHARS);
+  if (longEntry !== -1) {
+    return { count, problem: `第 ${longEntry + 1} 位成员的姓名或学号超过 ${ROSTER_LABEL_MAX_CHARS} 个字符。` };
+  }
+  return { count, problem: null };
 }

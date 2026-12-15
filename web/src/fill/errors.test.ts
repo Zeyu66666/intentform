@@ -39,7 +39,7 @@ describe("mapFillLoad", () => {
     });
     if (server.kind !== "error") throw new Error("应为 error");
     expect(server.retryable).toBe(true);
-    expect(server.message).toBe("服务端出错了，请稍后重试");
+    expect(server.message).toBe("服务暂不可用，请稍后重试");
 
     const limited = mapFillLoad({
       ok: false,
