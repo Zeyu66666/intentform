@@ -1,5 +1,6 @@
 /** 给教师的绘图提示。校验器仍保留路径和完整的模型修复指令。 */
 import type { FigureErrorCode, FigureValidationError } from "./figure.ts";
+import type { PlotMismatch } from "./plot-data.ts";
 
 const FIGURE_HINTS: Readonly<Record<FigureErrorCode, string>> = {
   E_FIG_QUADRATIC_A_ZERO: "二次项系数的绝对值不能小于 0.05。",
@@ -60,8 +61,23 @@ export function figureIssue(error: FigureValidationError | undefined): string {
   return FIGURE_HINTS[code];
 }
 
+/** 绘图模型需要字段名和边界值。教师只需要知道题图与题干哪里不符。 */
+export function plotGuidance(issue: PlotMismatch): string {
+  const prefix = "配图与题干不一致，请";
+  switch (issue.path) {
+    case "spec.segments": return prefix + "逐段核对斜率、截距、定义域和端点的空心或实心标记。";
+    case "spec.xMin": return prefix + "扩大坐标范围，让每段图像的端点都能看见。";
+    case "spec.graphType": return prefix + "核对纵轴表示位置还是速度。";
+    case "spec.points": return prefix + "核对每个时刻的数值和折点顺序。";
+    case "spec.valueUnit": return prefix + "核对横轴和纵轴的单位。";
+    case "spec": return prefix + "核对二次项系数、一次项系数和常数项。";
+  }
+  return prefix + "核对题目给出的条件。";
+}
+
 /** 旧绘图记录里的固定警告也需适配，不对题目或标注做文本替换。 */
 export function figureWarning(message: string): string {
+  if (message.includes("extendsLeft=")) return "请核对分段函数的定义域，向外延伸的一端不用标出端点。";
   if (message.includes("hideFieldDirection")) return "为避免提示答案，已隐藏磁感线方向和小磁针指向。";
   if (message.includes("rightAngleAt")) return "标注垂足处的直角前，请先添加高线。";
   if (message.includes("afterSpecies")) return "还未填写反应后的粒子，右侧容器为空。";

@@ -10,6 +10,7 @@ import {
   figureTemplateMetaOf,
   protectFigureAnswer,
   plotMismatch,
+  plotGuidance,
   validateFigureSpec,
   figureIssue,
   figureWarning,
@@ -697,7 +698,7 @@ function ReadyCandidateView({
 
       {mismatch && (
         <p className="m-0 text-sm text-danger" role="alert" data-testid="figure-mismatch">
-          {mismatch.message}，{mismatch.repair}
+          {plotGuidance(mismatch)}
         </p>
       )}
       {!mismatch && candidate.warnings.length > 0 ? (

@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { piecewisePlot } from "@intentform/schema";
 import { createHttpClient } from "../api/http";
 import { createTeacherApi } from "../api/teacher";
 import type { ReadyFigureCandidate } from "../figure/figure-state";
@@ -105,6 +106,20 @@ it("编辑时直接指出题干和曲线不符", () => {
     currentImage:null,onImage:()=>undefined,batchCandidate:makeCandidate(),
   }));
   expect(html).toContain("figure-mismatch");
+});
+
+it("无界分段函数只提示教师核对定义域和端点，不显示给模型的指令", () => {
+  const stem = "分段函数，x ≤ 1 时 y = x + 1，x > 1 时 y = -0.5x + 3";
+  const spec = piecewisePlot(stem);
+  if (!spec) throw new Error("未读出分段函数");
+  const html = renderToStaticMarkup(createElement(FigurePanel,{
+    formId:"frm",baseVersionId:"ver",itemId:"q01",stem,api:DUMMY_API,
+    currentImage:null,onImage:()=>undefined,batchCandidate:makeCandidate({
+      templateId:"M02", spec:{...spec,segments:spec.segments.map(segment => ({...segment,b:segment.b+1}))},
+    }),
+  }));
+  expect(html).toContain("定义域");
+  expect(html).not.toMatch(/extendsLeft|extendsRight|xStart=|xEnd=/u);
 });
 
 it("空题干时阻止按旧版生成并提示先填写", () => {

@@ -28,6 +28,7 @@ import {
   previewFigureRequestSchema,
   protectFigureAnswer,
   plotMismatch,
+  plotGuidance,
   validateFigureSpec,
   VERSION_CONFLICT_MESSAGE,
   type FigureAnnotation,
@@ -187,7 +188,7 @@ async function renderDeterministicSpec(
 
   const safe = validateGeneratedSvg(rendered.svg);
   if (!safe.ok) {
-    sendApiError(ctx.res, "internal", "生成的 SVG 未通过安全校验");
+    sendApiError(ctx.res, "internal", "这张配图无法显示，请重新生成或上传图片。");
     return;
   }
 
@@ -209,7 +210,7 @@ async function renderDeterministicSpec(
     legend: options.legend ?? defaultLegendFor(options.spec),
     ...(options.annotations === undefined ? {} : { annotations: options.annotations }),
     engineVersion: FIGURE_ENGINE_VERSION,
-    warnings: mismatch ? [mismatch.message + '，' + mismatch.repair, ...rendered.warnings] : rendered.warnings,
+    warnings: mismatch ? [plotGuidance(mismatch), ...rendered.warnings] : rendered.warnings,
     cached: rendered.cached,
     source: options.source,
     promptVersion: options.promptVersion,
