@@ -13,6 +13,19 @@ import { BlueprintCard } from "./BlueprintCard";
  * 改名字时 `blueprint-edit.ts` 负责保持 id 不变。
  */
 describe("BlueprintCard 的知识点标签", () => {
+  it("只在有原要求且数量不一致时提示核对，问卷隐藏总分", () => {
+    const blueprint: FormBlueprint = { title:"练习", kind:"quiz", sections:[{title:"基础",count:2}],
+      totalCount:2, typeMix:{single:2}, totalScore:10, knowledgePoints:[] };
+    const render = (requirement: string, plan = blueprint) => renderToStaticMarkup(createElement(BlueprintCard,{
+      blueprint:plan, requirement, onConfirm:()=>undefined,onSkip:()=>undefined,onChange:()=>undefined,
+    }));
+    expect(render("共3题，单选2道、填空1道，15分")).toContain("填空原要求 1 题，计划 0 题");
+    expect(render("2道单选，每题5分")).not.toContain("plan-differences");
+    const survey = render("2道单选，每题5分", {...blueprint,kind:"survey",totalScore:0});
+    expect(survey).not.toContain("plan-total-score");
+    expect(survey).not.toContain("plan-differences");
+  });
+
   it("渲染中文名称，不把内部 id 当输入内容", () => {
     const blueprint = {
       title: "二次函数入门",

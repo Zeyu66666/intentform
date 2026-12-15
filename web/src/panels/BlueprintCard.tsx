@@ -6,7 +6,7 @@
  * 章节和 = 题型和 = 总题量；问卷总分恒为 0。
  */
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { planMessage } from "./blueprint-compare";
 
 import {
@@ -18,6 +18,8 @@ import {
   assessBlueprintFigureEligibility,
   blueprintIssues,
   parseBlueprint,
+  requestedStructure,
+  planDifferences,
   summarizeBlueprint,
   type DifficultyLevel,
   type FieldType,
@@ -60,6 +62,7 @@ import {
 } from "./blueprint-edit";
 
 export interface BlueprintCardProps {
+  readonly requirement?: string;
   readonly blueprint: FormBlueprint;
   readonly itemSpecNotice?: string | undefined;
   readonly legacyReplayNotice?: string | undefined;
@@ -72,6 +75,7 @@ const INPUT =
   "min-h-[36px] rounded-sm border border-line bg-surface px-2 text-sm text-ink focus:outline-none focus:ring-1 focus:ring-accent";
 
 export function BlueprintCard({
+  requirement = "",
   blueprint,
   legacyReplayNotice,
   itemSpecNotice,
@@ -81,6 +85,8 @@ export function BlueprintCard({
 }: BlueprintCardProps): JSX.Element {
   const [skeletonHint, setSkeletonHint] = useState(false);
   const [showAllIssues, setShowAllIssues] = useState(false);
+  const requested = useMemo(() => requestedStructure(requirement), [requirement]);
+  const differences = planDifferences(requested, blueprint);
   const checked = parseBlueprint(blueprint);
   const summary = checked.ok ? summarizeBlueprint(checked.blueprint) : planMessage(checked.message);
   const valid = checked.ok;
@@ -127,6 +133,16 @@ export function BlueprintCard({
       <p className="m-0 text-xs text-ink" data-testid="plan-summary">
         {summary}
       </p>
+
+      {differences.length > 0 && (
+        <div className="rounded-sm border border-line bg-surface p-1 text-xs text-ink" role="status"
+          data-testid="plan-differences">
+          <p className="m-0 font-medium">以下设置与原要求不同，请核对</p>
+          <ul className="m-0 mt-1 list-disc pl-2">
+            {differences.map(line => <li key={line}>{line}</li>)}
+          </ul>
+        </div>
+      )}
 
       {legacyReplayNotice === undefined ? null : (
         <p
@@ -476,19 +492,18 @@ export function BlueprintCard({
       )}
 
       <div className="flex flex-wrap items-end gap-2">
-        <label className="flex flex-col gap-1 text-xs text-muted">
+        {blueprint.kind === "quiz" && <label className="flex flex-col gap-1 text-xs text-muted">
           总分
           <input
             className={`${INPUT} w-24`}
             data-testid="plan-total-score"
             inputMode="numeric"
-            disabled={blueprint.kind === "survey"}
             value={String(blueprint.totalScore)}
             onChange={(event) => {
               onChange(withTotalScore(blueprint, Number(event.target.value)));
             }}
           />
-        </label>
+        </label>}
         <button
           type="button"
           className="min-h-[36px] rounded-sm border border-line px-2 text-xs text-muted"

@@ -61,7 +61,7 @@ const DEMO_PASSWORD = "intentform-demo";
  */
 // 需求写全（题量 / 题型 / 分值 / 知识点都点明）：第 2 步只验流式渲染，
 // 澄清交互单独放在第 9 步，两件事不挤在同一个步骤里互相掩盖。
-const REQUIREMENT = "出一份二次函数随堂测：单选、填空、数值和简答各一道，共 25 分，覆盖开口方向与顶点坐标";
+const REQUIREMENT = "出一份数学基础练习，2 道单选，填空、数值和简答各 1 道，共 25 分，包含四则运算、平方根和面积";
 
 /**
  * 第 10 步（R-09）的问卷需求。
@@ -533,7 +533,7 @@ class Page {
     return target;
   }
 
-  async screenshot(fileName) {
+  async screenshot(fileName, region = null) {
     // 只检查页面可见文字。题目编号、事件名等仍可用于测试定位，不应成为教师或学生读到的内容。
     const jargon = await this.evaluate(String.raw`
       const pattern = /\b(?:mock|replay|live|record|schema|prompt|bloom|seq|itemId|ADMIN_EMAIL|LLM_MODE|E_[A-Z_]+|q_[a-z0-9_]+|kp_[a-z0-9_]+|sec_[a-z0-9_]+|(?:plan|patch|generate|figure|supplement)\.v\d+)\b|[MPC]0\d · |逐字段|同步落盘|写库|仅用于联调|修复环|故意写坏|上游请求|回显|配图配方|题位|未继承|未兑现|逐题规格|个节点|坏帧|未落位|可回收字段|^字段$|渲染预览|草稿 v\d+|轻量名单|覆盖缺口|原待同步|蓝图满分/gmu;
@@ -541,7 +541,22 @@ class Page {
     `);
     must(jargon.length === 0, `${fileName} 出现不应展示的内部文字：${jargon.join("、")}`);
 
-    const shot = await this.cdp.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
+    // 公开文档直接截取业务区，避开顶部账号与学生链接，不改页面内容。
+    const clip = region === null ? null : await this.evaluate(`
+      const target = document.querySelector(${JSON.stringify(region)});
+      if (!target) return null;
+      const rect = target.getBoundingClientRect();
+      const x = Math.max(0, Math.ceil(rect.left));
+      const y = Math.max(0, Math.ceil(rect.top));
+      const width = Math.floor(Math.min(rect.right, innerWidth)) - x;
+      const height = Math.floor(Math.min(rect.bottom, innerHeight)) - y;
+      if (width <= 0 || height <= 0) return null;
+      return { x: x + scrollX, y: y + scrollY, width, height, scale: 1 };
+    `);
+    must(region === null || clip !== null, "截图区域不可见：" + fileName);
+    const shot = await this.cdp.send("Page.captureScreenshot", {
+      format: "png", captureBeyondViewport: false, ...(clip ? { clip } : {}),
+    });
     const target = join(EVIDENCE_DIR, fileName);
     writeFileSync(target, Buffer.from(shot.data, "base64"));
     return target;
@@ -664,6 +679,7 @@ async function collectionStatRows(page) {
 
 const steps = [];
 const artifacts = [];
+const detailScreenshots = [];
 
 /** 证据文件按本次运行的实际产物数连号，不把 01…19 写死在每一行里。 */
 function nextArtifactName(kind) {
@@ -978,14 +994,21 @@ async function main() {
       const planSummary = await page.evaluate(
         "var el = byTestId('plan-summary'); return el === null ? '' : el.textContent.trim();",
       );
-      must(planSummary.length > 0, "蓝图卡片没有摘要");
+      must(planSummary.includes("5 题") && planSummary.includes("单选 2") &&
+        planSummary.includes("简答 1") && planSummary.includes("25 分"), "按题型分配的数量与输入要求不符");
+      must(await page.evaluate("return byTestId('plan-differences') === null"), "题量匹配时不应提示差异");
+      await page.evaluate("return setValue('[data-testid=plan-total-score]', '30');");
+      await waitFor(async () => page.evaluate(`return byTestId("plan-differences")?.textContent.includes("总分原要求 25 分，计划 30 分")
+        && !byTestId("plan-confirm").disabled;`), "分值差异可见且允许按教师的修改生成");
+      await page.evaluate("return setValue('[data-testid=plan-total-score]', '25');");
+      await waitFor(async () => page.evaluate("return byTestId('plan-differences') === null"), "恢复总分后差异消失");
 
-      // 知识点 × 题型配额：给立体几何指定 1 道简答 + 1 道单选。
+      // 知识点 × 题型配额：给长方形与正方形的面积指定 1 道简答 + 1 道单选。
       // 先加一个知识点并改名，再加两条指定；截图会留下这个编辑态。
       const addedPoint = await page.evaluate("return clickButtonByText('^加知识点$')");
       must(addedPoint === true, "点不到「加知识点」");
       const namedPoint = await page.evaluate(
-        `return setValue('[aria-label="知识点 1 名称"]', "立体几何");`,
+        `return setValue('[aria-label="知识点 1 名称"]', "长方形与正方形的面积");`,
       );
       must(namedPoint.ok === true, `知识点没改名：${JSON.stringify(namedPoint)}`);
       for (const label of ["第 1 条", "第 2 条"]) {
@@ -1022,16 +1045,16 @@ async function main() {
           return rows.length === 2 &&
             rows[0].type === "short" &&
             rows[1].type === "single" &&
-            rows.every((row) => row.point === "立体几何" && row.count === "1")
+            rows.every((row) => row.point === "长方形与正方形的面积" && row.count === "1")
             ? rows
             : null;
         },
-        "两条配额显示为立体几何的简答 1 + 单选 1",
+        "两条配额显示为长方形与正方形的面积的简答 1 + 单选 1",
         10_000,
       );
 
       // 蓝图不是只读公告：改标题后受控输入必须保留新值，确认按钮仍可用。
-      const editedPlanTitle = "二次函数课堂测验";
+      const editedPlanTitle = "数学基础课堂练习";
       const planTyped = await page.evaluate(
         `return setValue('[data-testid=plan-title]', ${JSON.stringify(editedPlanTitle)});`,
       );
@@ -1061,7 +1084,7 @@ async function main() {
         quotaRowsAfterTitle.length === 2 &&
           quotaRowsAfterTitle[0].type === "short" &&
           quotaRowsAfterTitle[1].type === "single" &&
-          quotaRowsAfterTitle.every((row) => row.point === "立体几何" && row.count === "1"),
+          quotaRowsAfterTitle.every((row) => row.point === "长方形与正方形的面积" && row.count === "1"),
         `配额题型没有进入 React 状态（重渲染后丢失）：${JSON.stringify(quotaRowsAfterTitle)}`,
       );
       const planConfirmDisabled = await page.evaluate(
@@ -1129,6 +1152,7 @@ async function main() {
       // 截图对准蓝图卡（左栏此刻已滚动），而不是只拍页面顶部。
       await page.evaluate("var el = byTestId('plan-card'); if (el !== null) el.scrollIntoView({ block: 'start' });");
       artifacts.push(await page.screenshot("02b-plan.png"));
+      detailScreenshots.push(await page.screenshot("detail-plan.png", '[data-testid="plan-card"]'));
       // 截图之后清理演示用的知识点；删除知识点应连带删掉它的两条配额。
       const removedPoint = await page.tap('[aria-label="删除知识点 1"]');
       must(removedPoint.ok === true, `点不到「删除知识点」：${JSON.stringify(removedPoint)}`);
@@ -1479,6 +1503,7 @@ async function main() {
         20_000,
       );
       artifacts.push(await page.screenshot("07-dashboard.png"));
+      detailScreenshots.push(await page.screenshot("detail-results.png", '[data-testid="dash-item-stats"]'));
       const cells = await page.evaluate(
         "var row = document.querySelector('[data-testid=dash-row]'); return row === null ? [] : Array.prototype.map.call(row.querySelectorAll('td'), function (td) { return td.textContent.trim(); });",
       );
@@ -1681,7 +1706,7 @@ async function main() {
       artifacts.push(await page.screenshot("09-editor.png"));
 
       const typed = await page.evaluate(
-        "return setValue('[data-testid=\"edit-suggest-input\"]', '把第一题题干改短一点');",
+        "return setValue('[data-testid=\"edit-suggest-input\"]', '给第一题补上作答要求，并把分值改成 6 分');",
       );
       must(typed.ok === true, `一句话输入框没写进去：${JSON.stringify(typed)}`);
 
@@ -1699,6 +1724,7 @@ async function main() {
         20_000,
       );
       artifacts.push(await page.screenshot("10-suggest.png"));
+      detailScreenshots.push(await page.screenshot("detail-suggest.png", '[data-testid="edit-suggest-proposal"]'));
 
       const adopted = await page.tap('[data-testid="edit-suggest-adopt"]');
       must(adopted.ok === true, `点不到「采用」：${JSON.stringify(adopted)}`);
@@ -1828,6 +1854,7 @@ async function main() {
       const planText = await page.evaluate(
         "var el = byTestId('plan-card'); return el === null ? '' : el.textContent;",
       );
+      must(await page.evaluate("return byTestId('plan-total-score') === null"), "问卷不显示测验总分");
       must(planText.includes("问卷"), `蓝图卡没有把表单类型标成问卷：${planText.slice(0, 120)}`);
       const confirmPlan = await page.tap('[data-testid=plan-confirm]');
       must(confirmPlan.ok === true, `点不到「按蓝图生成」：${JSON.stringify(confirmPlan)}`);
@@ -3968,7 +3995,7 @@ async function main() {
       dashboard,
       graded,
       steps,
-      artifacts,
+      artifacts: [...artifacts, ...detailScreenshots],
     };
     process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
   } catch (error) {

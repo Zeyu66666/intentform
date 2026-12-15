@@ -28,7 +28,7 @@ import type {
   RegeneratedItemEntry,
   RewriteExplanationResponse,
 } from "@intentform/schema";
-import { assertNever, REGENERATE_ITEMS_MAX_MISSING, summarizeBlueprint } from "@intentform/schema";
+import { assertNever, composeRequirement, REGENERATE_ITEMS_MAX_MISSING, summarizeBlueprint } from "@intentform/schema";
 
 import { createClarifyApi } from "./api/clarify";
 import { createPlanApi } from "./api/plan";
@@ -1452,6 +1452,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
           ) : null}
         </div>
         <BlueprintCard
+          requirement={composeRequirement(requirement, plan.clarifications)}
           blueprint={plan.blueprint}
           legacyReplayNotice={plan.legacyReplayNotice}
           itemSpecNotice={plan.itemSpecNotice}
