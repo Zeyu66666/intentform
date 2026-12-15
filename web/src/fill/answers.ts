@@ -17,6 +17,7 @@ export type AnswerState = Readonly<Record<string, AnswerValue>>;
 export const EMPTY_ANSWERS: AnswerState = {};
 
 export type AnswerAction =
+  | { readonly type: "restore"; readonly kept: AnswerState }
   /** 单选 / 量表：一个字段只有一个值，后一次点选覆盖前一次。 */
   | { readonly type: "choose"; readonly fieldId: string; readonly value: string }
   /** 多选：勾选与取消勾选是同一个动作，靠当前集合判断方向。 */
@@ -35,6 +36,8 @@ function withoutKey(state: AnswerState, fieldId: string): AnswerState {
 
 export function answerReducer(state: AnswerState, action: AnswerAction): AnswerState {
   switch (action.type) {
+    case "restore":
+      return action.kept;
     case "choose":
       return { ...state, [action.fieldId]: action.value };
     case "type":

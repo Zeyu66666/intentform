@@ -3941,6 +3941,53 @@ async function main() {
       return { manualRetained: true, staleSuggestionsRemoved: true, latestVersionLoaded: true, cancelPreservesEdits: true };
     });
 
+    const studentConflict = await step("老师重新发布后学生可先看原作答，确认后仅保留未变题目的答案", async () => {
+      const title = "分数与加法";
+      const schema = {
+        meta:{title, version:1, kind:"quiz", totalScore:10, objectives:[]},
+        items:[
+          {id:"part", type:"fill", title:"用分数写出二分之一。", required:true, score:5, answer:["1/2"]},
+          {id:"add", type:"fill", title:"1 加 2 等于多少？", required:true, score:5, answer:["3"]},
+        ],
+      };
+      const created = await request("POST", "/api/forms", {cookie, json:{title, kind:"quiz", schema}});
+      must(created.status === 201, "创建换版测试卷失败");
+      const path = "/api/forms/" + created.json.form.id;
+      const publishVersion = versionId => request("POST", path + "/publish", {cookie, json:{versionId}});
+      const initial = await publishVersion(created.json.version.id);
+      must(initial.status === 200, "发布旧版失败");
+      const tap = async id => must((await page.tap('[data-testid="' + id + '"]')).ok, "无法点击 " + id);
+      await page.viewport(MOBILE_VIEWPORT);
+      await page.goto(webBase + "/f/" + initial.json.slug);
+      await waitFor(() => page.evaluate("return !!byTestId('fill-add')"), "等待旧版显示");
+      await fillBlanksOnPage(page, schema.items[0]);
+      await fillBlanksOnPage(page, schema.items[1]);
+      const edited = await request("PATCH", path, {cookie,json:{baseVersionId:created.json.version.id,
+        ops:[{op:"setStem",itemId:"add",title:"2 加 1 的结果是多少？"}]}});
+      must(edited.status === 200 && (await publishVersion(edited.json.version.id)).status === 200, "重新发布失败");
+      await tap("fill-submit");
+      await waitFor(() => page.evaluate("return !!byTestId('fill-check-update') && byTestId('fill-submit').disabled"),
+        "禁止旧版继续提交");
+      await tap("fill-check-update");
+      await waitFor(() => page.evaluate("return !!byTestId('fill-stay') && byTestId('fill-conflict').innerText.includes('原第 2 题')"),
+        "显示即将清除的题号");
+      await tap("fill-stay");
+      must(await page.evaluate("return byTestId('fill-add').value === '3' && byTestId('fill-part').value === '1/2'"),
+        "先查看原作答时内容丢失");
+      await tap("fill-check-update");
+      await waitFor(() => page.evaluate("return !!byTestId('fill-switch')"), "重新查看差异");
+      detailScreenshots.push(await page.screenshot("detail-student-update.png", '[data-testid="fill-conflict"]'));
+      await tap("fill-switch");
+      await waitFor(() => page.evaluate(`return byTestId('fill-part')?.value === '1/2' && byTestId('fill-add')?.value === ''
+        && !byTestId('fill-submit').disabled && !byTestId('fill-review') && bodyText().includes('2 加 1 的结果');`),
+        "仅保留未变题目的作答");
+      await fillBlanksOnPage(page, schema.items[1]);
+      await tap("fill-submit");
+      await waitFor(async () => /10\s*\/\s*10/u.test(await page.text()), "新版交卷应得满分");
+      await page.viewport(DESKTOP_VIEWPORT);
+      return {cancelKeepsAnswers:true, unchangedRetained:1, changedCleared:1, score:10};
+    });
+
     const replayFigure = await step("零 Key 实录回放：求顶点题出图、发布、手机交卷与双格式导出", async () => {
       const modeChange = await request("POST", "/api/settings/llm", {
         cookie,
@@ -4053,6 +4100,7 @@ async function main() {
       itemBlueprint: itemBlueprintStep,
       replayFigure,
       draftConflict,
+      studentConflict,
       multipleBlanks,
       dashboard,
       graded,

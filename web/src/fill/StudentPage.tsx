@@ -7,14 +7,14 @@
  *
  * 三条红线在这里体现为"不渲染"：
  *   1. 成功态默认只显示提交状态和分数，只有教师明确开启时才展示本次响应里的解析。
- *   2. 409 只显示契约文案 + "刷新页面"按钮；不自动刷新（会把写了一半的答案冲掉）。
+ *   2. 版本变更时先让学生确认，保留未变题目的作答，不自动提交。
  *   3. 渲染只用 `view.form`（`PublicForm`），类型上就没有答案/解析/层级/知识点。
  */
 
 import { useEffect, useMemo, useReducer, useState } from "react";
 import type { FormEvent } from "react";
 
-import { COLLECTION_CLOSED_MESSAGE, VERSION_CONFLICT_MESSAGE } from "@intentform/schema";
+import { COLLECTION_CLOSED_MESSAGE } from "@intentform/schema";
 
 import { createFillApi } from "../api/fill";
 import { createHttpClient } from "../api/http";
@@ -31,6 +31,7 @@ import {
 } from "./review";
 import { MathText } from "../render/Latex";
 import { StudentField } from "./StudentField";
+import { VersionUpdate } from "./VersionUpdate";
 import { collectMissingRequired } from "./validate";
 import {
   beginSubmit,
@@ -324,25 +325,19 @@ export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
           </section>
         ) : null}
 
-        {submit.kind === "conflict" ? (
-          <section
-            className="rounded-md border border-danger bg-surface p-2"
-            role="alert"
-            data-testid="fill-conflict"
-          >
-            <p className="m-0 text-sm text-danger">{VERSION_CONFLICT_MESSAGE}</p>
-            <button
-              type="button"
-              className="mt-2 min-h-[44px] rounded-sm border border-accent px-2 py-1 text-sm text-accent"
-              onClick={() => {
-                // 不自动刷新：让教师/学生自己决定什么时候丢弃当前输入。
-                window.location.reload();
-              }}
-            >
-              刷新页面
-            </button>
-          </section>
-        ) : null}
+        {submit.kind === "conflict" && (
+          <VersionUpdate api={api} view={view} answers={answers} onSwitch={(next, change) => {
+            dispatch({ type: "restore", kept: change.kept });
+            setLoad({ kind: "ready", view: next });
+            if (!next.roster?.enabled) setRosterCode("");
+            setSubmit({ kind: "idle" });
+            requestAnimationFrame(() => {
+              const changed = change.firstChanged && document.getElementById(`fill-${change.firstChanged}`);
+              if (changed) changed.scrollIntoView({ block: "center" });
+              else window.scrollTo(0, 0);
+            });
+          }} />
+        )}
 
         {submit.kind === "duplicate" ? (
           <section
@@ -410,7 +405,7 @@ function submitLabel(state: SubmitState): string {
     case "success":
       return "已提交";
     case "conflict":
-      return "请刷新页面后再提交";
+      return "请先切换到新版";
     case "duplicate":
       return "请刷新页面";
     case "closed":
