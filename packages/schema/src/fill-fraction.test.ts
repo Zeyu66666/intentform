@@ -68,3 +68,22 @@ describe("按题干约束分数和小数", () => {
     expect(fillModeCorrection("不接受分数，保留两位小数","0.50","rational")?.mode).toBe("text");
   });
 });
+
+describe("只接受分数的判分方式", () => {
+  it.each(["1/2","1／2","2/4","\\frac{2}{4}","\\dfrac{1}{2}","$\\tfrac{3}{6}$"," 3 / 6 "])(
+    "分数可等值改写 · %s", input => {
+      expect(compareFillAnswer(["1/2"],[input],["fraction"])).toBe(true);
+    });
+  it.each([".5","0.50","50%","5e-1","1/0","√1/2","1/2 m","2÷4","2/4/1","2 2/44","½","--1/2","-\\frac{-1}{2}"])(
+    "限定分数时不接受其他格式 · %s", input => {
+      expect(compareFillAnswer(["1/2"],[input],["fraction"])).toBe(false);
+    });
+  it("分开核查分母、负号与最简要求，保留旧卷匹配方式", () => {
+    expect(compareFillAnswer(["-1/2"],["\\frac{-1}{2}"],["simplestFraction"])).toBe(true);
+    expect(compareFillAnswer(["1/2"],["2/4"],["simplestFraction"])).toBe(false);
+    expect(compareFillAnswer(["1/2"],["-1/-2"],["simplestFraction"])).toBe(false);
+    expect(compareFillAnswer(["1/2"],["2/4"])).toBe(false);
+    expect(compareFillAnswer(["1/2"],["0.5"],["rational"])).toBe(true);
+    expect(compareFillAnswer(["1/2"],["0.5"],["reducedRational"])).toBe(true);
+  });
+});

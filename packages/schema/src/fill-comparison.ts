@@ -1,7 +1,7 @@
 import { LIMITS } from "./constants.ts";
 
 /** 缺省沿用旧版文本与数学记法比较。其余模式只对快照中明确指定的空生效。 */
-export const FILL_MODES = ["text", "decimal", "signedDecimal", "rational", "reducedRational", "radical", "simplestRadical", "quantity", "ratio", "simplestRatio"] as const;
+export const FILL_MODES = ["text", "decimal", "signedDecimal", "rational", "reducedRational", "fraction", "simplestFraction", "radical", "simplestRadical", "quantity", "ratio", "simplestRatio"] as const;
 export type FillMode = (typeof FILL_MODES)[number];
 
 export const FILL_MODE_LABELS: Readonly<Record<FillMode, string>> = {
@@ -9,6 +9,8 @@ export const FILL_MODE_LABELS: Readonly<Record<FillMode, string>> = {
   decimal: "数值相等，单位相同",
   signedDecimal: "数值相等，必须带正负号",
   rational: "等值分数或小数",
+  fraction: "只收分数，允许等值写法",
+  simplestFraction: "只收最简分数",
   reducedRational: "整数、小数或最简分数",
   radical: "等值实数根式",
   simplestRadical: "最简二次根式",
@@ -108,6 +110,20 @@ function reducedRational(input: string): Rational | undefined {
   return value;
 }
 
+/** 明确要求分数时，不通过十进制回退。手机键盘的全角斜线只在独立的一空中处理。 */
+function fraction(input: string): Rational | undefined {
+  if (input.length > LIMITS.numericInputMax) return undefined;
+  const text = plain(input).replace(/／/gu, "/");
+  if (!/^(?:[+-]?\d+\s*\/\s*[+-]?\d+|[+-]?\\(?:d|t)?frac\{[+-]?\d+\}\{[+-]?\d+\})$/u.test(text)
+      || /^[+-]\\(?:d|t)?frac\{[+-]/u.test(text)) return undefined;
+  return rational(text);
+}
+
+function simplestFraction(input: string): Rational | undefined {
+  if (!fraction(input)) return undefined;
+  return reducedRational(input.replace(/／/gu,"/"));
+}
+
 /** 只判一个实根号。根号内不能留平方因子，根号外的有理系数须约尽。 */
 function simplestRadical(input: string): Rational | undefined {
   if (input.length > LIMITS.numericInputMax) return undefined;
@@ -196,9 +212,11 @@ export function compareExplicitFill(
   switch (mode) {
     case "rational":
     case "reducedRational":
+    case "fraction":
+    case "simplestFraction":
     case "simplestRadical":
     case "radical": {
-      const parse = { rational, reducedRational, simplestRadical, radical:signedSquare }[mode];
+      const parse = { rational, reducedRational, fraction, simplestFraction, simplestRadical, radical:signedSquare }[mode];
       const a = parse(expected);
       const b = parse(input);
       return !!a && !!b && a.n * b.d === b.n * a.d;

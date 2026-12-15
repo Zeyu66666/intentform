@@ -248,3 +248,17 @@ describe("统计与判分同源", () => {
     expect(expected).toBe(5);
   });
 });
+
+describe("明确要求写分数时按保存的判分方式计分", () => {
+  const form = formSchema.parse({
+    meta: { version:1, title:"分数", kind:"quiz", totalScore:6, objectives:[] },
+    items:[{ id:"part", type:"fill", title:"第一空填分数，第二空填最简分数", required:true,
+      score:6, answer:["1/2","-2/3"], fillModes:["fraction","simplestFraction"] }],
+  });
+  it.each([
+    ["2/4","−2/3",6], ["3 / 6","$-\\frac{2}{3}$",6], ["1／2","-2/3",6],
+    ["0.5","-2/3",0], ["3/6","-4/6",0], ["1/2","2/-3",0], ["1/0","-2/3",0],
+  ] as const)("提交 %s 和 %s 得 %d 分", (a,b,score) => {
+    expect(gradeSubmission(form,{part:[a,b]})).toMatchObject({ok:true, score});
+  });
+});
