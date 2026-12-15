@@ -155,7 +155,7 @@ export function RouteView(): JSX.Element {
         <div className={fillsViewport ? "flex min-h-0 flex-1 flex-col" : "min-h-0 flex-1"}>
           {route.name === "generate" ? <App runtimeMode={runtimeMode} /> : null}
           {route.name === "dashboard" ? <DashboardPage formId={route.formId} /> : null}
-          {route.name === "edit" ? <EditorPage formId={route.formId} /> : null}
+          {route.name === "edit" ? <EditorPage key={route.formId} formId={route.formId} /> : null}
           {route.name === "print" ? <PrintPage formId={route.formId} /> : null}
           {route.name === "settings" ? (
             <SettingsPage

@@ -6,7 +6,7 @@
  * 再换一张，不会连续产生两个版本；未保存就离开顶多留下一个没被引用的资产。
  */
 
-import { useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { ChoiceOption, FigureRecipeRecord, ItemImage } from "@intentform/schema";
 
@@ -32,6 +32,8 @@ export interface ItemImageEditorProps {
   readonly batchCandidate?: ReadyFigureCandidate | null;
 }
 
+const useContextEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
+
 export function ItemImageEditor({
   formId,
   api,
@@ -46,34 +48,56 @@ export function ItemImageEditor({
   batchCandidate,
 }: ItemImageEditorProps): JSX.Element {
   const [busy, setBusy] = useState(false);
+  const [drawing, setDrawing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const uploadRef = useRef<AbortController | null>(null);
+  const inputKey = JSON.stringify([formId, baseVersionId, itemId, stem, options, image?.assetId]);
+  useContextEffect(() => {
+    setBusy(false);
+    setError(null);
+    return () => {
+      uploadRef.current?.abort();
+      uploadRef.current = null;
+    };
+  }, [inputKey]);
+
   const upload = (file: File): void => {
+    if (drawing) return;
+    uploadRef.current?.abort();
+    const controller = new AbortController();
+    uploadRef.current = controller;
     setBusy(true);
     setError(null);
-    void api.uploadAsset(formId, file).then((outcome) => {
+    void api.uploadAsset(formId, file, controller.signal).then((outcome) => {
+      if (controller.signal.aborted || uploadRef.current !== controller) return;
+      uploadRef.current = null;
       setBusy(false);
       if (!outcome.ok) {
         setError(outcome.failure.message);
         return;
       }
-      const alt = file.name.replace(/\.[^.]+$/u, "").trim().slice(0, 200);
-      onImage({ assetId: outcome.data.assetId, ...(alt === "" ? {} : { alt }) });
+      onImage({ assetId: outcome.data.assetId, alt: "题目配图" });
+    }).catch(() => {
+      if (controller.signal.aborted || uploadRef.current !== controller) return;
+      uploadRef.current = null;
+      setBusy(false);
+      setError("图片上传失败，请重新选择图片。");
     });
   };
 
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        <label className={`${BUTTON} ${busy ? "cursor-not-allowed opacity-60" : ""}`}>
+        <label className={`${BUTTON} ${busy || drawing ? "cursor-not-allowed opacity-60" : ""}`}>
           {image === null ? "上传配图" : "更换配图"}
           <input
             ref={fileInputRef}
             type="file"
             data-testid="edit-image-file"
             accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
-            disabled={busy}
+            disabled={busy || drawing}
             onChange={(event) => {
               const file = event.currentTarget.files?.[0];
               event.currentTarget.value = "";
@@ -86,7 +110,7 @@ export function ItemImageEditor({
           <button
             type="button"
             data-testid="edit-image-remove"
-            disabled={busy}
+            disabled={busy || drawing}
             onClick={() => {
               setError(null);
               onImage(null);
@@ -106,22 +130,25 @@ export function ItemImageEditor({
       )}
 
       {baseVersionId !== undefined && itemId !== undefined ? (
-        <FigurePanel
-          formId={formId}
-          baseVersionId={baseVersionId}
-          itemId={itemId}
-          stem={stem ?? ""}
-          options={options ?? null}
-          api={api}
-          currentImage={image}
-          onImage={onImage}
-          onFallbackUpload={() => {
-            fileInputRef.current?.click();
-          }}
-          {...(savedRecipe === undefined ? {} : { savedRecipe })}
-          {...(onRecipeSaved === undefined ? {} : { onRecipeSaved })}
-          {...(batchCandidate === undefined ? {} : { batchCandidate })}
-        />
+        <fieldset className="m-0 min-w-0 border-0 p-0" disabled={busy}>
+          <FigurePanel
+            onBusyChange={setDrawing}
+            formId={formId}
+            baseVersionId={baseVersionId}
+            itemId={itemId}
+            stem={stem ?? ""}
+            options={options ?? null}
+            api={api}
+            currentImage={image}
+            onImage={onImage}
+            onFallbackUpload={() => {
+              fileInputRef.current?.click();
+            }}
+            {...(savedRecipe === undefined ? {} : { savedRecipe })}
+            {...(onRecipeSaved === undefined ? {} : { onRecipeSaved })}
+            {...(batchCandidate === undefined ? {} : { batchCandidate })}
+          />
+        </fieldset>
       ) : null}
 
       <QuestionImage image={image} />

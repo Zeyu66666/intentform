@@ -72,6 +72,7 @@ export interface FigurePanelProps {
   readonly currentImage: ItemImage | null;
   readonly onImage: (image: ItemImage | null) => void;
   readonly onFallbackUpload?: () => void;
+  readonly onBusyChange?: (busy: boolean) => void;
   readonly savedRecipe?: FigureRecipeRecord | null;
   readonly onRecipeSaved?: (recipe: FigureRecipeRecord) => void;
   readonly batchCandidate?: ReadyFigureCandidate | null;
@@ -129,10 +130,13 @@ export function FigurePanel({
   currentImage,
   onImage,
   onFallbackUpload,
-  savedRecipe,
+  onBusyChange,
+  savedRecipe: receivedRecipe,
   onRecipeSaved,
   batchCandidate,
 }: FigurePanelProps): JSX.Element {
+  const savedRecipe = receivedRecipe?.assetId === currentImage?.assetId &&
+    receivedRecipe?.itemId === itemId ? receivedRecipe : null;
   const [intent, setIntent] = useState("");
   const [recipeNotice, setRecipeNotice] = useState<string | null>(null);
   const contextKey = JSON.stringify([formId, baseVersionId, options?.map(o => [o.id,o.text])]);
@@ -148,11 +152,18 @@ export function FigurePanel({
   const loadedBatchRef = useRef<ReadyFigureCandidate | null>(batchCandidate ?? null);
   const prevItemIdRef = useRef(itemId);
 
+  const requestRef = useRef<AbortController | null>(null);
+  const beginRequest = (): AbortSignal => {
+    requestRef.current?.abort();
+    requestRef.current = new AbortController();
+    return requestRef.current.signal;
+  };
   const aliveRef = useRef(true);
-  useEffect(() => {
+  useContextEffect(() => {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
+      requestRef.current?.abort();
     };
   }, []);
 
@@ -166,6 +177,7 @@ export function FigurePanel({
     const synced = syncFigureContext(machineRef.current, itemId, stem, contextKey);
     if (synced !== machineRef.current) {
       setRecipeNotice(null);
+      requestRef.current?.abort();
       machineRef.current = synced;
       setMachine(synced);
     }
@@ -191,6 +203,11 @@ export function FigurePanel({
     phase.status === "loading" ||
     (phase.status === "ready" && (phase.rerendering || phase.adopting));
 
+  useContextEffect(() => {
+    onBusyChange?.(busy);
+    return () => { onBusyChange?.(false); };
+  }, [busy, onBusyChange]);
+
   const requestGenerate = (intentText: string): void => {
     if (busy) return;
     setRecipeNotice(null);
@@ -206,8 +223,9 @@ export function FigurePanel({
       ...buildOverrides(stem, options),
     };
 
-    void api.generateFigure(formId, request).then((outcome) => {
-      if (!aliveRef.current) return;
+    const signal = beginRequest();
+    void api.generateFigure(formId, request, signal).then((outcome) => {
+      if (signal.aborted || !aliveRef.current) return;
       const next = receiveFigureOutcome(machineRef.current, started.requestId, outcome);
       machineRef.current = next;
       setMachine(next);
@@ -239,8 +257,9 @@ export function FigurePanel({
       annotations: sanitizeAnnotations(draft.annotations),
     };
 
-    void api.renderFigure(formId, request).then((outcome) => {
-      if (!aliveRef.current) return;
+    const signal = beginRequest();
+    void api.renderFigure(formId, request, signal).then((outcome) => {
+      if (signal.aborted || !aliveRef.current) return;
       const next = receiveFigureOutcome(machineRef.current, started.requestId, outcome);
       machineRef.current = next;
       setMachine(next);
@@ -266,8 +285,9 @@ export function FigurePanel({
       annotations: sanitizeAnnotations(safeRecipe.annotations),
     };
 
-    void api.renderFigure(formId, request).then((outcome) => {
-      if (!aliveRef.current) return;
+    const signal = beginRequest();
+    void api.renderFigure(formId, request, signal).then((outcome) => {
+      if (signal.aborted || !aliveRef.current) return;
       if (!isRequestCurrent(machineRef.current, started.requestId)) return;
       if (!outcome.ok || outcome.data.status !== "ready") {
         const next = receiveFigureOutcome(machineRef.current, started.requestId, outcome);
@@ -293,7 +313,8 @@ export function FigurePanel({
     const draft = effectiveFigureDraft(stem, currentPhase);
     const validAnnotations = sanitizeAnnotations(draft.annotations);
     const legend = draft.legend;
-    const sameImage = (): boolean => aliveRef.current && machineRef.current.itemId === itemId &&
+    const signal = beginRequest();
+    const sameImage = (): boolean => !signal.aborted && aliveRef.current && machineRef.current.itemId === itemId &&
       machineRef.current.requestId === started.requestId && machineRef.current.stem === stem;
     const filename = `figure-${candidate.templateId.toLowerCase()}.png`;
 
@@ -310,8 +331,8 @@ export function FigurePanel({
         if (!aliveRef.current || !isRequestCurrent(machineRef.current, started.requestId)) {
           return;
         }
-        const upload = await api.uploadAsset(formId, pngFile);
-        if (!aliveRef.current) return;
+        const upload = await api.uploadAsset(formId, pngFile, signal);
+        if (!sameImage()) return;
         if (!upload.ok) {
           const next = finishAdoptingFailure(
             machineRef.current,
@@ -352,9 +373,9 @@ export function FigurePanel({
               setRecipeNotice("配图已采用，但未能保存绘图设置。下次可能需要重新绘制。");
             });
         }
-      } catch (err: unknown) {
-        if (!aliveRef.current) return;
-        const message = err instanceof Error ? err.message : "配图导出失败，请重试";
+      } catch {
+        if (!sameImage()) return;
+        const message = "无法保存配图，请检查图片后重试。";
         const next = finishAdoptingFailure(machineRef.current, started.requestId, message);
         machineRef.current = next;
         setMachine(next);

@@ -173,16 +173,19 @@ export interface TeacherApi {
   readonly uploadAsset: (
     formId: string,
     file: ReferenceFileLike,
+    signal?: AbortSignal,
   ) => Promise<ApiResult<AssetUploadResponse>>;
   /** AI 学科配图生成（P49）：按题干与意图生成模板参数与确定性 SVG。 */
   readonly generateFigure: (
     formId: string,
     request: FigureGenerateRequest,
+    signal?: AbortSignal,
   ) => Promise<ApiResult<FigureGenerateResponse>>;
   /** 独立确定性配图重渲染（P51）：按合法 spec 与标注直接重渲染 SVG，不调用模型。 */
   readonly renderFigure: (
     formId: string,
     request: FigureRenderRequest,
+    signal?: AbortSignal,
   ) => Promise<ApiResult<FigureGenerateResponse>>;
   /** 读取表单下已持久化的全部配图配方（P51）。 */
   readonly listFigureRecipes: (formId: string) => Promise<ApiResult<ListFigureRecipesResponse>>;
@@ -315,18 +318,20 @@ export function createTeacherApi(client: HttpClient): TeacherApi {
         body: request,
         csrf: true,
       }),
-    uploadAsset: (formId, file) => assetApi.upload(formId, file),
-    generateFigure: (formId, request) =>
+    uploadAsset: (formId, file, signal) => assetApi.upload(formId, file, signal),
+    generateFigure: (formId, request, signal) =>
       client.request<FigureGenerateResponse>(API_PATHS.formFigure(formId), {
         method: "POST",
         body: request,
         csrf: true,
+        ...(signal ? { signal } : {}),
       }),
-    renderFigure: (formId, request) =>
+    renderFigure: (formId, request, signal) =>
       client.request<FigureGenerateResponse>(API_PATHS.formFigureRender(formId), {
         method: "POST",
         body: request,
         csrf: true,
+        ...(signal ? { signal } : {}),
       }),
     listFigureRecipes: (formId) =>
       client.request<ListFigureRecipesResponse>(API_PATHS.formFigureRecipes(formId)),

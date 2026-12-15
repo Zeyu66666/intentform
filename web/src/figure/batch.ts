@@ -62,6 +62,7 @@ export interface RunFigureBatchOptions {
   readonly generateFigure: (
     formId: string,
     request: FigureGenerateRequest,
+    signal?: AbortSignal,
   ) => Promise<ApiResult<FigureGenerateResponse>>;
   readonly signal?: AbortSignal;
   readonly concurrency?: number;
@@ -194,18 +195,19 @@ export async function runFigureBatch(
         const outcome = await options.generateFigure(
           options.formId,
           buildBatchRequest(options.baseVersionId, item),
+          options.signal,
         );
         if (isAborted()) {
           return;
         }
         result = mapOutcomeToBatchResult(outcome);
-      } catch (err: unknown) {
+      } catch {
         if (isAborted()) {
           return;
         }
         result = {
           status: "error",
-          message: err instanceof Error ? err.message : "生成配图失败",
+          message: "配图生成失败，请稍后重试",
         };
       }
 

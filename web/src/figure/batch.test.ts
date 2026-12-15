@@ -216,7 +216,8 @@ describe("batch（缺图清单与有界批量候选）", () => {
           doneIds.push(update.itemId);
         }
       },
-      generateFigure: (_formId, req) => {
+      generateFigure: (_formId, req, signal) => {
+        expect(signal).toBe(controller.signal);
         calledIds.push(req.itemId);
         return new Promise<ApiResult<FigureGenerateResponse>>((resolve) => {
           pendingResolvers.push(resolve);

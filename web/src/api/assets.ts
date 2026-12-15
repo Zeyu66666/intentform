@@ -20,12 +20,16 @@ export interface AssetApi {
   readonly upload: (
     formId: string,
     file: ReferenceFileLike,
+    signal?: AbortSignal,
   ) => Promise<ApiResult<AssetUploadResponse>>;
 }
 
 export function createAssetApi(client: HttpClient): AssetApi {
   return {
-    upload: async (formId, file) => {
+    upload: async (formId, file, signal) => {
+      const cancelled = { ok: false, failure: { status: null, code: null, message: "已取消图片上传" } } as const;
+      const aborted = (): boolean => signal?.aborted === true;
+      if (aborted()) return cancelled;
       if (file.size > ASSET_UPLOAD_MAX_BYTES) {
         return {
           ok: false,
@@ -34,7 +38,9 @@ export function createAssetApi(client: HttpClient): AssetApi {
       }
       let data: string;
       try {
-        data = fileToBase64(await file.arrayBuffer());
+        const bytes = await file.arrayBuffer();
+        if (aborted()) return cancelled;
+        data = fileToBase64(bytes);
       } catch {
         return {
           ok: false,
@@ -45,6 +51,7 @@ export function createAssetApi(client: HttpClient): AssetApi {
         method: "POST",
         body: { filename: file.name, data },
         csrf: true,
+        ...(signal ? { signal } : {}),
       });
     },
   };

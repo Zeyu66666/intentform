@@ -229,3 +229,31 @@ describe("teacherApi.previewFigure", () => {
     expect(JSON.parse(String(sent?.init.body))).toEqual(request);
   });
 });
+
+describe("配图取消", () => {
+  it("批量和单题生成、上传均把取消信号传给请求", async () => {
+    const calls: Captured[] = [];
+    const controller = new AbortController();
+    const { signal } = controller;
+    await apiFor(jsonResponse({}), calls).generateFigure("form", { itemId: "q_1", baseVersionId: "v_1" }, signal);
+    await apiFor(jsonResponse({}), calls).uploadAsset("form", new File(["abc"], "img.png"), signal);
+    expect(calls).toHaveLength(2);
+    controller.abort();
+    for (const call of calls) {
+      expect(call.init.signal).toBe(signal);
+      expect(call.init.signal?.aborted).toBe(true);
+    }
+  });
+
+  it("切题时仍在读取的文件不再发出上传请求", async () => {
+    const calls: Captured[] = [];
+    const controller = new AbortController();
+    const file = { size: 1, name: "img.png", arrayBuffer: async () => {
+      controller.abort();
+      return new ArrayBuffer(1);
+    } };
+    const result = await apiFor(jsonResponse({}), calls).uploadAsset("form", file, controller.signal);
+    expect(result.ok).toBe(false);
+    expect(calls).toHaveLength(0);
+  });
+});
