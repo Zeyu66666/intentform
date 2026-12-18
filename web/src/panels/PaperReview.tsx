@@ -4,6 +4,23 @@ import { reviewLanguage } from "./review-language";
 import type { PaperReview } from "./usePaperReview";
 
 const action="min-h-[38px] rounded-sm px-1 text-sm font-medium text-accent hover:bg-bg focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50";
+
+function reviewAccountingText(paper:PaperReview):string {
+  const calls=paper.calls ?? 0;
+  const usage=paper.usage;
+  let usageText:string;
+  if (paper.usageMissing) {
+    usageText=usage
+      ? `已报告用量：输入 ${usage.promptTokens} / 输出 ${usage.completionTokens} tokens，部分调用未报告。`
+      : "用量未报告。";
+  } else if (usage) {
+    usageText=`用量：输入 ${usage.promptTokens} / 输出 ${usage.completionTokens} tokens。`;
+  } else {
+    usageText="用量：暂无。";
+  }
+  return `累计已知实际调用 ${calls} 次。${usageText}`;
+}
+
 export function PaperReviewBar({paper,onPick}:{
   readonly paper:PaperReview; readonly onPick:(id:string)=>void;
 }): JSX.Element|null {
@@ -13,6 +30,13 @@ export function PaperReviewBar({paper,onPick}:{
   const online=paper.online.filter(r=>r.source==="model").length;
   const batches = Math.ceil(paper.rows.length / LIMITS.reviewBatchSize);
   const solveBatches=paper.solveBatches ?? batches;
+  const riskCount=paper.riskIds?.length ?? 0;
+  const riskCalls=paper.riskCalls ?? (riskCount ? Math.ceil(riskCount / LIMITS.reviewBatchSize) * 2 : 0);
+  const estimate=paper.run
+    ? `先分 ${solveBatches} 批独立解答，再核对参考答案和评分要求。整卷预计最多 ${solveBatches+batches} 次模型调用，按当前模型计费。`+
+      (riskCount ? `仅审风险题 ${riskCount} 道，预计最多 ${riskCalls} 次模型调用。` : "")+
+      reviewAccountingText(paper)
+    : "";
   return <section className="no-print shrink-0 border-b border-line bg-surface text-sm" aria-label="独立审题" data-testid="paper-review">
     <details>
       <summary className="cursor-pointer px-2 py-1 leading-6 text-ink">
@@ -23,12 +47,19 @@ export function PaperReviewBar({paper,onPick}:{
       <div className="max-h-[30vh] overflow-y-auto px-2 pb-1">
         <p className="m-0 py-1 text-xs leading-5 text-muted">
           {online ? `已在线复核 ${online} 题。` : "本地检查只对能验算的题估计难度。"}
-          {paper.run && `先分 ${solveBatches} 批独立解答，再核对参考答案和评分要求。整卷最多 ${solveBatches+batches} 次模型调用，按当前模型计费。`}
+          {paper.run && <span data-testid="review-estimate">{estimate}</span>}
         </p>
-        {paper.run && !paper.pending && <button type="button" data-testid="review-online"
-          className="mb-1 min-h-[40px] rounded-sm bg-accent px-2 text-sm text-white" onClick={()=>paper.run?.()}>
-          {online ? "重新审整卷" : "在线审整卷"}
-        </button>}
+        {paper.run && !paper.pending && <div className="mb-1 flex flex-wrap gap-1.5">
+          <button type="button" data-testid="review-online"
+            className="min-h-[40px] rounded-sm bg-accent px-2 text-sm text-white" onClick={()=>paper.run?.()}>
+            {online ? "重新审整卷" : "在线审整卷"}
+          </button>
+          {paper.runRisk && riskCount>0 && <button type="button" data-testid="review-risk"
+            className="min-h-[40px] rounded-sm border border-accent px-2 text-sm text-accent hover:bg-bg"
+            onClick={()=>paper.runRisk?.()}>
+            {`仅审风险题（${riskCount} 题）`}
+          </button>}
+        </div>}
         <div className="grid grid-cols-[1fr_56px_56px] items-center py-1 text-xs text-muted">
           <span>跳转到题目</span><span className="text-center">目标</span><span className="text-right">解法估计</span>
         </div>
@@ -67,7 +98,7 @@ export function ReviewEvidence({row,paper}:{
       <span className="ml-1 text-accent">{row.source==="model" ? "独立解答" : "审题依据"}</span>
     </summary>
     <div className="space-y-1 pb-1">
-      {row.source==="incomplete" && <p className="m-0 text-danger">在线复核未完成，仅显示本地依据。</p>}
+      {row.source==="incomplete" && <p className="m-0 text-danger">在线复核未完成，仅显示本地依据。可重试。</p>}
       {row.solution && <div><strong>关键解法　</strong><MathText text={reviewLanguage(row.solution)}/></div>}
       {row.answers?.length ? <div><strong>独立作答　</strong><MathText text={row.answers.join("，")}/></div> : null}
       <div><strong>判档依据　</strong><MathText text={reviewLanguage(row.basis)}/></div>
@@ -75,7 +106,7 @@ export function ReviewEvidence({row,paper}:{
       {paper.run && <div className="flex flex-wrap items-baseline gap-x-2">
         <button type="button" className={action} disabled={!!paper.pending}
           data-testid={`review-one-${row.itemId}`} onClick={()=>paper.run?.(row.itemId)}>在线复核本题</button>
-        <span className="text-xs text-muted">按当前模型计费，发送题面和评分依据</span>
+        <span className="text-xs text-muted">最多 2 次模型调用，按当前模型计费，发送题面和评分依据</span>
       </div>}
     </div>
   </details>;

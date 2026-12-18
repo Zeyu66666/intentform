@@ -62,6 +62,28 @@ it("取消与未完成有可见反馈，正在审题时防止重复提交",()=>{
   const failed=renderToStaticMarkup(createElement(PaperReviewBar,{paper:{...paper,notice:"请求失败"},onPick:vi.fn()}));
   expect(failed).toContain("请求失败");
 });
+it("风险题入口保留整卷和单题按钮，并显示预计调用、实际调用与用量",()=>{
+  const usagePaper:PaperReview={...paper,runRisk:vi.fn(),riskIds:["q_3"],riskCalls:2,calls:2,
+    usage:{promptTokens:120,completionTokens:45},usageMissing:false};
+  const html=renderToStaticMarkup(createElement(PaperReviewBar,{paper:usagePaper,onPick:vi.fn()}));
+  for(const text of ["review-online","review-risk","仅审风险题（1 题）","整卷预计最多 2 次模型调用",
+    "仅审风险题 1 道，预计最多 2 次模型调用","实际调用 2 次","用量：输入 120 / 输出 45 tokens"]) {
+    expect(html).toContain(text);
+  }
+  const evidence=renderToStaticMarkup(createElement(ReviewEvidence,{paper:usagePaper,row}));
+  expect(evidence).toContain("review-one-q_3");
+  expect(evidence).toContain("最多 2 次模型调用");
+  expect(renderToStaticMarkup(createElement(PaperReviewBar,{paper,onPick:vi.fn()}))).not.toContain("review-risk");
+});
+it("未报告的用量有明确提示，缺少用量不会伪装成零消耗",()=>{
+  const partial:PaperReview={...paper,runRisk:vi.fn(),riskIds:["q_3"],riskCalls:2,calls:3,
+    usage:{promptTokens:10,completionTokens:2},usageMissing:true};
+  const partialHtml=renderToStaticMarkup(createElement(PaperReviewBar,{paper:partial,onPick:vi.fn()}));
+  expect(partialHtml).toContain("已报告用量：输入 10 / 输出 2 tokens，部分调用未报告");
+  const missing:PaperReview={...partial,usage:undefined};
+  const missingHtml=renderToStaticMarkup(createElement(PaperReviewBar,{paper:missing,onPick:vi.fn()}));
+  expect(missingHtml).toContain("实际调用 3 次。用量未报告");
+});
 it("改题、改分节、编辑后切卷和更改目标都会让旧结果失效",()=>{
   const key=reviewKey([task],"preview");
   for (const delta of [{item:{...item,explanation:"更正"}},{number:2},{hasFigure:true},{material:"修改材料"},
