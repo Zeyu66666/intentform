@@ -18,7 +18,7 @@ import {
   type FormBlueprint,
 } from "@intentform/schema";
 
-import { FORMAT_AWARE_RULES, CHECKED_QUESTION_RULES, QUESTION_QUALITY_RULES, TARGETED_GENERATION_RULES, SHORTEST_PATH_RULES, ACTUAL_DIFFICULTY_RULES } from "./question-quality.ts";
+import { FORMAT_AWARE_RULES, CHECKED_QUESTION_RULES, QUESTION_QUALITY_RULES, TARGETED_GENERATION_RULES, SHORTEST_PATH_RULES, ACTUAL_DIFFICULTY_RULES, INDEPENDENT_REASONING_RULES } from "./question-quality.ts";
 import { DEFAULT_PROMPT_VERSION } from "./config.ts";
 import type { ChatMessage } from "./provider.ts";
 import { normalizeBlueprintItems } from "./replay-key.ts";
@@ -56,7 +56,7 @@ export function buildSystemPrompt(promptVersion: string, scope: "paper" | "items
   const quality = major >= 9;
   const targeted = quality && scope === "items";
   const actualDifficulty = major >= 13;
-  const questionRules = actualDifficulty
+  const questionRules = major >= 14 ? INDEPENDENT_REASONING_RULES : actualDifficulty
     ? ACTUAL_DIFFICULTY_RULES
     : [
       ...(major >= 11 ? FORMAT_AWARE_RULES : major >= 10 ? CHECKED_QUESTION_RULES : quality ? QUESTION_QUALITY_RULES : []),

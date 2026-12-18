@@ -4359,7 +4359,7 @@ async function vc28ItemBlueprintClosedLoop() {
         event.type === "thinking" &&
         String(event.delta).startsWith("回放说明：") &&
         String(event.delta).includes("generate.v7") &&
-        String(event.delta).includes("generate.v13"),
+        String(event.delta).includes("generate.v14"),
     );
     must(notice !== undefined, "VC28(4b) 旧录像命中时应在时间线如实给出回放说明");
     must(
@@ -4381,7 +4381,7 @@ async function vc28ItemBlueprintClosedLoop() {
         event.type === "thinking" &&
         String(event.delta).startsWith("回放说明：") &&
         String(event.delta).includes("generate.v7") &&
-        String(event.delta).includes("generate.v13") &&
+        String(event.delta).includes("generate.v14") &&
         String(event.delta).includes("未绑定蓝图指纹"),
     );
     must(

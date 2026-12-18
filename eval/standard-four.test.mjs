@@ -50,7 +50,7 @@ for(const {n,subject,items} of archive) {
   it("卷 "+n+" 逐批验证 v13 标准档和完整档的实际请求体、题序与分值",async()=>{
     const questions=items.filter(q=>q.type!=="section");
     for(const costMode of ["standard","full"]) {
-      const config={...resolveLlmRuntimeConfig("mock",{}),costMode,reasoningEffort:"medium",
+      const config={...resolveLlmRuntimeConfig("mock",{}),promptVersion:"generate.v13",costMode,reasoningEffort:"medium",
         model:"deepseek-flash",apiKey:"test-only"};
       const requests=[];
       const source=createLiveSource(config,{fetchImpl:async(_,init)=>{
