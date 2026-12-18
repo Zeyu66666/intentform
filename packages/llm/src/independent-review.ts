@@ -1,0 +1,147 @@
+import {
+  blindSolutionSchema, checkIndependentAnswer, comparisonSchema, difficultyFinding, LIMITS, reviewLocally,
+  type BlindSolution, type IndependentReviewRequest, type IndependentReviewResponse,
+  type IndependentReviewRow, type ReviewFinding, type ReviewTask, type SolutionComparison,
+} from "@intentform/schema";
+import type { LlmRuntimeConfig } from "./config.ts";
+import { LlmError } from "./errors.ts";
+import { asRecord, tryParseJson } from "./json.ts";
+import { streamChatCompletion, type ChatMessage, type FetchLike } from "./provider.ts";
+import { blindReviewMessages, compareReviewMessages, REVIEW_PROMPT_VERSION } from "./review-prompts.ts";
+
+export interface ReviewDeps {
+  readonly config: LlmRuntimeConfig;
+  readonly fetchImpl?: FetchLike;
+  readonly signal?: AbortSignal;
+}
+
+function split(tasks:readonly ReviewTask[]): ReviewTask[][] {
+  const batches: ReviewTask[][] = [];
+  for (let i=0; i<tasks.length; i+=LIMITS.reviewBatchSize) batches.push(tasks.slice(i,i+LIMITS.reviewBatchSize));
+  return batches;
+}
+
+// 没有行号的坏行绝不按顺序挪给下一题。重复行号即使仅一份能解析也不取舍。
+function rows<T extends {number:number}>(input:string, schema:{
+  safeParse(value:unknown): {success:true;data:T} | {success:false};
+}, allowed:readonly number[]): Map<number,T> {
+  const parsed=new Map<number,T>();
+  const seen=new Set<number>();
+  for (const line of input.split(/\r?\n/u)) {
+    if (!line.trim()) continue;
+    const value=tryParseJson(line);
+    if (!value.ok) continue;
+    const number=asRecord(value.value)?.["number"];
+    if (typeof number!=="number" || !allowed.includes(number)) continue;
+    if (seen.has(number)) { parsed.delete(number); continue; }
+    seen.add(number);
+    const valid=schema.safeParse(value.value);
+    if (valid.success) parsed.set(number,valid.data);
+  }
+  return parsed;
+}
+
+function synthesis(
+  task:ReviewTask, local:IndependentReviewRow, attempt:BlindSolution|undefined, compared:SolutionComparison|undefined,
+): IndependentReviewRow {
+  const findings:ReviewFinding[] = [...local.findings];
+  const {item,number}=task;
+  if (!attempt || !compared) {
+    const reason = attempt ? "独立作答后未取得可靠的对照结果" : "本题未取得可靠的独立解答";
+    findings.push({kind:"uncertain",evidence:reason,correction:"请单独重审或人工复核"});
+    return {...local,source:"incomplete",findings};
+  }
+  if (attempt.state!=="solved") {
+    findings.push({kind:attempt.state==="uncertain" ? "uncertain" : "condition",
+      evidence:attempt.solution,correction:"请核对条件是否齐全、相容，答案是否唯一"});
+  } else if (checkIndependentAnswer(item,attempt.answers)==="disagree") {
+    findings.push({kind:"answer",evidence:"独立作答与现有判分不一致",correction:"核对答案、数值精度与允许的等价写法"});
+  }
+  findings.push(...compared.concerns);
+  if (compared.repeat) findings.push({kind:"repeat",
+    evidence:`与第 ${compared.repeat.number} 题的解法可能重复。${compared.repeat.evidence}`,
+    correction:"核对是否有必要再次考查这一步"});
+  if (task.hasFigure || item.image) findings.push({kind:"figure",evidence:"本次只审阅了文字，未核对图片内容",
+    correction:"请对照图中的标注、比例和边界"});
+  const conflict = findings.some(f=>f.kind==="condition" || f.kind==="options" || f.kind==="uncertain");
+  const inconsistent = local.level && attempt.level && local.level!==attempt.level;
+  if (inconsistent && !conflict) {
+    findings.push({kind:"uncertain",evidence:"两种解法对难度的判断不同。"+local.basis,correction:"以学生能独立完成的最短解法重新定档"});
+  }
+  const level = conflict || inconsistent ? null : attempt.level;
+  const gap = difficultyFinding(local.target,level,attempt.basis);
+  if (gap && !findings.some(f=>f.kind==="difficulty")) findings.push(gap);
+  return {number,itemId:item.id,source:"model",level,target:local.target,
+    basis:attempt.basis,solution:attempt.solution,answers:attempt.answers,comparison:compared.check,findings};
+}
+
+export async function independentlyReview(
+  deps: ReviewDeps, request: IndependentReviewRequest,
+): Promise<IndependentReviewResponse> {
+  const {config,signal}=deps;
+  const {tasks,mode}=request;
+  const local=reviewLocally(tasks);
+  if (mode==="local") return {mode,rows:local,calls:0,promptVersion:"local.v1"};
+  if ((config.mode!=="live" && config.mode!=="record") || !config.apiKey) {
+    throw new LlmError("llm_config","在线审题未启用。可先使用本地检查，或在模型设置中切换为在线模式。");
+  }
+  let calls=0, promptTokens=0, completionTokens=0, reported=0;
+  function abortIfCancelled() {
+    if (signal?.aborted) throw new LlmError("llm_cancelled","审题已取消");
+  }
+  async function ask(messages:readonly ChatMessage[]):Promise<string> {
+    abortIfCancelled();
+    calls++;
+    let output="";
+    try {
+      let lastUsage;
+      for await (const event of streamChatCompletion({
+        baseUrl:config.baseUrl,apiKey:config.apiKey ?? "",model:config.model,maxTokens:config.maxTokens,
+        seed:config.seed,timeoutMs:config.timeoutMs,idleTimeoutMs:config.idleTimeoutMs,reasoningEffort:config.reasoningEffort,
+        ...(deps.fetchImpl ? {fetchImpl:deps.fetchImpl}:{}),
+      },messages,signal ? {signal}:{})) {
+        abortIfCancelled();
+        if (event.kind==="content") output+=event.delta;
+        if (output.length>LIMITS.reviewReplyMax) return "";
+        if (event.kind==="usage") lastUsage=event.usage;
+      }
+      if (lastUsage) {
+        reported++;
+        promptTokens+=lastUsage.promptTokens;
+        completionTokens+=lastUsage.completionTokens;
+      }
+      abortIfCancelled();
+      return output;
+    } catch (error) {
+      abortIfCancelled();
+      if (error instanceof LlmError && error.code==="llm_cancelled") throw error;
+      // 不记录上游原文。请求失败、截断与无效行均交给逐题未完成状态。
+      return "";
+    }
+  }
+  const solved=new Map<number,BlindSolution>();
+  const checked=new Map<number,SolutionComparison>();
+  // 先收齐独立解法。实际题号只用于恢复映射与之后的同卷比较。
+  for (const batch of split(tasks)) {
+    const answers=rows(await ask(blindReviewMessages(batch)),blindSolutionSchema,batch.map((_,i)=>i+1));
+    batch.forEach(({item,number},i)=>{
+      const row=answers.get(i+1);
+      if (row && (row.state!=="solved" || checkIndependentAnswer(item,row.answers)!=="invalid")) {
+        solved.set(number,{...row,number});
+      }
+    });
+  }
+  for (const batch of split(tasks.filter(t=>solved.has(t.number)))) {
+    const reports=rows(await ask(compareReviewMessages(batch,solved)),comparisonSchema,batch.map(t=>t.number));
+    for (const [n,row] of reports) {
+      if (row.repeat && (row.repeat.number>=n || solved.get(row.repeat.number)?.state!=="solved" || solved.get(n)?.state!=="solved")) continue;
+      checked.set(n,row);
+    }
+  }
+  abortIfCancelled();
+  return {
+    mode,calls,promptVersion:REVIEW_PROMPT_VERSION,
+    ...(reported===calls?{usage:{promptTokens,completionTokens}}:{}),
+    rows:tasks.map((t,i)=>synthesis(t,local[i]!,solved.get(t.number),checked.get(t.number))),
+  };
+}
