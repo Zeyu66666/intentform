@@ -11,6 +11,7 @@
  *    （如 `E_SCHEMA_SHAPE`），同时保留原有 `E_ANSWER_DISPUTED` 争议与 SSE 历史。
  */
 
+import { buildCanonicalSlotMap, isCanonicalSlotLayout } from "@intentform/schema";
 import type {
   BlueprintItemSpec,
   FormBlueprint,
@@ -27,13 +28,6 @@ interface SectionBucket<T> {
   readonly items: T[];
 }
 
-interface CanonicalSlotMap {
-  readonly sectionSlotByNumber: ReadonlyMap<number, number>;
-  readonly sectionNumberBySlot: ReadonlyMap<number, number>;
-  readonly itemSlotByNumber: ReadonlyMap<number, number>;
-  readonly numberByItemSlot: ReadonlyMap<number, number>;
-}
-
 export interface MissingBlueprintAnalysis {
   readonly missingNumbers: readonly number[];
   /** 当前预览分节被合并或偏离蓝图分节结构；为 true 时补齐题将追加到卷尾。 */
@@ -44,71 +38,6 @@ export interface MergeBackfillResult {
   readonly entries: readonly FieldEntry[];
   /** 本次由补齐题实际占领/修复的真实槽位索引，供结清对应结构 `field_error`。 */
   readonly resolvedSlotIndices: ReadonlySet<number>;
-}
-
-function buildCanonicalSlotMap(blueprint: FormBlueprint): CanonicalSlotMap | null {
-  if (blueprint.sections.length === 0 || blueprint.totalCount <= 0) return null;
-  const sectionSlotByNumber = new Map<number, number>();
-  const sectionNumberBySlot = new Map<number, number>();
-  const itemSlotByNumber = new Map<number, number>();
-  const numberByItemSlot = new Map<number, number>();
-
-  const sortedSpecs =
-    blueprint.items !== undefined && blueprint.items.length === blueprint.totalCount
-      ? [...blueprint.items].sort((left, right) => left.number - right.number)
-      : null;
-
-  let cursor = 0;
-  let runningNumber = 1;
-  for (let secIdx = 0; secIdx < blueprint.sections.length; secIdx += 1) {
-    const planned = blueprint.sections[secIdx];
-    if (planned === undefined) continue;
-    const sectionNumber = secIdx + 1;
-    sectionSlotByNumber.set(sectionNumber, cursor);
-    sectionNumberBySlot.set(cursor, sectionNumber);
-    cursor += 1;
-
-    if (sortedSpecs !== null) {
-      const specsInSection = sortedSpecs.filter((spec) => spec.section === sectionNumber);
-      if (specsInSection.length !== planned.count) return null;
-      for (const spec of specsInSection) {
-        itemSlotByNumber.set(spec.number, cursor);
-        numberByItemSlot.set(cursor, spec.number);
-        cursor += 1;
-      }
-    } else {
-      for (let k = 0; k < planned.count; k += 1) {
-        itemSlotByNumber.set(runningNumber, cursor);
-        numberByItemSlot.set(cursor, runningNumber);
-        runningNumber += 1;
-        cursor += 1;
-      }
-    }
-  }
-
-  return {
-    sectionSlotByNumber,
-    sectionNumberBySlot,
-    itemSlotByNumber,
-    numberByItemSlot,
-  };
-}
-
-function isCanonicalSlotLayout(
-  entries: readonly FieldEntry[],
-  slotMap: CanonicalSlotMap,
-): boolean {
-  if (entries.length === 0) return false;
-  let sawSection = false;
-  for (const entry of entries) {
-    if (entry.node.type === "section") {
-      if (!slotMap.sectionNumberBySlot.has(entry.index)) return false;
-      sawSection = true;
-    } else if (!slotMap.numberByItemSlot.has(entry.index)) {
-      return false;
-    }
-  }
-  return sawSection;
 }
 
 function splitIntoBuckets<T>(

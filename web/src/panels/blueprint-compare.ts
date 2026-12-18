@@ -219,6 +219,7 @@ function summarizeItemSpecItem(
 export function summarizeBlueprintDiff(
   blueprint: FormBlueprint,
   fields: readonly FormItem[],
+  slotIndices?: readonly number[],
 ): BlueprintDiffSummary {
   const actualCount = fields.filter((item) => item.type !== "section").length;
   const actualScore =
@@ -228,6 +229,7 @@ export function summarizeBlueprintDiff(
 
   const deviation = compareWithBlueprint(blueprint, {
     items: fields,
+    slotIndices,
     totalScore: actualScore,
     objectives: blueprint.knowledgePoints,
   });

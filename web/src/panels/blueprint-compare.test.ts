@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { FormBlueprint, FormItem } from "@intentform/schema";
+import { canonicalQuestionNumbers, resolveBlueprintItemBindings, type FormBlueprint, type FormItem } from "@intentform/schema";
 
 import { assessPreviewMaterialStatus, summarizeBlueprintDiff } from "./blueprint-compare";
 
@@ -109,6 +109,27 @@ describe("summarizeBlueprintDiff · 逐题规格", () => {
       },
     ],
   };
+
+  it("中间缺题按槽位定位，仍停止继承全卷材料", () => {
+    const fields = [EXACT_FIELDS[0]!, {...EXACT_FIELDS[2]!,id:"last_fill"}];
+    const indices = [0,2];
+    const diff = summarizeBlueprintDiff(WITH_SPECS, fields, indices);
+    expect(diff.deviation.itemMismatches).toEqual([expect.objectContaining({number:1,missing:true})]);
+    const binding = resolveBlueprintItemBindings(fields, WITH_SPECS, {slotIndices:indices}).get("last_fill");
+    expect(binding).toMatchObject({spec:{number:2},matched:false,conflicts:["position"]});
+    expect(canonicalQuestionNumbers(WITH_SPECS, fields, indices)?.get("last_fill")).toBe(2);
+  });
+
+  it("没有槽位、乱序、冲突或合成槽位时不猜测题号", () => {
+    for (const indices of [undefined, [0,2], [0,2,1], [0,1,1], [0,1,10001], [1,2,3]]) {
+      expect(canonicalQuestionNumbers(WITH_SPECS, EXACT_FIELDS, indices)).toBeUndefined();
+    }
+    const duplicate = EXACT_FIELDS.map(item=>({...item,id:"same"}));
+    expect(canonicalQuestionNumbers(WITH_SPECS,duplicate,[0,1,2])).toBeUndefined();
+    const fields = [EXACT_FIELDS[0]!, {...EXACT_FIELDS[2]!,id:"q02"}];
+    const diff = summarizeBlueprintDiff(WITH_SPECS,fields);
+    expect(diff.deviation.itemMismatches.find(m=>m.missing)?.number).toBe(2);
+  });
 
   it("有规格时多一行「逐题兑现」；全部对上时 ok", () => {
     const diff = summarizeBlueprintDiff(WITH_SPECS, EXACT_FIELDS);

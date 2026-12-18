@@ -15,6 +15,7 @@
  */
 
 import { z } from "zod";
+import { canonicalQuestionNumbers } from "./blueprint-slots.ts";
 
 import {
   AUTO_GRADED_TYPES,
@@ -946,6 +947,8 @@ export interface BlueprintItemMismatch {
  * 最需要度量的那一类情况变成异常。
  */
 export interface BlueprintSubject {
+  /** 原始字段流的槽位，依次对应 items 中每个节点，含分节头。 */
+  readonly slotIndices?: readonly number[] | undefined;
   readonly items: readonly FormItem[];
   readonly totalScore: number;
   readonly objectives: readonly { readonly id: string; readonly name: string }[];
@@ -1005,6 +1008,7 @@ export interface BlueprintItemBinding {
 }
 
 export interface ResolveBlueprintItemBindingsOptions {
+  readonly slotIndices?: readonly number[] | undefined;
   /** 存在未修复的逐行错误（不含 E_ANSWER_DISPUTED 答案争议）时，全卷题位均视为不可靠。 */
   readonly hasUnresolvedPositionGap?: boolean | undefined;
 }
@@ -1060,8 +1064,9 @@ export function resolveBlueprintItemBindings(
       (planned, groupIndex) => (sections[groupIndex]?.items.length ?? 0) !== planned.count,
     );
 
+  const numbers = canonicalQuestionNumbers(blueprint, items, options?.slotIndices);
   actualItems.forEach((actual, index) => {
-    const spec = specByNumber.get(index + 1);
+    const spec = specByNumber.get(numbers?.get(actual.item.id) ?? index + 1);
     if (spec === undefined) return;
     const conflicts: BlueprintItemBindingConflict[] = [];
     if (hasGlobalPositionGap) conflicts.push("position");
@@ -1167,11 +1172,13 @@ export function compareWithBlueprint(
   const specItems = [...(blueprint.items ?? [])].sort((left, right) => left.number - right.number);
   if (specItems.length > 0) {
     const actualItems = collectPositionedItems(sections);
+    const numbers = canonicalQuestionNumbers(blueprint, form.items, form.slotIndices);
+    const byNumber = new Map(actualItems.map((actual, i) => [numbers?.get(actual.item.id) ?? i + 1, actual]));
     const pointNames = new Map(
       blueprint.knowledgePoints.map((point) => [point.id, point.name] as const),
     );
     for (const spec of specItems) {
-      const actual = actualItems[spec.number - 1];
+      const actual = byNumber.get(spec.number);
       if (actual === undefined) {
         itemMismatches.push({
           number: spec.number,
