@@ -12,8 +12,9 @@ import type { LlmReasoningEffort } from "@intentform/schema";
 
 import { DEFAULT_IDLE_TIMEOUT_MS } from "./config.ts";
 import { LlmError, redactSecrets, truncate } from "./errors.ts";
-import { asRecord, readArray, readNumber, readString, tryParseJson } from "./json.ts";
+import { asRecord, readArray, readString, tryParseJson } from "./json.ts";
 import { LineSplitter } from "./line-splitter.ts";
+import { parseUpstreamUsage } from "./usage.ts";
 
 export interface ChatMessage {
   readonly role: "system" | "user" | "assistant";
@@ -23,6 +24,10 @@ export interface ChatMessage {
 export interface TokenUsage {
   readonly promptTokens: number;
   readonly completionTokens: number;
+  /** 推理 token 数；已包含在 completionTokens 中，不重复加到总量。 */
+  readonly reasoningTokens?: number;
+  /** 命中缓存的 prompt token 数；已包含在 promptTokens 中，不重复加到总量。 */
+  readonly cachedTokens?: number;
 }
 
 /** 上游事件：`thinking` 与 `field` 的分流就发生在这一层，不是靠猜 payload。 */
@@ -347,25 +352,12 @@ export function parseUpstreamFrame(payload: string): ParsedFrame {
     }
   }
 
-  const usage = asRecord(record["usage"]);
+  const usage = parseUpstreamUsage(record["usage"]);
   if (usage !== undefined) {
-    const promptTokens = readNumber(usage, "prompt_tokens") ?? 0;
-    const completionTokens = readNumber(usage, "completion_tokens") ?? 0;
-    events.push({
-      kind: "usage",
-      usage: {
-        promptTokens: toTokenCount(promptTokens),
-        completionTokens: toTokenCount(completionTokens),
-      },
-    });
+    events.push({ kind: "usage", usage });
   }
 
   return events.length === 0 ? { kind: "empty" } : { kind: "events", events };
-}
-
-function toTokenCount(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return Math.max(0, Math.trunc(value));
 }
 
 /** 把上游 SSE 行组装成帧：`data:` 可以多行，空行分发，注释行（心跳）忽略。 */
