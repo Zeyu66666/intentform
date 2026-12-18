@@ -53,6 +53,7 @@ it("改动销量数据、进价、固定支出与销量下界后按新数值重�
 it("线性销量题放宽候选、非整数、目标不足或条件不可解析时不报捷径", () => {
   expect(shortcutFindings(task(q07.replace("日销量不低于25件", "日销量不低于10件"), "advanced"))).toEqual([]);
   expect(shortcutFindings(task(q07.replace("售价只能取整数元", "").replace("最大的整数售价", "最大的售价"), "advanced"))).toEqual([]);
+  expect(shortcutFindings({...task(q07),material:"本节共 2 题，共 16 分。另有运费"})).toEqual([]);
   expect(shortcutFindings(task(q07+"不得枚举。", "advanced"))).toEqual([]);
   expect(shortcutFindings(task(q07, "standard"))).toEqual([]);
   expect(shortcutFindings(task(q07.replace("售价为12元/件时，日销量28件", "售价为12元/件时，日销量为 $t$ 件"), "advanced"))).toEqual([]);

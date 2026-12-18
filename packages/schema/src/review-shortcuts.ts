@@ -100,10 +100,15 @@ function linearShortcut(s: string): ReviewFinding | undefined {
   };
 }
 
+export function hasSharedConditions(task: ReviewTask): boolean {
+  const text = task.material?.trim();
+  return !!text && !/^本节共\s*\d+\s*题[，,]\s*共\s*\d+\s*分[。.]?$/u.test(text);
+}
+
 export function shortcutFindings(task: ReviewTask): readonly ReviewFinding[] {
   const level = task.target?.difficulty;
   if (level !== "comprehensive" && level !== "advanced") return [];
-  if (task.material?.trim() || task.hasFigure || task.item.image) return [];
+  if (hasSharedConditions(task) || task.hasFigure || task.item.image) return [];
   const s = compact(task.item.title);
   if (/折扣|阶梯|分段|优惠|补贴|提成|税|运费|不得枚举|禁止枚举|不能枚举|非整数|必须用|要求用|不等于/u.test(s)) return [];
   const finding = linearShortcut(s);

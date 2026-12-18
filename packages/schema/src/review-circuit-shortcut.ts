@@ -1,3 +1,4 @@
+import { hasSharedConditions } from "./review-shortcuts.ts";
 import type { ReviewFinding, ReviewTask } from "./independent-review.ts";
 
 function plain(text: string): string {
@@ -47,7 +48,7 @@ function asksAbsolute(text: string): boolean {
 export function circuitShortcutFindings(task: ReviewTask): readonly ReviewFinding[] {
   const target = task.target;
   if (!target || (target.difficulty !== "comprehensive" && target.difficulty !== "advanced")) return [];
-  if (task.material?.trim() || task.hasFigure || task.item.image || /如图|图示|图中|见图|图所示|电路图/u.test(task.item.title)) return [];
+  if (hasSharedConditions(task) || task.hasFigure || task.item.image || /如图|图示|图中|见图|图所示|电路图/u.test(task.item.title)) return [];
   const text = plain(task.item.title);
   if (EXPLANATION.test(text) || TARGET_EXPLANATION.test(`${target.action} ${target.rubric ?? ""}`)) return [];
   if (!/线圈/u.test(text) || !/(?:磁通量|磁感应强度|磁场)/u.test(text) || !HEAT.test(text)) return [];
