@@ -28,7 +28,7 @@ const SPEC: Readonly<Record<DifficultyLevel, string>> = {
 const UNKNOWN_TARGET_SPEC = "保留原题型、分值、知识点、作答方式及既定考查规格，保持原定难度。";
 const SHORTCUT: Readonly<Record<ShortcutCategory, string>> = {
   "cross-question": "堵住借其他题目的条件或结论直接作答的捷径，重新设计设问，避免泄露答案。",
-  "method-hint": "堵住照小问顺序直接套公式的捷径，删除解法步骤提示，让学生自己决定方法顺序。",
+  "method-hint": "保留必要条件，移除题干预设的解法、分类位置和中间步骤，让学生自己决定方法顺序。",
   "skipped-conditions": "堵住只代特殊值或套公式跳过条件的捷径，调整设问使关键条件都参与推理。",
   "special-case": "堵住凭特殊图形直接判定而跳过一般论证的捷径，调整条件使分类讨论或证明不可省略。",
   "heat-ratio": "改变所求量，让电路连接和阻值确实影响结果，避免同一电阻的公共因子在比值中全部约去。",
@@ -44,6 +44,7 @@ function categoryOf(issue: Pick<QuizIssue, "kind" | "evidence">): ShortcutCatego
       /^本题题干可能提示第 \d+ 题的答案，请核对是否泄露关键结论$/u.test(issue.evidence)) {
     return "cross-question";
   }
+  if (issue.evidence.startsWith("题干以“")) return "method-hint";
   if (issue.evidence.startsWith("固定电阻网络中，")) return "heat-ratio";
   if (issue.evidence.startsWith("由两组售价、销量数据得日销量")) return "enumeration";
   switch (issue.evidence) {
