@@ -6,10 +6,12 @@ import { resolveLlmRuntimeConfig } from "./config.ts";
 import { LlmError } from "./errors.ts";
 import { generateForm } from "./generate.ts";
 import {
+  buildBatchMessages,
   planBlueprintBatches,
   resolveBatchLineTarget,
   shouldUseParallelBatches,
 } from "./generate-batches.ts";
+import { buildSystemPrompt } from "./prompt.ts";
 import type { DeltaSource, SourceDelta, StreamInput } from "./sources.ts";
 
 function buildGaokaoBlueprint19(): FormBlueprint {
@@ -80,6 +82,39 @@ function buildGaokaoBlueprint19(): FormBlueprint {
     ],
     difficultyMix: { basic: 4, standard: 8, comprehensive: 3, advanced: 4 },
     items,
+  };
+}
+
+function buildPhysicsPilotBlueprint(): FormBlueprint {
+  return {
+    title: "高三物理电磁感应单元测验",
+    kind: "quiz",
+    sections: [
+      { title: "单选题", count: 4 },
+      { title: "填空题", count: 2 },
+      { title: "解答题", count: 2 },
+    ],
+    totalCount: 8,
+    totalScore: 40,
+    typeMix: { single: 4, fill: 2, short: 2 },
+    knowledgePoints: [
+      { id: "kp_flux", name: "磁通量和法拉第定律" },
+      { id: "kp_lenz", name: "楞次定律" },
+      { id: "kp_circuit", name: "感应电路" },
+      { id: "kp_energy", name: "能量与实验" },
+    ],
+    difficultyMix: { basic: 2, standard: 2, comprehensive: 2, advanced: 2 },
+    styleNotes: "说明单位、观察方向与必要的连接关系。简答逐问列出评分要点。",
+    items: [
+      { number: 1, section: 1, score: 4, type: "single", knowledgePoint: "kp_flux", difficulty: "basic", action: "直接判断穿过单匝线圈的磁通量大小" },
+      { number: 2, section: 1, score: 4, type: "single", knowledgePoint: "kp_lenz", difficulty: "basic", action: "依据磁场增减判断感应磁场方向" },
+      { number: 3, section: 1, score: 4, type: "single", knowledgePoint: "kp_lenz", difficulty: "standard", action: "找出解释磁体靠近闭合线圈的一处推理错误", material: "给出有编号的原推理和磁极方位" },
+      { number: 4, section: 1, score: 4, type: "single", knowledgePoint: "kp_circuit", difficulty: "comprehensive", action: "结合导体运动方向和回路连接判断电流的方向与大小" },
+      { number: 5, section: 2, score: 4, type: "fill", knowledgePoint: "kp_flux", difficulty: "standard", action: "计算指定时段的平均感应电动势大小", material: "列明每个时刻单匝磁通量与匝数，空后印单位" },
+      { number: 6, section: 2, score: 4, type: "fill", knowledgePoint: "kp_energy", difficulty: "comprehensive", action: "结合电阻分配和时间变化求焦耳热之比", material: "给出完整分段数据，填最简正整数比" },
+      { number: 7, section: 3, score: 8, type: "short", knowledgePoint: "kp_circuit", difficulty: "advanced", action: "利用导轨棒的运动限制独立判断临界状态并验证其可达性", material: "装置、闭合回路、力和边界以文字给出，不列求解流程", rubric: "建立物理关系2分，找出临界条件3分，验证可达性与单位3分" },
+      { number: 8, section: 3, score: 8, type: "short", knowledgePoint: "kp_energy", difficulty: "advanced", action: "用实验数据建立功率与速度的关系并论证适用条件", material: "给出多组独立的恒速记录与两种待检验的物理解释", rubric: "建立关系3分，用数据辨别两种模型3分，论证适用条件2分" },
+    ],
   };
 }
 
@@ -587,6 +622,193 @@ it("八题实卷中将两道长解答分开，仍保留全部槽位并服从并�
   expect(plan?.batches.flatMap(b => b.entries.map(e => e.spec.number))).toEqual([1,2,3,4,5,6,7,8]);
   expect(planBlueprintBatches(bp, 2)?.batches).toHaveLength(2);
   expect(planBlueprintBatches(bp, 1)).toBeNull();
+});
+
+describe("P115 · 批次结构错误重试反馈", () => {
+  it("重试只带剩余 q07 的结构自检、小问保护和有界反馈；初始提示及旧版系统提示保持不变", () => {
+    const blueprint = buildPhysicsPilotBlueprint();
+    const plan = planBlueprintBatches(blueprint);
+    expect(plan).not.toBeNull();
+    const batches = plan?.batches ?? [];
+    expect(batches.map((batch) => batch.entries.map((entry) => entry.spec.number))).toEqual([
+      [1, 2, 3, 4],
+      [5, 6, 7],
+      [8],
+    ]);
+    const batch = batches[1]!;
+    const allEntries = batches.flatMap((entryBatch) => entryBatch.entries);
+    const q07 = batch.entries.filter((entry) => entry.spec.number === 7);
+    const common = {
+      requirement: "物理电磁感应测验",
+      blueprint,
+      entries: q07,
+      batchIndex: batch.batchIndex,
+      totalBatches: batches.length,
+      allEntries,
+      existingTitles: ["第 5 题：已通过的题干", "第 6 题：已通过的题干"],
+    } as const;
+    const longFeedback = `q07: bloom: Invalid enum value；${"重复说明".repeat(400)}`;
+    const retried = buildBatchMessages({
+      ...common,
+      promptVersion: "generate.v12",
+      retryFeedback: longFeedback,
+    });
+    const user = retried[1]?.content ?? "";
+
+    expect(retried[0]?.content).toBe(buildSystemPrompt("generate.v12", "items"));
+    expect(user).toContain("【本轮定向重试（只补下列未落位题）】");
+    expect(user).toContain("E_SCHEMA_SHAPE");
+    expect(user).toContain("已落位的题不得重出，也不要复述已有题干、材料或上次输出");
+    expect(user).toContain("必须保留原题全部小问");
+    expect(user).toContain("不得合并、删减或把多问压成单问");
+    expect(user).toContain("只压缩重复叙述和冗长推导");
+    expect(user).toContain("short 行：");
+    expect(user).toContain("不得写 answer");
+    expect(user).not.toContain("single 行：");
+    expect(user).toContain("action、material、rubric");
+    expect(user).toContain("第 7 题→q07（short）");
+    expect(user).toContain("物理电磁感应测验");
+    expect(user).toContain("命题风格备注");
+    expect(user).toContain("逐题 difficulty 是单题硬约束");
+    expect(user).toContain("验证可达性与单位3分");
+
+    const specMatch = /<<<BATCH_SPECS\n([\s\S]*?)\nBATCH_SPECS>>>/u.exec(user);
+    const specs = JSON.parse(specMatch?.[1] ?? "[]") as readonly { readonly number: number }[];
+    expect(specs.map((spec) => spec.number)).toEqual([7]);
+    const feedbackMatch = /<<<RETRY_FEEDBACK\n([\s\S]*?)\nRETRY_FEEDBACK>>>/u.exec(user);
+    const payload = JSON.parse(feedbackMatch?.[1] ?? "{}") as { readonly feedback?: string };
+    expect(payload.feedback).toContain("q07:");
+    expect(payload.feedback).toContain("反馈过长已截短");
+    expect((payload.feedback ?? "").length).toBeLessThan(1400);
+    expect(user).not.toContain("重复说明".repeat(400));
+
+    for (const promptVersion of ["generate.v11", "generate.v12"] as const) {
+      const initial = buildBatchMessages({ ...common, promptVersion });
+      expect(initial[0]?.content).toBe(buildSystemPrompt(promptVersion, "items"));
+      expect(initial[1]?.content).not.toContain("【本轮定向重试");
+      expect(initial[1]?.content).toContain("<<<BATCH_SPECS");
+      const oldVersionRetry = buildBatchMessages({
+        ...common,
+        promptVersion,
+        retryFeedback: "q07: bloom: Invalid enum value",
+      });
+      expect(oldVersionRetry[0]?.content).toBe(buildSystemPrompt(promptVersion, "items"));
+      expect(oldVersionRetry[1]?.content).toContain("【本轮定向重试");
+    }
+  });
+
+  it("路由失败反馈带结构码与可执行修复要求，不把长原文或超长异常 id 灌入重试提示", () => {
+    const plan = planBlueprintBatches(buildPhysicsPilotBlueprint());
+    expect(plan).not.toBeNull();
+    const batch = plan!.batches[1]!;
+    const batchEntryById = new Map(batch.entries.map((entry) => [entry.recommendedId, entry] as const));
+    const allReservedIds = new Set(
+      plan!.batches.flatMap((entryBatch) => entryBatch.entries.map((entry) => entry.recommendedId)),
+    );
+    const routeOptions = {
+      remainingEntries: batch.entries,
+      batchEntryById,
+      filledSlots: new Set<number>(),
+      allReservedIds,
+    } as const;
+
+    const truncated = resolveBatchLineTarget(
+      `{"type":"short","id":"q07","title":"${"超长原文".repeat(300)}未闭合`,
+      routeOptions,
+    );
+    expect(truncated.kind).toBe("rejected");
+    if (truncated.kind === "rejected") {
+      expect(truncated.entry?.recommendedId).toBe("q07");
+      expect(truncated.reason).toContain("E_SCHEMA_SHAPE");
+      expect(truncated.reason).toContain("q07");
+      expect(truncated.reason).toContain("单行且括号与引号闭合");
+      expect(truncated.reason).not.toContain("超长原文");
+    }
+
+    const nonObject = resolveBatchLineTarget("[1,2]", routeOptions);
+    expect(nonObject.kind).toBe("rejected");
+    if (nonObject.kind === "rejected") {
+      expect(nonObject.reason).toContain("E_SCHEMA_SHAPE");
+      expect(nonObject.reason).toContain("不是 JSON 对象");
+    }
+
+    const hugeId = `q99_${"超".repeat(300)}`;
+    const unknown = resolveBatchLineTarget(
+      JSON.stringify({ type: "short", id: hugeId, title: "错 id" }),
+      routeOptions,
+    );
+    expect(unknown.kind).toBe("rejected");
+    if (unknown.kind === "rejected") {
+      expect(unknown.reason).toContain("E_SCHEMA_SHAPE");
+      expect(unknown.reason).toContain("…");
+      expect(unknown.reason).not.toContain(hugeId);
+      expect(unknown.reason.length).toBeLessThan(500);
+    }
+  });
+
+  it("q07 首轮结构校验失败后仅带定向反馈重试 q07，保留已落位 q08 并在修复后 done", async () => {
+    const blueprint = buildPhysicsPilotBlueprint();
+    const config = resolveLlmRuntimeConfig("mock", {}, {});
+    let q07Attempts = 0;
+    const q07Prompts: string[] = [];
+    const attemptSpecsByQ07: number[][] = [];
+
+    const source: DeltaSource = {
+      label: "live",
+      async *stream(input: StreamInput): AsyncGenerator<SourceDelta, void, undefined> {
+        const specs = extractBatchSpecs(input);
+        const userText = input.messages?.find((message) => message.role === "user")?.content ?? "";
+        if (specs.some((spec) => spec.number === 7)) {
+          q07Attempts += 1;
+          q07Prompts.push(userText);
+          attemptSpecsByQ07.push(specs.map((spec) => spec.number));
+          for (const spec of specs) {
+            if (spec.number === 7 && q07Attempts === 1) {
+              const badLine = {
+                ...(JSON.parse(makeItemLine(spec)) as Record<string, unknown>),
+                bloom: "invalid_bloom",
+                title: `第 7 题：${"很长的旧原文".repeat(200)}，保留全部小问`,
+              };
+              yield { kind: "content", delta: `${JSON.stringify(badLine)}\n`, tMs: 1 };
+              continue;
+            }
+            yield { kind: "content", delta: `${makeItemLine(spec)}\n`, tMs: 2 };
+          }
+          return;
+        }
+        for (const spec of specs) {
+          yield { kind: "content", delta: `${makeItemLine(spec)}\n`, tMs: 2 };
+        }
+      },
+    };
+
+    const events: SseEventBody[] = [];
+    for await (const event of generateForm({ config, source }, { requirement: "物理电磁感应测验", blueprint })) {
+      events.push(event);
+    }
+
+    expect(q07Attempts).toBe(2);
+    expect(attemptSpecsByQ07).toEqual([[5, 6, 7], [7]]);
+    expect(q07Prompts[0]).not.toContain("【本轮定向重试");
+    const retryPrompt = q07Prompts[1] ?? "";
+    expect(retryPrompt).toContain("【本轮定向重试（只补下列未落位题）】");
+    expect(retryPrompt).toContain("E_SCHEMA_SHAPE");
+    expect(retryPrompt).toContain("short 行：");
+    expect(retryPrompt).toContain("必须保留原题全部小问");
+    expect(retryPrompt).toContain("已落位的题不得重出");
+    expect(retryPrompt).not.toContain("single 行：");
+    expect(retryPrompt).not.toContain("很长的旧原文".repeat(20));
+    const feedbackMatch = /<<<RETRY_FEEDBACK\n([\s\S]*?)\nRETRY_FEEDBACK>>>/u.exec(retryPrompt);
+    const payload = JSON.parse(feedbackMatch?.[1] ?? "{}") as { readonly feedback?: string };
+    expect(payload.feedback).toContain("q07:");
+    expect(payload.feedback).toContain("bloom");
+    expect(events.at(-1)).toMatchObject({ type: "done", stats: { fields: 11, errors: 0 } });
+    const ids = events.flatMap((event) =>
+      event.type === "field" ? [event.node.id] : [],
+    );
+    expect(ids.filter((id) => id === "q07")).toHaveLength(1);
+    expect(ids.filter((id) => id === "q08")).toHaveLength(1);
+  });
 });
 
 it("长度截断前最后一题恰好闭合但无换行，重试仅补未落位题", async () => {
