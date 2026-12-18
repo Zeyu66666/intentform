@@ -1,4 +1,6 @@
 import { auditRubric } from "./rubric.ts";
+import { makeReviewTasks, type IndependentReviewRow, type ReviewFinding } from "./independent-review.ts";
+import { reviewLocally } from "./review-local.ts";
 import { materialRequiresFigure, stemReferencesFigure, type BlueprintItemBinding } from "./blueprint.ts";
 import { assertNever, LIMITS } from "./constants.ts";
 import { compareExplicitFill } from "./fill-comparison.ts";
@@ -9,6 +11,7 @@ import type { FormItem, FormSchema } from "./types.ts";
 
 /** 审题只向教师提供可核查的证据，不代替独立解题或更改已有发布门禁。 */
 export type QuizIssueKind =
+  | ReviewFinding["kind"]
   | "duplicateStem" | "repeatedFunction" | "duplicateChoice" | "multiCredit"
   | "multiCount" | "blankCount" | "answerExample" | "longFill" | "fillMode"
   | "formatConflict" | "strictNumeric" | "missingFigure" | "missingTable" | "rubricTotal"
@@ -22,6 +25,7 @@ export interface QuizIssue {
   readonly correction: string;
 }
 export interface QuizReviewOptions {
+  readonly independent?: readonly IndependentReviewRow[];
   readonly bindings?: ReadonlyMap<string, BlueprintItemBinding>;
   readonly figures?: ReadonlySet<string>;
 }
@@ -228,6 +232,14 @@ export function reviewQuizItems(
       default: assertNever(item);
     }
     if (issues.length) results.set(item.id, issues);
+  }
+  const local = reviewLocally(makeReviewTasks(items,options.bindings,options.figures));
+  for (const row of [...local,...(options.independent ?? [])]) {
+    const current = [...(results.get(row.itemId) ?? [])];
+    for (const finding of row.findings) {
+      if (!current.some(issue=>issue.kind===finding.kind && issue.evidence===finding.evidence)) current.push(finding);
+    }
+    if (current.length) results.set(row.itemId,current);
   }
   return results;
 }

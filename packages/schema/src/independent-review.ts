@@ -36,7 +36,7 @@ export const independentReviewRequestSchema = z.object({
         new Set(item.options.map(o => o.id)).size !== item.options.length) {
       ctx.addIssue({code:"custom", message:"请先修复重复的选项标识"});
     }
-    if (item.type !== "short" && item.answer != null) {
+    if (item.type !== "short" && item.answer !== undefined) {
       const answers = typeof item.answer === "string" ? [item.answer] : Array.isArray(item.answer) ? item.answer : [];
       if (answers.length > LIMITS.reviewAnswersMax || answers.some(a => a.length > LIMITS.titleMax)) {
         ctx.addIssue({code:"custom", message:"答案过长，请分题复核"});

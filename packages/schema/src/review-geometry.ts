@@ -61,12 +61,12 @@ function tangentPath(input:string, right:string, hyp:string, sides:ReadonlyMap<s
   const far = line.replace(right,"");
   if (!hyp.includes(far)) return undefined;
   const a = hyp.replace(far,"");
-  if ([...circle.slice(1,4)].sort().join("") !== [a,p,right].sort().join("")) return undefined;
+  if (circle.slice(1,4).sort().join("") !== [a,p,right].sort().join("")) return undefined;
   const ask = input.split("求").at(-1) ?? "";
   if ((!ask.includes(a+p) && !ask.includes(p+a)) || /另求|再求|面积|轨迹|范围|不存在|延长线/u.test(ask)) return undefined;
-  const triangles = [...input.matchAll(/(?:\\triangle|△|三角形)([A-Z]{3})/gu)]
-    .map(m => [...m[1]!].sort().join(""));
-  if (!triangles.includes([a,p,right].sort().join("")) || !triangles.includes([a,far,right].sort().join(""))) return undefined;
+  const triangles = new Set([...input.matchAll(/(?:\\triangle|△|三角形)([A-Z]{3})/gu)]
+    .map(m => [...m[1]!].sort().join("")));
+  if (!triangles.has([a,p,right].sort().join("")) || !triangles.has([a,far,right].sort().join(""))) return undefined;
   const leg = sides.get(edge(a,right)), base = sides.get(hyp);
   if (!leg || !base || leg >= base) return undefined;
   const result = leg*leg/base;
