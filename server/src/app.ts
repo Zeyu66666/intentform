@@ -29,6 +29,7 @@ import {
 } from "./figure-route.ts";
 import { handleRewriteExplanation } from "./explain-route.ts";
 import { handleRegenerateItems } from "./regenerate-route.ts";
+import { handleIndependentReview } from "./independent-review-route.ts";
 import { checkCsrf, corsHeadersFor } from "./csrf.ts";
 import type { Db } from "./db/index.ts";
 import { isMutatingMethod, type ServerEnv } from "./env.ts";
@@ -105,6 +106,10 @@ export const ROUTES: readonly RouteDef[] = [
     pattern: "/api/items/regenerate",
     handler: handleRegenerateItems,
     rateLimit: { name: "regenerate-items", limitPerWindow: (env) => env.rateGeneratePerMin },
+  },
+  {
+    method: "POST", pattern: "/api/items/review", handler: handleIndependentReview,
+    rateLimit: { name: "review-items", limitPerWindow: (env) => env.rateGeneratePerMin },
   },
   // #5：生成后自动免落库学科配图预览（须登录教师、零答案泄漏、受队列与限流保护）。
   {

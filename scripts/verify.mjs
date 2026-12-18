@@ -4596,6 +4596,20 @@ async function vc32Regenerate(request, { cookie }) {
   must((await ask({ mode: "missing", missingNumbers: [3] })).status === 400, "越界题号应拒绝");
 }
 
+async function vc34IndependentReview(request, {cookie}) {
+  const item = {id:"algebra",type:"fill",title:"抛物线 y=x²+bx+c 经过点 (1,0)，两根距离为 4，则 b+c=____。",answer:["-1"]};
+  const target = {difficulty:"advanced",action:"讨论两根位置"};
+  const json = {kind:"quiz",mode:"local",tasks:[{number:1,item,target}]};
+  const path = "/api/items/review";
+  must((await request("POST",path,{json})).status===401,"未登录用户不应看到审题结果");
+  const out = await request("POST",path,{json,cookie});
+  const row = out.json?.rows?.[0];
+  must(out.status===200 && out.json.calls===0 && row?.target==="advanced" && row.level==="basic" &&
+    row.solution.includes("-1") && row.findings.some(f=>f.kind==="bypass"),"代点捷径和难度偏差未呈现");
+  const invalid = await request("POST",path,{cookie,json:{...json,submissions:[]}});
+  must(invalid.status===400,"审题接口不应接收答卷");
+}
+
 async function vc33Redraw(request, ctx) {
   const { path, versionId } = await createClassExercise(request, ctx);
   const shared = {
@@ -4659,6 +4673,7 @@ const CHECKS = [
   ["VC31 中文教师表头、真实作答、待批分和原格式兼容", inClassroom(vc31TeacherExport)],
   ["VC32 保持题号、分值、考点的单题换题与指定位置补题", inClassroom(vc32Regenerate)],
   ["VC33 配图与重绘均隐藏所求特征、图例和答案标注", inClassroom(vc33Redraw)],
+  ["VC34 教师独立审题发现捷径、核对难度并隔离答卷", inClassroom(vc34IndependentReview)],
 ];
 
 async function main() {
