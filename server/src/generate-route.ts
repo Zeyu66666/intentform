@@ -14,11 +14,13 @@
  * - 探索性日志走注入的 logger，且带 secrets 打码。
  */
 
+import { createPaperHistory } from "./paper-history.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import {
   SseEventWriter,
   generateForm,
+  promptMajor,
   resolveLlmRuntimeConfig,
   silentLogger,
   writeGeneration,
@@ -29,6 +31,7 @@ import {
   CLARIFY_ANSWER_MAX_CHARS,
   CLARIFY_SLOTS,
   LIMITS,
+  inferFormKind,
   clarificationSchema,
   parseBlueprint,
   type FormBlueprint,
@@ -45,6 +48,7 @@ export const MAX_REQUEST_BYTES = 256 * 1024;
 export const GENERATE_PATH = "/api/generate";
 
 export interface GenerateRouteOptions {
+  readonly sessionSecret?: string;
   readonly env?: NodeJS.ProcessEnv;
   readonly llmMode?: LlmMode;
   readonly config?: LlmRuntimeConfig;
@@ -260,6 +264,7 @@ export interface GenerateHandler {
 }
 
 export function createGenerateHandler(options: GenerateRouteOptions = {}): GenerateHandler {
+  const history = options.sessionSecret ? createPaperHistory(options.sessionSecret) : undefined;
   const logger = options.logger ?? silentLogger;
   const env = options.env ?? process.env;
   const initialConfig =
@@ -297,6 +302,10 @@ export function createGenerateHandler(options: GenerateRouteOptions = {}): Gener
 
     if (res.writableEnded || res.destroyed) return;
     const config = options.getConfig?.() ?? initialConfig;
+    const { blueprint, composedRequirement, kind } = parsed.request;
+    const variation = config.mode === "live" && promptMajor(config.promptVersion) >= 14 &&
+      (kind ?? blueprint?.kind ?? inferFormKind(composedRequirement)) === "quiz"
+      ? history?.(req.headers.cookie, composedRequirement, blueprint) : undefined;
 
     // 客户端断开（curl Ctrl-C / 浏览器关闭标签）→ 取消上游，别空转到超时。
     const controller = new AbortController();
@@ -344,6 +353,7 @@ export function createGenerateHandler(options: GenerateRouteOptions = {}): Gener
           { config, logger },
           {
             requirement: parsed.request.composedRequirement,
+            ...(variation ? { variation } : {}),
             clarifyNote: parsed.request.clarifyNote,
             ...(parsed.request.blueprint === undefined
               ? {}

@@ -141,14 +141,15 @@ export function startServer(env: NodeJS.ProcessEnv = process.env): ReturnType<ty
       verbose: env["LLM_LOG_VERBOSE"] === "1",
     });
   };
+  const serverEnv: ServerEnv = readServerEnv(env);
   const generateRoute = createGenerateHandler({
+    sessionSecret: serverEnv.sessionSecret,
     config: llmConfig,
     getConfig: () => llmRuntime.config,
     logger: log,
   });
 
   // I4 持久层：数据库打开即完成幂等迁移，句柄跟着这条连接活。
-  const serverEnv: ServerEnv = readServerEnv(env);
   const production = isProductionEnvironment(serverEnv.rawEnv);
   const db = openDatabase(serverEnv.databasePath);
   // 限流器在 `main.ts` 建、同时交给 API 应用和 `/api/generate`：两条写路径共用

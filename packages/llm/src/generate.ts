@@ -51,6 +51,7 @@ import {
   noopRepairHook,
 } from "./repair.ts";
 import type { FailedLine, RepairHook } from "./repair.ts";
+import { diversityInstruction } from "./paper-diversity.ts";
 import { buildMessages, promptMajor } from "./prompt.ts";
 import { replayKey } from "./replay-key.ts";
 import {
@@ -97,6 +98,12 @@ export function placeholderVersionId(requirement: string, model: string): string
 export { inferFormKind };
 
 export interface GenerateOptions {
+  /** 服务端为当前教师建立的短期避重上下文，不接受客户端自填指令。 */
+  readonly variation?: {
+    readonly variant: number;
+    readonly profile: readonly string[];
+    readonly finish: (titles: readonly string[]) => readonly number[];
+  };
   readonly requirement: string;
   readonly signal?: AbortSignal;
   readonly kind?: FormKind;
@@ -404,6 +411,9 @@ export async function* generateForm(
 
   const major = promptMajor(deps.config.promptVersion);
   const v14 = major >= 14 && source.label === "live" && kind === "quiz";
+  const variation = v14 ? options.variation : undefined;
+  const diversity = variation && (variation.variant > 0 || variation.profile.length)
+    ? diversityInstruction(variation.profile, variation.variant) : "";
   const protect = v14 && requiresFullReasoning(requirement + "\n" + (options.blueprint?.styleNotes ?? ""));
   const allLow = v14 && basePlan?.batches.every(({entries}) =>
     batchPolicy(deps.config, entries, 1, false, true).reducedBatch);
@@ -577,6 +587,7 @@ export async function* generateForm(
             ...(producedTitles.length === 0 ? {} : { existingTitles: producedTitles }),
             ...(retryFeedback === undefined ? {} : { retryFeedback }),
           });
+          const instruction = [policy.instruction, diversity].filter(Boolean).join("\n");
           const batchSplitter = new LineSplitter();
           const attemptIssues: string[] = [];
 
@@ -634,8 +645,8 @@ export async function* generateForm(
               ...streamInput,
               reasoningEffort: policy.reasoningEffort,
               ...(policy.disableThinking ? { disableThinking: true } : {}),
-              messages: policy.instruction ? batchMessages.map(message=>message.role==="system"
-                ? {...message,content:message.content+"\n"+policy.instruction} : message) : batchMessages,
+              messages: instruction ? batchMessages.map(message=>message.role==="system"
+                ? {...message,content:message.content+"\n"+instruction} : message) : batchMessages,
               signal: batchController.signal,
             })) {
               if (delta.kind === "meta") continue;
@@ -767,11 +778,13 @@ export async function* generateForm(
           ? batchPolicy(deps.config, bp.items.map((spec, i) => ({ spec, slotIndex: i,
             sectionTitle: bp.sections[spec.section - 1]?.title ?? "", recommendedId: String(spec.number),
           })), 1, false, true) : undefined;
-        const request = single?.reducedBatch ? {
-          ...streamInput, reasoningEffort: single.reasoningEffort,
-          ...(single.disableThinking ? { disableThinking: true } : {}),
+        const instruction = [single?.reducedBatch ? single.instruction : "", diversity].filter(Boolean).join("\n");
+        const request = instruction ? {
+          ...streamInput,
+          ...(single?.reducedBatch ? { reasoningEffort: single.reasoningEffort } : {}),
+          ...(single?.disableThinking ? { disableThinking: true } : {}),
           messages: buildMessages(requirement, deps.config.promptVersion, bp).map(message =>
-            message.role === "system" ? { ...message, content: message.content + "\n" + single.instruction } : message),
+            message.role === "system" ? { ...message, content: message.content + "\n" + instruction } : message),
         } : streamInput;
         for await (const delta of source.stream(request)) {
           if (delta.kind === "meta") {
@@ -1123,6 +1136,14 @@ export async function* generateForm(
       };
     }
 
+    if (variation && !options.signal?.aborted && failures.length === 0) {
+      const titles = fields.filter(field=>field.node.type!=="section").map(field=>field.node.title);
+      if (titles.length && (!options.blueprint || titles.length === options.blueprint.totalCount)) {
+        const repeated = variation.finish(titles);
+        if (repeated.length) yield { type:"thinking", kind:"summary",
+          delta:"第 "+repeated.join("、")+" 题与上一份同考点试卷的题干相同或仅数值不同，请核对是否需要换题。" };
+      }
+    }
     const totalMs = clock() - startedAt;
     yield usageEvent(totalMs);
     yield { type: "phase", phase: "done", ts: clock() };
