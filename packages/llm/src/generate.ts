@@ -18,8 +18,7 @@ import {
   compareWithBlueprint,
   formItemSchema,
   suggestLegacyFillModes,
-  fillInstructionsByBlank,
-  fillModeCorrection,
+  normalizeGeneratedFillModes,
   suggestFillModes,
   formatVerifySummary,
   inferFormKind,
@@ -183,11 +182,8 @@ export function reconcileGeneratedItemConsistency(
   if (major < 10 || !item.answer) return result;
   if (item.fillModes) {
     if (major < 11) return result;
-    // 只校正新题，不扩大已有模式。显式 text 以及历史录像保持原样。
-    const answers = item.answer;
-    const instructions = fillInstructionsByBlank(item.title, answers.length);
-    const fillModes = item.fillModes.map((mode, i) =>
-      fillModeCorrection(instructions[i] ?? item.title, answers[i] ?? "", mode)?.mode ?? mode);
+    // 只在生成入口按题面校正，保存后的教师设置和既有版本不重算。
+    const fillModes = normalizeGeneratedFillModes(item.title,item.answer,item.fillModes);
     if (fillModes.every((mode,i) => mode === item.fillModes?.[i])) return result;
     return { ...result, node:{ ...item, fillModes } };
   }
