@@ -11,6 +11,7 @@ import { useMemo, useRef, useState } from "react";
 
 import {
   resolveBlueprintItemBindings,
+  canonicalQuestionNumbers,
   makeReviewTasks,
   readableChoiceReason,
   reviewQuizItems,
@@ -146,6 +147,9 @@ export function PreviewPanel({
     return [...used, ...objectives.filter(point => !used.some(entry => entry.id === point.id))];
   }, [fields, objectives]);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const slotIndices = useMemo(() => fields.map(entry => entry.index), [fields]);
+  const numbers = useMemo(() => canonicalQuestionNumbers(blueprint, fields.map(entry => entry.node), slotIndices),
+    [blueprint,fields,slotIndices]);
   const effectiveDisputes = useMemo(
     () => disputes ?? extractDisputes(fields, errors, EMPTY_RESOLVED_IDS),
     [disputes, fields, errors],
@@ -161,8 +165,9 @@ export function PreviewPanel({
     return summarizeBlueprintDiff(
       blueprint,
       fields.map((entry) => entry.node),
+      slotIndices,
     );
-  }, [status, mode, blueprint, fields]);
+  }, [status, mode, blueprint, fields, slotIndices]);
   const showBackfillBar =
     mode === "edit" &&
     status !== "streaming" &&
@@ -177,9 +182,9 @@ export function PreviewPanel({
       resolveBlueprintItemBindings(
         fields.map((entry) => entry.node),
         blueprint,
-        { hasUnresolvedPositionGap },
+        { hasUnresolvedPositionGap, slotIndices },
       ),
-    [fields, blueprint, hasUnresolvedPositionGap],
+    [fields, blueprint, hasUnresolvedPositionGap, slotIndices],
   );
   const scrollRef = useRef<HTMLDivElement>(null);
   const visibleFigures = useMemo(() => {
@@ -202,11 +207,11 @@ export function PreviewPanel({
       if (entry.status === "ready" || entry.status === "loading") figures.add(id);
     }
     const items = fields.map(({node})=>node);
-    return {items,figures,tasks:makeReviewTasks(items,itemBindingById,figures)};
-  }, [mode, status, kind, blueprint, visibleFigures, fields, itemBindingById]);
+    return {items,figures,tasks:makeReviewTasks(items,itemBindingById,figures,numbers)};
+  }, [mode, status, kind, blueprint, visibleFigures, fields, itemBindingById, numbers]);
   const paper = usePaperReview(reviewContext?.tasks ?? [], onlineReview, "preview");
   const review = reviewContext && reviewQuizItems(reviewContext.items, {
-    bindings:itemBindingById, figures:reviewContext.figures, independent:paper.online,
+    bindings:itemBindingById, figures:reviewContext.figures, independent:paper.online, numbers,
   });
   const evidence = new Map(paper.rows.map(row=>[row.itemId,row]));
   const itemMismatchById = useMemo(() => {
@@ -263,7 +268,7 @@ export function PreviewPanel({
       <div className="max-h-[42%] shrink-0 overflow-y-auto" data-testid="preview-checks">
       {review && <PaperReviewBar paper={paper} onPick={id=>revealIssue(scrollRef.current,id)} />}
       {review && review.size > 0 && (
-        <ReviewIndex items={fields.map(entry => entry.node)} review={review}
+        <ReviewIndex items={fields.map(entry => entry.node)} review={review} numbers={numbers}
           onPick={id => revealIssue(scrollRef.current, id)} />
       )}
       {blueprintDiff === null ? null : (

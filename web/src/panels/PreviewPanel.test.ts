@@ -63,6 +63,27 @@ function render(overrides: Partial<PreviewPanelProps> = {}): string {
 }
 
 describe("PreviewPanel", () => {
+  it("缺第 7 题时，逐题对账、审题清单和独立解答仍指向第 8 题", () => {
+    const blueprint: FormBlueprint = {
+      title:"电磁感应",kind:"quiz",sections:[{title:"解答题",count:8}],totalCount:8,
+      typeMix:{short:8},totalScore:64,knowledgePoints:[{id:"ind",name:"电磁感应"}],
+      items:Array.from({length:8},(_,i)=>({number:i+1,section:1,type:"short",score:8,
+        difficulty:"advanced",knowledgePoint:"ind",action:"验证边界",material:"不可继承的实验数据"})),
+    };
+    const fields:FieldEntry[] = [{seq:1,index:0,node:{type:"section",title:"解答题",id:"sec"},tMs:0}];
+    for (const i of [1,2,3,4,5,6,8]) {
+      fields.push({seq:i+1,index:i,tMs:0,node:{id:"exercise_"+i,title:"实验记录 "+i,
+        required:true,type:"short",score:8,maxLength:300,knowledgePoint:"ind"}});
+    }
+    const html=render({fields,blueprint,status:"error",missingNumbers:[7],onBackfillMissing:()=>undefined});
+    expect(html).toContain("第 7 题未生成");
+    expect(html).toContain("尚缺第 7 题");
+    expect(html).toMatch(/review-jump-exercise_8[^>]*><span[^>]*>第 8 题/u);
+    expect(html).toMatch(/difficulty-jump-exercise_8[^>]*><span[^>]*>第 8 题/u);
+    expect(html).not.toMatch(/第 8 题未生成|不可继承的实验数据|目标压轴/u);
+    expect(render({fields,blueprint,status:"error",mode:"fill"})).not.toMatch(/未生成|review-jump|difficulty-jump/u);
+  });
+
   it("教师可按问题题目定位，学生、问卷和生成中隐藏审题提示", () => {
     const node: FormItem = {
       id: "q_rubric", type: "short", score: 8, required: true,

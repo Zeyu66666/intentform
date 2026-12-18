@@ -67,6 +67,7 @@ export function makeReviewTasks(
   items: readonly FormItem[],
   bindings: ReadonlyMap<string, BlueprintItemBinding> = new Map(),
   figures: ReadonlySet<string> = new Set(),
+  numbers?: ReadonlyMap<string, number>,
 ): readonly ReviewTask[] {
   const tasks: ReviewTask[] = [];
   let number = 0;
@@ -79,7 +80,7 @@ export function makeReviewTasks(
     const spec = binding?.matched && binding.spec.type === item.type &&
       binding.spec.knowledgePoint === item.knowledgePoint ? binding.spec : undefined;
     tasks.push({
-      number, item,
+      number:numbers?.get(item.id) ?? number, item,
       ...(section?.description?.trim() ? {material:section.description} : {}),
       ...(figures.has(item.id) || item.image || section?.image ? {hasFigure:true} : {}),
       ...(spec ? {target:{difficulty:spec.difficulty, action:spec.action, rubric:spec.rubric}} : {}),

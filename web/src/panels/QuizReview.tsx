@@ -69,7 +69,7 @@ const directChecks = new Set<QuizIssueKind>([
   "condition", "options", "answer", "rubric",
 ]);
 
-export function reviewRows(items: readonly FormItem[], review: Review): readonly {
+export function reviewRows(items: readonly FormItem[], review: Review, numbers?: ReadonlyMap<string,number>): readonly {
   readonly id: string; readonly ordinal: number; readonly count: number;
   readonly evidence: string; readonly direct: boolean;
 }[] {
@@ -78,19 +78,20 @@ export function reviewRows(items: readonly FormItem[], review: Review): readonly
     if (!issues?.length) return [];
     const direct = issues.find(issue => directChecks.has(issue.kind));
     return [{
-      id: item.id, ordinal: i+1, count: issues.length, direct: !!direct,
+      id: item.id, ordinal: numbers?.get(item.id) ?? i+1, count: issues.length, direct: !!direct,
       evidence: direct?.evidence ?? issues[0]?.evidence ?? "",
     }];
   }).sort((a,b) => Number(b.direct) - Number(a.direct));
 }
 
 /** 只在教师视角渲染。数值与结构检查优先，其余提示须结合教学意图判断。 */
-export function ReviewIndex({ items, review, onPick }: {
+export function ReviewIndex({ items, review, numbers, onPick }: {
   readonly items: readonly FormItem[];
   readonly review: Review;
+  readonly numbers?: ReadonlyMap<string,number> | undefined;
   readonly onPick: (id: string) => void;
 }): JSX.Element | null {
-  const rows = reviewRows(items, review);
+  const rows = reviewRows(items, review, numbers);
   if (!rows.length) return null;
   return (
     <details className="no-print shrink-0 border-b border-line bg-surface px-2 text-sm" data-testid="review-index">

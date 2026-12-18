@@ -25,6 +25,7 @@ export interface QuizIssue {
   readonly correction: string;
 }
 export interface QuizReviewOptions {
+  readonly numbers?: ReadonlyMap<string, number> | undefined;
   readonly independent?: readonly IndependentReviewRow[];
   readonly bindings?: ReadonlyMap<string, BlueprintItemBinding>;
   readonly figures?: ReadonlySet<string>;
@@ -156,6 +157,7 @@ export function reviewQuizItems(
   for (const item of items) {
     if (item.type === "section") { section=item; continue; }
     ordinal++;
+    const number = options.numbers?.get(item.id) ?? ordinal;
     if (item.type === "scale") continue;
     const binding = options.bindings?.get(item.id);
     const spec = binding?.matched ? binding.spec : undefined;
@@ -180,8 +182,8 @@ export function reviewQuizItems(
     } else if (formula && functions.has(formula)) {
       report("repeatedFunction", "与第 " + String(functions.get(formula)) + " 题使用相同二次函数", "若非共用材料，请更换函数并重算所有选项和答案");
     }
-    if (formula && !functions.has(formula)) functions.set(formula, ordinal);
-    if (prior === undefined) titles.set(stem, ordinal);
+    if (formula && !functions.has(formula)) functions.set(formula, number);
+    if (prior === undefined) titles.set(stem, number);
     const hasFigure = Boolean(item.image || section?.image) || options.figures?.has(item.id);
     const material = section?.description ?? "";
     if (!hasFigure && (stemReferencesFigure(item.title) || materialRequiresFigure(spec?.material))) {
@@ -235,7 +237,7 @@ export function reviewQuizItems(
     }
     if (issues.length) results.set(item.id, issues);
   }
-  const local = reviewLocally(makeReviewTasks(items,options.bindings,options.figures));
+  const local = reviewLocally(makeReviewTasks(items,options.bindings,options.figures,options.numbers));
   const online = new Map(options.independent?.map(row=>[row.itemId,row]));
   for (const row of local) {
     const match = online.get(row.itemId);
