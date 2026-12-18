@@ -131,7 +131,7 @@ function parseVerifySummary(output) {
 
 // 浏览器记录单独生成。指标同步只读取已通过的逐步结果，不把脚本里的步骤数当成实测。
 function browserStepCount() {
-  const report = JSON.parse(readFileSync(join(ROOT, "docs/evidence/browser-20261215.json"), "utf8"));
+  const report = JSON.parse(readFileSync(join(ROOT, "docs/evidence/browser-20261218.json"), "utf8"));
   return checkBrowserReport(report);
 }
 

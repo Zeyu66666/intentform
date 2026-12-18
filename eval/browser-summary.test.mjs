@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { browserSummary, checkBrowserReport } from "../scripts/browser-summary.mjs";
 
 function published() {
-  return JSON.parse(readFileSync(new URL("../docs/evidence/browser-20261215.json", import.meta.url), "utf8"));
+  return JSON.parse(readFileSync(new URL("../docs/evidence/browser-20261218.json", import.meta.url), "utf8"));
 }
 
 describe("浏览器验收公开记录", () => {
