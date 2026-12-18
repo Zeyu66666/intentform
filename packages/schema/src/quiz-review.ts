@@ -151,9 +151,10 @@ export function reviewQuizItems(
   const results = new Map<string, readonly QuizIssue[]>();
   const titles = new Map<string, number>();
   const functions = new Map<string, number>();
+  let section: Extract<FormItem,{type:"section"}> | undefined;
   let ordinal = 0;
   for (const item of items) {
-    if (item.type === "section") continue;
+    if (item.type === "section") { section=item; continue; }
     ordinal++;
     if (item.type === "scale") continue;
     const binding = options.bindings?.get(item.id);
@@ -181,12 +182,13 @@ export function reviewQuizItems(
     }
     if (formula && !functions.has(formula)) functions.set(formula, ordinal);
     if (prior === undefined) titles.set(stem, ordinal);
-    const hasFigure = Boolean(item.image) || options.figures?.has(item.id);
+    const hasFigure = Boolean(item.image || section?.image) || options.figures?.has(item.id);
+    const material = section?.description ?? "";
     if (!hasFigure && (stemReferencesFigure(item.title) || materialRequiresFigure(spec?.material))) {
       report("missingFigure", "题干或出题计划要求配图，当前还没有图", "写清所有作图条件，配图前题干也能独立求解");
     }
     if (!hasFigure && /(?:如下表|下表|表中数据|见表|根据表格)/u.test(item.title) &&
-      !/[|｜\t]|\d\s*(?:[,，、;；]\s*|\s+)[+-]?\d/u.test(item.title)) {
+        !/[|｜\t]|\d\s*(?:[,，、;；]\s*|\s+)[+-]?\d/u.test(item.title+"\n"+material)) {
       report("missingTable", "题干引用了表格，未识别到数据行", "把完整表格数据和单位写入题干");
     }
     if (/加速度/u.test(stem) && /速度(?:为|是|从|由|在)|初速度|末速度|v[_₀₁₂0-9]/u.test(stem) &&
@@ -194,7 +196,7 @@ export function reviewQuizItems(
         !/平均加速度|匀(?:加速|减速|变速)|加速度(?:大小)?(?:不变|恒|保持)|恒(?:定)?加速度|直线段|斜率|速度.{0,8}(?:均匀|线性)|能否确定|是否能|无法确定/u.test(stem)) {
       report("accelerationScope", "仅凭两个时刻的速度只能确定平均加速度", "明确求平均加速度，或补充匀变速条件");
     }
-    if (!hasFigure && /(?:下列|以下|如下|根据|阅读|结合)(?:的)?(?:实验记录|材料|数据|统计结果)/u.test(stem) &&
+    if (!hasFigure && !material.trim() && /(?:下列|以下|如下|根据|阅读|结合)(?:的)?(?:实验记录|材料|数据|统计结果)/u.test(stem) &&
         !/[0-9０-９]|[：:][^。]{8,}/u.test(stem) && !("options" in item)) {
       report("missingData", "题干指向材料，未识别到具体数据或正文", "补上可独立阅读的材料与必要条件");
     }
@@ -234,9 +236,15 @@ export function reviewQuizItems(
     if (issues.length) results.set(item.id, issues);
   }
   const local = reviewLocally(makeReviewTasks(items,options.bindings,options.figures));
-  for (const row of [...local,...(options.independent ?? [])]) {
+  const online = new Map(options.independent?.map(row=>[row.itemId,row]));
+  for (const row of local) {
+    const match = online.get(row.itemId);
+    const checked = match?.number === row.number && match.target===row.target ? match : undefined;
     const current = [...(results.get(row.itemId) ?? [])];
-    for (const finding of row.findings) {
+    // 单题复核没有其他题的上下文，保留整卷本地发现的重复解法。以最终判档为准。
+    const findings = checked ? [...row.findings.filter(f=>f.kind!=="difficulty"), ...checked.findings] : row.findings;
+    for (const finding of findings) {
+      if (finding.kind==="difficulty" && checked?.level===null) continue;
       if (!current.some(issue=>issue.kind===finding.kind && issue.evidence===finding.evidence)) current.push(finding);
     }
     if (current.length) results.set(row.itemId,current);

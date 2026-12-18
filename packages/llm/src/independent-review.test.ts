@@ -1,5 +1,5 @@
 import {expect,it,vi} from "vitest";
-import type {IndependentReviewRequest, ReviewTask} from "@intentform/schema";
+import {reviewQuizItems, type IndependentReviewRequest, type ReviewTask} from "@intentform/schema";
 import {resolveLlmRuntimeConfig} from "./config.ts";
 import {independentlyReview} from "./independent-review.ts";
 import type {FetchLike} from "./provider.ts";
@@ -11,6 +11,34 @@ const task:ReviewTask={item,number:5,target:{action:"分类讨论",difficulty:"a
 const request:IndependentReviewRequest={kind:"quiz",mode:"model",tasks:[task]};
 const answer={number:1,state:"solved",method:"读数",solution:"读出 0.4 V",basis:"只需读数",answers:["0.4 V"],level:"basic"};
 const pair={number:5,check:"数值相同",concerns:[],repeat:null};
+
+it("对同一题的解法难度有分歧时，清单和逐题档位都不报确定偏差",async()=>{
+  const numeric={...item,title:"求2+3",answer:["5"]};
+  const fetchImpl=responses(wire({...answer,level:"comprehensive",answers:["5"]}),wire(pair));
+  const out=await independentlyReview({config,fetchImpl},{...request,tasks:[{...task,number:5,item:numeric}]});
+  expect(out.rows[0]?.level).toBeNull();
+  expect(out.rows[0]?.findings.map(f=>f.kind)).toEqual(["uncertain"]);
+  const bindings=new Map([[numeric.id,{matched:true,conflicts:[],spec:{
+    type:"fill",score:5,number:1,section:1,action:"比较",difficulty:"advanced",knowledgePoint:"kp1"}} as const]]);
+  const issues=reviewQuizItems([{...numeric,knowledgePoint:"kp1"}],{bindings,independent:out.rows.map(r=>({...r,number:1}))});
+  expect(issues.get(numeric.id)?.map(f=>f.kind)).toEqual(["uncertain"]);
+});
+it("未取得原图时不接受模型猜出的档位",async()=>{
+  const q={...task,hasFigure:true,item:{...item,title:"如图所示，电压为____"}};
+  const out=await independentlyReview({config,fetchImpl:responses(wire(answer),wire(pair))},{...request,tasks:[q]});
+  expect(out.rows[0]?.level).toBeNull();
+  expect(out.rows[0]?.findings.map(f=>f.kind)).toEqual(["figure"]);
+  expect(out.rows[0]?.basis).toContain("原图");
+});
+it("长卷遇到上游拒绝请求时停止后续批次并逐题标记未完成",async()=>{
+  const tasks=Array.from({length:20},(_,i)=>({...task,number:i+1,item:{...item,id:"q_"+i}}));
+  const fetchImpl=vi.fn(responses(new Response("denied",{status:403})));
+  const out=await independentlyReview({config,fetchImpl},{...request,tasks});
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  expect(out.rows).toHaveLength(20);
+  expect(out.rows.every(row=>row.source==="incomplete")).toBe(true);
+  expect(JSON.stringify(out)).not.toContain("denied");
+});
 function wire(...entries:unknown[]):Response {
   const content=entries.map(e=>JSON.stringify(e)).join("\n");
   const payload={choices:[{delta:{content}}],usage:{prompt_tokens:10,completion_tokens:20}};

@@ -1,5 +1,6 @@
 import { DIFFICULTY_LABELS, DIFFICULTY_LEVELS, assertNever, type DifficultyLevel } from "./constants.ts";
 import { compareExplicitFill } from "./fill-comparison.ts";
+import { stemReferencesFigure } from "./blueprint.ts";
 import { deriveSolutionPath } from "./solution-paths.ts";
 import { compareFillAnswer, compareMultiAnswer, compareNumberAnswer, compareSingleAnswer } from "./verify.ts";
 import type { IndependentReviewRow, ReviewFinding, ReviewTask } from "./independent-review.ts";
@@ -71,7 +72,7 @@ export function reviewLocally(tasks: readonly ReviewTask[]): readonly Independen
   return tasks.map(({item,number,target,material,hasFigure}) => {
     const path = deriveSolutionPath(item.title);
     const findings: ReviewFinding[] = [];
-    const shared = Boolean(material || hasFigure);
+    const shared = Boolean(hasFigure || item.image || (material && /闭合|接有|连有|接入|连接|开路|断开|导轨|电路/u.test(material)));
     const goal = target?.difficulty ?? null;
     if (path?.problem && !(shared && path.problem.includes("未说明"))) {
       findings.push({kind:"condition",evidence:path.problem,
@@ -97,8 +98,13 @@ export function reviewLocally(tasks: readonly ReviewTask[]): readonly Independen
         correction:"检查是否刻意递进，否则换一个决定性步骤"});
       else seen.set(path.method,number);
     }
-    const basis = path?.basis ?? "仅凭本地检查还不能判断解题难度。";
-    const level = path?.level ?? null;
+    const needsFigure = stemReferencesFigure(item.title) || stemReferencesFigure(material ?? "");
+    if (hasFigure || item.image) findings.push({kind:"figure",evidence:"本次只审阅了文字，未核对图片内容",
+      correction:"请对照图中的标注、比例和边界"});
+    const basis = needsFigure ? "题目引用图片，需结合原图确认解法。"
+      : findings.some(f=>f.kind==="options") ? "先确保单选题恰有一个正确选项。"
+      : path?.basis ?? "仅凭本地检查还不能判断解题难度。";
+    const level = needsFigure || findings.some(f=>f.kind==="options" || f.kind==="condition") ? null : path?.level ?? null;
     const gap = difficultyFinding(goal,level,basis);
     if (gap) findings.push(gap);
     return {itemId:item.id,number,source:"local",target:goal,level,basis,

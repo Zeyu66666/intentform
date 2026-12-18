@@ -1,5 +1,5 @@
 import {
-  blindSolutionSchema, checkIndependentAnswer, comparisonSchema, difficultyFinding, LIMITS, reviewLocally,
+  blindSolutionSchema, checkIndependentAnswer, comparisonSchema, difficultyFinding, LIMITS, reviewLocally, stemReferencesFigure,
   type BlindSolution, type IndependentReviewRequest, type IndependentReviewResponse,
   type IndependentReviewRow, type ReviewFinding, type ReviewTask, type SolutionComparison,
 } from "@intentform/schema";
@@ -44,13 +44,13 @@ function rows<T extends {number:number}>(input:string, schema:{
 function synthesis(
   task:ReviewTask, local:IndependentReviewRow, attempt:BlindSolution|undefined, compared:SolutionComparison|undefined,
 ): IndependentReviewRow {
-  const findings:ReviewFinding[] = [...local.findings];
   const {item,number}=task;
   if (!attempt || !compared) {
     const reason = attempt ? "独立作答后未取得可靠的对照结果" : "本题未取得可靠的独立解答";
-    findings.push({kind:"uncertain",evidence:reason,correction:"请单独重审或人工复核"});
-    return {...local,source:"incomplete",findings};
+    return {...local,source:"incomplete",findings:[...local.findings,
+      {kind:"uncertain",evidence:reason,correction:"请单独重审或人工复核"}]};
   }
+  const findings:ReviewFinding[] = local.findings.filter(f=>f.kind!=="difficulty");
   if (attempt.state!=="solved") {
     findings.push({kind:attempt.state==="uncertain" ? "uncertain" : "condition",
       evidence:attempt.solution,correction:"请核对条件是否齐全、相容，答案是否唯一"});
@@ -61,18 +61,17 @@ function synthesis(
   if (compared.repeat) findings.push({kind:"repeat",
     evidence:`与第 ${compared.repeat.number} 题的解法可能重复。${compared.repeat.evidence}`,
     correction:"核对是否有必要再次考查这一步"});
-  if (task.hasFigure || item.image) findings.push({kind:"figure",evidence:"本次只审阅了文字，未核对图片内容",
-    correction:"请对照图中的标注、比例和边界"});
-  const conflict = findings.some(f=>f.kind==="condition" || f.kind==="options" || f.kind==="uncertain");
+  const needsFigure = stemReferencesFigure(item.title) || stemReferencesFigure(task.material ?? "");
+  const conflict = needsFigure || findings.some(f=>f.kind==="condition" || f.kind==="options" || f.kind==="uncertain");
   const inconsistent = local.level && attempt.level && local.level!==attempt.level;
   if (inconsistent && !conflict) {
     findings.push({kind:"uncertain",evidence:"两种解法对难度的判断不同。"+local.basis,correction:"以学生能独立完成的最短解法重新定档"});
   }
   const level = conflict || inconsistent ? null : attempt.level;
   const gap = difficultyFinding(local.target,level,attempt.basis);
-  if (gap && !findings.some(f=>f.kind==="difficulty")) findings.push(gap);
+  if (gap) findings.push(gap);
   return {number,itemId:item.id,source:"model",level,target:local.target,
-    basis:attempt.basis,solution:attempt.solution,answers:attempt.answers,comparison:compared.check,findings};
+    basis:needsFigure ? local.basis : attempt.basis,solution:attempt.solution,answers:attempt.answers,comparison:compared.check,findings};
 }
 
 export async function independentlyReview(
@@ -86,11 +85,13 @@ export async function independentlyReview(
     throw new LlmError("llm_config","在线审题未启用。可先使用本地检查，或在模型设置中切换为在线模式。");
   }
   let calls=0, promptTokens=0, completionTokens=0, reported=0;
+  let halted=false;
   function abortIfCancelled() {
     if (signal?.aborted) throw new LlmError("llm_cancelled","审题已取消");
   }
   async function ask(messages:readonly ChatMessage[]):Promise<string> {
     abortIfCancelled();
+    if (halted) return "";
     calls++;
     let output="";
     try {
@@ -115,7 +116,8 @@ export async function independentlyReview(
     } catch (error) {
       abortIfCancelled();
       if (error instanceof LlmError && error.code==="llm_cancelled") throw error;
-      // 不记录上游原文。请求失败、截断与无效行均交给逐题未完成状态。
+      // 认证、网络或超时故障不向余下批次连发请求。未完成的题保留本地检查。
+      halted=true;
       return "";
     }
   }
