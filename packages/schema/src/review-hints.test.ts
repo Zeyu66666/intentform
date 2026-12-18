@@ -7,7 +7,7 @@ function task(title: string, difficulty: DifficultyLevel | null = "advanced"): R
   return {
     number: 8,
     item: { id: "q08", type: "fill", title, required: true },
-    ...(difficulty ? { target: { difficulty } } : {}),
+    ...(difficulty ? { target: { difficulty, action:"独立分析" } } : {}),
   };
 }
 
