@@ -63,6 +63,7 @@ import {
 import type { Clock, DeltaSource } from "./sources.ts";
 import type { TokenUsage } from "./provider.ts";
 import { runPublishGate } from "./publish-gate.ts";
+import { normalizeTokenUsage, summarizeUsage } from "./usage.ts";
 import { isStrictSubset, normalizeCodes, validateLine } from "./validate-line.ts";
 import type { GeneratedNode } from "./validate-line.ts";
 import {
@@ -340,7 +341,7 @@ export async function* generateForm(
   const failures: FailedLine[] = [];
   const seenIds = new Set<string>();
   const splitter = new LineSplitter();
-  let usage: TokenUsage | null = null;
+  const usageCalls: (TokenUsage | undefined)[] = [];
   let slot = 0;
   let repairs = 0;
 
@@ -458,9 +459,6 @@ export async function* generateForm(
       parallelEntryBySlot = new Map(allEntries.map((entry) => [entry.slotIndex, entry] as const));
       const allReservedIds = new Set(allEntries.map((entry) => entry.recommendedId));
       const queue = new AsyncEventQueue<SseEventBody>();
-      let totalPromptTokens = 0;
-      let totalCompletionTokens = 0;
-      let sawUsage = false;
 
       const batchController = new AbortController();
       const onOuterAbort = (): void => {
@@ -613,6 +611,9 @@ export async function* generateForm(
           };
 
           let attemptError: unknown;
+          let attemptUsage: TokenUsage | undefined;
+          const usageSlot = usageCalls.length;
+          usageCalls.push(undefined);
           try {
             for await (const delta of source.stream({
               ...streamInput,
@@ -621,9 +622,8 @@ export async function* generateForm(
             })) {
               if (delta.kind === "meta") continue;
               if (delta.kind === "usage") {
-                sawUsage = true;
-                totalPromptTokens += delta.usage.promptTokens;
-                totalCompletionTokens += delta.usage.completionTokens;
+                const validUsage = normalizeTokenUsage(delta.usage);
+                if (validUsage !== undefined) attemptUsage = validUsage;
                 continue;
               }
               for (const line of batchSplitter.push(delta.delta)) {
@@ -636,6 +636,7 @@ export async function* generateForm(
           } catch (error) {
             attemptError = error;
           }
+          usageCalls[usageSlot] = attemptUsage;
 
           if (attemptError !== undefined) {
             if (
@@ -716,10 +717,6 @@ export async function* generateForm(
         await workersDone;
       }
 
-      if (sawUsage) {
-        usage = { promptTokens: totalPromptTokens, completionTokens: totalCompletionTokens };
-      }
-
       if (options.signal?.aborted === true) {
         throw new LlmError("llm_cancelled", "生成已被取消");
       }
@@ -742,53 +739,61 @@ export async function* generateForm(
         throw parallelBatchFailures[0]?.error;
       }
     } else {
-      for await (const delta of source.stream(streamInput)) {
-        if (delta.kind === "meta") {
-          effectiveVersion = delta.promptVersion;
-          // 旧版本录像被兼容读取时如实说明：这次是旧提示词的输出，不含新能力。
-          if (delta.promptVersion !== deps.config.promptVersion) {
-            logger(
-              "warn",
-              "replay hit a legacy prompt version",
-              `${delta.promptVersion} -> ${deps.config.promptVersion}`,
-            );
-            const scopeNote =
-              delta.legacyUnblueprinted === true ? "（未绑定蓝图指纹）" : "";
-            yield {
-              type: "thinking",
-              kind: "summary",
-              delta: `回放说明：本机录制的是 ${delta.promptVersion}${scopeNote}，当前提示词是 ${deps.config.promptVersion}；本次按旧录像原样回放，不含新提示词的能力`,
-            };
+      let callUsage: TokenUsage | undefined;
+      const usageSlot = usageCalls.length;
+      usageCalls.push(undefined);
+      try {
+        for await (const delta of source.stream(streamInput)) {
+          if (delta.kind === "meta") {
+            effectiveVersion = delta.promptVersion;
+            // 旧版本录像被兼容读取时如实说明：这次是旧提示词的输出，不含新能力。
+            if (delta.promptVersion !== deps.config.promptVersion) {
+              logger(
+                "warn",
+                "replay hit a legacy prompt version",
+                `${delta.promptVersion} -> ${deps.config.promptVersion}`,
+              );
+              const scopeNote =
+                delta.legacyUnblueprinted === true ? "（未绑定蓝图指纹）" : "";
+              yield {
+                type: "thinking",
+                kind: "summary",
+                delta: `回放说明：本机录制的是 ${delta.promptVersion}${scopeNote}，当前提示词是 ${deps.config.promptVersion}；本次按旧录像原样回放，不含新提示词的能力`,
+              };
+            }
+            continue;
           }
-          continue;
+          if (delta.kind === "usage") {
+            const validUsage = normalizeTokenUsage(delta.usage);
+            if (validUsage !== undefined) callUsage = validUsage;
+            continue;
+          }
+          for (const line of splitter.push(delta.delta)) {
+            if (line.trim() === "") continue;
+            const outcome = acceptLine(line);
+            if (outcome.kind === "accepted") {
+              yield {
+                type: "field",
+                index: outcome.field.index,
+                node: outcome.field.node,
+                tMs: delta.tMs,
+              };
+            } else {
+              yield fieldErrorEvent(outcome.failure);
+            }
+          }
         }
-        if (delta.kind === "usage") {
-          usage = delta.usage;
-          continue;
-        }
-        for (const line of splitter.push(delta.delta)) {
+        for (const line of splitter.flush()) {
           if (line.trim() === "") continue;
           const outcome = acceptLine(line);
           if (outcome.kind === "accepted") {
-            yield {
-              type: "field",
-              index: outcome.field.index,
-              node: outcome.field.node,
-              tMs: delta.tMs,
-            };
+            yield { type: "field", index: outcome.field.index, node: outcome.field.node, tMs: clock() - startedAt };
           } else {
             yield fieldErrorEvent(outcome.failure);
           }
         }
-      }
-      for (const line of splitter.flush()) {
-        if (line.trim() === "") continue;
-        const outcome = acceptLine(line);
-        if (outcome.kind === "accepted") {
-          yield { type: "field", index: outcome.field.index, node: outcome.field.node, tMs: clock() - startedAt };
-        } else {
-          yield fieldErrorEvent(outcome.failure);
-        }
+      } finally {
+        usageCalls[usageSlot] = callUsage;
       }
     }
 
@@ -1084,11 +1089,20 @@ export async function* generateForm(
     }
 
     const totalMs = clock() - startedAt;
-    const resolvedUsage = usage ?? estimateUsage(requirement, fields);
+    const usageSummary = summarizeUsage(usageCalls);
+    const estimated = usageSummary.reportedCalls === 0;
+    const fallbackUsage = estimated ? estimateUsage(requirement, fields) : undefined;
     yield {
       type: "usage",
-      promptTokens: resolvedUsage.promptTokens,
-      completionTokens: resolvedUsage.completionTokens,
+      promptTokens: fallbackUsage?.promptTokens ?? usageSummary.promptTokens,
+      completionTokens: fallbackUsage?.completionTokens ?? usageSummary.completionTokens,
+      ...(usageSummary.reasoningTokens === undefined
+        ? {}
+        : { reasoningTokens: usageSummary.reasoningTokens }),
+      ...(usageSummary.cachedTokens === undefined ? {} : { cachedTokens: usageSummary.cachedTokens }),
+      calls: usageSummary.calls,
+      reportedCalls: usageSummary.reportedCalls,
+      estimated,
       ms: totalMs,
     };
     yield { type: "phase", phase: "done", ts: clock() };

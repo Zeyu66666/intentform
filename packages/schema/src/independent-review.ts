@@ -155,5 +155,8 @@ export interface IndependentReviewResponse {
   readonly mode: IndependentReviewRequest["mode"];
   readonly promptVersion: string;
   readonly calls: number;
-  readonly usage?: {readonly promptTokens: number; readonly completionTokens: number};
+  readonly usage?: {
+    readonly promptTokens: number; readonly completionTokens: number;
+    readonly reportedCalls?: number; readonly reasoningTokens?: number; readonly cachedTokens?: number;
+  };
 }

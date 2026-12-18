@@ -48,6 +48,12 @@ function wire(...entries:unknown[]):Response {
 function responses(...data:Response[]):FetchLike {
   return async()=>data.shift()??wire();
 }
+it("第二轮失败时第一轮的用量仍标为部分报告",async()=>{
+  const out=await independentlyReview({config,fetchImpl:responses(wire(answer),new Response("",{status:500}))},request);
+  expect(out.calls).toBe(2);
+  expect(out.usage).toEqual({promptTokens:10,completionTokens:20,reportedCalls:1});
+  expect(out.rows[0]?.source).toBe("incomplete");
+});
 it("按两轮顺序核对，数值等价不误报，目标压轴但只需读数", async()=>{
   const fetchImpl=vi.fn(responses(wire(answer),wire(pair)));
   const out=await independentlyReview({config,fetchImpl},request);

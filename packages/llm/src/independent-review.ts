@@ -7,7 +7,8 @@ import {
 import type { LlmRuntimeConfig } from "./config.ts";
 import { LlmError } from "./errors.ts";
 import { asRecord, tryParseJson } from "./json.ts";
-import { streamChatCompletion, type ChatMessage, type FetchLike } from "./provider.ts";
+import { summarizeUsage } from "./usage.ts";
+import { streamChatCompletion, type TokenUsage, type ChatMessage, type FetchLike } from "./provider.ts";
 import { blindReviewMessages, compareReviewMessages, REVIEW_PROMPT_VERSION } from "./review-prompts.ts";
 
 export interface ReviewDeps {
@@ -89,7 +90,7 @@ export async function independentlyReview(
   if ((config.mode!=="live" && config.mode!=="record") || !config.apiKey) {
     throw new LlmError("llm_config","在线审题未启用。可先使用本地检查，或在模型设置中切换为在线模式。");
   }
-  let calls=0, promptTokens=0, completionTokens=0, reported=0;
+  const usages:(TokenUsage|undefined)[]=[];
   let halted=false;
   function abortIfCancelled() {
     if (signal?.aborted) throw new LlmError("llm_cancelled","审题已取消");
@@ -97,10 +98,9 @@ export async function independentlyReview(
   async function ask(messages:readonly ChatMessage[]):Promise<string> {
     abortIfCancelled();
     if (halted) return "";
-    calls++;
+    const index=usages.push(undefined)-1;
     let output="";
     try {
-      let lastUsage;
       for await (const event of streamChatCompletion({
         baseUrl:config.baseUrl,apiKey:config.apiKey ?? "",model:config.model,maxTokens:config.maxTokens,
         seed:config.seed,timeoutMs:config.timeoutMs,idleTimeoutMs:config.idleTimeoutMs,reasoningEffort:config.reasoningEffort,
@@ -109,12 +109,7 @@ export async function independentlyReview(
         abortIfCancelled();
         if (event.kind==="content") output+=event.delta;
         if (output.length>LIMITS.reviewReplyMax) return "";
-        if (event.kind==="usage") lastUsage=event.usage;
-      }
-      if (lastUsage) {
-        reported++;
-        promptTokens+=lastUsage.promptTokens;
-        completionTokens+=lastUsage.completionTokens;
+        if (event.kind==="usage") usages[index]=event.usage;
       }
       abortIfCancelled();
       return output;
@@ -146,9 +141,10 @@ export async function independentlyReview(
     }
   }
   abortIfCancelled();
+  const {calls,reportedCalls,...counts}=summarizeUsage(usages);
   return {
     mode,calls,promptVersion:REVIEW_PROMPT_VERSION,
-    ...(reported===calls?{usage:{promptTokens,completionTokens}}:{}),
+    ...(reportedCalls ? {usage:{...counts,...(reportedCalls<calls ? {reportedCalls}: {})}} : {}),
     rows:tasks.map((t,i)=>synthesis(t,local[i]!,solved.get(t.number),checked.get(t.number))),
   };
 }
