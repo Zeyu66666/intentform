@@ -1,9 +1,29 @@
-import { checkSubjectData, LIMITS, type FormItem, type QuizIssue, type QuizIssueKind } from "@intentform/schema";
+import { checkSubjectData, LIMITS, type FormItem, type QuizIssue, type QuizIssueKind, type ReviewFinding } from "@intentform/schema";
+
+// 模型的自由文本只供教师查看。换题只使用类别对应的固定动作，避免转发参考答案或嵌入指令。
+const revisionByKind: Record<ReviewFinding["kind"],string> = {
+  condition:"先验算题设能否同时成立，补齐解题必需的条件和材料",
+  options:"逐项独立验算，排除等值的干扰项，保证正确选项数量符合题型",
+  answer:"独立重算答案，核对解析与实际允许的作答格式",
+  rubric:"逐问列出给分点，核对总分并接受等价的正确解法",
+  bypass:"检查能否绕过目标动作，删除泄露思路的提示，让关键条件都参与解题",
+  action:"让考生必须完成指定的关键步骤",
+  uncertain:"检查边界与隐含假设，确保答案有充分依据",
+  difficulty:"按最短正确解法对照目标难度，压轴题须留给学生独立选择策略或论证的步骤",
+  repeat:"更换关键设问和解题方法，避免同卷重复",
+  figure:"把解题所需数据和标注写全，保证文字与图示一致",
+};
 
 export function revisionInstruction(issues?: readonly QuizIssue[]): string | undefined {
   if (!issues?.length) return undefined;
-  const text = [...new Set(issues.map((issue) => issue.correction))].join("。");
-  return text.slice(0, LIMITS.regenerateInstructionMax);
+  const actions = issues.map(issue=>Object.hasOwn(revisionByKind,issue.kind)
+    ? revisionByKind[issue.kind as ReviewFinding["kind"]] : issue.correction);
+  let text="";
+  for (const action of new Set(actions)) {
+    const next = text ? text+"。"+action : action;
+    if (next.length<=LIMITS.regenerateInstructionMax) text=next;
+  }
+  return text || undefined;
 }
 
 export function QuizReview({
@@ -22,8 +42,8 @@ export function QuizReview({
       className="mb-1 flex flex-col gap-1 border-l-2 border-accent bg-bg px-2 py-1 text-sm text-ink"
     >
       {visible.map((issue) => (
-        <p key={`${issue.kind}-${issue.evidence}`} className="m-0 break-words">
-          {issue.evidence}。<span className="text-muted">{issue.correction}。</span>
+        <p key={`${issue.kind}-${issue.evidence}`} className="m-0 [overflow-wrap:anywhere]">
+          {issue.evidence.replace(/[。]+$/u,"")}。<span className="text-muted">{issue.correction.replace(/[。]+$/u,"")}。</span>
         </p>
       ))}
     </aside>
@@ -46,6 +66,7 @@ export function SubjectFacts({ item }: { readonly item: FormItem }): JSX.Element
 type Review = ReadonlyMap<string, readonly QuizIssue[]>;
 const directChecks = new Set<QuizIssueKind>([
   "duplicateStem", "multiCount", "fillMode", "duplicateChoice", "rubricTotal", "calculationConflict",
+  "condition", "options", "answer", "rubric",
 ]);
 
 export function reviewRows(items: readonly FormItem[], review: Review): readonly {
@@ -99,7 +120,7 @@ export function revealIssue(container: HTMLElement | null, itemId?: string): voi
   if (!container) return;
   const nodes = [...container.querySelectorAll<HTMLElement>("[data-needs-review]")];
   const top = container.getBoundingClientRect().top;
-  const next = itemId ? nodes.find(n => n.dataset.needsReview === itemId)
+  const next = itemId ? [...container.querySelectorAll<HTMLElement>("[data-review-item]")].find(n => n.dataset.reviewItem === itemId)
     : nodes.find(node => node.getBoundingClientRect().top > top + 12) ?? nodes[0];
   next?.focus({ preventScroll: true });
   next?.scrollIntoView({ block: "start" });

@@ -1638,6 +1638,8 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
           className="min-h-0 min-w-0 overflow-hidden rounded-md border border-line bg-surface"
         >
           <PreviewPanel
+            {...(mode !== "fixture" && (runtimeMode === "live" || runtimeMode === "record")
+              ? {onlineReview: api.independentReview} : {})}
             kind={kind}
             fields={editedFields}
             errors={errors}

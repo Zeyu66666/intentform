@@ -11,6 +11,7 @@ import { useMemo, useRef, useState } from "react";
 
 import {
   resolveBlueprintItemBindings,
+  makeReviewTasks,
   readableChoiceReason,
   reviewQuizItems,
   type FormKind,
@@ -23,6 +24,9 @@ import {
 
 import { QUESTION_ISSUE } from "../feedback";
 import type { ApiResult } from "../api/http";
+import type { TeacherApi } from "../api/teacher";
+import { usePaperReview } from "./usePaperReview";
+import { PaperReviewBar, ReviewEvidence } from "./PaperReview";
 import {
   figureContentSignatureOf,
   hasUnresolvedPositionGapFromErrors,
@@ -65,6 +69,7 @@ export type ItemRegenerateStatus =
   | { readonly status: "error"; readonly message: string };
 
 export interface PreviewPanelProps {
+  readonly onlineReview?: TeacherApi["independentReview"];
   readonly fields: readonly FieldEntry[];
   readonly kind?: FormKind;
   readonly errors: ReadonlyMap<number, FieldErrorEntry>;
@@ -109,6 +114,7 @@ const MODE_LABEL: Record<PreviewMode, string> = {
 const EMPTY_RESOLVED_IDS: ReadonlySet<string> = new Set();
 
 export function PreviewPanel({
+  onlineReview,
   fields,
   kind,
   errors,
@@ -189,14 +195,20 @@ export function PreviewPanel({
     }
     return figures;
   }, [fields, itemBindingById, previewFigures]);
-  const review = useMemo(() => {
+  const reviewContext = useMemo(() => {
     if (mode !== "edit" || status === "streaming" || (kind ?? blueprint?.kind) === "survey") return null;
     const figures = new Set<string>();
     for (const [id, entry] of visibleFigures) {
       if (entry.status === "ready" || entry.status === "loading") figures.add(id);
     }
-    return reviewQuizItems(fields.map(({ node }) => node), { bindings: itemBindingById, figures });
+    const items = fields.map(({node})=>node);
+    return {items,figures,tasks:makeReviewTasks(items,itemBindingById,figures)};
   }, [mode, status, kind, blueprint, visibleFigures, fields, itemBindingById]);
+  const paper = usePaperReview(reviewContext?.tasks ?? [], onlineReview, "preview");
+  const review = reviewContext && reviewQuizItems(reviewContext.items, {
+    bindings:itemBindingById, figures:reviewContext.figures, independent:paper.online,
+  });
+  const evidence = new Map(paper.rows.map(row=>[row.itemId,row]));
   const itemMismatchById = useMemo(() => {
     const map = new Map<string, BlueprintItemMismatch>();
     for (const entry of blueprintDiff?.deviation.itemMismatches ?? []) {
@@ -248,6 +260,8 @@ export function PreviewPanel({
         </div>
       </header>
 
+      <div className="max-h-[42%] shrink-0 overflow-y-auto" data-testid="preview-checks">
+      {review && <PaperReviewBar paper={paper} onPick={id=>revealIssue(scrollRef.current,id)} />}
       {review && review.size > 0 && (
         <ReviewIndex items={fields.map(entry => entry.node)} review={review}
           onPick={id => revealIssue(scrollRef.current, id)} />
@@ -311,6 +325,7 @@ export function PreviewPanel({
         </section>
       )}
 
+      </div>
       {/* aria-live：逐字段追加时屏幕阅读器能跟上，而不是等整张表单生成完。 */}
       <div
         ref={scrollRef}
@@ -361,9 +376,11 @@ export function PreviewPanel({
                 <div
                   key={entry.node.id}
                   className={borderClass}
-                  tabIndex={issues ? -1 : undefined}
+                  tabIndex={review ? -1 : undefined}
+                  data-review-item={review ? entry.node.id : undefined}
                   data-needs-review={issues ? entry.node.id : undefined}
                 >
+                  {review && <ReviewEvidence row={evidence.get(entry.node.id)} paper={paper} />}
                   {review && <SubjectFacts item={entry.node} />}
                   <QuizReview issues={issues} itemId={entry.node.id} separateFigureNotice={materialNotice !== null} />
                   {itemMismatch === undefined ? null : (
