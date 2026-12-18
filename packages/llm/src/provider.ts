@@ -360,6 +360,21 @@ export function parseUpstreamFrame(payload: string): ParsedFrame {
   return events.length === 0 ? { kind: "empty" } : { kind: "events", events };
 }
 
+function isLengthTruncation(error: unknown): error is LlmError {
+  return (
+    error instanceof LlmError &&
+    error.code === "llm_invalid_output" &&
+    error.detail?.includes("finish_reason=length") === true
+  );
+}
+
+function parseFrameUsage(payload: string): TokenUsage | undefined {
+  const parsed = tryParseJson(payload.trim());
+  if (!parsed.ok) return undefined;
+  const record = asRecord(parsed.value);
+  return record === undefined ? undefined : parseUpstreamUsage(record["usage"]);
+}
+
 /** 把上游 SSE 行组装成帧：`data:` 可以多行，空行分发，注释行（心跳）忽略。 */
 class SseFrameCollector {
   #data: string[] = [];
@@ -520,22 +535,52 @@ export async function* streamChatCompletion(
     }
 
     const reader = body.getReader();
+    const cancelRead = () => { void reader.cancel().catch(() => undefined); };
+    controller.signal.addEventListener("abort", cancelRead, { once: true });
+    let drainTimer: ReturnType<typeof setTimeout> | undefined;
     const splitter = new LineSplitter({ keepEmptyLines: true });
     const pending: UpstreamEvent[] = [];
-    let sawDone = false;
+    let stopReading = false;
     let pendingFrameError: LlmError | undefined;
+    let truncationError: LlmError | undefined;
     const collector = new SseFrameCollector((payload: string) => {
       if (pendingFrameError !== undefined) return;
+      if (truncationError !== undefined) {
+        if (stopReading) return;
+        const trimmed = payload.trim();
+        if (trimmed === "") return;
+        if (trimmed === "[DONE]") {
+          stopReading = true;
+          return;
+        }
+        const parsed = tryParseJson(trimmed);
+        const record = parsed.ok ? asRecord(parsed.value) : undefined;
+        if (record === undefined || asRecord(record["error"]) !== undefined) {
+          stopReading = true;
+          return;
+        }
+        const usage = parseUpstreamUsage(record["usage"]);
+        if (usage !== undefined) pending.push({ kind: "usage", usage });
+        return;
+      }
       try {
         const frame = parseUpstreamFrame(payload);
         if (frame.kind === "done") {
-          sawDone = true;
+          stopReading = true;
           return;
         }
         if (frame.kind === "events") {
           for (const event of frame.events) pending.push(event);
         }
       } catch (error) {
+        if (isLengthTruncation(error)) {
+          truncationError = error;
+          // 最多再等一秒接收结算帧，避免心跳占满整次出题的超时预算。
+          drainTimer = setTimeout(cancelRead, 1000);
+          const usage = parseFrameUsage(payload);
+          if (usage !== undefined) pending.push({ kind: "usage", usage });
+          return;
+        }
         if (error instanceof LlmError) {
           pendingFrameError = error;
           return;
@@ -546,7 +591,9 @@ export async function* streamChatCompletion(
 
     try {
       for (;;) {
+        if (controller.signal.aborted) throw new Error("stream aborted");
         const step = await reader.read();
+        if (controller.signal.aborted) throw new Error("stream aborted");
         if (step.done) {
           for (const line of splitter.flush()) collector.push(line);
           collector.dispatch();
@@ -557,17 +604,18 @@ export async function* streamChatCompletion(
         for (const event of pending) yield event;
         pending.length = 0;
         if (pendingFrameError !== undefined) throw pendingFrameError;
-        if (step.done) break;
-        if (sawDone) break;
+        if (truncationError !== undefined && (stopReading || step.done)) throw truncationError;
+        if (step.done || stopReading) break;
       }
     } catch (error) {
+      if (truncationError !== undefined && state.timedOut === false && !state.cancelled) {
+        throw truncationError;
+      }
       throw toUpstreamError(error, state, config.timeoutMs, effectiveIdleTimeoutMs, config.apiKey);
     } finally {
-      try {
-        await reader.cancel();
-      } catch {
-        // 上游已经关闭，取消失败不影响结果。
-      }
+      clearTimeout(drainTimer);
+      controller.signal.removeEventListener("abort", cancelRead);
+      cancelRead();
     }
   } finally {
     cleanup();
