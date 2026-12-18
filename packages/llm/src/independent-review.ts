@@ -1,8 +1,9 @@
 import {
   blindReviewBatches, blindSolutionSchema, checkIndependentAnswer, comparisonSchema, difficultyFinding,
-  DIFFICULTY_LABELS, LIMITS, reviewLocally, stemReferencesFigure,
+  DIFFICULTY_LABELS, isAutoGradedType, LIMITS, reviewLocally, stemReferencesFigure,
   type BlindSolution, type IndependentReviewRequest, type IndependentReviewResponse,
-  type IndependentReviewRow, type ReviewFinding, type ReviewTask, type SolutionComparison,
+  type IndependentReviewRow, type LlmReasoningEffort, type ReviewFinding, type ReviewTask,
+  type SolutionComparison,
 } from "@intentform/schema";
 import type { LlmRuntimeConfig } from "./config.ts";
 import { LlmError } from "./errors.ts";
@@ -21,6 +22,50 @@ function split(tasks:readonly ReviewTask[]): ReviewTask[][] {
   const batches: ReviewTask[][] = [];
   for (let i=0; i<tasks.length; i+=LIMITS.reviewBatchSize) batches.push(tasks.slice(i,i+LIMITS.reviewBatchSize));
   return batches;
+}
+
+function needsFigure(task:ReviewTask):boolean {
+  return Boolean(task.hasFigure || task.item.image ||
+    stemReferencesFigure(task.item.title) || stemReferencesFigure(task.material ?? ""));
+}
+
+function reduced(
+  config:Pick<LlmRuntimeConfig,"reasoningEffort"|"costMode">, eligible:boolean,
+):LlmReasoningEffort {
+  return eligible && config.reasoningEffort!=="default" ? "low" : config.reasoningEffort;
+}
+
+const conflicts=new Set<ReviewFinding["kind"]>(["condition","options","answer","uncertain","bypass","rubric"]);
+
+function locallyClean(
+  local:ReadonlyMap<number,IndependentReviewRow>, task:ReviewTask, checkDifficulty=false,
+):boolean {
+  const row=local.get(task.number);
+  return row!==undefined && !row.findings.some(f=>conflicts.has(f.kind) ||
+    (checkDifficulty && f.kind==="difficulty"));
+}
+
+function blindCanLower(
+  config:Pick<LlmRuntimeConfig,"reasoningEffort"|"costMode">, batch:readonly ReviewTask[],
+  local:ReadonlyMap<number,IndependentReviewRow>,
+):boolean {
+  return (config.costMode ?? "standard")!=="full" && batch.length>0 && batch.every(task=>
+    isAutoGradedType(task.item.type) && task.target?.difficulty==="basic" &&
+    !needsFigure(task) && locallyClean(local,task,true));
+}
+
+function compareCanLower(
+  config:Pick<LlmRuntimeConfig,"reasoningEffort"|"costMode">, batch:readonly ReviewTask[],
+  local:ReadonlyMap<number,IndependentReviewRow>, solved:ReadonlyMap<number,BlindSolution>,
+):boolean {
+  const costMode=config.costMode ?? "standard";
+  return costMode!=="full" && batch.length>0 && batch.every(task=>{
+    const attempt=solved.get(task.number);
+    if (!attempt || attempt.state!=="solved" || needsFigure(task) || !locallyClean(local,task)) return false;
+    const result=checkIndependentAnswer(task.item,attempt.answers);
+    return costMode==="quick" ? result!=="disagree" && result!=="invalid" :
+      isAutoGradedType(task.item.type) && result==="agree";
+  });
 }
 
 // 没有行号的坏行绝不按顺序挪给下一题。重复行号即使仅一份能解析也不取舍。
@@ -86,6 +131,7 @@ export async function independentlyReview(
   const {config,signal}=deps;
   const {tasks,mode}=request;
   const local=reviewLocally(tasks);
+  const localByNumber=new Map(local.map(row=>[row.number,row]));
   if (mode==="local") return {mode,rows:local,calls:0,promptVersion:"local.v1"};
   if ((config.mode!=="live" && config.mode!=="record") || !config.apiKey) {
     throw new LlmError("llm_config","在线审题未启用。可先使用本地检查，或在模型设置中切换为在线模式。");
@@ -95,7 +141,7 @@ export async function independentlyReview(
   function abortIfCancelled() {
     if (signal?.aborted) throw new LlmError("llm_cancelled","审题已取消");
   }
-  async function ask(messages:readonly ChatMessage[]):Promise<string> {
+  async function ask(messages:readonly ChatMessage[],reasoningEffort:LlmReasoningEffort):Promise<string> {
     abortIfCancelled();
     if (halted) return "";
     const index=usages.push(undefined)-1;
@@ -103,7 +149,7 @@ export async function independentlyReview(
     try {
       for await (const event of streamChatCompletion({
         baseUrl:config.baseUrl,apiKey:config.apiKey ?? "",model:config.model,maxTokens:config.maxTokens,
-        seed:config.seed,timeoutMs:config.timeoutMs,idleTimeoutMs:config.idleTimeoutMs,reasoningEffort:config.reasoningEffort,
+        seed:config.seed,timeoutMs:config.timeoutMs,idleTimeoutMs:config.idleTimeoutMs,reasoningEffort,
         ...(deps.fetchImpl ? {fetchImpl:deps.fetchImpl}:{}),
       },messages,signal ? {signal}:{})) {
         abortIfCancelled();
@@ -125,7 +171,8 @@ export async function independentlyReview(
   const checked=new Map<number,SolutionComparison>();
   // 先收齐独立解法。实际题号只用于恢复映射与之后的同卷比较。
   for (const batch of blindReviewBatches(tasks)) {
-    const answers=rows(await ask(blindReviewMessages(batch)),blindSolutionSchema,batch.map((_,i)=>i+1));
+    const effort=reduced(config,blindCanLower(config,batch,localByNumber));
+    const answers=rows(await ask(blindReviewMessages(batch),effort),blindSolutionSchema,batch.map((_,i)=>i+1));
     batch.forEach(({item,number},i)=>{
       const row=answers.get(i+1);
       if (row && (row.state!=="solved" || checkIndependentAnswer(item,row.answers)!=="invalid")) {
@@ -134,7 +181,8 @@ export async function independentlyReview(
     });
   }
   for (const batch of split(tasks.filter(t=>solved.has(t.number)))) {
-    const reports=rows(await ask(compareReviewMessages(batch,solved)),comparisonSchema,batch.map(t=>t.number));
+    const effort=reduced(config,compareCanLower(config,batch,localByNumber,solved));
+    const reports=rows(await ask(compareReviewMessages(batch,solved),effort),comparisonSchema,batch.map(t=>t.number));
     for (const [n,row] of reports) {
       if (row.repeat && (row.repeat.number>=n || solved.get(row.repeat.number)?.state!=="solved" || solved.get(n)?.state!=="solved")) continue;
       checked.set(n,row);
