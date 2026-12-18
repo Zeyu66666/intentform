@@ -79,6 +79,13 @@ describe("真实题目复查", () => {
 });
 
 describe("评分点分组", () => {
+  it("长解答末尾的给分明细与标题重合，保留子项错分及独立加分提示",()=>{
+    const proof="建立关系（2分）：回路电流。临界条件（3分）：求出电阻。验证可达性与单位（3分）：任意有限时间都到不了。可达性论证2分，单位与结论1分。";
+    expect(rubricPoints(proof)).toEqual([2,3,3]);
+    expect(issues({...short,explanation:proof.replace("论证2分","论证1分")})).toEqual(["rubricGroup"]);
+    expect(rubricPoints(proof+"额外说明1分。")).toEqual([2,3,3,1]);
+    expect(rubricPoints(proof.replace("单位与结论","额外理由"))).toEqual([2,3,3,2,1]);
+  });
   const circuit = "评分要点：方案与模型（3分）：电路连接正确（1分）；电表接法正确（1分）；公式正确（1分）。量程与测量范围论证（3分）：估算（1分）；量程（1分）；控制条件（1分）。边界处理（2分）：风险（1分）；措施（1分）。";
   it("电路实卷分组只有 8 分，子项错分仍然提醒", () => {
     expect(rubricPoints(circuit)).toEqual([3,3,2]);

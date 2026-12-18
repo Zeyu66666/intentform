@@ -21,6 +21,27 @@ function scoreMarks(text: string): ScoreMark[] {
   return marks;
 }
 
+// 长解答可能在几句演算之后才列“可达性论证2分，单位与结论1分”。
+// 仅当两个以上子项各自复述了分组标题的不同内容，才越过句号归入该组。
+function delayedBreakdown(text:string,marks:readonly ScoreMark[],start:number):boolean {
+  const heading=marks[start], first=marks[start+1], second=marks[start+2];
+  if (!heading || !first || !second || first.heading || second.heading) return false;
+  const prefix=text.slice(Math.max(0,heading.index-32),heading.index);
+  const title=prefix.split(/[。！？\n：:；;]/u).at(-1)?.replace(/[\s（(*]/gu,"") ?? "";
+  const labels=title.split(/[与及和、]/u).filter(s=>s.length>=2);
+  if(labels.length<2) return false;
+  const gap=text.slice(heading.index,first.index);
+  if(!/[。！？]/u.test(gap)) return false;
+  const a=gap.split(/[。！？]/u).at(-1) ?? "";
+  const b=text.slice(first.index,second.index);
+  if (/[。！？]/u.test(b)) return false;
+  const overlaps=(clause:string,label:string)=>{
+    for(let i=0;i<label.length-1;i++) if(clause.includes(label.slice(i,i+2))) return true;
+    return false;
+  };
+  return labels.some((one,i)=>overlaps(a,one)&&labels.some((two,j)=>i!==j&&one!==two&&overlaps(b,two)));
+}
+
 export function auditRubric(explanation: string): RubricAudit {
   const marker = /(?:评分(?:要点|细则|标准|建议|依据)?|给分点|赋分)[】\s*]*[：:]/u.exec(explanation);
   const text = marker ? explanation.slice(marker.index + marker[0].length) : explanation;
@@ -37,7 +58,8 @@ export function auditRubric(explanation: string): RubricAudit {
     let count = 0;
     for (let j = i + 1; j < marks.length; j++) {
       const child = marks[j];
-      if (!child || child.heading || /[。！？]/u.test(text.slice(last,child.index))) break;
+      if (!child || child.heading) break;
+      if (/[。！？]/u.test(text.slice(last,child.index)) && (count>0 || !delayedBreakdown(text,marks,i))) break;
       last = child.index;
       children += child.value;
       count++;
