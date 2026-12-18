@@ -95,6 +95,7 @@ const concern = z.object({
 }).strict();
 export const comparisonSchema = z.object({
   number: ordinal,
+  check: text,
   concerns: z.array(concern).max(LIMITS.reviewConcernsMax),
   repeat: z.object({number: ordinal, evidence: text}).strict().nullable(),
 }).strict();
@@ -114,6 +115,8 @@ export interface IndependentReviewRow {
   readonly target: BlindSolution["level"];
   readonly basis: string;
   readonly solution: string;
+  readonly comparison?: string;
+  readonly answers?: readonly string[];
   readonly findings: readonly ReviewFinding[];
 }
 
