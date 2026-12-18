@@ -551,6 +551,7 @@ export async function* generateForm(
         const lastFailureBySlot = new Map<number, FailedLine>();
         const producedTitles: string[] = [];
         let retryFeedback: string | undefined;
+        let lengthLimited = false;
 
         for (const attempt of [1, 2] as const) {
           const remaining = batch.entries.filter((entry) => !filledSlots.has(entry.slotIndex));
@@ -558,7 +559,7 @@ export async function* generateForm(
           if (batchController.signal.aborted) break;
 
           if (outOfBudget()) break;
-          const policy=batchPolicy(deps.config,remaining,attempt);
+          const policy=batchPolicy(deps.config, remaining, attempt, lengthLimited);
           const batchMessages = buildBatchMessages({
             requirement,
             blueprint: parallelPlan.blueprint,
@@ -626,6 +627,7 @@ export async function* generateForm(
             for await (const delta of source.stream({
               ...streamInput,
               reasoningEffort: policy.reasoningEffort,
+              ...(policy.disableThinking ? { disableThinking: true } : {}),
               messages: policy.instruction ? batchMessages.map(message=>message.role==="system"
                 ? {...message,content:message.content+"\n"+policy.instruction} : message) : batchMessages,
               signal: batchController.signal,
@@ -667,7 +669,7 @@ export async function* generateForm(
             }
             const stillMissing = batch.entries.filter((entry) => !filledSlots.has(entry.slotIndex));
             if (!outOfBudget() && attempt === 1 && stillMissing.length > 0 && !batchController.signal.aborted) {
-              const lengthLimited = attemptError instanceof LlmError && attemptError.detail?.includes("finish_reason=length");
+              lengthLimited = attemptError instanceof LlmError && attemptError.detail?.includes("finish_reason=length") === true;
               const reason = lengthLimited ? "模型达到长度上限，请缩短推导，保留关键检验与完整评分点" : "请求中断";
               retryFeedback = `上一轮请求中断（${reason}），请仅补齐：${stillMissing.map((entry) => `第 ${String(entry.spec.number)} 题→${entry.recommendedId}`).join("、")}`;
               queue.push({

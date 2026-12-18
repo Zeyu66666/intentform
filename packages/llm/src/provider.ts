@@ -56,6 +56,7 @@ export interface ProviderConfig {
   readonly maxTokens: number;
   /** 推理强度；`default` 或省略时请求体不带 `reasoning_effort`。 */
   readonly reasoningEffort?: LlmReasoningEffort;
+  readonly disableThinking?: boolean;
   /** DeepSeek 支持 `seed`；其它兼容实现可能不认，null 表示不发送。 */
   readonly seed: number | null;
   readonly fetchImpl?: FetchLike;
@@ -266,18 +267,25 @@ export async function listUpstreamModels(
   return parseUpstreamModelsPayload(parsed.value);
 }
 
+function disablesThinking(config: Pick<ProviderConfig, "model" | "reasoningEffort" | "disableThinking"> & { readonly baseUrl?: string }): boolean {
+  return config.disableThinking === true && config.reasoningEffort === "low" && config.model === "deepseek-flash" &&
+    /^https:\/\/api\.deepseek\.com(?:\/v1)?\/?$/iu.test(config.baseUrl ?? "");
+}
+
 export function buildChatRequestBody(
-  config: Pick<ProviderConfig, "model" | "maxTokens" | "reasoningEffort" | "seed">,
+  config: Pick<ProviderConfig, "model" | "maxTokens" | "reasoningEffort" | "seed" | "disableThinking"> & { readonly baseUrl?: string },
   messages: readonly ChatMessage[],
 ): Record<string, unknown> {
   const effort = config.reasoningEffort;
+  const disable = disablesThinking(config);
   return {
     model: config.model,
     messages: messages.map((message) => ({ role: message.role, content: message.content })),
     stream: true,
     stream_options: { include_usage: true },
     max_tokens: config.maxTokens,
-    ...(effort !== undefined && effort !== "default" ? { reasoning_effort: effort } : {}),
+    ...(disable ? { thinking: { type: "disabled" } }
+      : effort !== undefined && effort !== "default" ? { reasoning_effort: effort } : {}),
     ...(config.seed === null ? {} : { seed: config.seed }),
   };
 }
@@ -504,6 +512,7 @@ export async function* streamChatCompletion(
       throwIfAborted();
       // 兼容不支持 `reasoning_effort` 的传统上游：仅在 HTTP 400 明确提及该参数时自动省略并重试一次。
       if (
+        !disablesThinking(config) &&
         config.reasoningEffort !== undefined &&
         config.reasoningEffort !== "default" &&
         isUnsupportedReasoningEffortResponse(response.status, snippet)

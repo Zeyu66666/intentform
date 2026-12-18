@@ -136,4 +136,74 @@ describe("batchPolicy", () => {
       expect(instruction).toContain(phrase);
     }
   });
+
+  it("仅 quick 首轮全基础客观题且非 default 时要求关闭思考", () => {
+    const allBasic = AUTO_GRADED_TYPES.map((type, index) => plannedItem(type, "basic", index + 1));
+    for (const reasoningEffort of ["low", "medium", "high"] as const) {
+      const result = batchPolicy({ reasoningEffort, costMode: "quick" }, allBasic, 1);
+      expect(result.reasoningEffort).toBe("low");
+      expect(result.instruction).toContain("压缩解析");
+      expect(result.disableThinking).toBe(true);
+    }
+    const defaultQuick = batchPolicy({ reasoningEffort: "default", costMode: "quick" }, allBasic, 1);
+    expect(defaultQuick.reasoningEffort).toBe("default");
+    expect(defaultQuick.instruction).toContain("压缩解析");
+    const keptThinking = [
+      defaultQuick,
+      batchPolicy({ reasoningEffort: "high", costMode: "standard" }, allBasic, 1),
+      batchPolicy({ reasoningEffort: "high", costMode: "full" }, allBasic, 1),
+      batchPolicy({ reasoningEffort: "high", costMode: "quick" }, [
+        plannedItem("single", "basic", 1),
+        plannedItem("multi", "standard", 2),
+      ], 1),
+      batchPolicy({ reasoningEffort: "high", costMode: "quick" }, [
+        plannedItem("single", "basic", 1),
+        plannedItem("short", "basic", 2),
+      ], 1),
+      batchPolicy({ reasoningEffort: "high", costMode: "quick" }, allBasic, 2),
+    ];
+    for (const result of keptThinking) {
+      expect("disableThinking" in result).toBe(false);
+    }
+  });
+
+  it("仅截断后的第 2 次尝试使用 low 与简短结构保全指令", () => {
+    for (const costMode of ["quick", "standard"] as const) {
+      for (const reasoningEffort of ["low", "medium", "high"] as const) {
+        const result = batchPolicy(
+          { reasoningEffort, costMode },
+          [plannedItem("short", "advanced")],
+          2,
+          true,
+        );
+        expect(result.reasoningEffort).toBe("low");
+        expect(result.instruction.length).toBeLessThan(100);
+        for (const phrase of ["结构保全", "题设全部约束", "关键步骤", "评分", "JSON"]) {
+          expect(result.instruction).toContain(phrase);
+        }
+        expect("disableThinking" in result).toBe(false);
+      }
+    }
+  });
+
+  it("截断强化不改变普通重试、full、default、空批次及非第 2 次尝试", () => {
+    const entry = [plannedItem("single", "basic")];
+    const results = [
+      batchPolicy({ reasoningEffort: "high", costMode: "standard" }, entry, 2),
+      batchPolicy({ reasoningEffort: "high", costMode: "standard" }, entry, 2, false),
+      batchPolicy({ reasoningEffort: "high", costMode: "standard" }, entry, 0, true),
+      batchPolicy({ reasoningEffort: "high", costMode: "standard" }, entry, 3, true),
+      batchPolicy({ reasoningEffort: "high", costMode: "full" }, entry, 2, true),
+      batchPolicy({ reasoningEffort: "high", costMode: "standard" }, [], 2, true),
+    ];
+    for (const result of results) {
+      expect(result).toEqual({ reasoningEffort: "high", instruction: "" });
+    }
+    expect(
+      batchPolicy({ reasoningEffort: "default", costMode: "quick" }, entry, 2, true),
+    ).toEqual({ reasoningEffort: "default", instruction: "" });
+    const first = batchPolicy({ reasoningEffort: "high", costMode: "quick" }, entry, 1, true);
+    expect(first).toMatchObject({ reasoningEffort: "low", disableThinking: true });
+    expect(first.instruction).toContain("压缩解析");
+  });
 });

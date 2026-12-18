@@ -1,3 +1,5 @@
+import { createLiveSource } from "./sources.ts";
+import { buildChatRequestBody } from "./provider.ts";
 import { describe, expect, it } from "vitest";
 
 import type { BlueprintItemSpec, FormBlueprint, SseEventBody } from "@intentform/schema";
@@ -320,4 +322,48 @@ describe("分批预算在发出请求前生效",()=>{
     expect(findUsage(events)).toMatchObject({calls:limit,reportedCalls:limit});
     expect(events.at(-1)).toMatchObject({type:"error",message:expect.stringContaining("上限")});
   });
+});
+
+it("快速档仅对官方 Flash 的基础批关闭思考，截断后的用量计入且只补缺题", async () => {
+  const config = { ...LIVE_CONFIG, model:"deepseek-flash", costMode:"quick" as const,
+    baseUrl:"https://api.deepseek.com/v1", reasoningEffort:"medium" as const };
+  type Body = { messages: NonNullable<StreamInput["messages"]>; reasoning_effort?:string; thinking?:unknown };
+  const bodies: Body[] = [];
+  const numbers = (body:Body) => batchSpecs({messages:body.messages,requirement:"测验",startedAt:0}).map(e=>e.number);
+  const source = createLiveSource(config,{fetchImpl:async (_url,init) => {
+    const body = JSON.parse(init.body) as Body;
+    bodies.push(body);
+    const ids = numbers(body);
+    const truncate = ids.includes(1);
+    const content = (truncate ? ids.slice(0,1) : ids).map(id=>singleLine(id)+"\n").join("");
+    const frames = [
+      {choices:[{delta:{content}}]},
+      ...(truncate ? [{choices:[{finish_reason:"length",delta:{}}]}] : []),
+      {choices:[],usage:{prompt_tokens:10,completion_tokens:truncate ? 16384 : 20}},
+    ];
+    return new Response(frames.map(f=>"data: "+JSON.stringify(f)+"\n\n").join("")+"data: [DONE]\n\n",
+      {headers:{"content-type":"text/event-stream"}});
+  }});
+  const events = await collectBodies({config,source,repair:async()=>[]},
+    {kind:"quiz",blueprint:makeBlueprint(),requirement:"测验",verifyAnswers:false});
+  expect(events.at(-1)?.type).toBe("done");
+  expect(bodies.map(numbers)).toEqual([[1,2,3,4],[5,6,7,8],[2,3,4]]);
+  for (const body of bodies.slice(0,2)) {
+    expect(body.thinking).toEqual({type:"disabled"});
+    expect(body.reasoning_effort).toBeUndefined();
+  }
+  expect(bodies[2]?.reasoning_effort).toBe("low");
+  expect(bodies[2]?.thinking).toBeUndefined();
+  expect(bodies[2]?.messages[0]?.content).toContain("上次输出被长度截断");
+  expect(findUsage(events)).toMatchObject({calls:3,reportedCalls:3,promptTokens:30,completionTokens:16424});
+});
+
+it("不向代理、非 HTTPS 或其他模型发送 thinking 字段", () => {
+  const config = {...LIVE_CONFIG, model:"deepseek-flash",reasoningEffort:"low" as const,disableThinking:true};
+  for (const override of [{model:"deepseek-chat"},{baseUrl:"http://api.deepseek.com"},
+    {baseUrl:"https://api.deepseek.com.example.com/v1"},{baseUrl:"https://api.deepseek.com/proxy"}]) {
+    const body = buildChatRequestBody({...config,...override},[]);
+    expect(body["thinking"]).toBeUndefined();
+    expect(body["reasoning_effort"]).toBe("low");
+  }
 });

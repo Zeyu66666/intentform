@@ -16,6 +16,9 @@ const COMPRESSED_EXPLANATION_INSTRUCTION =
   "比例明确化：涉及比例须写清对应量、顺序及最简或单位要求。" +
   "题干与选项须避免答案泄露，不得提示或代做。";
 
+const LENGTH_LIMITED_RETRY_INSTRUCTION =
+  "上次输出被长度截断。请执行结构保全：保留题设全部约束、关键步骤及评分点，只压缩冗余叙述与重复推导，确保每题 JSON 完整闭合。";
+
 function allowsDifficulty(mode: GenerationCostMode, difficulty: DifficultyLevel): boolean {
   switch (mode) {
     case "quick":
@@ -36,12 +39,25 @@ export function batchPolicy(
   },
   entries: readonly PlannedBatchItem[],
   attempt: number,
-): { reasoningEffort: LlmReasoningEffort; instruction: string } {
+  lengthLimited = false,
+): { reasoningEffort: LlmReasoningEffort; instruction: string; disableThinking?: boolean } {
   const unchanged = {
     reasoningEffort: config.reasoningEffort,
     instruction: "",
   };
   const costMode = config.costMode ?? "standard";
+  if (
+    lengthLimited &&
+    attempt === 2 &&
+    entries.length > 0 &&
+    costMode !== "full" &&
+    config.reasoningEffort !== "default"
+  ) {
+    return {
+      reasoningEffort: "low",
+      instruction: LENGTH_LIMITED_RETRY_INSTRUCTION,
+    };
+  }
   if (attempt !== 1 || costMode === "full" || entries.length === 0) return unchanged;
 
   const eligible = entries.filter(
@@ -54,8 +70,13 @@ export function batchPolicy(
     instruction:'仅对 '+eligible.map(e=>e.recommendedId).join('、')+' 精简解析，给一种解法与必要验算，勿复述题干。其余题保持完整推导和评分点。',
   };
 
+  const disableThinking =
+    costMode === "quick" &&
+    config.reasoningEffort !== "default" &&
+    entries.every(({ spec }) => spec.difficulty === "basic");
   return {
     reasoningEffort: config.reasoningEffort === "default" ? "default" : "low",
     instruction: COMPRESSED_EXPLANATION_INSTRUCTION,
+    ...(disableThinking ? { disableThinking: true } : {}),
   };
 }
