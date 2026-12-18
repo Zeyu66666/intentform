@@ -1323,7 +1323,9 @@ export function materialRequiresFigure(material: string | undefined): boolean {
 
 /** 题干是否显式引用了图形（例如「如图所示」「如图」）。 */
 export function stemReferencesFigure(stem: string): boolean {
-  return STEM_FIGURE_REFERENCE_PATTERN.test(stem);
+  // 文字明确给出视角的两个相反方位时，“俯视图中”本身不要求读图。
+  const text = stem.replace(/(?<!根据|观察|查看|结合|见)俯视图中(?=[^。；\n]{0,14}(?:在|为|位于)[上下左右]方?[，、,][^。；\n]{0,14}(?:在|为|位于)[上下左右]方?)/gu, "俯视时");
+  return STEM_FIGURE_REFERENCE_PATTERN.test(text);
 }
 
 /**

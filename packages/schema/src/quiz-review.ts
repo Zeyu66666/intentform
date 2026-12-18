@@ -69,7 +69,7 @@ function checkChoices(item: Choice, report: Report): void {
   }
 }
 
-function checkFill(item: Fill, report: Report): void {
+function checkFill(item: Fill, report: Report, material:string): void {
   if (!item.answer) return;
   const blanks = item.title.match(/[_＿]{2,}|\\(?:underline|boxed)\{\s*(?:\\(?:quad|qquad|,)\s*)*\}/gu);
   if (blanks && blanks.length !== item.answer.length) {
@@ -105,6 +105,18 @@ function checkFill(item: Fill, report: Report): void {
   }
   const reported = new Set<string>();
   for (const [i,mode] of (item.fillModes ?? []).entries()) {
+    if (mode==="simplestRatio" || mode==="ratio") {
+      const visible=compact(material+"。"+(instructions[i]??item.title));
+      const strictRatio=/最简(?:正?整数)?(?:的)?比|(?:整数)?比.{0,6}(?:化|约)(?:到|为|成|至)最简/u.test(visible) &&
+        !/(?:不(?:必|要求|需要|用|限)|无需|无须).{0,8}最简/u.test(visible);
+      if (mode==="simplestRatio" && !strictRatio) {
+        report("formatConflict", "第 "+(i+1)+" 空只接受最简比，题面未明确要求，等值的未约简答案会失分",
+          "在对应空格旁注明须填最简整数比，或允许等值整数比");
+      } else if (mode==="ratio" && strictRatio) {
+        report("formatConflict", "第 "+(i+1)+" 空要求最简比，判分也接受未约简的整数比",
+          "核对答案是否已约简，并统一该空的最简比要求和判分方式");
+      }
+    }
     if (advice[i]) continue;
     const conflict = fillModeCorrection(instructions[i] ?? item.title, item.answer[i] ?? "", mode);
     if (conflict && conflict.mode !== "signedDecimal" && !reported.has(conflict.reason)) {
@@ -214,7 +226,7 @@ export function reviewQuizItems(
     switch (item.type) {
       case "single":
       case "multi": checkChoices(item, report); break;
-      case "fill": checkFill(item, report); break;
+      case "fill": checkFill(item, report, material); break;
       case "number": break;
       case "short": {
         if (!explanation || !item.score) break;

@@ -46,6 +46,13 @@ function extrema(s:string): DerivedPath | undefined {
   const interval = quadraticInterval(q,low,high);
   if (!interval) return;
   const answer = goal[1]==="大"?interval.maximum:interval.minimum;
+  if ((q.a>0)===(goal[1]==="大")) {
+    const endpoints=interval.samples.filter(([x])=>x===low || x===high)
+      .map(([x,v])=>"f("+x+") = "+v).join("，");
+    return {level:"basic",method:"根据开口方向只比较区间两端",
+      solution:"开口向"+(q.a>0?"上":"下")+"，"+endpoints+"，最"+goal[1]+"值为 "+answer+"。",
+      basis:"根据开口方向，直接比较两个端点的函数值就够了。",answer};
+  }
   const checks = interval.samples.map(([x,v])=>"f("+Number(x.toPrecision(7))+") = "+Number(v.toPrecision(7))).join("，");
   return {level:"standard",method:"闭区间内比较端点和有效顶点",
     solution:checks+"，最"+goal[1]+"值为 "+Number(answer.toPrecision(7))+"。",
