@@ -1,3 +1,4 @@
+import { shortcutFindings } from "./review-shortcuts.ts";
 import { circuitShortcutFindings } from "./review-circuit-shortcut.ts";
 import { DIFFICULTY_LABELS, DIFFICULTY_LEVELS, assertNever, type DifficultyLevel } from "./constants.ts";
 import { compareExplicitFill } from "./fill-comparison.ts";
@@ -75,7 +76,7 @@ export function reviewLocally(tasks: readonly ReviewTask[]): readonly Independen
   return tasks.map(task => {
     const {item,number,target,material,hasFigure} = task;
     const path = deriveSolutionPath(item.title);
-    const findings: ReviewFinding[] = [...circuitShortcutFindings(task)];
+    const findings: ReviewFinding[] = [...shortcutFindings(task), ...circuitShortcutFindings(task)];
     const clue=clues.get(number);
     if(clue) findings.push(clue);
     const shared = Boolean(hasFigure || item.image || (material && /闭合|接有|连有|接入|连接|开路|断开|导轨|电路/u.test(material)));

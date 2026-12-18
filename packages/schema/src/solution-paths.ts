@@ -22,7 +22,7 @@ function substitution(s:string): DerivedPath | undefined {
   if (!b || !c || b===c || b==="x" || c==="x") return;
   const tail = s.split(/[求则]/u).at(-1) ?? "";
   if (!(tail.startsWith(b+"+"+c) || tail.startsWith(c+"+"+b)) ||
-    !/^(?:[a-z]\+[a-z])(?:=|的值|为|是|等于)?(?:_{2,}|\(\)|多少)?[。?]?$/u.test(tail)) return;
+    !/^(?:[a-z]\+[a-z])(?:的值)?(?:=|为|是|等于)?(?:_{2,}|\(\)|多少)?[。?]?$/u.test(tail)) return;
   const coef = a==="-" ? -1 : Number(a || "1");
   const y = Number(point[1]);
   if (!coef || !Number.isSafeInteger(y-coef) || !Number.isSafeInteger(coef) || !Number.isSafeInteger(y)) return;
