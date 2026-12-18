@@ -4,12 +4,16 @@ import {
   API_ERROR_STATUS,
   API_PATHS,
   CSV_BASE_COLUMNS,
+  LLM_COST_MODES,
+  LLM_GENERATION_CALL_LIMIT_MAX,
+  LLM_GENERATION_CALL_LIMIT_MIN,
   aiGradeRequestSchema,
   formSettingsRequestSchema,
   ITEM_SCOPE_PATCH_OPS_SET,
   VERSION_CONFLICT_MESSAGE,
   createFormRequestSchema,
   isApiErrorBody,
+  llmSettingsRequestSchema,
   loginRequestSchema,
   patchFormPayloadOf,
   patchFormRequestSchema,
@@ -78,6 +82,45 @@ describe("错误码", () => {
     expect(isApiErrorBody({ ok: false, error: "whatever", message: "x" })).toBe(false);
     expect(isApiErrorBody({ ok: true })).toBe(false);
     expect(isApiErrorBody(null)).toBe(false);
+  });
+});
+
+describe("模型设置 · 出题成本档位与请求上限（P113）", () => {
+  const base = {
+    mode: "mock",
+    baseUrl: "https://api.deepseek.com/v1",
+    model: "deepseek-chat",
+  } as const;
+
+  it("老请求省略新字段仍合法，且不擅自填入请求值或上限", () => {
+    const parsed = llmSettingsRequestSchema.parse(base);
+    expect(parsed.costMode).toBeUndefined();
+    expect(parsed.generationCallLimit).toBeUndefined();
+  });
+
+  it("costMode 只接受 quick / standard / full", () => {
+    expect(LLM_COST_MODES).toEqual(["quick", "standard", "full"]);
+    for (const costMode of LLM_COST_MODES) {
+      expect(llmSettingsRequestSchema.parse({ ...base, costMode }).costMode).toBe(costMode);
+    }
+    expect(llmSettingsRequestSchema.safeParse({ ...base, costMode: "cheap" }).success).toBe(false);
+    expect(llmSettingsRequestSchema.safeParse({ ...base, costMode: null }).success).toBe(false);
+  });
+
+  it("generationCallLimit 只接受 1..100 的整数；null 取消上限，省略维持原值", () => {
+    expect(LLM_GENERATION_CALL_LIMIT_MIN).toBe(1);
+    expect(LLM_GENERATION_CALL_LIMIT_MAX).toBe(100);
+    for (const generationCallLimit of [1, 50, 100]) {
+      expect(
+        llmSettingsRequestSchema.parse({ ...base, generationCallLimit }).generationCallLimit,
+      ).toBe(generationCallLimit);
+    }
+    expect(llmSettingsRequestSchema.parse({ ...base, generationCallLimit: null }).generationCallLimit).toBeNull();
+    for (const generationCallLimit of [0, 101, -1, 1.5, Number.NaN, "5"]) {
+      expect(
+        llmSettingsRequestSchema.safeParse({ ...base, generationCallLimit }).success,
+      ).toBe(false);
+    }
   });
 });
 
