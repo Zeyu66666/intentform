@@ -175,6 +175,7 @@ export const API_PATHS = {
   rewriteExplanation: "/api/items/rewrite-explanation",
   /** 单独重生成一题或补齐蓝图缺失题目（A2）：只回新题目，不写库。 */
   regenerateItems: "/api/items/regenerate",
+  independentReview: "/api/items/review",
   /** 免落库学科配图预览（#5）：流式生成后自动配图用，仅收题干/选项/意图，绝不收答案。 */
   previewFigure: "/api/figure/preview",
   /** 上传参考试卷（.docx / .pdf）并提取纯文本；只读，不写库。 */

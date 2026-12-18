@@ -51,6 +51,7 @@ export * from "./fill-comparison.ts";
 export * from "./fill-suggestion.ts";
 export * from "./verify.ts";
 export * from "./quiz-review.ts";
+export * from "./independent-review.ts";
 export * from "./rubric.ts";
 export * from "./subject-check.ts";
 
