@@ -9,14 +9,29 @@ const ordinal = z.number().int().min(1).max(LIMITS.fieldsMax);
 const text = z.string().trim().min(1).max(LIMITS.reviewTextMax);
 const level = z.enum(DIFFICULTY_LEVELS).nullable();
 
+// 通用表单读入会移除未知字段。审题请求对嵌套的额外信息（尤其是答卷）也明确拒绝。
+function hasExtraKeys(raw: unknown, parsed: unknown): boolean {
+  if (!raw || !parsed || typeof raw!=="object" || typeof parsed!=="object") return false;
+  return Object.entries(raw).some(([key,value])=> !Object.hasOwn(parsed,key) ||
+    hasExtraKeys(value,Reflect.get(parsed,key)));
+}
+const reviewItem = z.unknown().transform((raw,ctx)=>{
+  const parsed=formItemSchema.safeParse(raw);
+  if (!parsed.success || hasExtraKeys(raw,parsed.data)) {
+    ctx.addIssue({code:"custom",message:"请仅提供题目内容"});
+    return z.NEVER;
+  }
+  return parsed.data;
+});
+
 const reviewTaskSchema = z.object({
   number: ordinal,
-  item: formItemSchema.refine((i): i is Extract<z.infer<typeof formItemSchema>, { type: Question["type"] }> =>
+  item: reviewItem.refine((i): i is Extract<z.infer<typeof formItemSchema>, { type: Question["type"] }> =>
     i.type !== "section" && i.type !== "scale", "只复核测验题"),
   // 学生能看到的分节正文。蓝图里的命题要求永远不能充当正文。
   material: z.string().max(LIMITS.explanationMax).optional(),
   hasFigure: z.boolean().optional(),
-  target: blueprintItemSpecSchema.pick({ difficulty: true, action: true, rubric: true }).optional(),
+  target: blueprintItemSpecSchema.pick({ difficulty: true, action: true, rubric: true }).strict().optional(),
 }).strict();
 
 export const independentReviewRequestSchema = z.object({
@@ -101,11 +116,25 @@ export const comparisonSchema = z.object({
 }).strict();
 export type SolutionComparison = DeepReadonly<z.infer<typeof comparisonSchema>>;
 
-export type ReviewFinding = {
-  readonly kind: SolutionComparison["concerns"][number]["kind"] | "difficulty" | "repeat" | "figure";
-  readonly evidence: string;
-  readonly correction: string;
-};
+const findingSchema = z.object({
+  kind: z.union([concern.shape.kind,z.enum(["difficulty","repeat","figure"])]),
+  evidence: z.string().min(1),
+  correction: z.string().min(1),
+}).strict();
+export type ReviewFinding = DeepReadonly<z.infer<typeof findingSchema>>;
+
+export const onlineReviewRowSchema = z.object({
+  itemId: z.string().regex(LIMITS.idPattern),
+  number: ordinal,
+  source: z.enum(["model","incomplete"]),
+  level, target:level,
+  basis: z.string().min(1),
+  solution: z.string(),
+  comparison: text.optional(),
+  answers: z.array(z.string().max(LIMITS.titleMax)).max(LIMITS.reviewAnswersMax).optional(),
+  findings: z.array(findingSchema),
+}).strict().refine(row=>row.source!=="model" || (!!row.solution.trim() && !!row.comparison && !!row.answers &&
+  (row.level===null || row.answers.length>0)), "独立解答和对照依据不完整");
 
 export interface IndependentReviewRow {
   readonly itemId: string;

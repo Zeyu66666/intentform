@@ -10,6 +10,8 @@ import {
   assertNever,
   type AiGradeRequest,
   type AiGradeResponse,
+  type IndependentReviewRequest,
+  type IndependentReviewResponse,
   type AssetUploadResponse,
   type CreateFormRequest,
   type CreateFormResponse,
@@ -265,6 +267,9 @@ export interface TeacherApi {
     request: RegenerateItemsInput,
     options?: { readonly signal?: AbortSignal },
   ) => Promise<ApiResult<RegenerateItemsResponse>>;
+  readonly independentReview: (
+    request: IndependentReviewRequest, signal: AbortSignal,
+  ) => Promise<ApiResult<IndependentReviewResponse>>;
   /** 生成页免落库学科配图预览（#5）：严禁传入答案或解析。 */
   readonly previewFigure: (
     request: PreviewFigureRequest,
@@ -431,6 +436,9 @@ export function createTeacherApi(client: HttpClient): TeacherApi {
         csrf: true,
       });
     },
+    independentReview: (body, signal) => client.request<IndependentReviewResponse>(API_PATHS.independentReview, {
+      method: "POST", body, csrf: true, signal,
+    }),
     regenerateItems: (request, options) => {
       const body = {
         requirement: request.requirement,

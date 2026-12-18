@@ -27,6 +27,9 @@ describe("独立审题的题位和输入", () => {
     {tasks:[task,{...task,number:2}]}, {tasks:[task,{...task,item:{...item,id:"q_2"}}]},
     {tasks:[{...task,item:{id:"sec",title:"分节",type:"section"}}]}, {submissions:[]},
     {tasks:[{...task,studentAnswer:"不应进入"}]},
+    {tasks:[{...task,item:{...item,studentAnswer:"不应进入"}}]},
+    {tasks:[{...task,item:{...item,image:{assetId:"a_0000000000000000",studentId:"不应进入"}}}]},
+    {tasks:[{...task,target:{...spec,studentId:"不应进入"}}]},
   ])("拒绝不合法的请求 %#", change => {
     expect(independentReviewRequestSchema.safeParse({...request,...change}).success).toBe(false);
   });
