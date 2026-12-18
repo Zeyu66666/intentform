@@ -13,10 +13,11 @@ export function browserStepNames() {
 
 export function suiteDigest() {
   return createHash("sha256").update(source("./browser-closed-loop.mjs")).update("\n")
-    .update(source("./browser-figure-checks.mjs")).digest("hex");
+    .update(source("./browser-figure-checks.mjs")).update("\n").update(source("./browser-review-checks.mjs")).digest("hex");
 }
 
 const checks = {
+  independentReview:{ independent:true,rechecked:true,studentHidden:true,cancellation:true,readOnly:true,provider:"loopback" },
   generate: { source:"演示" },
   submitted: { score:20, maxScore:25, pending:5 },
   graded: { gradedScore:4 },

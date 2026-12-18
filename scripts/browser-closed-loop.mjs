@@ -29,6 +29,7 @@
 
 import { suiteDigest } from "./browser-summary.mjs";
 import { checkEditableFigures } from "./browser-figure-checks.mjs";
+import { checkReviewPanel, localReviewProvider } from "./browser-review-checks.mjs";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
@@ -846,6 +847,7 @@ async function main() {
   const debugPort = await findFreePort();
   const apiBase = `http://127.0.0.1:${String(apiPort)}`;
   const webBase = apiBase;
+  const provider = await localReviewProvider();
 
   const env = {
     PORT: String(apiPort),
@@ -864,8 +866,9 @@ async function main() {
     LLM_REPLAY_SPEED: "instant",
     // 同一离线账号在一分钟内连续检查多道配图与旧记录。只调整这次临时服务。
     RATE_SUGGEST_PER_MIN: "20",
+    RATE_GENERATE_PER_MIN: "24",
     ADMIN_EMAIL: "teacher@example.com",
-    LLM_BASE_URL: "https://api.example.com/v1",
+    LLM_BASE_URL: provider.baseUrl,
     ARGON2_MEMORY_KIB: "8192",
   };
 
@@ -2641,7 +2644,7 @@ async function main() {
 
       const key = "browser-test-key-not-real";
       const endpointTyped = await page.evaluate(
-        `return setValue('[data-testid="llm-base-url"]', "https://api.example.com/v1");`,
+        `return setValue('[data-testid="llm-base-url"]', ${JSON.stringify(env.LLM_BASE_URL)});`,
       );
       const modelTyped = await page.evaluate(
         `return setValue('[data-testid="llm-model"]', "browser-model");`,
@@ -4180,6 +4183,11 @@ async function main() {
         lengthWarning:true, correctionClearsWarning:true, fitsPhone:true, checkedWidths:widths.length };
     });
 
+    const independentReview = await step("独立审题、换题重核、取消与学生视角隔离", async () => {
+      return checkReviewPanel({page,provider,webBase,request,cookie,desktop:DESKTOP_VIEWPORT,mobile:MOBILE_VIEWPORT,
+        must,waitFor,shots:detailScreenshots,requirement:REQUIREMENT});
+    });
+
     const replayFigure = await step("回放已有记录，验证顶点题出图、发布、手机交卷与双格式导出", async () => {
       const modeChange = await request("POST", "/api/settings/llm", {
         cookie,
@@ -4301,6 +4309,7 @@ async function main() {
       practice,
       requirementChange,
       scoringPlan,
+      independentReview,
       completedAt: new Date().toISOString(),
       suiteSha256,
       dashboard,
@@ -4313,6 +4322,7 @@ async function main() {
     failure = error;
   } finally {
     cdp?.close();
+    provider.close();
     for (const child of children.reverse()) killTree(child);
     await sleepMs(800);
     if (process.env["KEEP_RUN_DIR"] === "1") {
