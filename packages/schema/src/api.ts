@@ -83,6 +83,21 @@ export const LLM_REASONING_EFFORT_LABELS: Readonly<Record<LlmReasoningEffort, st
   high: "高",
 };
 
+/** 出题成本档位：只影响分批出题首轮请求的推理策略，不自动启动审题。 */
+export const LLM_COST_MODES = ["quick", "standard", "full"] as const;
+
+export type LlmCostMode = (typeof LLM_COST_MODES)[number];
+
+export const LLM_COST_MODE_LABELS: Readonly<Record<LlmCostMode, string>> = {
+  quick: "快速",
+  standard: "标准",
+  full: "完整",
+};
+
+/** 分批出题请求上限（含补题，不含规划、审题）的合法范围；未设表示不限。 */
+export const LLM_GENERATION_CALL_LIMIT_MIN = 1;
+export const LLM_GENERATION_CALL_LIMIT_MAX = 100;
+
 /** 搜索端点只接受 http/https；空串表示「不配置搜索」。 */
 function isHttpUrl(value: string): boolean {
   try {
@@ -103,6 +118,19 @@ export const llmSettingsRequestSchema = z.object({
   model: z.string().trim().min(1, "模型名不能为空").max(120),
   /** 推理强度；省略 = 保持当前值。 */
   reasoningEffort: z.enum(LLM_REASONING_EFFORTS).optional(),
+  /** 出题成本档位；省略 = 保持当前值（首次默认 standard）。 */
+  costMode: z.enum(LLM_COST_MODES).optional(),
+  /**
+   * 分批出题请求上限（含补题，不含规划、审题）。
+   * 省略 = 保持当前值；null = 取消上限（不限）；设置时必须为 1..100 的整数。
+   */
+  generationCallLimit: z
+    .number()
+    .int("出题请求上限必须是整数")
+    .min(LLM_GENERATION_CALL_LIMIT_MIN, "出题请求上限不能小于 1")
+    .max(LLM_GENERATION_CALL_LIMIT_MAX, "出题请求上限不能超过 100")
+    .nullable()
+    .optional(),
   apiKey: z.string().trim().max(300).optional(),
   /**
    * 联网参考搜索端点（仅 live 模式使用）。空串 = 不配置；省略 = 保持原值。
@@ -126,6 +154,10 @@ export interface LlmSettingsResponse {
   readonly baseUrl: string;
   readonly model: string;
   readonly reasoningEffort: LlmReasoningEffort;
+  /** 出题成本档位；旧服务端可能省略，缺省按 standard 处理。 */
+  readonly costMode?: LlmCostMode;
+  /** 分批出题请求上限（含补题，不含规划、审题）；省略 = 不限。 */
+  readonly generationCallLimit?: number;
   /** 只回「有没有 Key」，绝不回 Key 本身。 */
   readonly hasApiKey: boolean;
   /** 搜索端点；空串表示未配置联网参考。 */

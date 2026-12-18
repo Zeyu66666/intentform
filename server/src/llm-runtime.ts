@@ -8,8 +8,9 @@
  * Key 只进不出：`publicSettings()` 只回 `hasApiKey`，任何响应/日志都不含 Key。
  */
 
-import type { LlmReasoningEffort } from "@intentform/schema";
+import type { LlmCostMode, LlmReasoningEffort } from "@intentform/schema";
 import {
+  DEFAULT_COST_MODE,
   LlmError,
   listUpstreamModels,
   resolveLlmRuntimeConfig,
@@ -39,6 +40,10 @@ export interface LlmSettingsInput {
   readonly model: string;
   /** 推理强度；省略 = 保持当前值。 */
   readonly reasoningEffort?: LlmReasoningEffort;
+  /** 出题成本档位；省略 = 保持当前值（首次默认 standard）。 */
+  readonly costMode?: LlmCostMode;
+  /** 分批出题请求上限（含补题，不含规划、审题）；省略 = 保持当前值，null = 取消上限（不限）。 */
+  readonly generationCallLimit?: number | null;
   /** 省略 = 保持原 Key；空串 = 清空。 */
   readonly apiKey?: string;
   /** 联网参考搜索端点；省略 = 保持，空串 = 不配置。 */
@@ -52,6 +57,10 @@ export interface LlmPublicSettings {
   readonly baseUrl: string;
   readonly model: string;
   readonly reasoningEffort: LlmReasoningEffort;
+  /** 出题成本档位；可选以兼容旧调用方，缺省按 standard 处理。 */
+  readonly costMode?: LlmCostMode;
+  /** 分批出题请求上限（含补题，不含规划、审题）；省略 = 不限。 */
+  readonly generationCallLimit?: number;
   readonly hasApiKey: boolean;
   readonly searchBaseUrl: string;
   readonly hasSearchKey: boolean;
@@ -134,6 +143,8 @@ export function createLlmRuntime(initial: LlmRuntimeConfig, rawEnv: NodeJS.Proce
     nextBaseUrl: string,
     nextModel: string,
     nextReasoningEffort: LlmReasoningEffort,
+    nextCostMode: LlmCostMode,
+    nextGenerationCallLimit: number | undefined,
     nextKey: string | null,
   ): LlmRuntimeConfig => {
     const env: NodeJS.ProcessEnv = {
@@ -142,8 +153,14 @@ export function createLlmRuntime(initial: LlmRuntimeConfig, rawEnv: NodeJS.Proce
       LLM_BASE_URL: nextBaseUrl,
       LLM_CHAT_MODEL: nextModel,
       LLM_REASONING_EFFORT: nextReasoningEffort,
+      LLM_COST_MODE: nextCostMode,
       LLM_API_KEY: nextKey ?? "",
     };
+    if (nextGenerationCallLimit === undefined) {
+      delete env["LLM_GENERATION_CALL_LIMIT"];
+    } else {
+      env["LLM_GENERATION_CALL_LIMIT"] = String(nextGenerationCallLimit);
+    }
     return resolveLlmRuntimeConfig(mode, env, {});
   };
 
@@ -156,6 +173,10 @@ export function createLlmRuntime(initial: LlmRuntimeConfig, rawEnv: NodeJS.Proce
       baseUrl: current.baseUrl,
       model: current.model,
       reasoningEffort: current.reasoningEffort,
+      costMode: current.costMode ?? DEFAULT_COST_MODE,
+      ...(current.generationCallLimit === undefined
+        ? {}
+        : { generationCallLimit: current.generationCallLimit }),
       hasApiKey: apiKey !== null && apiKey !== "",
       searchBaseUrl,
       hasSearchKey: searchApiKey !== "",
@@ -179,9 +200,24 @@ export function createLlmRuntime(initial: LlmRuntimeConfig, rawEnv: NodeJS.Proce
           ? (nextSearchBaseUrl === searchBaseUrl ? searchApiKey : "")
           : input.searchApiKey.trim();
       const nextReasoningEffort = input.reasoningEffort ?? current.reasoningEffort;
+      const nextCostMode = input.costMode ?? current.costMode ?? DEFAULT_COST_MODE;
+      const nextGenerationCallLimit =
+        input.generationCallLimit === undefined
+          ? current.generationCallLimit
+          : input.generationCallLimit === null
+            ? undefined
+            : input.generationCallLimit;
       // 先解析成功再赋值：非法端点/缺 Key 时连「下一次重试要用的端点」也不能被改脏，
       // 否则教师改回合法值时会带着上一笔坏输入一起失败。
-      const next = rebuild(input.mode, input.baseUrl, input.model, nextReasoningEffort, nextKey);
+      const next = rebuild(
+        input.mode,
+        input.baseUrl,
+        input.model,
+        nextReasoningEffort,
+        nextCostMode,
+        nextGenerationCallLimit,
+        nextKey,
+      );
       if (isProductionEnvironment(rawEnv) &&
           (next.baseUrl !== initial.baseUrl || nextSearchBaseUrl !== deployedSearchBaseUrl)) {
         throw new LlmError("llm_config", "生产环境请在部署配置中修改模型和搜索端点");
@@ -195,6 +231,10 @@ export function createLlmRuntime(initial: LlmRuntimeConfig, rawEnv: NodeJS.Proce
         baseUrl: next.baseUrl,
         model: next.model,
         reasoningEffort: next.reasoningEffort,
+        costMode: next.costMode ?? DEFAULT_COST_MODE,
+        ...(next.generationCallLimit === undefined
+          ? {}
+          : { generationCallLimit: next.generationCallLimit }),
         hasApiKey: nextKey !== null && nextKey !== "",
         searchBaseUrl: nextSearchBaseUrl,
         hasSearchKey: nextSearchKey !== "",

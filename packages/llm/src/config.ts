@@ -1,5 +1,5 @@
 /**
- * 运行时配置解析：把环境变量折成一个**全字段有值**的 `LlmRuntimeConfig`。
+ * 运行时配置解析：把环境变量折成一个字段语义明确的 `LlmRuntimeConfig`（请求上限未设即不限）。
  *
  * 三条纪律（都是被 §5「不许静默回落」逼出来的）：
  * 1. 非法值一律抛 `llm_config`，不猜、不回落默认值。`LLM_REPLAY_SPEED=1.5x`
@@ -9,12 +9,19 @@
  * 3. `replay`/`mock` 不需要 Key，所以 `apiKey` 是 `string | null` 而不是可选：
  *    让「没有 Key」是一个明确的值，调用方不必区分「字段缺失」和「空串」。
  *
- * 这里只读 `.env.example` 里列出的键，多一个都不读（隐式配置是复现性的敌人）。
+ * 这里只读显式列出的键，不遍历环境变量（隐式配置是复现性的敌人）。
  */
 
 import { fileURLToPath } from "node:url";
 
-import { LLM_REASONING_EFFORTS, type LlmReasoningEffort } from "@intentform/schema";
+import {
+  LLM_COST_MODES,
+  LLM_GENERATION_CALL_LIMIT_MAX,
+  LLM_GENERATION_CALL_LIMIT_MIN,
+  LLM_REASONING_EFFORTS,
+  type LlmCostMode,
+  type LlmReasoningEffort,
+} from "@intentform/schema";
 
 import { LlmError } from "./errors.ts";
 import type { LlmMode, LlmModeEnv } from "./index.ts";
@@ -49,6 +56,9 @@ export const DEFAULT_MAX_TOKENS = 16_384;
 
 /** 默认推理强度：`medium` 兼顾数理推导验算质量与响应时延；遇到不支持该字段的上游会在 provider 层自动回退省略。 */
 export const DEFAULT_REASONING_EFFORT: LlmReasoningEffort = "medium";
+
+/** 默认出题成本档位：`standard`；仍需策略层按题型与首轮请求决定实际推理强度。 */
+export const DEFAULT_COST_MODE: LlmCostMode = "standard";
 
 /**
  * prompt 版本号（`prompts/generate.v1.md` 里的文件名部分）。它进回放键，
@@ -120,6 +130,10 @@ export interface LlmRuntimeConfig {
   readonly maxTokens: number;
   /** 推理强度；`default` 表示请求上游时省略 `reasoning_effort`。 */
   readonly reasoningEffort: LlmReasoningEffort;
+  /** 出题成本档位；可选以兼容旧配置对象，缺省按 standard 处理。 */
+  readonly costMode?: LlmCostMode;
+  /** 分批出题请求上限（含补题，不含规划、审题）；未设 = 不限。 */
+  readonly generationCallLimit?: number;
   readonly seed: number | null;
   readonly promptVersion: string;
   readonly fixtureDir: string;
@@ -172,6 +186,31 @@ function readReasoningEffort(env: LlmModeEnv): LlmReasoningEffort {
     "llm_config",
     `LLM_REASONING_EFFORT 只能是 ${LLM_REASONING_EFFORTS.join(" / ")}`,
     { detail: `received ${JSON.stringify(raw)}` },
+  );
+}
+
+function readCostMode(env: LlmModeEnv): LlmCostMode {
+  const raw = readString(env, "LLM_COST_MODE");
+  if (raw === undefined) return DEFAULT_COST_MODE;
+  const normalized = raw.toLowerCase();
+  if ((LLM_COST_MODES as readonly string[]).includes(normalized)) {
+    return normalized as LlmCostMode;
+  }
+  throw new LlmError(
+    "llm_config",
+    `LLM_COST_MODE 只能是 ${LLM_COST_MODES.join(" / ")}`,
+    { detail: `received ${JSON.stringify(raw)}` },
+  );
+}
+
+function readGenerationCallLimit(env: LlmModeEnv): number | undefined {
+  if (readString(env, "LLM_GENERATION_CALL_LIMIT") === undefined) return undefined;
+  return readInteger(
+    env,
+    "LLM_GENERATION_CALL_LIMIT",
+    LLM_GENERATION_CALL_LIMIT_MIN,
+    LLM_GENERATION_CALL_LIMIT_MIN,
+    LLM_GENERATION_CALL_LIMIT_MAX,
   );
 }
 
@@ -251,6 +290,9 @@ export function resolveLlmRuntimeConfig(
     throw new LlmError("llm_config", "回放 fixture 目录不能为空");
   }
 
+  const costMode = readCostMode(env);
+  const generationCallLimit = readGenerationCallLimit(env);
+
   return {
     mode,
     replaySpeed: resolveReplaySpeed(env),
@@ -261,6 +303,8 @@ export function resolveLlmRuntimeConfig(
     idleTimeoutMs: readInteger(env, "LLM_IDLE_TIMEOUT_MS", DEFAULT_IDLE_TIMEOUT_MS, 1, 600_000),
     maxTokens: readInteger(env, "LLM_MAX_TOKENS", DEFAULT_MAX_TOKENS, 1, 65_536),
     reasoningEffort: readReasoningEffort(env),
+    costMode,
+    ...(generationCallLimit === undefined ? {} : { generationCallLimit }),
     seed,
     promptVersion: options.promptVersion ?? DEFAULT_PROMPT_VERSION,
     fixtureDir,
