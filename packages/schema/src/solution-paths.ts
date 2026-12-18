@@ -1,6 +1,7 @@
 import { reviewGeometry, type DerivedPath } from "./review-geometry.ts";
 import { parseQuadratic } from "./plot-data.ts";
 import { quadraticInterval } from "./subject-check.ts";
+import { directCalculation } from "./direct-calculation.ts";
 
 /** 识别可复算的最短路径，输入只能是学生题面。命题用词、题号和目标档位不参与判档。 */
 export function deriveSolutionPath(title: string): DerivedPath | undefined {
@@ -10,7 +11,7 @@ export function deriveSolutionPath(title: string): DerivedPath | undefined {
     .replace(/\\(?:left|right|,|;|!)/gu,"").replace(/\\(?:text|mathrm)\{([^{}]+)\}/gu,"$1")
     .replace(/\^\{2\}/gu,"^2");
   if (/判断正误|指出错误|找错|条件是否|是否充分|反例/u.test(s)) return;
-  return substitution(s) ?? extrema(s) ?? induction(s) ?? projection(s) ?? arithmetic(s);
+  return substitution(s) ?? extrema(s) ?? induction(s) ?? projection(s) ?? directCalculation(s);
 }
 
 function substitution(s:string): DerivedPath | undefined {
@@ -81,11 +82,4 @@ function projection(s:string): DerivedPath | undefined {
   return {level:ratio?"standard":"comprehensive",method:"斜边高的平方等于两段投影的乘积，再求直角边",
     solution:`由两直角三角形相似得 ${c}${d}² = ${a}${d} × ${b}${d}。用${ratio?"两段之比":"两段之和与大小关系"}确定两段长，再用 ${a}${c}² = ${a}${d} × ${a}${b}。`,
     basis:ratio?"用已知比值设元，再利用斜边上的高求解。":"同时用和与积列方程，再按大小关系筛选。"};
-}
-
-function arithmetic(s:string): DerivedPath | undefined {
-  const m = /^(?:求|计算|示例单选题:)?(\d{1,5})([+\-×])(\d{1,5})(?:等于几|等于多少|=|的值为)?(?:_{2,}|\(\))?[。?]?$/u.exec(s);
-  if (!m) return;
-  const a=Number(m[1]),b=Number(m[3]),answer=m[2]==="+"?a+b:m[2]==="-"?a-b:a*b;
-  return {answer,level:"basic",method:"单步"+m[2]+"运算",solution:`${a} ${m[2]} ${b} = ${answer}。`,basis:"只需完成一次给定运算。"};
 }
