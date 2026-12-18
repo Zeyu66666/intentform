@@ -38,7 +38,7 @@ import {
 } from "./provider.ts";
 import { validateLine } from "./validate-line.ts";
 
-export const REGENERATE_ITEMS_PROMPT_VERSION = "regenerate.v5";
+export const REGENERATE_ITEMS_PROMPT_VERSION = "regenerate.v6";
 
 export interface RegenerateItemsDeps {
   readonly config: LlmRuntimeConfig;
@@ -272,7 +272,7 @@ export async function regenerateItems(
   const logger = deps.logger ?? silentLogger;
   const targets = resolveRegenerateTargets(input);
   const major=promptMajor(deps.config.promptVersion);
-  const promptVersion = major>=12 ? REGENERATE_ITEMS_PROMPT_VERSION : major>=11 ? "regenerate.v4" : "regenerate.v3";
+  const promptVersion = major>=13 ? REGENERATE_ITEMS_PROMPT_VERSION : major>=12 ? "regenerate.v5" : major>=11 ? "regenerate.v4" : "regenerate.v3";
 
   if (deps.config.mode === "mock") {
     const items: RegeneratedItemEntry[] = targets.map((target) => {

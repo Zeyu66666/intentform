@@ -30,10 +30,10 @@ import {
 import type { DeltaSource, StreamInput } from "./sources.ts";
 
 /** 与主生成提示词配对，不让新版本修复覆盖历史修复录像。 */
-export const REPAIR_PROMPT_VERSION = "repair.v4";
+export const REPAIR_PROMPT_VERSION = "repair.v5";
 function repairVersion(version: string): string {
   const major=promptMajor(version);
-  return major >= 12 ? REPAIR_PROMPT_VERSION : major >= 11 ? "repair.v3" : major >= 10 ? "repair.v2" : "repair.v1";
+  return major >= 13 ? REPAIR_PROMPT_VERSION : major >= 12 ? "repair.v4" : major >= 11 ? "repair.v3" : major >= 10 ? "repair.v2" : "repair.v1";
 }
 
 export interface FailedLine {

@@ -748,7 +748,8 @@ describe("P115 · 批次结构错误重试反馈", () => {
 
   it("q07 首轮结构校验失败后仅带定向反馈重试 q07，保留已落位 q08 并在修复后 done", async () => {
     const blueprint = buildPhysicsPilotBlueprint();
-    const config = resolveLlmRuntimeConfig("mock", {}, {});
+    // 完整档保留 q05–07 混批，用已成功的同批题检验部分重试。
+    const config = { ...resolveLlmRuntimeConfig("mock", {}, {}), costMode: "full" as const };
     let q07Attempts = 0;
     const q07Prompts: string[] = [];
     const attemptSpecsByQ07: number[][] = [];
