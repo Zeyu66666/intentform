@@ -1,3 +1,4 @@
+import { circuitShortcutFindings } from "./review-circuit-shortcut.ts";
 import { DIFFICULTY_LABELS, DIFFICULTY_LEVELS, assertNever, type DifficultyLevel } from "./constants.ts";
 import { compareExplicitFill } from "./fill-comparison.ts";
 import { stemReferencesFigure } from "./blueprint.ts";
@@ -71,9 +72,10 @@ function numericCheck(item:ReviewTask["item"],answer:number): ReviewFinding | un
 export function reviewLocally(tasks: readonly ReviewTask[]): readonly IndependentReviewRow[] {
   const seen = new Map<string, number>();
   const clues = reviewClues(tasks);
-  return tasks.map(({item,number,target,material,hasFigure}) => {
+  return tasks.map(task => {
+    const {item,number,target,material,hasFigure} = task;
     const path = deriveSolutionPath(item.title);
-    const findings: ReviewFinding[] = [];
+    const findings: ReviewFinding[] = [...circuitShortcutFindings(task)];
     const clue=clues.get(number);
     if(clue) findings.push(clue);
     const shared = Boolean(hasFigure || item.image || (material && /闭合|接有|连有|接入|连接|开路|断开|导轨|电路/u.test(material)));
