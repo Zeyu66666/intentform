@@ -10,6 +10,7 @@
  * 因为前端与 repairer 都按码分支，发散成几十个码等于没有码。
  */
 
+import { compactExplanationLine } from "./compact-explanation.ts";
 import { ERROR_CODES, formItemSchema, LIMITS } from "@intentform/schema";
 
 import type { ErrorCode } from "@intentform/schema";
@@ -75,6 +76,8 @@ export function extractCandidateId(raw: string): string {
 }
 
 export interface ValidateLineOptions {
+  /** v14 测验生成入口专用。仅在解析超长时清理排版，仍须通过全部校验。 */
+  readonly compactExplanation?: boolean;
   /**
    * 本次生成已经出现过的 id（含分节）。用于在流式阶段就抓重复 id，
    * 而不是等整表单拼完再回炉。
@@ -179,12 +182,18 @@ export function validateLine(raw: string, options: ValidateLineOptions = {}): Li
 
   const result = formItemSchema.safeParse(parsed.value);
   if (!result.success) {
+    const overlong = options.compactExplanation && options.kind === "quiz" &&
+      result.error.issues.some(issue => issue.path[0] === "explanation" && issue.code === "too_big");
+    if (overlong) {
+      const compacted = compactExplanationLine(raw);
+      if (compacted !== raw) return validateLine(compacted, { ...options, compactExplanation: false });
+    }
     return {
       ok: false,
       id: extractCandidateId(raw),
       codes: codesFromIssues(result.error.issues),
       raw: truncateRaw(raw),
-      detail: result.error.issues
+      detail: (overlong ? "解析超过 " + LIMITS.explanationMax + " 字符，请缩短 explanation，保留全部小问、必要推导、单位和评分点。" : "") + result.error.issues
         .slice(0, 3)
         .map((issue) => `${issue.path.join(".") || "<root>"}: ${issue.message}`)
         .join("; "),
