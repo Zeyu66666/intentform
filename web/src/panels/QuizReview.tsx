@@ -1,3 +1,4 @@
+import { reviewLanguage } from "./review-language";
 import { checkSubjectData, LIMITS, type FormItem, type QuizIssue, type QuizIssueKind, type ReviewFinding } from "@intentform/schema";
 
 // 模型的自由文本只供教师查看。换题只使用类别对应的固定动作，避免转发参考答案或嵌入指令。
@@ -43,7 +44,7 @@ export function QuizReview({
     >
       {visible.map((issue) => (
         <p key={`${issue.kind}-${issue.evidence}`} className="m-0 [overflow-wrap:anywhere]">
-          {issue.evidence.replace(/[。]+$/u,"")}。<span className="text-muted">{issue.correction.replace(/[。]+$/u,"")}。</span>
+          {reviewLanguage(issue.evidence).replace(/[。]+$/u,"")}。<span className="text-muted">{reviewLanguage(issue.correction).replace(/[。]+$/u,"")}。</span>
         </p>
       ))}
     </aside>
@@ -108,7 +109,7 @@ export function ReviewIndex({ items, review, numbers, onPick }: {
               onPick(row.id);
             }}>
             <span className="shrink-0 tabular-nums text-accent">第 {row.ordinal} 题</span>
-            <span className="min-w-0 flex-1 break-words text-xs text-ink">{row.evidence}</span>
+            <span className="min-w-0 flex-1 break-words text-xs text-ink">{reviewLanguage(row.evidence)}</span>
             {row.count > 1 && <span className="shrink-0 text-xs text-muted">{row.count} 项</span>}
           </button>
         ))}

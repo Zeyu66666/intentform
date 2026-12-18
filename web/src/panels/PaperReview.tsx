@@ -1,5 +1,6 @@
 import { DIFFICULTY_LABELS, LIMITS, type IndependentReviewRow } from "@intentform/schema";
 import { MathText } from "../render/Latex";
+import { reviewLanguage } from "./review-language";
 import type { PaperReview } from "./usePaperReview";
 
 const action="min-h-[38px] rounded-sm px-1 text-sm font-medium text-accent hover:bg-bg focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50";
@@ -67,10 +68,10 @@ export function ReviewEvidence({row,paper}:{
     </summary>
     <div className="space-y-1 pb-1">
       {row.source==="incomplete" && <p className="m-0 text-danger">在线复核未完成，仅显示本地依据。</p>}
-      {row.solution && <div><strong>关键解法　</strong><MathText text={row.solution}/></div>}
+      {row.solution && <div><strong>关键解法　</strong><MathText text={reviewLanguage(row.solution)}/></div>}
       {row.answers?.length ? <div><strong>独立作答　</strong><MathText text={row.answers.join("，")}/></div> : null}
-      <div><strong>判档依据　</strong><MathText text={row.basis}/></div>
-      {row.comparison && <div><strong>对照结果　</strong><MathText text={row.comparison}/></div>}
+      <div><strong>判档依据　</strong><MathText text={reviewLanguage(row.basis)}/></div>
+      {row.comparison && <div><strong>对照结果　</strong><MathText text={reviewLanguage(row.comparison)}/></div>}
       {paper.run && <div className="flex flex-wrap items-baseline gap-x-2">
         <button type="button" className={action} disabled={!!paper.pending}
           data-testid={`review-one-${row.itemId}`} onClick={()=>paper.run?.(row.itemId)}>在线复核本题</button>

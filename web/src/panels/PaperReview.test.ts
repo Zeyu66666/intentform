@@ -5,6 +5,7 @@ import {LIMITS,type IndependentReviewRow,type ReviewTask} from "@intentform/sche
 import {PaperReviewBar,ReviewEvidence} from "./PaperReview";
 import {PreviewPanel,type PreviewPanelProps} from "./PreviewPanel";
 import {revisionInstruction} from "./QuizReview";
+import {reviewLanguage} from "./review-language";
 import {reviewKey,validReviewRows,type PaperReview} from "./usePaperReview";
 
 const item={type:"short",maxLength:500,title:"论证边界情况",required:true,score:8,id:"q_3",explanation:"教师评分要求"} as const;
@@ -12,6 +13,16 @@ const task:ReviewTask={item,number:3,target:{action:"分类证明",difficulty:"a
 const row:IndependentReviewRow={itemId:item.id,number:3,level:"basic",target:"advanced",source:"model",basis:"只需代入",
   solution:"独立代入",answers:["试算结果"],comparison:"两种方法",findings:[]};
 const paper:PaperReview={rows:[row],online:[row],run:vi.fn(),cancel:vi.fn(),pending:undefined,notice:undefined};
+it("教师意见用中文，保留英文答案、数学变量与原始记录",()=>{
+  const comparison="target.action 只写判断方向，attempt.basis 与 key 一致，目标为 comprehensive。";
+  const source={...row,comparison,answers:["basic"],basis:"估计为 standard，target 标 advanced。"};
+  const html=renderToStaticMarkup(createElement(ReviewEvidence,{paper,row:source}));
+  expect(html).not.toMatch(/target|attempt|key|comprehensive|standard|advanced/u);
+  for(const word of ["目标考法","独立判档依据","参考答案","综合","提升","压轴","basic"]) expect(html).toContain(word);
+  expect(source.comparison).toBe(comparison);
+  expect(reviewLanguage("若 $target=x$，则 keyValue 是 basic")).toBe("若 $target=x$，则 keyValue 是 基础");
+  expect(reviewLanguage("The key is target.")).toBe("The key is target.");
+});
 const preview=(overrides:Partial<PreviewPanelProps>,online=true)=>renderToStaticMarkup(createElement(PreviewPanel,{
   fields:[{index:0,node:item,seq:1,tMs:10}],kind:"quiz",status:"done",mode:"edit",objectives:[],errors:new Map(),
   onModeChange:vi.fn(),...(online ? {onlineReview:vi.fn()}:{}),...overrides,
