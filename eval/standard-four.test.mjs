@@ -47,10 +47,10 @@ for(const {n,subject,items} of archive) {
       expect(instruction).toContain(["跳过条件","公共因子","枚举"][n-1]);
     }
   });
-  it("卷 "+n+" 逐批验证 v13 标准档和完整档的实际请求体、题序与分值",async()=>{
+  it("卷 "+n+" 逐批验证 v13 和 v14 标准档和完整档的实际请求体、题序与分值",async()=>{
     const questions=items.filter(q=>q.type!=="section");
-    for(const costMode of ["standard","full"]) {
-      const config={...resolveLlmRuntimeConfig("mock",{}),promptVersion:"generate.v13",costMode,reasoningEffort:"medium",
+    for(const [promptVersion,costMode] of [["generate.v13","standard"],["generate.v14","standard"],["generate.v14","full"]]) {
+      const config={...resolveLlmRuntimeConfig("mock",{}),promptVersion,costMode,reasoningEffort:"medium",
         model:"deepseek-flash",apiKey:"test-only"};
       const requests=[];
       const source=createLiveSource(config,{fetchImpl:async(_,init)=>{
@@ -75,7 +75,7 @@ for(const {n,subject,items} of archive) {
       expect(requests.map(r=>r.ids)).toEqual(costMode==="standard"
         ? [[1,2],[3,4,5,6],[7],[8]] : [[1,2,3,4],[5,6,7],[8]]);
       expect(requests.map(r=>r.reasoning_effort)).toEqual(costMode==="standard"
-        ? ["low","medium","medium","medium"] : ["medium","medium","medium"]);
+        ? ["low",promptVersion==="generate.v14"?"low":"medium","medium","medium"] : ["medium","medium","medium"]);
       expect(requests.every(r=>!r.thinking && r.system.includes("最短合法路径"))).toBe(true);
     }
   });

@@ -367,3 +367,23 @@ it("不向代理、非 HTTPS 或其他模型发送 thinking 字段", () => {
     expect(body["reasoning_effort"]).toBe("low");
   }
 });
+
+it("v14 在线短卷仅在逐题规格完整且无风险时降档", async () => {
+  const config = { ...LIVE_CONFIG, reasoningEffort:"high" as const, costMode:"standard" as const };
+  const base = makeBlueprint();
+  const blueprint: FormBlueprint = { ...base, sections:[{title:"计算",count:2}], totalCount:2,
+    totalScore:10, typeMix:{single:2}, difficultyMix:{basic:2}, items:base.items!.slice(0,2) };
+  for (const [requirement, expected] of [["基础计算","low"], ["请根据下图计算","high"]]) {
+    const sent: StreamInput[]=[];
+    const source: DeltaSource = { label:"live", async *stream(input) {
+      sent.push(input);
+      yield {kind:"content",delta:singleLine(1)+"\n"+singleLine(2)+"\n",tMs:1};
+    }};
+    const events=await collectBodies({config,source,repair:async()=>[]},
+      {kind:"quiz",blueprint,requirement:requirement!,verifyAnswers:false});
+    expect(events.at(-1)?.type).toBe("done");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.reasoningEffort ?? config.reasoningEffort).toBe(expected);
+    if(expected==="low") expect(sent[0]?.messages?.[0]?.content).toContain("必要验算");
+  }
+});

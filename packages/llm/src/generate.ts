@@ -51,7 +51,7 @@ import {
   noopRepairHook,
 } from "./repair.ts";
 import type { FailedLine, RepairHook } from "./repair.ts";
-import { promptMajor } from "./prompt.ts";
+import { buildMessages, promptMajor } from "./prompt.ts";
 import { replayKey } from "./replay-key.ts";
 import {
   createLiveSource,
@@ -63,7 +63,7 @@ import type { Clock, DeltaSource } from "./sources.ts";
 import type { TokenUsage } from "./provider.ts";
 import { runPublishGate } from "./publish-gate.ts";
 import { optimizeBatches } from "./cost-batches.ts";
-import { batchPolicy } from "./generation-policy.ts";
+import { batchPolicy, requiresFullReasoning } from "./generation-policy.ts";
 import { normalizeTokenUsage, summarizeUsage } from "./usage.ts";
 import { isStrictSubset, normalizeCodes, validateLine } from "./validate-line.ts";
 import type { GeneratedNode } from "./validate-line.ts";
@@ -402,7 +402,12 @@ export async function* generateForm(
     ? planBlueprintBatches(options.blueprint)
     : null;
 
-  const parallelPlan = basePlan && promptMajor(deps.config.promptVersion) >= 13
+  const major = promptMajor(deps.config.promptVersion);
+  const v14 = major >= 14 && source.label === "live" && kind === "quiz";
+  const protect = v14 && requiresFullReasoning(requirement + "\n" + (options.blueprint?.styleNotes ?? ""));
+  const allLow = v14 && basePlan?.batches.every(({entries}) =>
+    batchPolicy(deps.config, entries, 1, false, true).reducedBatch);
+  const parallelPlan = basePlan && major >= 13 && !allLow
     ? optimizeBatches(basePlan, deps.config)
     : basePlan;
   const callLimit=parallelPlan ? deps.config.generationCallLimit : undefined;
@@ -559,7 +564,8 @@ export async function* generateForm(
           if (batchController.signal.aborted) break;
 
           if (outOfBudget()) break;
-          const policy=batchPolicy(deps.config, remaining, attempt, lengthLimited);
+          const policy = batchPolicy(protect ? { ...deps.config, costMode: "full" } : deps.config,
+            remaining, attempt, lengthLimited, v14);
           const batchMessages = buildBatchMessages({
             requirement,
             blueprint: parallelPlan.blueprint,
@@ -755,7 +761,19 @@ export async function* generateForm(
       const usageSlot = usageCalls.length;
       usageCalls.push(undefined);
       try {
-        for await (const delta of source.stream(streamInput)) {
+        // 短卷只有在逐题规格齐全且全批安全时调整，未绑定题号不点名压缩。
+        const bp = options.blueprint;
+        const single = v14 && !protect && bp?.items && bp.items.length === bp.totalCount
+          ? batchPolicy(deps.config, bp.items.map((spec, i) => ({ spec, slotIndex: i,
+            sectionTitle: bp.sections[spec.section - 1]?.title ?? "", recommendedId: String(spec.number),
+          })), 1, false, true) : undefined;
+        const request = single?.reducedBatch ? {
+          ...streamInput, reasoningEffort: single.reasoningEffort,
+          ...(single.disableThinking ? { disableThinking: true } : {}),
+          messages: buildMessages(requirement, deps.config.promptVersion, bp).map(message =>
+            message.role === "system" ? { ...message, content: message.content + "\n" + single.instruction } : message),
+        } : streamInput;
+        for await (const delta of source.stream(request)) {
           if (delta.kind === "meta") {
             effectiveVersion = delta.promptVersion;
             // 旧版本录像被兼容读取时如实说明：这次是旧提示词的输出，不含新能力。
