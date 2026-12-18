@@ -62,6 +62,7 @@ import {
 import type { Clock, DeltaSource } from "./sources.ts";
 import type { TokenUsage } from "./provider.ts";
 import { runPublishGate } from "./publish-gate.ts";
+import { optimizeBatches } from "./cost-batches.ts";
 import { batchPolicy } from "./generation-policy.ts";
 import { normalizeTokenUsage, summarizeUsage } from "./usage.ts";
 import { isStrictSubset, normalizeCodes, validateLine } from "./validate-line.ts";
@@ -393,7 +394,7 @@ export async function* generateForm(
     return { kind: "rejected", failure };
   };
 
-  const parallelPlan: BlueprintBatchPlan | null = shouldUseParallelBatches(
+  const basePlan: BlueprintBatchPlan | null = shouldUseParallelBatches(
     source.label,
     kind,
     options.blueprint,
@@ -401,6 +402,9 @@ export async function* generateForm(
     ? planBlueprintBatches(options.blueprint)
     : null;
 
+  const parallelPlan = basePlan && promptMajor(deps.config.promptVersion) >= 13
+    ? optimizeBatches(basePlan, deps.config)
+    : basePlan;
   const callLimit=parallelPlan ? deps.config.generationCallLimit : undefined;
   const outOfBudget=()=>callLimit!==undefined && usageCalls.length>=callLimit;
   const parallelBatchFailures: { readonly batchIndex: number; readonly error: unknown }[] = [];
