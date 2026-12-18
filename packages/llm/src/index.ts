@@ -70,6 +70,7 @@ export * from "./json.ts";
 export * from "./line-splitter.ts";
 export * from "./logger.ts";
 export * from "./patch-suggest.ts";
+export { paperProfile } from "./paper-diversity.ts";
 export * from "./plan.ts";
 export * from "./prompt.ts";
 export * from "./provider.ts";
