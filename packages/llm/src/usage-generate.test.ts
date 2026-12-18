@@ -1,0 +1,276 @@
+import { describe, expect, it } from "vitest";
+
+import type { BlueprintItemSpec, FormBlueprint, SseEventBody } from "@intentform/schema";
+
+import { resolveLlmRuntimeConfig } from "./config.ts";
+import { LlmError } from "./errors.ts";
+import { generateForm, type GenerateOptions } from "./generate.ts";
+import type { DeltaSource, SourceDelta, StreamInput } from "./sources.ts";
+
+const LIVE_CONFIG = resolveLlmRuntimeConfig(
+  "live",
+  { LLM_API_KEY: "test-key-not-a-real-secret" }, // secret-scan:allow 单测假 Key
+  {},
+);
+const MOCK_CONFIG = resolveLlmRuntimeConfig("mock", {}, {});
+
+function singleLine(number: number, id?: string): string {
+  return JSON.stringify({
+    type: "single",
+    id: id ?? `q${String(number).padStart(2, "0")}`,
+    title: `第 ${String(number)} 题：计算 ${String(number + 1)} - 1`,
+    required: true,
+    score: 5,
+    bloom: "remember",
+    knowledgePoint: "kp_usage",
+    options: [
+      { id: "a", text: String(number) },
+      { id: "b", text: String(number + 1) },
+    ],
+    explanation: `计算得 ${String(number)}，故选 a。`,
+    answer: "a",
+  });
+}
+
+function makeBlueprint(): FormBlueprint {
+  const items: BlueprintItemSpec[] = Array.from({ length: 8 }, (_, index) => {
+    const number = index + 1;
+    return {
+      number,
+      section: number <= 4 ? 1 : 2,
+      score: 5,
+      type: "single",
+      knowledgePoint: "kp_usage",
+      difficulty: "basic",
+      action: `计算 ${String(number + 1)} 减 1 的值`,
+    };
+  });
+  return {
+    title: "用量专项测试卷",
+    kind: "quiz",
+    sections: [
+      { title: "一、基础计算", count: 4 },
+      { title: "二、基础计算", count: 4 },
+    ],
+    totalCount: 8,
+    typeMix: { single: 8 },
+    totalScore: 40,
+    knowledgePoints: [{ id: "kp_usage", name: "基础计算" }],
+    difficultyMix: { basic: 8 },
+    items,
+  };
+}
+
+function batchSpecs(input: StreamInput): readonly BlueprintItemSpec[] {
+  const user = input.messages?.find((message) => message.role === "user")?.content ?? "";
+  const matched = /<<<BATCH_SPECS\n([\s\S]*?)\nBATCH_SPECS>>>/u.exec(user);
+  if (matched === null) return [];
+  return JSON.parse(matched[1] ?? "[]") as BlueprintItemSpec[];
+}
+
+async function collectBodies(
+  deps: Parameters<typeof generateForm>[0],
+  options: GenerateOptions,
+): Promise<SseEventBody[]> {
+  const bodies: SseEventBody[] = [];
+  for await (const body of generateForm(deps, options)) bodies.push(body);
+  return bodies;
+}
+
+function findUsage(bodies: readonly SseEventBody[]): Extract<SseEventBody, { type: "usage" }> {
+  const usage = bodies.find((body) => body.type === "usage");
+  if (usage === undefined || usage.type !== "usage") throw new Error("missing usage event");
+  return usage;
+}
+
+describe("generateForm · usage 单流", () => {
+  it("同一请求多个 usage 只取最后一个有效值，非法 usage 不覆盖，明细不加到总量", async () => {
+    const source: DeltaSource = {
+      label: "mock",
+      async *stream(): AsyncGenerator<SourceDelta, void, undefined> {
+        yield { kind: "content", delta: `${singleLine(1, "q_usage_1")}\n`, tMs: 1 };
+        yield {
+          kind: "usage",
+          usage: { promptTokens: 10, completionTokens: 5, reasoningTokens: 2, cachedTokens: 1 },
+          tMs: 2,
+        };
+        yield {
+          kind: "usage",
+          usage: { promptTokens: 30, completionTokens: 15, reasoningTokens: 6, cachedTokens: 4 },
+          tMs: 3,
+        };
+        yield { kind: "usage", usage: { promptTokens: -1, completionTokens: 99 }, tMs: 4 };
+        yield { kind: "usage", usage: { promptTokens: Number.NaN, completionTokens: 99 }, tMs: 5 };
+      },
+    };
+    const bodies = await collectBodies(
+      { config: MOCK_CONFIG, source },
+      { requirement: "用量单流测试" },
+    );
+    expect(bodies.at(-1)).toMatchObject({ type: "done", stats: { fields: 1, errors: 0 } });
+    expect(findUsage(bodies)).toEqual({
+      type: "usage",
+      promptTokens: 30,
+      completionTokens: 15,
+      reasoningTokens: 6,
+      cachedTokens: 4,
+      calls: 1,
+      reportedCalls: 1,
+      estimated: false,
+      ms: expect.any(Number),
+    });
+  });
+
+  it("单流全缺失：落回估算并标记 estimated=true、reportedCalls=0，不伪造明细", async () => {
+    const source: DeltaSource = {
+      label: "mock",
+      async *stream(): AsyncGenerator<SourceDelta, void, undefined> {
+        yield { kind: "content", delta: `${singleLine(2, "q_usage_2")}\n`, tMs: 1 };
+      },
+    };
+    const bodies = await collectBodies(
+      { config: MOCK_CONFIG, source },
+      { requirement: "用量全缺失测试" },
+    );
+    expect(bodies.at(-1)).toMatchObject({ type: "done" });
+    const usage = findUsage(bodies);
+    expect(usage).toMatchObject({ calls: 1, reportedCalls: 0, estimated: true });
+    expect(usage.promptTokens).toBeGreaterThan(0);
+    expect(usage.completionTokens).toBeGreaterThan(0);
+    expect("reasoningTokens" in usage).toBe(false);
+    expect("cachedTokens" in usage).toBe(false);
+  });
+});
+
+describe("generateForm · usage 并行与重试", () => {
+  it("逐次请求计数，单请求只取最后有效 usage；缺报不补齐、残缺明细不返回", async () => {
+    const attempts = new Map<number, number>();
+    let totalCalls = 0;
+    const source: DeltaSource = {
+      label: "live",
+      async *stream(input: StreamInput): AsyncGenerator<SourceDelta, void, undefined> {
+        totalCalls += 1;
+        const specs = batchSpecs(input);
+        const batchKey = (specs[0]?.number ?? 0) <= 4 ? 1 : 5;
+        const attempt = (attempts.get(batchKey) ?? 0) + 1;
+        attempts.set(batchKey, attempt);
+
+        if (batchKey === 1) {
+          for (const spec of specs) {
+            yield { kind: "content", delta: `${singleLine(spec.number)}\n`, tMs: 1 };
+          }
+          yield {
+            kind: "usage",
+            usage: { promptTokens: 50, completionTokens: 20, reasoningTokens: 8, cachedTokens: 3 },
+            tMs: 2,
+          };
+          yield {
+            kind: "usage",
+            usage: { promptTokens: 120, completionTokens: 50, reasoningTokens: 15, cachedTokens: 6 },
+            tMs: 3,
+          };
+          yield { kind: "usage", usage: { promptTokens: -9, completionTokens: 999 }, tMs: 4 };
+          return;
+        }
+        if (attempt === 1) {
+          for (const spec of specs.filter((item) => item.number <= 7)) {
+            yield { kind: "content", delta: `${singleLine(spec.number)}\n`, tMs: 1 };
+          }
+          yield {
+            kind: "usage",
+            usage: { promptTokens: 200, completionTokens: 80, reasoningTokens: 25 },
+            tMs: 2,
+          };
+          throw new LlmError("llm_upstream", "模拟断流");
+        }
+        for (const spec of specs) {
+          yield { kind: "content", delta: `${singleLine(spec.number)}\n`, tMs: 1 };
+        }
+      },
+    };
+    const bodies = await collectBodies(
+      { config: LIVE_CONFIG, source },
+      { requirement: "用量并行重试测试", blueprint: makeBlueprint() },
+    );
+    expect(totalCalls).toBe(3);
+    expect(attempts.get(1)).toBe(1);
+    expect(attempts.get(5)).toBe(2);
+    expect(bodies.at(-1)).toMatchObject({ type: "done" });
+    const usage = findUsage(bodies);
+    expect(usage).toEqual({
+      type: "usage",
+      promptTokens: 320,
+      completionTokens: 130,
+      reasoningTokens: 40,
+      calls: 3,
+      reportedCalls: 2,
+      estimated: false,
+      ms: expect.any(Number),
+    });
+    expect("cachedTokens" in usage).toBe(false);
+  });
+
+  it("并行全部回报：calls=reportedCalls，明细跨请求合计且不进入总量", async () => {
+    const source: DeltaSource = {
+      label: "live",
+      async *stream(input: StreamInput): AsyncGenerator<SourceDelta, void, undefined> {
+        const specs = batchSpecs(input);
+        const firstNumber = specs[0]?.number ?? 0;
+        for (const spec of specs) {
+          yield { kind: "content", delta: `${singleLine(spec.number)}\n`, tMs: 1 };
+        }
+        if (firstNumber <= 4) {
+          yield {
+            kind: "usage",
+            usage: { promptTokens: 100, completionTokens: 40, reasoningTokens: 10, cachedTokens: 5 },
+            tMs: 2,
+          };
+        } else {
+          yield {
+            kind: "usage",
+            usage: { promptTokens: 200, completionTokens: 80, reasoningTokens: 20, cachedTokens: 7 },
+            tMs: 2,
+          };
+        }
+      },
+    };
+    const bodies = await collectBodies(
+      { config: LIVE_CONFIG, source },
+      { requirement: "用量并行完整测试", blueprint: makeBlueprint() },
+    );
+    expect(bodies.at(-1)).toMatchObject({ type: "done" });
+    expect(findUsage(bodies)).toEqual({
+      type: "usage",
+      promptTokens: 300,
+      completionTokens: 120,
+      reasoningTokens: 30,
+      cachedTokens: 12,
+      calls: 2,
+      reportedCalls: 2,
+      estimated: false,
+      ms: expect.any(Number),
+    });
+  });
+
+  it("并行全缺失：calls 记录实际请求次数，reportedCalls=0 且 estimated=true", async () => {
+    const source: DeltaSource = {
+      label: "live",
+      async *stream(input: StreamInput): AsyncGenerator<SourceDelta, void, undefined> {
+        for (const spec of batchSpecs(input)) {
+          yield { kind: "content", delta: `${singleLine(spec.number)}\n`, tMs: 1 };
+        }
+      },
+    };
+    const bodies = await collectBodies(
+      { config: LIVE_CONFIG, source },
+      { requirement: "用量并行全缺失测试", blueprint: makeBlueprint() },
+    );
+    expect(bodies.at(-1)).toMatchObject({ type: "done" });
+    const usage = findUsage(bodies);
+    expect(usage).toMatchObject({ calls: 2, reportedCalls: 0, estimated: true });
+    expect(usage.promptTokens).toBeGreaterThan(0);
+    expect(usage.completionTokens).toBeGreaterThan(0);
+    expect("reasoningTokens" in usage).toBe(false);
+    expect("cachedTokens" in usage).toBe(false);
+  });
+});
