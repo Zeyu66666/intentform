@@ -18,6 +18,7 @@ it("对同一题的解法难度有分歧时，清单和逐题档位都不报确�
   const out=await independentlyReview({config,fetchImpl},{...request,tasks:[{...task,number:5,item:numeric}]});
   expect(out.rows[0]?.level).toBeNull();
   expect(out.rows[0]?.findings.map(f=>f.kind)).toEqual(["uncertain"]);
+  expect(out.rows[0]?.basis).toMatch(/本地验算估计为基础.*独立解答估计为综合/u);
   const bindings=new Map([[numeric.id,{matched:true,conflicts:[],spec:{
     type:"fill",score:5,number:1,section:1,action:"比较",difficulty:"advanced",knowledgePoint:"kp1"}} as const]]);
   const issues=reviewQuizItems([{...numeric,knowledgePoint:"kp1"}],{bindings,independent:out.rows.map(r=>({...r,number:1}))});
@@ -65,6 +66,24 @@ it("整卷先完成作答，跨批能对照更早的方法，不靠同一主题�
   expect(out.rows.map(r=>r.number)).toEqual([1,2,3,4,5]);
   expect(fetchImpl.mock.calls[1]?.[1].body).not.toContain("参考解析");
   expect(out.rows[4]?.findings[0]?.evidence).toContain("第 2 题");
+});
+it("互相提示的题分开求解，再合批核对。题号、选项和原因对应原题",async()=>{
+  const tasks:ReviewTask[]=[
+    {number:2,item:{id:"coil",type:"single",title:"N极向下靠近闭合线圈，感应磁场方向为？",
+      options:[{id:"up",text:"竖直向上"},{id:"down",text:"竖直向下"}],required:true,answer:"up"}},
+    {number:8,item:{...item,title:"N极朝下靠近线圈，感应磁场方向竖直向上。读出电压。"}},
+  ];
+  const doubt={kind:"uncertain",evidence:"题干没有电压数据",correction:"补足读数"};
+  const fetchImpl=vi.fn(responses(wire({...answer,answers:["A"]}),wire(answer),
+    wire({...pair,number:2},{...pair,number:8,concerns:[doubt]})));
+  const out=await independentlyReview({config,fetchImpl},{...request,tasks});
+  expect(out.calls).toBe(3);
+  expect(out.promptVersion).toBe("review.v2");
+  expect(fetchImpl.mock.calls[0]?.[1].body).not.toContain("读出电压");
+  expect(fetchImpl.mock.calls[1]?.[1].body).not.toContain("闭合线圈");
+  expect(out.rows[0]?.findings[0]?.evidence).toContain("第 8 题");
+  expect(out.rows[1]?.basis).toContain(doubt.evidence);
+  expect(out.rows[1]?.level).toBeNull();
 });
 it("独立结论与真实判分不符时，第二次说一致也不能掩盖问题",async()=>{
   const fetchImpl=responses(wire({...answer,answers:["0.41 V"]}),wire(pair));

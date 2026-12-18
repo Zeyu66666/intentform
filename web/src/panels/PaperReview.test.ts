@@ -24,6 +24,11 @@ it("教师可审单题和整卷，离线隐藏调用",()=>{
   expect(teacher).toContain("难度待判断");
   expect(preview({},false)).not.toContain("review-online");
 });
+it("相关题分开求解时使用实际批数展示计费上限",()=>{
+  const bar=renderToStaticMarkup(createElement(PaperReviewBar,{paper:{...paper,solveBatches:2,
+    rows:[row,{...row,itemId:"q_4",number:4}]},onPick:vi.fn()}));
+  expect(bar).toContain("最多 3 次模型调用");
+});
 it.each([{mode:"fill"},{kind:"survey"},{status:"streaming"}] as const)("非教师测验完成态无审题入口 %#",change=>{
   expect(preview(change)).not.toMatch(/paper-review|review-online|review-evidence|review-one-|审题依据/);
 });

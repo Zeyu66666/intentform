@@ -25,9 +25,8 @@ function recover(){
   assert.deepEqual(pilotSlots[1],["physics","generate.v12"]);
   assert.equal(record.n,2);
   assert.equal(record.model,"deepseek-flash");
-  assert.equal(REVIEW_PROMPT_VERSION,"review.v1");
   assert.deepEqual(record.info,{subject:"physics",promptVersion:"generate.v12",blueprintHash:digest(blueprint),
-    requirementHash:digest(requirement),reviewVersion:REVIEW_PROMPT_VERSION});
+    requirementHash:digest(requirement),reviewVersion:"review.v1"});
   assert.equal(read("failed").stage,"generation");
   assert.deepEqual(paper.terminal,{type:"error",code:"llm_invalid_output"});
   assert.deepEqual(paper.errors,[{index:9,id:"q07",codes:["E_SCHEMA_SHAPE"]}]);
@@ -61,6 +60,7 @@ async function main(){
   if(process.argv.length===2) return;
   assert.equal(process.argv.length,3);
   assert.equal(process.argv[2],"review-existing-2");
+  assert.equal(REVIEW_PROMPT_VERSION,record.info.reviewVersion);
   assert.ok(!existsSync(file("review"))&&!existsSync(file("review-started")));
   const config=resolveLlmRuntimeConfig("live",{...process.env,LLM_CHAT_MODEL:process.env.LLM_CHAT_MODEL??"deepseek-flash"},
     {promptVersion:record.info.promptVersion});

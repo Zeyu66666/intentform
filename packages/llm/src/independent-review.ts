@@ -1,5 +1,6 @@
 import {
-  blindSolutionSchema, checkIndependentAnswer, comparisonSchema, difficultyFinding, LIMITS, reviewLocally, stemReferencesFigure,
+  blindReviewBatches, blindSolutionSchema, checkIndependentAnswer, comparisonSchema, difficultyFinding,
+  DIFFICULTY_LABELS, LIMITS, reviewLocally, stemReferencesFigure,
   type BlindSolution, type IndependentReviewRequest, type IndependentReviewResponse,
   type IndependentReviewRow, type ReviewFinding, type ReviewTask, type SolutionComparison,
 } from "@intentform/schema";
@@ -62,16 +63,20 @@ function synthesis(
     evidence:`与第 ${compared.repeat.number} 题的解法可能重复。${compared.repeat.evidence}`,
     correction:"核对是否有必要再次考查这一步"});
   const needsFigure = stemReferencesFigure(item.title) || stemReferencesFigure(task.material ?? "");
-  const conflict = needsFigure || findings.some(f=>f.kind==="condition" || f.kind==="options" || f.kind==="uncertain");
+  const obstacle = findings.find(f=>f.kind==="condition" || f.kind==="options" || f.kind==="uncertain");
+  const conflict = needsFigure || obstacle!==undefined;
   const inconsistent = local.level && attempt.level && local.level!==attempt.level;
-  if (inconsistent && !conflict) {
-    findings.push({kind:"uncertain",evidence:"两种解法对难度的判断不同。"+local.basis,correction:"以学生能独立完成的最短解法重新定档"});
+  let basis = needsFigure ? local.basis : obstacle ? "暂不定档。"+obstacle.evidence : attempt.basis;
+  if (inconsistent && !conflict && local.level && attempt.level) {
+    basis="本地验算估计为"+DIFFICULTY_LABELS[local.level]+"，"+local.basis+" 独立解答估计为"+
+      DIFFICULTY_LABELS[attempt.level]+"，"+attempt.basis;
+    findings.push({kind:"uncertain",evidence:"两种解法对难度的判断不同。"+basis,correction:"以学生能独立完成的最短解法重新定档"});
   }
   const level = conflict || inconsistent ? null : attempt.level;
   const gap = difficultyFinding(local.target,level,attempt.basis);
   if (gap) findings.push(gap);
   return {number,itemId:item.id,source:"model",level,target:local.target,
-    basis:needsFigure ? local.basis : attempt.basis,solution:attempt.solution,answers:attempt.answers,comparison:compared.check,findings};
+    basis,solution:attempt.solution,answers:attempt.answers,comparison:compared.check,findings};
 }
 
 export async function independentlyReview(
@@ -124,7 +129,7 @@ export async function independentlyReview(
   const solved=new Map<number,BlindSolution>();
   const checked=new Map<number,SolutionComparison>();
   // 先收齐独立解法。实际题号只用于恢复映射与之后的同卷比较。
-  for (const batch of split(tasks)) {
+  for (const batch of blindReviewBatches(tasks)) {
     const answers=rows(await ask(blindReviewMessages(batch)),blindSolutionSchema,batch.map((_,i)=>i+1));
     batch.forEach(({item,number},i)=>{
       const row=answers.get(i+1);

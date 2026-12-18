@@ -11,6 +11,7 @@ export function PaperReviewBar({paper,onPick}:{
   const changed=paper.rows.filter(r=>r.target && r.level && r.level!==r.target).length;
   const online=paper.online.filter(r=>r.source==="model").length;
   const batches = Math.ceil(paper.rows.length / LIMITS.reviewBatchSize);
+  const solveBatches=paper.solveBatches ?? batches;
   return <section className="no-print shrink-0 border-b border-line bg-surface text-sm" aria-label="独立审题" data-testid="paper-review">
     <details>
       <summary className="cursor-pointer px-2 py-1 leading-6 text-ink">
@@ -21,7 +22,7 @@ export function PaperReviewBar({paper,onPick}:{
       <div className="max-h-[30vh] overflow-y-auto px-2 pb-1">
         <p className="m-0 py-1 text-xs leading-5 text-muted">
           {online ? `已在线复核 ${online} 题。` : "本地检查只对能验算的题估计难度。"}
-          {paper.run && `在线审题先发送题面，再核对参考答案和评分要求。整卷分 ${batches} 批，最多 ${batches*2} 次模型调用，按当前模型计费。`}
+          {paper.run && `先分 ${solveBatches} 批独立解答，再核对参考答案和评分要求。整卷最多 ${solveBatches+batches} 次模型调用，按当前模型计费。`}
         </p>
         {paper.run && !paper.pending && <button type="button" data-testid="review-online"
           className="mb-1 min-h-[40px] rounded-sm bg-accent px-2 text-sm text-white" onClick={()=>paper.run?.()}>

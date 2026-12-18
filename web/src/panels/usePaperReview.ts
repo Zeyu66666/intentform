@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { onlineReviewRowSchema, reviewLocally, type IndependentReviewRow, type ReviewTask } from "@intentform/schema";
+import { blindReviewBatches, onlineReviewRowSchema, reviewLocally, type IndependentReviewRow, type ReviewTask } from "@intentform/schema";
 import type { TeacherApi } from "../api/teacher";
 
 interface ReviewSnapshot {
@@ -24,6 +24,7 @@ export function reviewKey(tasks:readonly ReviewTask[],scope:string):string {
 }
 
 export interface PaperReview {
+  readonly solveBatches?: number;
   readonly rows: readonly IndependentReviewRow[];
   readonly online: readonly IndependentReviewRow[];
   readonly notice: string | undefined;
@@ -81,5 +82,6 @@ export function usePaperReview(
       if (active.current===request) active.current=null;
     });
   }:undefined;
-  return {rows,online,run,pending:current?.pending,notice:current?.notice,cancel};
+  return {rows,online,run,pending:current?.pending,notice:current?.notice,cancel,
+    ...(review ? {solveBatches:blindReviewBatches(tasks).length} : {})};
 }

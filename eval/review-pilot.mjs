@@ -22,7 +22,7 @@ const read=(n,kind)=>JSON.parse(readFileSync(file(n,kind),"utf8"));
 const save=(n,kind,value)=>writeFileSync(file(n,kind),JSON.stringify(value,null,2)+"\n",{flag:"wx"});
 const batchInfo=pilotSlots.map(([subject,promptVersion])=>({
   subject,promptVersion,blueprintHash:digest(pilotPlans[subject].blueprint),
-  requirementHash:digest(pilotPlans[subject].requirement),reviewVersion:REVIEW_PROMPT_VERSION,
+  requirementHash:digest(pilotPlans[subject].requirement),reviewVersion:"review.v1",
 }));
 
 function summary(){
@@ -46,6 +46,7 @@ function summary(){
 async function run(n){
   const info=batchInfo[n-1];
   if(!Number.isInteger(n)||!info||process.argv.length!==4) throw new Error("invalid_slot");
+  if(info.reviewVersion!==REVIEW_PROMPT_VERSION) throw new Error("manifest_changed");
   const config=resolveLlmRuntimeConfig("live",{...process.env,LLM_CHAT_MODEL:process.env.LLM_CHAT_MODEL??"deepseek-flash"},
     {promptVersion:info.promptVersion});
   const settings={model:config.model,seed:config.seed,maxTokens:config.maxTokens,reasoningEffort:config.reasoningEffort};
