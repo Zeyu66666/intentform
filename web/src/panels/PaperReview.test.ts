@@ -75,6 +75,11 @@ it("风险题入口保留整卷和单题按钮，并显示预计调用、实际�
   expect(evidence).toContain("最多 2 次模型调用");
   expect(renderToStaticMarkup(createElement(PaperReviewBar,{paper,onPick:vi.fn()}))).not.toContain("review-risk");
 });
+it("重点抽审预告所选题号和调用上限",()=>{
+  const html=renderToStaticMarkup(createElement(PaperReviewBar,{paper:{...paper,runSample:vi.fn(),sampleNumbers:[2,5]},onPick:vi.fn()}));
+  expect(html).toContain("review-sample");
+  expect(html).toContain("重点抽审仅覆盖第 2、5 题，最多 2 次调用。");
+});
 it("未报告的用量有明确提示，缺少用量不会伪装成零消耗",()=>{
   const partial:PaperReview={...paper,runRisk:vi.fn(),riskIds:["q_3"],riskCalls:2,calls:3,
     usage:{promptTokens:10,completionTokens:2},usageMissing:true};

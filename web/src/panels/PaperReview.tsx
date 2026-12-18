@@ -35,6 +35,7 @@ export function PaperReviewBar({paper,onPick}:{
   const estimate=paper.run
     ? `先分 ${solveBatches} 批独立解答，再核对参考答案和评分要求。整卷预计最多 ${solveBatches+batches} 次模型调用，按当前模型计费。`+
       (riskCount ? `仅审风险题 ${riskCount} 道，预计最多 ${riskCalls} 次模型调用。` : "")+
+      (paper.sampleNumbers?.length ? "重点抽审仅覆盖第 "+paper.sampleNumbers.join("、")+" 题，最多 2 次调用。" : "")+
       reviewAccountingText(paper)
     : "";
   return <section className="no-print shrink-0 border-b border-line bg-surface text-sm" aria-label="独立审题" data-testid="paper-review">
@@ -54,6 +55,9 @@ export function PaperReviewBar({paper,onPick}:{
             className="min-h-[40px] rounded-sm bg-accent px-2 text-sm text-white" onClick={()=>paper.run?.()}>
             {online ? "重新审整卷" : "在线审整卷"}
           </button>
+          {paper.runSample && <button type="button" data-testid="review-sample"
+            className="min-h-[40px] rounded-sm border border-accent px-2 text-sm text-accent hover:bg-bg"
+            onClick={paper.runSample}>重点抽审（{paper.sampleNumbers?.length} 题）</button>}
           {paper.runRisk && riskCount>0 && <button type="button" data-testid="review-risk"
             className="min-h-[40px] rounded-sm border border-accent px-2 text-sm text-accent hover:bg-bg"
             onClick={()=>paper.runRisk?.()}>
@@ -70,7 +74,7 @@ export function PaperReviewBar({paper,onPick}:{
             if(panel) panel.open=false;
             onPick(row.itemId);
           }}>
-          <span className="text-accent">第 {row.number} 题</span>
+          <span className="text-accent">第 {row.number} 题{online>0 && <span className="ml-1 text-xs text-muted">{row.source==="model"?"已复核":row.source==="incomplete"?"未完成":"仅本地"}</span>}</span>
           <span className="text-center text-muted">{row.target?DIFFICULTY_LABELS[row.target]:"未设"}</span>
           <span className={row.target && row.level && row.target!==row.level ? "text-right font-semibold text-danger" : "text-right text-ink"}>
             {row.level ? DIFFICULTY_LABELS[row.level] : "待判断"}

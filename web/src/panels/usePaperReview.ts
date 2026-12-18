@@ -3,6 +3,7 @@ import {
   assertNever, blindReviewBatches, onlineReviewRowSchema,
   type IndependentReviewRow, type ReviewTask,
 } from "@intentform/schema";
+import { selectReviewSample } from "./review-sample";
 import type { TeacherApi } from "../api/teacher";
 import {
   buildReviewContext, readReviewAccounting, reviewCallsUpperBound, selectRiskTasks,
@@ -36,6 +37,8 @@ export interface PaperReview {
   readonly run: ((id?: string)=>void) | undefined;
   readonly cancel: ()=>void;
   readonly runRisk?: (()=>void) | undefined;
+  readonly sampleNumbers?: readonly number[];
+  readonly runSample?: ()=>void;
   readonly riskIds?: readonly string[] | undefined;
   readonly riskCalls?: number | undefined;
   readonly calls?: number | undefined;
@@ -46,7 +49,8 @@ export interface PaperReview {
 type ReviewRunTarget =
   | { readonly kind: "all" }
   | { readonly kind: "one"; readonly id: string }
-  | { readonly kind: "risk" };
+  | { readonly kind: "risk" }
+  | { readonly kind: "sample" };
 
 export function usePaperReview(
   tasks:readonly ReviewTask[], review:TeacherApi["independentReview"]|undefined, scope:string,
@@ -113,12 +117,14 @@ export function usePaperReview(
         selected=ctx.tasks.filter(task=>task.item.id===target.id);
         pendingLabel=target.id;
         break;
+      case "sample":
       case "risk": {
         const prior=latestSnapshot.current;
         const priorEntries=prior?.scopeKey===ctx.scopeKey ? validCacheEntries(prior.entries,ctx) : {};
         const retryIds=prior?.scopeKey===ctx.scopeKey ? prior.retryIds : undefined;
         selected=selectRiskTasks(ctx.tasks,ctx.local,priorEntries,retryIds);
-        pendingLabel="risk";
+        if (target.kind==="sample") selected=selectReviewSample(selected,ctx.local);
+        pendingLabel=target.kind;
         break;
       }
       default:
@@ -172,11 +178,13 @@ export function usePaperReview(
   const runRisk=review ? ()=>start({kind:"risk"}) : undefined;
   const retryIds=raw?.scopeKey===scopeKey ? raw.retryIds : undefined;
   const riskTasks=review ? selectRiskTasks(context.tasks,context.local,entries,retryIds) : [];
+  const sample=reviewCallsUpperBound(riskTasks)>2 ? selectReviewSample(riskTasks,context.local) : [];
   const base:PaperReview={rows,online,run,cancel,notice,pending};
   return review ? {
     ...base,
     solveBatches:blindReviewBatches(context.tasks).length,
     runRisk,
+    ...(sample.length ? {sampleNumbers:sample.map(t=>t.number),runSample:()=>start({kind:"sample"})} : {}),
     riskIds:riskTasks.map(task=>task.item.id),
     riskCalls:reviewCallsUpperBound(riskTasks),
     calls:accounting.calls,
