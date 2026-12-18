@@ -43,6 +43,10 @@ function viewOf(ctx: RouteContext, email: string): LlmSettingsResponse | undefin
     baseUrl: settings.baseUrl,
     model: settings.model,
     reasoningEffort: settings.reasoningEffort,
+    ...(settings.costMode === undefined ? {} : { costMode: settings.costMode }),
+    ...(settings.generationCallLimit === undefined
+      ? {}
+      : { generationCallLimit: settings.generationCallLimit }),
     hasApiKey: settings.hasApiKey,
     searchBaseUrl: settings.searchBaseUrl,
     hasSearchKey: settings.hasSearchKey,
@@ -78,13 +82,24 @@ export async function handleUpdateLlmSettings(ctx: RouteContext): Promise<void> 
   }
 
   try {
-    const { mode, baseUrl, model, reasoningEffort, apiKey, searchBaseUrl, searchApiKey } =
-      parsed.data;
+    const {
+      mode,
+      baseUrl,
+      model,
+      reasoningEffort,
+      costMode,
+      generationCallLimit,
+      apiKey,
+      searchBaseUrl,
+      searchApiKey,
+    } = parsed.data;
     const settings = ctx.llm.updateSettings({
       mode,
       baseUrl,
       model,
       ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+      ...(costMode === undefined ? {} : { costMode }),
+      ...(generationCallLimit === undefined ? {} : { generationCallLimit }),
       ...(apiKey === undefined ? {} : { apiKey }),
       ...(searchBaseUrl === undefined ? {} : { searchBaseUrl }),
       ...(searchApiKey === undefined ? {} : { searchApiKey }),
@@ -95,6 +110,10 @@ export async function handleUpdateLlmSettings(ctx: RouteContext): Promise<void> 
       baseUrl: settings.baseUrl,
       model: settings.model,
       reasoningEffort: settings.reasoningEffort,
+      ...(settings.costMode === undefined ? {} : { costMode: settings.costMode }),
+      ...(settings.generationCallLimit === undefined
+        ? {}
+        : { generationCallLimit: settings.generationCallLimit }),
       hasApiKey: settings.hasApiKey,
       searchBaseUrl: settings.searchBaseUrl,
       hasSearchKey: settings.hasSearchKey,

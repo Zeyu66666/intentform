@@ -11,10 +11,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
+  LLM_COST_MODES,
+  LLM_COST_MODE_LABELS,
+  LLM_GENERATION_CALL_LIMIT_MAX,
+  LLM_GENERATION_CALL_LIMIT_MIN,
   LLM_MODES,
   LLM_MODE_LABELS,
   LLM_REASONING_EFFORTS,
   LLM_REASONING_EFFORT_LABELS,
+  type LlmCostMode,
   type LlmModeName,
   type LlmModelsRequest,
   type LlmModelsResponse,
@@ -34,6 +39,29 @@ import {
 const PAGE = "mx-auto w-full max-w-3xl px-2 py-3" as const;
 const INPUT =
   "mt-1 min-h-[44px] w-full rounded-sm border border-line bg-surface px-2 text-sm text-ink focus:outline-none focus:ring-1 focus:ring-accent";
+
+const DEFAULT_COST_MODE: LlmCostMode = "standard";
+
+const GENERATION_CALL_LIMIT_ERROR = "出题请求上限需为 1–100 的整数，留空表示不限。";
+
+export type GenerationCallLimitInput =
+  | { readonly ok: true; readonly value: number | null }
+  | { readonly ok: false; readonly message: string };
+
+export function formatGenerationCallLimit(limit?: number): string {
+  return limit === undefined ? "" : String(limit);
+}
+
+export function parseGenerationCallLimitInput(raw: string): GenerationCallLimitInput {
+  const trimmed = raw.trim();
+  if (trimmed === "") return { ok: true, value: null };
+  if (!/^\d+$/.test(trimmed)) return { ok: false, message: GENERATION_CALL_LIMIT_ERROR };
+  const value = Number.parseInt(trimmed, 10);
+  if (value < LLM_GENERATION_CALL_LIMIT_MIN || value > LLM_GENERATION_CALL_LIMIT_MAX) {
+    return { ok: false, message: GENERATION_CALL_LIMIT_ERROR };
+  }
+  return { ok: true, value };
+}
 
 type LoadState =
   | { readonly status: "loading" }
@@ -99,6 +127,8 @@ export function SettingsPage({
   const [baseUrl, setBaseUrl] = useState("");
   const [model, setModel] = useState("");
   const [reasoningEffort, setReasoningEffort] = useState<LlmReasoningEffort>("medium");
+  const [costMode, setCostMode] = useState<LlmCostMode>(DEFAULT_COST_MODE);
+  const [generationCallLimit, setGenerationCallLimit] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [searchBaseUrl, setSearchBaseUrl] = useState("");
   const [searchApiKey, setSearchApiKey] = useState("");
@@ -183,6 +213,8 @@ export function SettingsPage({
       setBaseUrl(settings.baseUrl);
       setModel(settings.model);
       setReasoningEffort(settings.reasoningEffort);
+      setCostMode(settings.costMode ?? DEFAULT_COST_MODE);
+      setGenerationCallLimit(formatGenerationCallLimit(settings.generationCallLimit));
       setSearchBaseUrl(settings.searchBaseUrl);
       if (
         settings.canEdit &&
@@ -231,6 +263,11 @@ export function SettingsPage({
 
   const save = (): void => {
     if (busy || !canEdit) return;
+    const parsedLimit = parseGenerationCallLimitInput(generationCallLimit);
+    if (!parsedLimit.ok) {
+      setNotice({ tone: "error", text: parsedLimit.message });
+      return;
+    }
     setBusy(true);
     setNotice(null);
     void saveLlmSettings({
@@ -238,6 +275,8 @@ export function SettingsPage({
       baseUrl: baseUrl.trim(),
       model: model.trim(),
       reasoningEffort,
+      costMode,
+      generationCallLimit: parsedLimit.value,
       ...(apiKey.trim() === "" ? {} : { apiKey: apiKey.trim() }),
       searchBaseUrl: searchBaseUrl.trim(),
       ...(searchApiKey.trim() === "" ? {} : { searchApiKey: searchApiKey.trim() }),
@@ -256,6 +295,8 @@ export function SettingsPage({
       setBaseUrl(outcome.data.baseUrl);
       setModel(outcome.data.model);
       setReasoningEffort(outcome.data.reasoningEffort);
+      setCostMode(outcome.data.costMode ?? DEFAULT_COST_MODE);
+      setGenerationCallLimit(formatGenerationCallLimit(outcome.data.generationCallLimit));
       setSearchBaseUrl(outcome.data.searchBaseUrl);
       setApiKey("");
       setSearchApiKey("");
@@ -498,6 +539,49 @@ export function SettingsPage({
               </option>
             ))}
           </select>
+        </label>
+
+        <label className="flex flex-col gap-1 text-sm text-ink">
+          出题成本档位
+          <select
+            data-testid="llm-cost-mode"
+            className={INPUT}
+            value={costMode}
+            disabled={!canEdit || busy}
+            onChange={(event) => {
+              setCostMode(event.target.value as LlmCostMode);
+              setNotice(null);
+            }}
+          >
+            {LLM_COST_MODES.map((value) => (
+              <option key={value} value={value}>
+                {LLM_COST_MODE_LABELS[value]}
+              </option>
+            ))}
+          </select>
+          <span className="text-xs text-muted">
+            在线分批出题时，标准档只对全是基础客观题的批次请求低推理，快速档也包括提升客观题。完整档、补题和上游默认推理保持原设置。审题另行启动。
+          </span>
+        </label>
+
+        <label className="flex flex-col gap-1 text-sm text-ink">
+          分批出题请求上限
+          <input
+            data-testid="llm-generation-call-limit"
+            className={INPUT}
+            type="text"
+            inputMode="numeric"
+            value={generationCallLimit}
+            disabled={!canEdit || busy}
+            placeholder="不限"
+            onChange={(event) => {
+              setGenerationCallLimit(event.target.value);
+              setNotice(null);
+            }}
+          />
+          <span className="text-xs text-muted">
+            每卷 1–100 次，含补题和结构修复。留空不限。规划、审题及上游参数兼容重发另计。
+          </span>
         </label>
 
         <label className="flex flex-col gap-1 text-sm text-ink">
