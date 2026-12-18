@@ -62,7 +62,7 @@ function links(tasks:readonly ReviewTask[]):Link[] {
   return found;
 }
 
-export function blindReviewBatches(tasks:readonly ReviewTask[]): readonly (readonly ReviewTask[])[] {
+export function reviewPeerNumbers(tasks:readonly ReviewTask[]): ReadonlyMap<number,ReadonlySet<number>> {
   const excluded=new Map<number, Set<number>>();
   for(const {question,clue} of links(tasks)) {
     for (const [a,b] of [[question,clue],[clue,question]] as const) {
@@ -71,6 +71,11 @@ export function blindReviewBatches(tasks:readonly ReviewTask[]): readonly (reado
       excluded.set(a.number,peers);
     }
   }
+  return excluded;
+}
+
+export function blindReviewBatches(tasks:readonly ReviewTask[]): readonly (readonly ReviewTask[])[] {
+  const excluded=reviewPeerNumbers(tasks);
   const batches:ReviewTask[][]=[];
   for(const task of tasks){
     const peers=excluded.get(task.number);
