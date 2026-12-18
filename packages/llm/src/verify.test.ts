@@ -382,7 +382,9 @@ describe("verifyFormAnswers · live / record / replay", () => {
       },
     );
     const config = resolveLlmRuntimeConfig("live", { LLM_API_KEY: "sk-test-verify" }, {});
-    const outcome = await verifyFormAnswers({ config, fetchImpl }, SAMPLE_ITEMS);
+    const reports:unknown[]=[];
+    const outcome = await verifyFormAnswers({ config, fetchImpl,onUsage:value=>reports.push(value) }, SAMPLE_ITEMS);
+    expect(reports).toEqual([undefined,{promptTokens:120,completionTokens:45}]);
 
     expect(outcome.summary).toEqual({ total: 4, agree: 4, disagree: 0, unsure: 0 });
     expect(capturedBody).toContain(VERIFY_QUESTIONS_OPEN);

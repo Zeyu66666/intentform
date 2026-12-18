@@ -1576,12 +1576,13 @@ async function vc17LlmSettings(request, ctx) {
 
   const switched = await request("POST", "/api/settings/llm", {
     cookie: ctx.cookie,
-    json: { mode: "replay", baseUrl: "https://api.example.com/v1", model: "verify-model" },
+    json: { mode: "replay", baseUrl: "https://api.example.com/v1", model: "verify-model", costMode:"quick",generationCallLimit:3 },
   });
   must(switched.status === 200, `VC17 切换 replay 失败（${String(switched.status)}）：${firstLine(switched.text)}`);
   must(switched.json.mode === "replay", `VC17 模式应变为 replay，实际 ${String(switched.json.mode)}`);
 
   const after = await request("GET", "/api/settings/llm", { cookie: ctx.cookie });
+  must(after.json.costMode==="quick" && after.json.generationCallLimit===3,"VC17 出题预算未生效");
   must(after.json.mode === "replay", "VC17 切换后 GET 未反映新模式");
   must(after.json.model === "verify-model", `VC17 模型名未生效：${String(after.json.model)}`);
 
@@ -1598,12 +1599,14 @@ async function vc17LlmSettings(request, ctx) {
   const stillReplay = await request("GET", "/api/settings/llm", { cookie: ctx.cookie });
   must(stillReplay.json.mode === "replay", "VC17 失败更新不应改变正在运行的模式");
 
+  must(stillReplay.json.generationCallLimit===3,"VC17 更新失败后丢失上限");
   // 还原 mock：VC17 是最后一条，但让脚本的最终状态与启动时一致，避免后续加用例时踩坑。
   const restored = await request("POST", "/api/settings/llm", {
     cookie: ctx.cookie,
-    json: { mode: "mock", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
+    json: { costMode:"standard", generationCallLimit:null, mode: "mock", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
   });
   must(restored.status === 200, `VC17 还原 mock 失败（${String(restored.status)}）`);
+  must(restored.json.generationCallLimit===undefined && restored.json.costMode==="standard","VC17 未清除上限");
   must(restored.json.mode === "mock", "VC17 未还原到 mock");
 }
 

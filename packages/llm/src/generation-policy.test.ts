@@ -71,38 +71,17 @@ describe("batchPolicy", () => {
     expect(result.instruction).toContain("压缩解析");
   });
 
-  it("standard 与缺省模式不接受提升题，整批保持原推理且不附指令", () => {
-    const entries = [plannedItem("single", "basic", 1), plannedItem("fill", "standard", 2)];
-    expect(batchPolicy({ reasoningEffort: "high" }, entries, 1)).toEqual({
-      reasoningEffort: "high",
-      instruction: "",
-    });
-    expect(batchPolicy({ reasoningEffort: "high", costMode: "standard" }, entries, 1)).toEqual({
-      reasoningEffort: "high",
-      instruction: "",
-    });
-  });
-
-  it("综合题或压轴题在 quick、standard 下均不降级且不附指令", () => {
-    for (const costMode of ["quick", "standard"] as const) {
-      for (const difficulty of ["comprehensive", "advanced"] as const) {
-        const entries = [plannedItem("single", "basic", 1), plannedItem("multi", difficulty, 2)];
-        expect(batchPolicy({ reasoningEffort: "high", costMode }, entries, 1)).toEqual({
-          reasoningEffort: "high",
-          instruction: "",
-        });
+  it("混合批只压缩指定题，不降低整批强度",()=>{
+    for(const mode of ["quick","standard"] as const){
+      for(const other of [plannedItem("multi","comprehensive",2),plannedItem("short","basic",2),plannedItem("single","advanced",2)]){
+        const result=batchPolicy({reasoningEffort:"high",costMode:mode},[plannedItem("fill","basic"),other],1);
+        expect(result.reasoningEffort).toBe("high");
+        expect(result.instruction).toContain("q01");
+        expect(result.instruction).not.toContain("q02");
+        expect(batchPolicy({reasoningEffort:"high",costMode:mode},[other],1).instruction).toBe("");
       }
     }
-  });
-
-  it("基础简答属于主观题，不能触发降级或压缩解析", () => {
-    const entries = [plannedItem("single", "basic", 1), plannedItem("short", "basic", 2)];
-    for (const costMode of ["quick", "standard"] as const) {
-      expect(batchPolicy({ reasoningEffort: "high", costMode }, entries, 1)).toEqual({
-        reasoningEffort: "high",
-        instruction: "",
-      });
-    }
+    expect(batchPolicy({reasoningEffort:"medium"},[plannedItem("single","standard")],1).instruction).toBe("");
   });
 
   it("仅第 1 次尝试生效，重试及其他尝试次数保留原推理且不附指令", () => {

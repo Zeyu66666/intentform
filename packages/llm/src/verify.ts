@@ -152,6 +152,7 @@ export interface VerifyFormResult {
 }
 
 export interface VerifyDeps {
+  readonly onUsage?: (usage:import("./provider.ts").TokenUsage|undefined)=>void;
   readonly config: LlmRuntimeConfig;
   /** 注入来源（测试用）；不传按 `config.mode` 选择。 */
   readonly source?: DeltaSource;
@@ -2145,6 +2146,7 @@ export async function verifyFormAnswers(
     entriesById.set(entry.id, entry);
   };
 
+  deps.onUsage?.(undefined);
   for await (const delta of source.stream({
     requirement: requirementKey,
     startedAt: clock(),
@@ -2152,6 +2154,7 @@ export async function verifyFormAnswers(
     messages,
     ...(deps.signal === undefined ? {} : { signal: deps.signal }),
   })) {
+    if (delta.kind==="usage") deps.onUsage?.(delta.usage);
     if (delta.kind !== "content") continue;
     for (const line of splitter.push(delta.delta)) {
       recordLine(line);
@@ -2176,6 +2179,7 @@ export function createDefaultVerifier(
     verifyFormAnswers(
       {
         config,
+        ...(options.onUsage ? {onUsage:options.onUsage} : {}),
         ...(options.source === undefined ? {} : { source: options.source }),
         ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
         ...(options.clock === undefined ? {} : { clock: options.clock }),

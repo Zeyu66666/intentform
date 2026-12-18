@@ -62,6 +62,7 @@ import {
 import type { Clock, DeltaSource } from "./sources.ts";
 import type { TokenUsage } from "./provider.ts";
 import { runPublishGate } from "./publish-gate.ts";
+import { batchPolicy } from "./generation-policy.ts";
 import { normalizeTokenUsage, summarizeUsage } from "./usage.ts";
 import { isStrictSubset, normalizeCodes, validateLine } from "./validate-line.ts";
 import type { GeneratedNode } from "./validate-line.ts";
@@ -400,6 +401,8 @@ export async function* generateForm(
     ? planBlueprintBatches(options.blueprint)
     : null;
 
+  const callLimit=parallelPlan ? deps.config.generationCallLimit : undefined;
+  const outOfBudget=()=>callLimit!==undefined && usageCalls.length>=callLimit;
   const parallelBatchFailures: { readonly batchIndex: number; readonly error: unknown }[] = [];
   let parallelAllEntries: readonly PlannedBatchItem[] = [];
   let parallelEntryBySlot = new Map<number, PlannedBatchItem>();
@@ -431,6 +434,9 @@ export async function* generateForm(
 
   try {
     if (parallelPlan !== null) {
+      if (callLimit!==undefined && parallelPlan.batches.length>callLimit) {
+        throw new LlmError("llm_config","首轮至少需要 "+parallelPlan.batches.length+" 次分批请求，超过设置的上限 "+callLimit+" 次，尚未调用出题模型。");
+      }
       // B1：live 模式下长卷按蓝图拆成 2–4 批并行生成；分节头由编排器按蓝图确定性落位，
       // 各批次题目按服务端指定的唯一目标 ID 精确回槽，严格共享最多 2 次尝试预算。
       yield {
@@ -547,6 +553,8 @@ export async function* generateForm(
           if (remaining.length === 0) break;
           if (batchController.signal.aborted) break;
 
+          if (outOfBudget()) break;
+          const policy=batchPolicy(deps.config,remaining,attempt);
           const batchMessages = buildBatchMessages({
             requirement,
             blueprint: parallelPlan.blueprint,
@@ -613,7 +621,9 @@ export async function* generateForm(
           try {
             for await (const delta of source.stream({
               ...streamInput,
-              messages: batchMessages,
+              reasoningEffort: policy.reasoningEffort,
+              messages: policy.instruction ? batchMessages.map(message=>message.role==="system"
+                ? {...message,content:message.content+"\n"+policy.instruction} : message) : batchMessages,
               signal: batchController.signal,
             })) {
               if (delta.kind === "meta") continue;
@@ -652,7 +662,7 @@ export async function* generateForm(
               }
             }
             const stillMissing = batch.entries.filter((entry) => !filledSlots.has(entry.slotIndex));
-            if (attempt === 1 && stillMissing.length > 0 && !batchController.signal.aborted) {
+            if (!outOfBudget() && attempt === 1 && stillMissing.length > 0 && !batchController.signal.aborted) {
               const lengthLimited = attemptError instanceof LlmError && attemptError.detail?.includes("finish_reason=length");
               const reason = lengthLimited ? "模型达到长度上限，请缩短推导，保留关键检验与完整评分点" : "请求中断";
               retryFeedback = `上一轮请求中断（${reason}），请仅补齐：${stillMissing.map((entry) => `第 ${String(entry.spec.number)} 题→${entry.recommendedId}`).join("、")}`;
@@ -670,7 +680,7 @@ export async function* generateForm(
           const stillMissing = batch.entries.filter((entry) => !filledSlots.has(entry.slotIndex));
           if (stillMissing.length === 0) break;
 
-          if (attempt === 1 && !batchController.signal.aborted) {
+          if (!outOfBudget() && attempt === 1 && !batchController.signal.aborted) {
             retryFeedback =
               attemptIssues.length > 0
                 ? `${attemptIssues.slice(0, 4).join("；")}；请仅补齐：${stillMissing.map((entry) => `第 ${String(entry.spec.number)} 题→${entry.recommendedId}`).join("、")}`
@@ -805,11 +815,14 @@ export async function* generateForm(
       const repair = deps.repair ?? defaultRepairFor({ ...deps.config, promptVersion: effectiveVersion });
       let pending = failures.slice();
       for (const round of [1, 2] as const) {
-        if (pending.length === 0) break;
+        if (pending.length === 0 || outOfBudget()) break;
         let replacements: readonly string[];
         try {
           options.signal?.throwIfAborted();
+          const slotIndex=usageCalls.length;
+          if (source.label==="live") usageCalls.push(undefined);
           replacements = await repair({
+            ...(source.label==="live" ? {onUsage:(usage:TokenUsage)=>{ usageCalls[slotIndex]=usage; }} : {}),
             requirement, round, lines: pending,
             ...(options.signal === undefined ? {} : { signal: options.signal }),
           });
@@ -911,7 +924,7 @@ export async function* generateForm(
           missingEntries.length > 0
             ? `缺失第 ${missingEntries.map((entry) => String(entry.spec.number)).join("、")} 题`
             : "部分批次返回异常";
-        const reasonSuffix =
+        const reasonSuffix = outOfBudget() && missingEntries.length ? "，已达到分批出题请求上限" :
           firstFailure instanceof Error ? `：${firstFailure.message}` : "";
         throw new LlmError(
           firstFailure instanceof LlmError ? firstFailure.code : "llm_invalid_output",
@@ -1018,10 +1031,12 @@ export async function* generateForm(
     if (options.verifyAnswers === true && kind === "quiz") {
       yield { type: "phase", phase: "verify", ts: clock() };
       const items = fields.map((field) => field.node);
+      const verifySlot=usageCalls.length;
       const verifier =
         deps.verify ??
         createDefaultVerifier(deps.config, {
           clock: wallClock,
+          ...(source.label==="live" ? {onUsage:(usage:TokenUsage|undefined)=>{usageCalls[verifySlot]=usage;}} : {}),
           logger,
         });
 
@@ -1085,10 +1100,28 @@ export async function* generateForm(
     }
 
     const totalMs = clock() - startedAt;
+    yield usageEvent(totalMs);
+    yield { type: "phase", phase: "done", ts: clock() };
+    yield {
+      type: "done",
+      versionId: placeholderVersionId(requirement, deps.config.model),
+      stats: {fields:fields.length,errors:failures.length,repairs,ms:totalMs},
+    };
+  } catch (error) {
+    if (source.label==="live" && usageCalls.length && !options.signal?.aborted) yield usageEvent(clock()-startedAt);
+    if (options.signal?.aborted === true && !(error instanceof LlmError)) {
+      yield toErrorEventBody(new LlmError("llm_cancelled", "生成已被取消"));
+      return;
+    }
+    logger("warn", "generation failed", error instanceof Error ? error.message : String(error));
+    yield toErrorEventBody(error);
+  }
+
+  function usageEvent(totalMs:number):SseEventBody {
     const usageSummary = summarizeUsage(usageCalls);
     const estimated = usageSummary.reportedCalls === 0;
     const fallbackUsage = estimated ? estimateUsage(requirement, fields) : undefined;
-    yield {
+    return {
       type: "usage",
       promptTokens: fallbackUsage?.promptTokens ?? usageSummary.promptTokens,
       completionTokens: fallbackUsage?.completionTokens ?? usageSummary.completionTokens,
@@ -1101,24 +1134,6 @@ export async function* generateForm(
       estimated,
       ms: totalMs,
     };
-    yield { type: "phase", phase: "done", ts: clock() };
-    yield {
-      type: "done",
-      versionId: placeholderVersionId(requirement, deps.config.model),
-      stats: {
-        fields: fields.length,
-        errors: failures.length,
-        repairs,
-        ms: totalMs,
-      },
-    };
-  } catch (error) {
-    if (options.signal?.aborted === true && !(error instanceof LlmError)) {
-      yield toErrorEventBody(new LlmError("llm_cancelled", "生成已被取消"));
-      return;
-    }
-    logger("warn", "generation failed", error instanceof Error ? error.message : String(error));
-    yield toErrorEventBody(error);
   }
 }
 

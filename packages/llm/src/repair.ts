@@ -46,6 +46,7 @@ export interface FailedLine {
 }
 
 export interface RepairRequest {
+  readonly onUsage?: (usage:import("./provider.ts").TokenUsage)=>void;
   readonly signal?: AbortSignal;
   readonly requirement: string;
   /** 计划 §5：最多 2 轮。 */
@@ -120,10 +121,12 @@ export function repairReplayRequirement(request: RepairRequest): string {
 async function collectSourceLines(
   source: DeltaSource,
   input: StreamInput,
+  onUsage?: RepairRequest["onUsage"],
 ): Promise<readonly string[]> {
   const splitter = new LineSplitter();
   const lines: string[] = [];
   for await (const delta of source.stream(input)) {
+    if (delta.kind==="usage") onUsage?.(delta.usage);
     if (delta.kind !== "content") continue;
     for (const line of splitter.push(delta.delta)) {
       if (line.trim() !== "") lines.push(line);
@@ -159,7 +162,7 @@ export function createProviderRepairHook(
       ...(request.signal === undefined ? {} : { signal: request.signal }),
       promptVersion: repairVersion(config.promptVersion),
       messages,
-    });
+    },request.onUsage);
   };
 }
 

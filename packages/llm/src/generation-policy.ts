@@ -44,10 +44,15 @@ export function batchPolicy(
   const costMode = config.costMode ?? "standard";
   if (attempt !== 1 || costMode === "full" || entries.length === 0) return unchanged;
 
-  const eligible = entries.every(
+  const eligible = entries.filter(
     ({ spec }) => isAutoGradedType(spec.type) && allowsDifficulty(costMode, spec.difficulty),
   );
-  if (!eligible) return unchanged;
+  if (!eligible.length) return unchanged;
+  // 同批的复杂题保留原推理强度，只精简点名的客观题，不为分档新增请求。
+  if (eligible.length < entries.length) return {
+    ...unchanged,
+    instruction:'仅对 '+eligible.map(e=>e.recommendedId).join('、')+' 精简解析，给一种解法与必要验算，勿复述题干。其余题保持完整推导和评分点。',
+  };
 
   return {
     reasoningEffort: config.reasoningEffort === "default" ? "default" : "low",

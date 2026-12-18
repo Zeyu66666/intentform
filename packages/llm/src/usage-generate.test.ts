@@ -274,3 +274,50 @@ describe("generateForm · usage 并行与重试", () => {
     expect("cachedTokens" in usage).toBe(false);
   });
 });
+describe("分批预算在发出请求前生效",()=>{
+  async function simulate(limit:number,broken:boolean){
+    const inputs:StreamInput[]=[];
+    let repairs=0;
+    const source:DeltaSource={
+      label:"live",
+      async *stream(input){
+        inputs.push(input);
+        for(const spec of batchSpecs(input)){
+          const line=broken && spec.number===2 ? '{"id":"q02","type":"single"}' : singleLine(spec.number);
+          yield {kind:"content",delta:line+"\n",tMs:1};
+        }
+        yield {kind:"usage",usage:{promptTokens:50,completionTokens:80},tMs:2};
+      }
+    };
+    const events=await collectBodies({
+      config:{...LIVE_CONFIG,reasoningEffort:"medium",generationCallLimit:limit},source,
+      repair:async req=>{
+        repairs++;
+        req.onUsage?.({promptTokens:20,completionTokens:40});
+        return [singleLine(2)];
+      }
+    },{requirement:"预算验证",blueprint:makeBlueprint()});
+    return {inputs,events,repairs};
+  }
+  it("首轮预算不足时零请求",async()=>{
+    const {inputs,events}=await simulate(1,false);
+    expect(inputs).toHaveLength(0);
+    expect(events.at(-1)).toMatchObject({type:"error",code:"llm_config"});
+  });
+  it("基础首轮降档、仅对缺题恢复推理，修复也记账",async()=>{
+    const {inputs,events,repairs}=await simulate(4,true);
+    expect(inputs.map(i=>i.reasoningEffort)).toEqual(["low","low","medium"]);
+    expect(inputs[0]?.messages?.[0]?.content).toContain("压缩解析");
+    expect(batchSpecs(inputs[2]!).map(s=>s.number)).toEqual([2]);
+    expect(repairs).toBe(1);
+    expect(findUsage(events)).toMatchObject({calls:4,reportedCalls:4,promptTokens:170,completionTokens:280});
+    expect(events.at(-1)?.type).toBe("done");
+  });
+  it.each([2,3])("上限 %i 不会被重试或修复绕过，残卷仍报告用量",async limit=>{
+    const {inputs,events,repairs}=await simulate(limit,true);
+    expect(inputs).toHaveLength(limit);
+    expect(repairs).toBe(0);
+    expect(findUsage(events)).toMatchObject({calls:limit,reportedCalls:limit});
+    expect(events.at(-1)).toMatchObject({type:"error",message:expect.stringContaining("上限")});
+  });
+});

@@ -47,6 +47,7 @@ export interface MetaDelta {
 export type SourceDelta = ContentDelta | UsageDelta | MetaDelta;
 
 export interface StreamInput {
+  readonly reasoningEffort?: LlmRuntimeConfig["reasoningEffort"];
   readonly requirement: string;
   readonly signal?: AbortSignal;
   /** 本次生成开始的时间戳（`clock()`），用于算 `tMs`。 */
@@ -145,7 +146,7 @@ export function createLiveSource(
           input.blueprint,
         );
       const streamOptions = input.signal === undefined ? {} : { signal: input.signal };
-      for await (const event of streamChatCompletion(providerConfig, messages, streamOptions)) {
+      for await (const event of streamChatCompletion({ ...providerConfig, reasoningEffort: input.reasoningEffort ?? config.reasoningEffort }, messages, streamOptions)) {
         const tMs = Math.max(0, Math.round(clock() - input.startedAt));
         if (event.kind === "content") yield { kind: "content", delta: event.delta, tMs };
         else if (event.kind === "reasoning") {
