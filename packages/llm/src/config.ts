@@ -70,7 +70,8 @@ export const DEFAULT_REASONING_EFFORT: LlmReasoningEffort = "medium";
 // v9 统一整卷、分批和单题的审题要求，并支持显式逐空判分。
 // v10 区分物理量、等价写法和格式限制，验算分步评分与学科条件。
 // v11 根据题干指定的单位和格式逐空收紧评分，保留各版的回放行为。
-export const DEFAULT_PROMPT_VERSION = "generate.v11";
+// v12 对关键条件、短解和评分进行反查，旧版只读回放。
+export const DEFAULT_PROMPT_VERSION = "generate.v12";
 
 /**
  * 回放读取的**兼容版本链**：当前提示词版本 → 允许只读回放的旧版本。
@@ -80,6 +81,7 @@ export const DEFAULT_PROMPT_VERSION = "generate.v11";
  * 生成链路与规划接口据此如实说明「本次按旧录像回放，不含新提示词的能力」。
  */
 export const LEGACY_PROMPT_VERSIONS: Readonly<Record<string, readonly string[]>> = {
+  "generate.v12": ["generate.v11", "generate.v10", "generate.v9", "generate.v8", "generate.v7"],
   "generate.v11": ["generate.v10", "generate.v9", "generate.v8", "generate.v7"],
   "generate.v10": ["generate.v9", "generate.v8", "generate.v7"],
   "generate.v9": ["generate.v8", "generate.v7"],
