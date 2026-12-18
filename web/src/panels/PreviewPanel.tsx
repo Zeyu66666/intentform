@@ -42,6 +42,7 @@ import {
 import { planMessage } from "./plan-guidance";
 import { QuizReview, ReviewIndex, SubjectFacts, revealIssue, revisionInstruction } from "./QuizReview";
 import { GeneratedItemEditor } from "./GeneratedItemEditor";
+import { targetHardeningInstruction } from "./target-hardening";
 import {
   extractDisputes,
   disputeAction,
@@ -363,6 +364,25 @@ export function PreviewPanel({
               const itemMismatch = mode === "edit" ? itemMismatchById.get(entry.node.id) : undefined;
               const itemBinding = itemBindingById.get(entry.node.id);
               const issues = review?.get(entry.node.id);
+              const reviewRow = evidence.get(entry.node.id);
+              const regenerate =
+                mode === "edit" &&
+                status !== "streaming" &&
+                entry.node.type !== "section" &&
+                onRegenerateItem !== undefined
+                  ? (instruction?: string) => {
+                      if (editingId === entry.node.id) setEditingId(null);
+                      onRegenerateItem(entry.node, instruction);
+                    }
+                  : undefined;
+              const hardeningInstruction =
+                regenerate === undefined
+                  ? undefined
+                  : targetHardeningInstruction({
+                      target: reviewRow?.target,
+                      estimated: reviewRow?.level,
+                      issues,
+                    });
               const previewFigure = visibleFigures.get(entry.node.id);
               const materialNotice: PreviewMaterialNotice | null =
                 mode === "edit"
@@ -515,15 +535,18 @@ export function PreviewPanel({
                           }
                     }
                     onRegenerateItem={
-                      mode === "edit" &&
-                      status !== "streaming" &&
-                      entry.node.type !== "section" &&
-                      onRegenerateItem !== undefined
-                        ? () => {
-                            if (editingId === entry.node.id) setEditingId(null);
-                            onRegenerateItem(entry.node, revisionInstruction(issues));
+                      regenerate === undefined
+                        ? undefined
+                        : () => {
+                            regenerate(revisionInstruction(issues));
                           }
-                        : undefined
+                    }
+                    onHardenItem={
+                      regenerate === undefined || hardeningInstruction === undefined
+                        ? undefined
+                        : () => {
+                            regenerate(hardeningInstruction);
+                          }
                     }
                     regenerateStatus={mode === "edit" ? regeneratingById?.[entry.node.id] : undefined}
                     {...(onFieldChange === undefined ? {} : { onFieldChange })}
@@ -673,6 +696,7 @@ function ItemView({
   editing,
   onToggleEdit,
   onRegenerateItem,
+  onHardenItem,
   regenerateStatus,
   onFieldChange,
   onRewriteExplanation,
@@ -690,6 +714,7 @@ function ItemView({
   readonly editing: boolean;
   readonly onToggleEdit?: (() => void) | undefined;
   readonly onRegenerateItem?: (() => void) | undefined;
+  readonly onHardenItem?: (() => void) | undefined;
   readonly regenerateStatus?: ItemRegenerateStatus | undefined;
   readonly onFieldChange?: (item: FormItem) => void;
   readonly onRewriteExplanation?: (item: FormItem) => Promise<ApiResult<RewriteExplanationResponse>>;
@@ -738,6 +763,20 @@ function ItemView({
             >
               {isRegenerating ? "正在重新出题…" : "重新出这道题"}
             </button>
+          )}
+          {onHardenItem === undefined ? null : (
+            <button
+              type="button"
+              data-testid={`preview-harden-${item.id}`}
+              disabled={isRegenerating}
+              className="w-fit rounded-sm border border-accent px-2 py-1 text-xs text-accent hover:bg-bg disabled:opacity-50"
+              onClick={onHardenItem}
+            >
+              按目标加难
+            </button>
+          )}
+          {onRegenerateItem === undefined ? null : (
+            <span className="self-center text-xs text-muted">可能计费</span>
           )}
           {regenerateStatus?.status === "error" ? (
             <span
