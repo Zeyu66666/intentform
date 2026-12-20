@@ -1,3 +1,4 @@
+import { CHALLENGE_ACTIONS } from "./review-challenge-actions.ts";
 import { stemReferencesFigure } from "./blueprint.ts";
 import type { ReviewFinding, ReviewTask } from "./independent-review.ts";
 import { hasSharedConditions } from "./review-shortcuts.ts";
@@ -19,7 +20,7 @@ function route(s: string): ReviewFinding | undefined {
   return {
     kind:"bypass",
     evidence:"前问指定求速度与位移关系，继而求临界值并逐项判断，已经提示了穿出条件的关键转化。有限时间可达性仍须证明。",
-    correction:"保留回路和边界，只问全部允许范围及端点能否达到，让学生自主建立运动关系。",
+    correction:CHALLENGE_ACTIONS.rail,
   };
 }
 
@@ -63,7 +64,7 @@ function sameSpeed(s: string): ReviewFinding | undefined {
       kind:"bypass",
       evidence:"在 "+fmt(speed)+" m/s，两阻值读数差为 "+fmt(gap)+" W，大于两次误差之和 "+fmt(limit)+
         " W。若同速功率与电阻无关，仅这两条记录就能排除该解释。"+caveat,
-      correction:"让两种解释都能通过单组数据，明确共同参数和误差界，要求用跨组证据作判断。",
+      correction:CHALLENGE_ACTIONS.contrast,
     };
   }
   return;
@@ -85,7 +86,7 @@ function squareRatio(s: string): ReviewFinding | undefined {
     kind:"bypass",
     evidence:"按读数中心值，"+v.length+" 组 (P−P₀)/v² 均为 "+fmt(k)+
       "，扣除空载即可看出平方关系。请检查是否仍须独立辨别模型或证明误差界。",
-    correction:"用两种均能拟合初始记录的模型，另给独立证据，要求检验误差范围或设计区分实验。",
+    correction:CHALLENGE_ACTIONS.baseline,
   };
 }
 

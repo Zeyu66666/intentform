@@ -1,5 +1,5 @@
 import { reviewLanguage } from "./review-language";
-import { checkSubjectData, LIMITS, type FormItem, type QuizIssue, type QuizIssueKind, type ReviewFinding } from "@intentform/schema";
+import { checkSubjectData, fixedChallengeRevision, LIMITS, type FormItem, type QuizIssue, type QuizIssueKind, type ReviewFinding } from "@intentform/schema";
 
 // 模型的自由文本只供教师查看。换题只使用类别对应的固定动作，避免转发参考答案或嵌入指令。
 const revisionByKind: Record<ReviewFinding["kind"],string> = {
@@ -17,8 +17,8 @@ const revisionByKind: Record<ReviewFinding["kind"],string> = {
 
 export function revisionInstruction(issues?: readonly QuizIssue[]): string | undefined {
   if (!issues?.length) return undefined;
-  const actions = issues.map(issue=>Object.hasOwn(revisionByKind,issue.kind)
-    ? revisionByKind[issue.kind as ReviewFinding["kind"]] : issue.correction);
+  const actions = issues.map(issue=>fixedChallengeRevision(issue) ?? (Object.hasOwn(revisionByKind,issue.kind)
+    ? revisionByKind[issue.kind as ReviewFinding["kind"]] : issue.correction));
   let text="";
   for (const action of new Set(actions)) {
     const next = text ? text+"。"+action : action;

@@ -1,3 +1,4 @@
+import { CHALLENGE_ACTIONS } from "./review-challenge-actions.ts";
 import { stemReferencesFigure } from "./blueprint.ts";
 import type { ReviewFinding, ReviewTask } from "./independent-review.ts";
 import { hasSharedConditions } from "./review-shortcuts.ts";
@@ -23,7 +24,7 @@ function production(s: string): ReviewFinding | undefined {
   return {
     kind:"uncertain",
     evidence:"记录中日销量达到 "+peak+" 件，高于两种方案中较大的日产能 "+max+" 件。记录是否来自供应不受限的阶段？",
-    correction:"注明试销时的供应条件，区分市场需求和实际销量，并说明本期是否必须满足全部需求。",
+    correction:CHALLENGE_ACTIONS.supply,
   };
 }
 
@@ -35,7 +36,7 @@ function measuredPower(s:string): ReviewFinding | undefined {
   return {
     kind:"uncertain",
     evidence:"题面测的是机械功率，却把控制功耗作为共同项。控制电路的耗电未必经过驱动轴。",
-    correction:"明确仪表测量范围和固定损耗的来源。若计入控制用电，应说明总输入功率如何测得及传动效率假设。",
+    correction:CHALLENGE_ACTIONS.meter,
   };
 }
 
@@ -49,7 +50,7 @@ function netProfit(s:string, solution:string): ReviewFinding | undefined {
   return {
     kind:"uncertain",
     evidence:"解析中的扣费后利润 "+claim[1]+"−"+claim[2]+" 不含产量，且在证明最优之前给出。请核对这里是否仅指最大利润。",
-    correction:"先把利润写成产量与费用的函数，求出可行最优产量后再写最大利润，并检查并列解。",
+    correction:CHALLENGE_ACTIONS.profit,
   };
 }
 

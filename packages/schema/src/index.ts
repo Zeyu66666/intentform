@@ -54,6 +54,7 @@ export * from "./verify.ts";
 export * from "./quiz-review.ts";
 export * from "./independent-review.ts";
 export * from "./review-local.ts";
+export { fixedChallengeRevision } from "./review-challenge-actions.ts";
 export * from "./review-clues.ts";
 export * from "./rubric.ts";
 export * from "./subject-check.ts";
