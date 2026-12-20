@@ -1,0 +1,116 @@
+{
+  "meta": {
+    "version": 1, "kind": "quiz", "totalScore": 40,
+    "title": "九年级数学 · 二次函数单元测验",
+    "objectives": [{"id":"graph","name":"图象与性质"},{"id":"roots","name":"方程与交点"},{"id":"model","name":"函数建模"},{"id":"limit","name":"区间与边界"}],
+    "reviewPlan": [
+      {"itemId":"q01","spec":{"number":1,"section":1,"score":4,"type":"single","knowledgePoint":"graph","difficulty":"basic","action":"根据开口和顶点读出函数的值域"}},
+      {"itemId":"q02","spec":{"number":2,"section":1,"score":4,"type":"single","knowledgePoint":"roots","difficulty":"basic","action":"根据因式形式识别图象和横轴的位置关系"}},
+      {"itemId":"q03","spec":{"number":3,"section":1,"score":4,"type":"single","knowledgePoint":"graph","difficulty":"standard","action":"检验一组测量值是否来自同一条抛物线"}},
+      {"itemId":"q04","spec":{"number":4,"section":1,"score":4,"type":"single","knowledgePoint":"limit","difficulty":"standard","action":"结合半开定义域和两图象的位置判断可见交点"}},
+      {"itemId":"q05","spec":{"number":5,"section":2,"score":4,"type":"fill","knowledgePoint":"graph","difficulty":"comprehensive","action":"从两次平移前后的对应条件反推原图象系数"}},
+      {"itemId":"q06","spec":{"number":6,"section":2,"score":4,"type":"fill","knowledgePoint":"model","difficulty":"comprehensive","action":"由净空限制求矩形截面车辆可容许的横向偏移"}},
+      {"itemId":"q07","spec":{"number":7,"section":3,"score":8,"type":"short","knowledgePoint":"model","difficulty":"advanced","action":"求不同费用下保证利润最大的全部整数定价并证明完备"}},
+      {"itemId":"q08","spec":{"number":8,"section":3,"score":8,"type":"short","knowledgePoint":"limit","difficulty":"advanced","action":"由交点个数的完整记录反推观察窗口及端点开闭并证明唯一"}}
+    ]
+  },
+  "items": [
+    {"id":"sec_1","type":"section","title":"单项选择","description":"本节共 4 题，共 16 分"},
+    {
+      "id": "q01",
+      "type": "single",
+      "title": "对于函数 $y=-2(x+1)^2+3$，当 $x$ 取任意实数时，以下哪一个数不可能是函数值？",
+      "required": true,
+      "score": 4,
+      "bloom": "understand",
+      "knowledgePoint": "graph",
+      "explanation": "平方项非负，故 $y\\le 3$。取 $x=-1,0,1$ 时分别得到 $3,1,-5$。",
+      "options": [{"id":"a","text":"$-5$"},{"id":"b","text":"$1$"},{"id":"c","text":"$4$"},{"id":"d","text":"$3$"}],
+      "answer": "c"
+    },
+    {
+      "id": "q02",
+      "type": "single",
+      "title": "函数 $y=(2x-1)^2$ 的图象与 $x$ 轴有什么位置关系？",
+      "required": true,
+      "score": 4,
+      "bloom": "understand",
+      "knowledgePoint": "roots",
+      "explanation": "令 $2x-1=0$ 得 $x=\\frac12$。平方恒非负，图象只在该处接触横轴。",
+      "options": [{"id":"a","text":"只有一个公共点 $(\\frac12,0)$"},{"id":"b","text":"只有一个公共点 $(-\\frac12,0)$"},{"id":"c","text":"有两个不同的公共点"},{"id":"d","text":"没有公共点"}],
+      "answer": "a"
+    },
+    {
+      "id": "q03",
+      "type": "single",
+      "title": "记录仪按等间隔采样。已知记录满足 $y=ax^2+bx+c$，其中 $a\\ne0$。当 $x$ 依次为 $0,1,2,3$ 时，前三个读数依次为 $2,5,6$。第四个读数应为多少？",
+      "required": true,
+      "score": 4,
+      "bloom": "apply",
+      "knowledgePoint": "graph",
+      "explanation": "前三点给出 $c=2$，$a+b=3$，$4a+2b=4$。解得 $a=-1,b=4$。故 $y(3)=-9+12+2=5$。",
+      "options": [{"id":"a","text":"$3$"},{"id":"b","text":"$4$"},{"id":"c","text":"$7$"},{"id":"d","text":"$5$"}],
+      "answer": "d"
+    },
+    {
+      "id": "q04",
+      "type": "single",
+      "title": "屏幕只显示横坐标满足 $0\\le x<4$ 的点。曲线 $y=x^2-2x-3$ 与直线 $y=2x-3$ 在屏幕上可见的公共点是",
+      "required": true,
+      "score": 4,
+      "bloom": "apply",
+      "knowledgePoint": "limit",
+      "explanation": "联立得 $x(x-4)=0$。左端 $0$ 可取，右端 $4$ 不可取，故只显示 $(0,-3)$。",
+      "options": [{"id":"a","text":"没有公共点"},{"id":"b","text":"只有 $(0,-3)$"},{"id":"c","text":"只有 $(4,5)$"},{"id":"d","text":"$(0,-3)$ 和 $(4,5)$"}],
+      "answer": "b"
+    },
+    {"id":"sec_2","type":"section","title":"填空","description":"本节共 2 题，共 8 分"},
+    {
+      "id": "q05",
+      "type": "fill",
+      "title": "将抛物线 $y=ax^2+bx+2$ 向右平移 2 个单位，再向下平移 3 个单位。新图象上横坐标为 $-1$ 和 $3$ 的两点纵坐标相同，且新图象与 $x$ 轴只有一个公共点。原式中 $a+b$ 的值为 ____。只填数值。",
+      "required": true,
+      "score": 4,
+      "bloom": "analyze",
+      "knowledgePoint": "graph",
+      "explanation": "由对称性知新图象的对称轴为 $x=1$。因与横轴相切，顶点为 $(1,0)$。还原平移，原顶点为 $(-1,3)$，故 $y=a(x+1)^2+3$。由常数项得 $a=-1$，于是 $b=-2$，$a+b=-3$。",
+      "answer": ["-3"],
+      "fillModes": ["rational"]
+    },
+    {
+      "id": "q06",
+      "type": "fill",
+      "title": "拱门内缘是开口向下的抛物线，两个落地点相距 6 m，最高点距水平地面 4.5 m。货车横截面为宽 3 m、高 2.5 m 的矩形，底边在地面上，车身保持竖直。允许恰好接触拱门。货车中心线与拱门对称轴的水平距离最大为 ____ m。只填数值。",
+      "required": true,
+      "score": 4,
+      "bloom": "analyze",
+      "knowledgePoint": "model",
+      "explanation": "以地面中点为原点，拱线为 $y=4.5-0.5x^2$。在 $y=2.5$ 处有 $|x|=2$，低处更宽。离轴较远的顶角必须满足 $d+1.5\\le2$，故 $d$ 最大为 $0.5$ m。",
+      "answer": ["0.5"],
+      "fillModes": ["rational"]
+    },
+    {"id":"sec_3","type":"section","title":"简答与论证","description":"本节共 2 题，共 16 分"},
+    {
+      "id": "q07",
+      "type": "short",
+      "title": "书市每天只采用甲、乙两种销售方式中的一种。摊主提前知道服务费 $F$，必须在得知当天采用哪种方式之前，定好统一的整数售价 $p$ 元，$12\\le p\\le30$。两种方式下的日需求量各自是售价的一次函数。\n供货充足时，售价为 18 元和 26 元，甲的日销量依次为 48 本和 32 本，乙为 54 本和 30 本。按需求量供货并全部售出，每本成本 8 元。只有采用乙时才另付每日服务费 $F$ 元，$0\\le F\\le40$，无其他费用。\n无论采用哪种方式，摊主都希望当天能保证获得的利润尽可能高。求随 $F$ 变化的所有最优售价，并证明没有遗漏。",
+      "required": true,
+      "score": 8,
+      "bloom": "evaluate",
+      "knowledgePoint": "model",
+      "explanation": "两组记录给出需求量 $84-2p$ 与 $108-3p$。记甲、乙利润为 $A=(p-8)(84-2p)$、$B=(p-8)(108-3p)-F$，要最大化两者中较小的一个。（2分）\n两抛物线开口向下，对称轴分别为 $p=25,22$。当 $p<22$，提价至 22 可使两利润都增大。对 $p>24$，有 $B(p)<B(24)\\le A(24)$，不可能最优。（2分）\n只需比较 22、23、24 元。保证利润依次为 $\\min(560,588-F)$、$\\min(570,585-F)$、$576-F$。后两者在 $F=6$ 时同为 570，前两者在 $F=25$ 时同为 560。（2分）\n比较三式，$0\\le F<6$ 取 24，$6<F<25$ 取 23，$25<F\\le40$ 取 22。$F=6$ 时 23、24 并列，$F=25$ 时 22、23 并列。以上价格单位均为元。（2分）",
+      "maxLength": 1500
+    },
+    {
+      "id": "q08",
+      "type": "short",
+      "title": "绘图软件只保留横坐标在固定区间 $I$ 内的点。已知 $I$ 的左端点小于 $-1$，右端点大于 $1$，两端是否包含都未知。\n输入任意实数 $t$ 后，软件绘制 $y=x^2-2tx+1$。测试记录表明，图象与 $x$ 轴在窗口中恰好有一个不同公共点，当且仅当以下四种情况之一成立：\n$t<-\\frac54$，$t=-1$，$t=1$，或 $t\\ge\\frac53$。\n能否唯一确定 $I$？若能，求出该区间并证明。若不能，给出不同的可行区间并说明理由。",
+      "required": true,
+      "score": 8,
+      "bloom": "evaluate",
+      "knowledgePoint": "limit",
+      "explanation": "当 $|t|<1$ 时无实根。$t=\\pm1$ 时相切，切点横坐标为 $\\pm1$，均在窗口内。$|t|>1$ 时两根同号、乘积为 1，恰有一根在 $(-1,1)$ 内。（2分）\n另一根记为 $u$，有 $|u|>1$ 且 $t=(u+1/u)/2$。同侧的 $v>u$ 满足 $(v+1/v)-(u+1/u)=(v-u)(1-1/(uv))>0$，故两侧各自严格递增。任取这样的 $u$ 都能反算出对应的 $t$。（2分）\n当 $u=-2$ 时 $t=-5/4$，当 $u=3$ 时 $t=5/3$。恰有一个点等价于外侧根不在窗口中。因此负侧恰排除 $u<-2$，正侧恰排除 $u\\ge3$。（2分）\n所以 $I=[-2,3)$。左端取到时两个根均在窗口内，右端取到时只余内根。结合相切与无根情形，记录完全吻合。任一端点或开闭改变都会改变某个 $u$ 是否入窗，故唯一。（2分）",
+      "maxLength": 1500
+    }
+  ]
+}
