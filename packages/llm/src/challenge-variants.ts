@@ -3,8 +3,8 @@ import type { DesignTarget } from "./advanced-design.ts";
 
 interface Design {
   readonly aim: string;
-  readonly variants: readonly [string, string, string];
-  readonly markers?: readonly [RegExp, RegExp, RegExp];
+  readonly variants: readonly [string, string, string, string];
+  readonly markers?: readonly [RegExp, RegExp, RegExp, RegExp];
 }
 
 // 仅分配论证任务，不给具体数据或结论。每组构造都须服从该题已确认的条件。
@@ -14,61 +14,68 @@ const designs = {
     variants:[
       "两端精确校准均相容，独立读数只支持一种。再以校准为准，求保证区分的全部补测速度，检查误差区间相切。",
       "两端校准，另给有界误差记录。要求判别并反求使另一模型也相容的最小误差，证明下界可达。",
-      "可使至多一组记录超差。要求由全部记录同时确定模型和异常组，逐一排除其他解释。"
+      "可使至多一组记录超差。要求由全部记录同时确定模型和异常组，逐一排除其他解释。",
+      "可给两档装置共用固定损耗，阻力系数各自未知。单档都无法区分，合用后排除一种并求损耗的最紧范围，证明两端可达。"
     ],
-    markers:[/补测|保证区分/u,/最小.{0,6}误差|误差.{0,4}最小/u,/异常组|超差|异常记录/u],
+    markers:[/补测|保证区分/u,/最小.{0,6}误差|误差.{0,4}最小/u,/异常组|超差|异常记录|抄录/u,/两档|各档/u],
   },
   power: {
     aim:"电磁实验注明总表测量对象、控制量和误差。两种解释都能拟合初始记录，不能凭比值或同速换阻定论。",
     variants:[
       "可让恒阻力和电磁阻力分别带未知固定功耗，用独立读数辨模并反求保证区分的补测范围。",
       "可让两档各有不同阻力系数但共用固定功耗。单档均可拟合，用跨档约束求另一解释容许的最小误差并证可达。",
-      "可用三种速度和一次未知的恒定仪表偏差，辨别两种损耗规律，证明结论对哪些偏差仍成立。"
+      "可用三种速度和一次未知的恒定仪表偏差，辨别两种损耗规律，证明结论对哪些偏差仍成立。",
+      "可给带有界误差的独立记录，至多一次抄录出错。联合辨模、定位错项、求其真值的完整范围并验证可达。"
     ],
-    markers:[/补测|保证区分/u,/最小.{0,6}误差|两档|两种电阻/u,/仪表偏差|零点偏差/u],
+    markers:[/补测|保证区分/u,/最小.{0,6}误差|两档|两种电阻/u,/仪表偏差|零点偏差/u,/抄录|超差|异常记录/u],
   },
   speed: {
     aim:"保留导轨棒、恒力、摩擦和目标速度。须证明有限正时间可达性，区分初值、稳定值和实际可达值，用高中方法。",
     variants:[
       "可求全部可达速度，设初速非零且偏离平衡。解析用速度差减半的时间下界验证极限。",
       "可反求使给定速度可达的全部外力，让等号情形改变结果，验证充分性。",
-      "可给两个不同的初速，求两次都能达到的目标范围，检查初速与平衡速度的相对位置。"
+      "可给两个不同的初速，求两次都能达到的目标范围，检查初速与平衡速度的相对位置。",
+      "可让滑动摩擦力在已知区间内取任一恒值。反求保证达到目标速度的全部拉力，证明最不利情形也可达。"
     ],
-    markers:[/全部.{0,5}速度|目标速度|可达.{0,5}范围/u,/外力.{0,6}范围|恒力.{0,6}取值/u,/两次|两个初速/u],
+    markers:[/全部.{0,5}速度|目标速度|可达.{0,5}范围/u,/外力.{0,6}范围|恒力.{0,6}取值/u,/两次|两个初速/u,/摩擦.{0,8}区间|最不利/u],
   },
   rail: {
     aim:"导轨棒须判断有限时间可达性，不先问速度与位移的关系。解析可用电荷量与冲量、剩余距离减半，不用微积分。",
     variants:[
       "可让穿出磁区与出射速度上限各决定一端，反求外阻范围。",
       "可耦合穿出磁区和电阻热量上限，反求全部允许初速，区别两端能否取等。",
-      "可用双棒相对运动，判断给定初速下哪些初始间距会碰撞，证明临界距离的结论。"
+      "可用双棒相对运动，判断给定初速下哪些初始间距会碰撞，证明临界距离的结论。",
+      "可设换阻位置有误差，穿出与换阻后的限热分别决定一端。求保证达标的全部设置，辨别误差有无最大值。"
     ],
-    markers:[/外阻|电阻.{0,6}范围/u,/热量|产热|发热|焦耳热/u,/双棒|两根|相碰|碰撞/u],
+    markers:[/外阻|电阻.{0,6}范围/u,/热量|产热|发热|焦耳热/u,/双棒|两根|相碰|碰撞/u,/换阻|换接|触发位置/u],
   },
   market: {
     aim:"由供货充足时的记录推线性需求。明确是否满足全部需求，须用二次利润和整数限制。只问全部最优安排与证明，检查并列。",
     variants:[
       "可比较两种产能与单位成本，升级另收未知固定费。让一支受产能约束，另一支顶点落在两整数正中，费用能改变选择。",
       "可设整批折扣门槛，使两段都有可行内点，求导致不同安排并列最优的折扣条件。",
-      "可给两种需求情形，事前统一定价。使两条利润曲线在可行区内交叉，求最坏情形下的最优整数定价。"
+      "可给两种需求情形，事前统一定价。使两条利润曲线在可行区内交叉，求最坏情形下的最优整数定价。",
+      "可按整箱备货，滞销品按低于进价的残值回收。需同时确定售价与订货量，证明没有遗漏箱数跳变处的最优方案。"
     ],
-    markers:[/升级|固定费|两种产能/u,/折扣|整批/u,/最坏|保底|两种需求/u],
+    markers:[/升级|固定费|两种产能/u,/折扣|整批/u,/最坏|保底|两种需求/u,/整箱|残值/u],
   },
   roots: {
     aim:"让相切、两端和两根归属都影响交点个数。代回每个分界，切点只数一次，不替学生划分区间。",
     variants:[
       "可让对称轴和水平线高度同参变化，使一根折返越过端点两次。",
       "可令抛物线的一次项系数变化，恒过一个定点，使两次相切均在区间内部，产生孤立解。",
-      "可让两根间距与中点同时变化，使一根在另一根入区间前先离开，解集不连通。"
+      "可让两根间距与中点同时变化，使一根在另一根入区间前先离开，解集不连通。",
+      "可让二次项与一次项的系数都随参数变化。限定参数使二次项不为零，检查相切时的孤立解与端点开闭。"
     ],
-    markers:[/水平线|水平直线/u,/定点|一次项系数/u,/间距|中点/u],
+    markers:[/水平线|水平直线/u,/定点|一次项系数/u,/间距|中点/u,/二次项|开口大小/u],
   },
   general: {
     aim:"紧扣本单元，结论须有可核查的依据。",
     variants:[
       "可设置两条分别不足的条件，合用后才能确定结论，要求说明排除了哪些可能。",
       "可让一个看似充足的理由在边界失效，要求独立修正结论并验证适用范围。",
-      "可设置各有证据的竞争方案，让学生提出判据，解释另一方案何时失效。"
+      "可设置各有证据的竞争方案，让学生提出判据，解释另一方案何时失效。",
+      "可从一组结果反推未知条件，要求证明唯一，或给出两个都满足全部记录的不同构造。"
     ],
   },
 } as const satisfies Record<string,Design>;
@@ -99,7 +106,7 @@ function usable(item: DesignTarget): item is DesignTarget & {readonly number:num
     Number.isSafeInteger(item.number) && item.number>0;
 }
 
-export function challengeVariants(bp: FormBlueprint, targets: readonly DesignTarget[], variant: number): string {
+export function challengeVariants(bp: FormBlueprint, targets: readonly DesignTarget[], variant: number, major:number): string {
   const active=targets.filter(usable);
   if (!active.length) return "";
   // 同类压轴按全卷题号分派。同题重试、单批、整卷及漏题补齐不因切批顺序改变。
@@ -109,9 +116,10 @@ export function challengeVariants(bp: FormBlueprint, targets: readonly DesignTar
     const design=choose(bp,item);
     const offset=earlier.filter(e=>e.number<item.number && e.design===design).length;
     const seed=Number.isSafeInteger(variant) && variant>=0 ? variant : 0;
-    let index=(offset+seed)%design.variants.length;
+    const count=major>=21 ? design.variants.length : 3;
+    let index=(offset+seed)%count;
     const previous=item.previousItem?.title;
-    if (previous && design.markers?.[index]?.test(previous)) index=(index+1)%design.variants.length;
+    if (previous && design.markers?.[index]?.test(previous)) index=(index+1)%count;
     const rule=design.aim+design.variants[index]!;
     const numbers=rules.get(rule) ?? [];
     numbers.push(item.number);

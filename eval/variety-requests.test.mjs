@@ -14,8 +14,8 @@ it("已存蓝图从 v19 切换到 v21，不改变分批、思考模式与上限"
   expect([after.planBytes,after.bytes]).toEqual([7933,38055]);
 });
 
-it.each(fixtures)("$subject 三个轮次的 8 个题位逐个轮换，分批不串题",async fixture=>{
+it.each(fixtures)("$subject 四个轮次的 8 个题位逐个轮换，分批不串题",async fixture=>{
   const rows=await compareVariants(fixture);
   expect(rows).toHaveLength(8);
-  expect(rows.every(r=>r.distinct===3)).toBe(true);
+  expect(rows.map(r=>r.distinct)).toEqual(Array(8).fill(4));
 });

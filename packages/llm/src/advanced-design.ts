@@ -75,7 +75,7 @@ export function advancedGuidance(
   blueprint: FormBlueprint | undefined, targets: readonly DesignTarget[], variant = 0, major = 17,
 ): string {
   if (blueprint?.kind !== "quiz") return "";
-  if (major >= 20) return challengeVariants(blueprint,targets,variant);
+  if (major >= 20) return challengeVariants(blueprint,targets,variant,major);
   const rules = new Map<string, number[]>();
   let active = false;
   for (const item of targets) {

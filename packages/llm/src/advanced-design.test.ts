@@ -165,3 +165,23 @@ it("v20 轮换论证任务，换题避开旧题的特有结构，非电磁课程
   expect(plain).toContain("在边界失效");
   expect(advancedGuidance(bp,[{...rail,difficulty:"basic"}],0,20)).toBe("");
 });
+
+it("第四轮给出新的反推、容差与实验任务，v20 使用原有三轮顺序",()=>{
+  const math={...bp,title:"九年级二次函数"};
+  const subjects=[
+    [bp,rail,"换阻位置有误差"],
+    [bp,lab,"定位错项"],
+    [bp,{...lab,action:"判断速度和功率与线性还是平方阻力相符"},"损耗的最紧范围"],
+    [bp,{...rail,action:"有摩擦和恒力时判断导轨棒的目标速度何时可达"},"最不利情形"],
+    [math,{...rail,action:"由销售记录求利润，求最优整数定价"},"残值"],
+    [math,{...rail,action:"反求区间内恰有一个不同交点的参数"},"二次项与一次项"],
+    [math,{...rail,action:"根据观测结果判断结论是否唯一"},"不同构造"],
+  ] as const;
+  for(const [blueprint,target,key] of subjects) {
+    const rule=(seed:number,major:number)=>advancedGuidance({...blueprint,items:[target]},[target],seed,major);
+    expect(rule(3,21)).toContain(key);
+    expect(new Set([0,1,2,3].map(seed=>rule(seed,21))).size).toBe(4);
+    expect(rule(3,20)).toBe(rule(0,20));
+    expect(rule(0,21)).toBe(rule(0,20));
+  }
+});
