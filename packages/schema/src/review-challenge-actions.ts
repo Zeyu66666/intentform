@@ -1,5 +1,6 @@
 // 教师点击按建议换题时只允许精确匹配本地固定动作。不得拼接证据、题面、解析或模型补充文字。
 export const CHALLENGE_ACTIONS = {
+  charge:"保留指定的物理量，可改用部分有效面积或跨段取样，明确求净电荷量还是双向电荷量大小之和。",
   market:"保留记录、成本和可行条件，只问随费用变化的全部最优方案与证明，把建模步骤留给学生。",
   rail:"保留回路和边界，只问全部允许范围及端点能否达到，让学生自主建立运动关系。",
   contrast:"让两种解释都能通过单组数据，明确共同参数和误差界，要求用跨组证据作判断。",
@@ -16,6 +17,7 @@ export function fixedChallengeRevision(issue: {
   readonly kind: string;
   readonly correction: string;
 }): string | undefined {
-  const choices = issue.kind === "bypass" ? bypass : issue.kind === "uncertain" ? uncertain : [];
+  const choices = issue.kind === "bypass" ? bypass : issue.kind === "uncertain" ? uncertain :
+    issue.kind === "repeat" ? [CHALLENGE_ACTIONS.charge] : [];
   return choices.find(action=>action===issue.correction)?.replace(/。$/u,"");
 }

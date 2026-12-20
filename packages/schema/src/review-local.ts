@@ -8,6 +8,7 @@ import { compareExplicitFill } from "./fill-comparison.ts";
 import { stemReferencesFigure } from "./blueprint.ts";
 import { deriveSolutionPath } from "./solution-paths.ts";
 import { reviewClues } from "./review-clues.ts";
+import { reviewRepeats } from "./review-repeats.ts";
 import { compareFillAnswer, compareMultiAnswer, compareNumberAnswer, compareSingleAnswer } from "./verify.ts";
 import type { IndependentReviewRow, ReviewFinding, ReviewTask } from "./independent-review.ts";
 
@@ -76,6 +77,7 @@ function numericCheck(item:ReviewTask["item"],answer:number): ReviewFinding | un
 export function reviewLocally(tasks: readonly ReviewTask[]): readonly IndependentReviewRow[] {
   const seen = new Map<string, number>();
   const clues = reviewClues(tasks);
+  const repeats = reviewRepeats(tasks);
   return tasks.map(task => {
     const {item,number,target,material,hasFigure} = task;
     const path = deriveSolutionPath(item.title);
@@ -104,12 +106,14 @@ export function reviewLocally(tasks: readonly ReviewTask[]): readonly Independen
       const result = numericCheck(item,path.answer);
       if (result) findings.push(result);
     }
+    const repeat = repeats.get(number);
+    if (repeat) findings.push(repeat);
     if (path?.method) {
       const earlier = seen.get(path.method);
-      if (earlier !== undefined) findings.push({kind:"repeat",
+      if (earlier === undefined) seen.set(path.method,number);
+      else if (!repeat) findings.push({kind:"repeat",
         evidence:`与第 ${earlier} 题解法相近，都要${path.method}`,
         correction:"检查是否刻意递进，否则换一个决定性步骤"});
-      else seen.set(path.method,number);
     }
     const needsFigure = stemReferencesFigure(item.title) || stemReferencesFigure(material ?? "");
     if (hasFigure || item.image) findings.push({kind:"figure",evidence:"本次只审阅了文字，未核对图片内容",
