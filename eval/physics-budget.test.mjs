@@ -29,11 +29,11 @@ it("同一份 v15 原始输出通过 v16 离线落位，避免超长题干触发
   expect(after.requests).toHaveLength(3);
   expect(after.questions.slice(0,7)).toEqual(before.questions);
   expect(grade(after.questions,1)).toBe(6);
-  expect(after.notes).toEqual([["q04",["choiceRun"]],["q07",["physicsCalculus"]]]);
+  expect(after.notes).toEqual([["q04",["choiceRun"]],["q07",["physicsCalculus"]],["q08",["bypass"]]]);
   const current=await replay(samples[2],16);
   expect(current.requests).toHaveLength(3);
   expect(current.repairs).toEqual([]);
-  expect(current.notes).toEqual([["q07",["physicsCalculus"]]]);
+  expect(current.notes).toEqual([["q07",["physicsCalculus","bypass"]],["q08",["bypass"]]]);
 });
 
 it("低成本精简仅在有批次预算时启用，保留完整档、显式高推理与上游默认",async()=>{
