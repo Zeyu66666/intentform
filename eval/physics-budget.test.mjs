@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { paperProfile } from "@intentform/llm";
-import { audit, grade, replay, samples, usage } from "./physics-budget.mjs";
+import { audit, compareStems, grade, replay, samples, usage } from "./physics-budget.mjs";
 
 it("逐批校对哈希、命题消息与六次实际用量，分别标记每版超出配置上限的批次", async()=>{
   const rows=await audit();
@@ -10,6 +10,9 @@ it("逐批校对哈希、命题消息与六次实际用量，分别标记每版�
   ]);
   expect(rows[2].chars).toBeLessThan(rows[1].chars/2);
   expect(usage(samples.slice(1).flat())).toMatchObject({calls:6,total:181570,reasoning:87464});
+  const pairs=samples.map(compareStems);
+  expect(pairs.flat().some(p=>p.exact)).toBe(false);
+  expect(pairs.map(group=>group.filter(p=>p.dice>=0.70).map(p=>p.number))).toEqual([[],[5],[5]]);
   for(const calls of samples.slice(0,2)) {
     const titles=calls.flatMap(c=>c.reply.trim().split("\n").map(l=>JSON.parse(l).title));
     expect(paperProfile(titles)).toContain("双棒追及");

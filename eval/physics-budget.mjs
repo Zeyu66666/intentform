@@ -10,6 +10,7 @@ import { pilotPlans } from "./review-pilot-plans.mjs";
 const read = (id, day) => readFileSync(new URL("../docs/prompt-log/P"+id+"/raw-202612"+day+"-cli.jsonl",import.meta.url),"utf8")
   .trim().split("\n").map(line=>JSON.parse(line));
 const previous = read(131,18);
+const oldWhole = read(126,18)[3];
 export const samples = [previous[3].calls, read(133,20), read(135,20)];
 const linesOf = calls => calls.flatMap(c=>c.reply.trim().split(/\r?\n/u));
 const profile = paperProfile(linesOf(previous[1].calls).map(l=>JSON.parse(l).title));
@@ -70,8 +71,31 @@ export async function replay(calls, version, options={}) {
   return {requests,repairs,terminal:events.at(-1).type,questions:items.filter(i=>i.type!=="section"),totalScore,exact,notes};
 }
 
+// 与上轮相同的题干筛查，只衡量字面相似，不替代解法复核。
+export function compareStems(calls) {
+  const norm=s=>s.normalize("NFKC").replace(/[$\s]/gu,"").replace(/\d+(?:\.\d+)?/gu,"#");
+  const titles=group=>linesOf(group).map(l=>norm(JSON.parse(l).title));
+  const other=titles(previous[1].calls);
+  const grams=s=>{
+    const m=new Map();
+    for(let i=0;i<s.length-1;i++) {
+      const gram=s.slice(i,i+2);
+      m.set(gram,(m.get(gram)??0)+1);
+    }
+    return m;
+  };
+  return titles(calls).map((s,i)=>{
+    const a=grams(s), b=grams(other[i]);
+    const shared=[...a].reduce((n,[g,v])=>n+Math.min(v,b.get(g)??0),0);
+    return {number:i+1,exact:other.includes(s),dice:2*shared/(s.length+other[i].length-2)};
+  });
+}
+
 export async function audit() {
-  const sessions=new Set(),rows=[];
+  assert.equal(hash(oldWhole.prompt),oldWhole.promptHash);
+  assert.equal(hash(oldWhole.reply),oldWhole.hash);
+  assert.equal(oldWhole.model,"deepseek-v4.1-flash-1214");
+  const sessions=new Set([oldWhole.session]),rows=[];
   for(const [i,calls] of samples.entries()) {
     for(const c of calls) {
       assert(c.session && !sessions.has(c.session));
@@ -105,7 +129,14 @@ export async function audit() {
 }
 
 if(import.meta.main) {
-  console.table(await audit());
+  const rows=await audit();
+  console.log("v13 物理 A",usage([oldWhole]));
+  console.table(rows.map(({v16Notes,...row})=>({...row,v16Notes:JSON.stringify(v16Notes)})));
+  for(const [i,calls] of samples.entries()) {
+    const stems=compareStems(calls);
+    console.log("v"+(14+i),"与固定 B 卷题干全同数",stems.filter(s=>s.exact).length,
+      "Dice ≥ 0.70",stems.filter(s=>s.dice>=0.70).map(s=>[s.number,s.dice.toFixed(3)]));
+  }
   console.log("本轮六次 CLI",usage(samples.slice(1).flat()));
   console.log("离线运行，无网络请求。over 仅比较历史输出与配置上限，不等同于实测截断。");
 }
