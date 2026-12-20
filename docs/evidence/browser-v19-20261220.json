@@ -1,0 +1,265 @@
+{
+  "ok": true,
+  "completedAt": "2026-12-20T12:40:30.120Z",
+  "suiteSha256": "e5fd9290ef27b123fa1ea1553b90d4131a0542dcbe22076ee9e2acdaafeab9fa",
+  "mode": "生产构建，离线演示和已有记录回放",
+  "cspViolations": 0,
+  "steps": [
+    {
+      "name": "打开看板时先登录，登录后回到看板",
+      "ok": true,
+      "durationMs": 363
+    },
+    {
+      "name": "填写出题要求并逐题预览",
+      "ok": true,
+      "durationMs": 729
+    },
+    {
+      "name": "保存草稿、发布并获取学生链接",
+      "ok": true,
+      "durationMs": 713
+    },
+    {
+      "name": "学生页 390×844 打开并作答",
+      "ok": true,
+      "durationMs": 344
+    },
+    {
+      "name": "提交答卷并看到成功卡片",
+      "ok": true,
+      "durationMs": 195
+    },
+    {
+      "name": "看板看到新增提交行",
+      "ok": true,
+      "durationMs": 246
+    },
+    {
+      "name": "教师批改简答题并看到分数更新",
+      "ok": true,
+      "durationMs": 445
+    },
+    {
+      "name": "编辑器里用一句话改一版，撤销再重做",
+      "ok": true,
+      "durationMs": 909
+    },
+    {
+      "name": "要求不明确时，跳过追问并生成测验",
+      "ok": true,
+      "durationMs": 638
+    },
+    {
+      "name": "生成并填写问卷，核对统计与导出结果",
+      "ok": true,
+      "durationMs": 1592
+    },
+    {
+      "name": "打印版考卷：卷面、含答案开关与打印媒体",
+      "ok": true,
+      "durationMs": 703
+    },
+    {
+      "name": "答案解析：教师开启 → 学生重交 → 看到答案与解析",
+      "ok": true,
+      "durationMs": 598
+    },
+    {
+      "name": "暗色模式：跟随系统 → 浅色 → 深色",
+      "ok": true,
+      "durationMs": 127
+    },
+    {
+      "name": "关闭出题计划后直接生成",
+      "ok": true,
+      "durationMs": 403
+    },
+    {
+      "name": "修改正确选项、预览改动并只为本题生成建议",
+      "ok": true,
+      "durationMs": 798
+    },
+    {
+      "name": "为未考查的内容补题，分别试用自动生成和手动添加",
+      "ok": true,
+      "durationMs": 1102
+    },
+    {
+      "name": "AI 辅助评分：逐表单开启，建议分不自动保存",
+      "ok": true,
+      "durationMs": 516
+    },
+    {
+      "name": "切换生成方式并确认保存后不显示密钥",
+      "ok": true,
+      "durationMs": 622
+    },
+    {
+      "name": "导入参考卷并调整出题计划中的难度分布",
+      "ok": true,
+      "durationMs": 523
+    },
+    {
+      "name": "删除表单：二次确认后从看板消失，学生链接 404",
+      "ok": true,
+      "durationMs": 445
+    },
+    {
+      "name": "WebP 题图：上传、发布、学生页展示与 Word 转 PNG",
+      "ok": true,
+      "durationMs": 1141
+    },
+    {
+      "name": "批量配图、标注重绘、恢复绘图设置并发布两张图",
+      "ok": true,
+      "durationMs": 5363
+    },
+    {
+      "name": "补全逐题设置，核对题型、分值和配图",
+      "ok": true,
+      "durationMs": 594
+    },
+    {
+      "name": "手机逐空作答、定位漏填、判分与教师导出",
+      "ok": true,
+      "durationMs": 446
+    },
+    {
+      "name": "教师保存手动改题、拦截过期建议并加载另一处保存的新版本",
+      "ok": true,
+      "durationMs": 1387
+    },
+    {
+      "name": "老师重新发布后学生可先看原作答，确认后仅保留未变题目的答案",
+      "ok": true,
+      "durationMs": 828
+    },
+    {
+      "name": "名单重交、按看板版本导出、选择考点并发布巩固练习",
+      "ok": true,
+      "durationMs": 1735
+    },
+    {
+      "name": "修改要求或清空页面时撤回旧追问、旧计划和巩固关联",
+      "ok": true,
+      "durationMs": 588
+    },
+    {
+      "name": "按题型分配分值、定位过长的解题步骤并核对手机排版",
+      "ok": true,
+      "durationMs": 494
+    },
+    {
+      "name": "独立审题、换题重核、取消与学生视角隔离",
+      "ok": true,
+      "durationMs": 2727
+    },
+    {
+      "name": "回放已有记录，验证顶点题出图、发布、手机交卷与双格式导出",
+      "ok": true,
+      "durationMs": 1609
+    }
+  ],
+  "independentReview": {
+    "independent": true,
+    "rechecked": true,
+    "studentHidden": true,
+    "cancellation": true,
+    "readOnly": true,
+    "provider": "loopback"
+  },
+  "generate": {
+    "source": "演示"
+  },
+  "submitted": {
+    "score": 20,
+    "maxScore": 25,
+    "pending": 5
+  },
+  "graded": {
+    "gradedScore": 4
+  },
+  "answerReview": {
+    "reviewed": true
+  },
+  "aiGrading": {
+    "autoSaved": false
+  },
+  "image": {
+    "wordHasMedia": true
+  },
+  "aiFigure": {
+    "recipeRestored": true,
+    "unsupportedPreservedOriginal": true,
+    "printImageCount": 2,
+    "wordHasSecondMedia": true,
+    "cspViolations": 0,
+    "consoleErrorsInStep": 0,
+    "editorChecks": {
+      "localTrial": true,
+      "protectedVertex": true,
+      "splitAndRender": true,
+      "touchDrag": true,
+      "opticalProtection": true,
+      "reviewMismatch": true,
+      "strictFormats": true,
+      "opticalSketch": true
+    }
+  },
+  "itemBlueprint": {
+    "studentHidden": true,
+    "cspViolations": 0,
+    "consoleErrorsInStep": 0
+  },
+  "multipleBlanks": {
+    "blankCount": 2,
+    "focusBlank": 2,
+    "score": 6,
+    "originalAnswersExported": true
+  },
+  "draftConflict": {
+    "manualRetained": true,
+    "staleSuggestionsRemoved": true,
+    "latestVersionLoaded": true,
+    "cancelPreservesEdits": true
+  },
+  "studentConflict": {
+    "cancelKeepsAnswers": true,
+    "unchangedRetained": 1,
+    "changedCleared": 1,
+    "score": 10
+  },
+  "practice": {
+    "attempts": 2,
+    "pending": 1,
+    "exportedRows": 1,
+    "sourceVersion": 1,
+    "plannedItems": 6,
+    "distinctActions": 6,
+    "canUnlink": true,
+    "scoreDifferenceConfirmed": true,
+    "studentViewClean": true,
+    "comparedAfterSubmit": true
+  },
+  "requirementChange": {
+    "practiceDetached": true,
+    "staleClarificationDropped": true,
+    "stalePlanDropped": true,
+    "resetClearsPlan": true
+  },
+  "scoringPlan": {
+    "count": 5,
+    "total": 25,
+    "exactScores": true,
+    "lengthWarning": true,
+    "correctionClearsWarning": true,
+    "fitsPhone": true,
+    "checkedWidths": 6
+  },
+  "replayFigure": {
+    "source": "replay",
+    "pdfEmbeddedImage": true,
+    "wordEmbeddedImage": true
+  }
+}
