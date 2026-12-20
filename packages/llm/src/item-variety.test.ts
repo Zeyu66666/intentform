@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
 import type { BlueprintItemSpec, FormBlueprint } from "@intentform/schema";
 import { buildBatchMessages } from "./generate-batches.ts";
-import { itemVariety } from "./item-variety.ts";
+import { itemVariety, repeatedPractice } from "./item-variety.ts";
+import { buildPlanMessages } from "./plan.ts";
 import { previousTopics } from "./paper-diversity.ts";
 import { buildMessages } from "./prompt.ts";
 import { buildRegenerateMessages, resolveRegenerateTargets } from "./regenerate-items.ts";
@@ -55,4 +56,35 @@ it("只带本批相关的既有标签，不从旧卷引进冲突指令或原题"
   const hint=previousTopics(tags,[{...charge,action:"判断磁铁靠近时的方向"}]);
   expect(hint).toContain("磁铁靠近");
   expect(hint).not.toMatch(/转盘|双棒|XYZ|移远/u);
+});
+
+it("明确要求同构练习时规划、整卷、分批和教师单独换题都不强制换解法",()=>{
+  const requirement="请安排同构训练，只换数字即可。XYZ";
+  const specs=[heat,charge].map(s=>({...s,type:"short" as const,difficulty:"advanced" as const,
+    action:"对导轨棒的临界状态判断是否可达"}));
+  const bp={...plan,items:specs,typeMix:{short:2}};
+  const entries=specs.map((spec,i)=>({spec,sectionTitle:"简答",recommendedId:"q0"+(i+1),slotIndex:i+1}));
+  const input={kind:"quiz",requirement:"高三物理",instruction:"本次请只换数字。XYZ",mode:"single",targetItemId:"q01",
+    blueprint:bp,existingItems:[{type:"section",id:"sec_1",title:"简答"},
+      ...specs.map((s,i)=>({type:"short" as const,id:"q0"+(i+1),knowledgePoint:s.knowledgePoint,
+        title:"原题"+i,maxLength:500,score:4,required:true}))]} as const;
+  for (const messages of [
+    buildPlanMessages(requirement),
+    buildMessages(requirement,"generate.v21",bp,3),
+    buildBatchMessages({requirement,entries:entries.slice(0,1),allEntries:entries,batchIndex:0,totalBatches:2,
+      blueprint:bp,promptVersion:"generate.v21",variant:3,compactPrompt:true}),
+    buildRegenerateMessages({input,targets:resolveRegenerateTargets(input),promptVersion:"regenerate.v12"}),
+  ]) {
+    expect(messages[0]!.content).not.toContain("XYZ");
+    const text=messages.map(m=>m.content).join("\n");
+    expect(text).toContain("保留");
+    expect(text).toContain("XYZ");
+    expect(text).not.toMatch(/同卷避重|换阻位置有误差|多道压轴应有不同|撞解题路径|重复同一条解题路径|严禁重复以下题干或解题路径|更换情景、数据与设问方式/u);
+  }
+  expect(buildMessages(requirement,"generate.v20",bp)[1]!.content).toContain("重复同一条解题路径");
+  expect(buildPlanMessages("避免只换数字。")[0]!.content).toContain("多道压轴应有不同");
+  for(const text of ["不要只换数字","不安排重复训练","请避免同构训练","无需反复练习","不得只改数据"]) {
+    expect(repeatedPractice(bp,text),text).toBe(false);
+  }
+  expect(repeatedPractice({...bp,kind:"survey"},requirement)).toBe(false);
 });

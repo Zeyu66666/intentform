@@ -15,7 +15,7 @@ import type { BlueprintItemSpec, FormBlueprint, FormItem, FormKind } from "@inte
 type SectionNode = Extract<FormItem, { readonly type: "section" }>;
 
 import { advancedGuidance } from "./advanced-design.ts";
-import { itemVariety } from "./item-variety.ts";
+import { itemVariety, repeatedPractice } from "./item-variety.ts";
 import { buildBudgetPrompt } from "./budget-prompt.ts";
 import { asRecord, tryParseJson } from "./json.ts";
 import {
@@ -295,7 +295,8 @@ export function buildBatchMessages(options: BuildBatchMessagesOptions): readonly
   const major = promptMajor(promptVersion);
   const v17 = major >= 17;
   const targets = entries.map(e => e.spec);
-  const challenge = v17 ? advancedGuidance(blueprint, targets, options.variant, major) : "";
+  const practice=major>=21 && repeatedPractice(blueprint,requirement);
+  const challenge = v17 && !practice ? advancedGuidance(blueprint, targets, options.variant, major) : "";
   const variety = major>=21 ? itemVariety(blueprint,targets,options.variant??0,requirement) : "";
   const compact = major>=21 && options.compactPrompt;
   const ownedNumbers = new Set(entries.map((entry) => entry.spec.number));
@@ -357,7 +358,8 @@ export function buildBatchMessages(options: BuildBatchMessagesOptions): readonly
   if (siblingLines.length > 0) {
     userLines.push(
       "",
-      "同卷其他批次负责的题目要点（仅作防重复参考，严禁生成以下题目，也不得与它们撞情景、撞数值或撞解题路径）：",
+      practice ? "同卷其他批次题目仅作参照，不在本批输出。教师指定同构训练时保留解法，更换数据并验算。" :
+        "同卷其他批次负责的题目要点（仅作防重复参考，严禁生成以下题目，也不得与它们撞情景、撞数值或撞解题路径）：",
       ...siblingLines,
     );
   }

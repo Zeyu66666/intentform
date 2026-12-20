@@ -91,6 +91,9 @@ export function itemVariety(bp: FormBlueprint, targets: readonly DesignTarget[],
 }
 
 export function repeatedPractice(bp: FormBlueprint | undefined, requirement:string): boolean {
-  return /(?:安排|需要|要求|专门|进行|保留|仅做|为|做)(?:同一(?:题型|方法|解法)的?)?(?:重复训练|反复练习|同构训练)|(?:只换|仅换|只改)(?:数字|数值|数据)(?:[。！,，；;\s]|$)/u
-    .test([bp?.styleNotes,requirement].join(" ").replace(/(?:避免|不(?:要|得|可|能|用)|禁止|无须|无需)[^，。；\n]{0,15}/gu,""));
+  if (bp && bp.kind!=="quiz") return false;
+  return [bp?.styleNotes,requirement].some(part=>part?.split(/[，。！,；;\n]/u).some(clause=>{
+    if (/(?:避免|不(?:要|得|可|能|用|做|安排|需要)|禁止|无须|无需|拒绝)/u.test(clause)) return false;
+    return /(?:^|安排|需要|要求|专门|进行|保留|仅做|为|做|请)(?:同一(?:题型|方法|解法)的?)?(?:重复训练|反复练习|同构训练)|(?:只换|仅换|只改)(?:数字|数值|数据)(?:即可|就行|[！!\s]|$)/u.test(clause.trim());
+  }));
 }

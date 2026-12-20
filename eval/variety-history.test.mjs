@@ -34,7 +34,7 @@ it("按实际题序提示教师，重复训练不额外提醒，跨卷分析不�
   const {requirement,blueprint}=pilotPlans.math;
   for (const suffix of ["","安排重复训练。"]) {
     const history=createPaperHistory(secret,()=>20000);
-    history(cookie,requirement,blueprint).finish(titles(rows[0]));
+    history(cookie,requirement,blueprint).finish(titles(rows[suffix?2:0]));
     const variation=history(cookie,requirement,blueprint), events=[];
     let calls=0;
     const source={label:"live",async *stream({messages}){
@@ -47,7 +47,10 @@ it("按实际题序提示教师，重复训练不额外提醒，跨卷分析不�
     expect(events.at(-1).type).toBe("done");
     expect(calls).toBe(3);
     const summary=events.filter(e=>e.type==="thinking" && e.delta.includes("设问相近"));
-    if (suffix) expect(summary).toEqual([]);
+    if (suffix) {
+      expect(summary).toEqual([]);
+      expect(events.some(e=>e.type==="thinking" && e.delta.includes("仅数值不同"))).toBe(false);
+    }
     else {
       expect(summary).toHaveLength(1);
       expect(summary[0].delta).toMatch(/第 1 题→第 1 题.*第 5 题→第 5 题/u);

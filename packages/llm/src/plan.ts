@@ -28,6 +28,7 @@ import {
 import type { LlmRuntimeConfig } from "./config.ts";
 import { LEGACY_PROMPT_VERSIONS } from "./config.ts";
 import { LlmError } from "./errors.ts";
+import { repeatedPractice } from "./item-variety.ts";
 import { silentLogger } from "./logger.ts";
 import type { LlmLogger } from "./logger.ts";
 import { REQUIREMENT_CLOSE, REQUIREMENT_OPEN } from "./prompt.ts";
@@ -99,7 +100,7 @@ export interface PlanMessageOptions {
 }
 
 /** 蓝图提示词。输出协议只有一条，所以写得比生成提示短得多、也更硬。 */
-export function buildPlanSystemPrompt(promptVersion: string = PLAN_PROMPT_VERSION): string {
+export function buildPlanSystemPrompt(promptVersion: string = PLAN_PROMPT_VERSION, practice = false): string {
   const withItems = planPromptMajor(promptVersion) >= ITEMS_PROMPT_MAJOR;
   const challenge = planPromptMajor(promptVersion) >= 5;
   const diverse = planPromptMajor(promptVersion) >= 6;
@@ -135,14 +136,16 @@ export function buildPlanSystemPrompt(promptVersion: string = PLAN_PROMPT_VERSIO
           "    自洽要求：items 的题量、每节题量、题型分布、总分、各难度档题量、quotas 指定的知识点题数，",
           "    必须与 sections / typeMix / totalScore / difficultyMix / quotas 完全对上，否则整份蓝图会被拒收。",
           "    每题的 action 要与 difficulty 档位一致（基础=识别或直接应用；提升=主动选择方法；综合=整合多个条件；",
-          diverse
+          diverse && practice
+            ? "    压轴=自主转化并证明结论完整）。教师明确要求同构训练的部分保留指定解法，变换数据并逐题核对可行性，其余题目避免重复。"
+            : diverse
             ? "    压轴=自主转化并证明结论完整）。除教师指定的重复训练外，通读全卷比较每题的决定性步骤，同考点轮换正求、逆推、辨错、取舍等任务。即使考点名或题型不同，若换数能照搬同一解法，就改设问或材料。"
             : "    压轴=独立完成策略选择、等价转化、边界判断或论证），同一份卷子里不要出现两条相同的 action。",
           ...(challenge ? [
             "    压轴简答的 action 写最终决策或待证结论，material 写彼此制约的已知条件，rubric 给独立转化、边界与完备性实分。不要列出解题路线。",
             "    删去任一关键条件应改变结论。经营题分清未受限需求和可售数量；实验写清测量对象、共同参数、控制量和误差，竞争解释应各能通过初始记录。勿用长计算或超纲方法代替难度。",
           ] : []),
-          ...(diverse ? [
+          ...(diverse && !practice ? [
             "    多道压轴应有不同的论证任务，均须用到本单元知识。选条件时先找能推翻直觉答案的边界或证据，去掉引导小问后仍要能独立求解。不要把同一套分段计算拆成几题。只写规格，不输出检查过程。",
           ] : []),
           "    survey 不给 items。",
@@ -176,7 +179,7 @@ export function buildPlanMessages(
     parts.push("", SEARCH_OPEN, JSON.stringify(options.searchResults), SEARCH_CLOSE);
   }
   return [
-    { role: "system", content: buildPlanSystemPrompt(promptVersion) },
+    { role: "system", content: buildPlanSystemPrompt(promptVersion,repeatedPractice(undefined,requirement)) },
     { role: "user", content: parts.join("\n") },
   ];
 }

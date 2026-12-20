@@ -19,7 +19,7 @@ export { mockRegenerateTarget } from "./regenerate-mock.ts";
 
 import { buildBudgetPrompt } from "./budget-prompt.ts";
 import { advancedGuidance } from "./advanced-design.ts";
-import { itemVariety } from "./item-variety.ts";
+import { itemVariety, repeatedPractice } from "./item-variety.ts";
 import type { LlmRuntimeConfig } from "./config.ts";
 import { LlmError } from "./errors.ts";
 import { reconcileGeneratedItemConsistency } from "./generate.ts";
@@ -67,9 +67,11 @@ export function buildRegenerateMessages(options: {
     promptVersion === "regenerate.v11" ? 20 :
     promptVersion === "regenerate.v10" ? 19 : promptVersion === "regenerate.v9" ? 18 :
     promptVersion === "regenerate.v8" ? 17 : 0;
-  const challenge = designVersion
+  const practice=designVersion>=21 && input.kind==="quiz" &&
+    repeatedPractice(input.blueprint,[input.requirement,input.instruction].join("\n"));
+  const challenge = designVersion && !practice
     ? advancedGuidance(input.blueprint, targets, input.mode === "single" ? 1 : 0, designVersion) : "";
-  const variety = designVersion>=21 && input.blueprint
+  const variety = designVersion>=21 && input.blueprint && !practice
     ? itemVariety(input.blueprint,targets,input.mode==="single"?1:0,input.requirement) : "";
   const system = designVersion >= 18 && challenge && targets.every(t=>t.type==="short" && t.difficulty==="advanced")
     ? buildBudgetPrompt(["short"],promptVersion,{advanced:true,experiment:false,challenge,regenerate:true})
@@ -133,7 +135,8 @@ export function buildRegenerateMessages(options: {
         (only?.score === undefined ? "" : `、分值 score=${String(only.score)}`) +
         (only?.knowledgePoint === undefined ? "" : `、主考点 knowledgePoint="${only.knowledgePoint}"`) +
         "。",
-      "3. 必须命制一道全新的高质量题目（更换情景、数据与设问方式），严禁照抄下面旧题。",
+      practice ? "3. 保留教师指定的解法与设问，改换数据，并独立核验答案与评分点。" :
+        "3. 必须命制一道全新的高质量题目（更换情景、数据与设问方式），严禁照抄下面旧题。",
     );
     if (only?.previousItem !== undefined) {
       userLines.push(`旧题题干（请替换，不要复用）：${only.previousItem.title.slice(0, 200)}`);
@@ -161,7 +164,8 @@ export function buildRegenerateMessages(options: {
   if (siblingTitles.length > 0) {
     userLines.push(
       "",
-      "卷面其余已有题目（防撞题参考，严禁重复以下题干或解题路径）：",
+      practice ? "卷面其余题目仅作参照，保留同构训练要求，不照抄原题。" :
+        "卷面其余已有题目（防撞题参考，严禁重复以下题干或解题路径）：",
       ...siblingTitles.slice(0, 24),
     );
   }

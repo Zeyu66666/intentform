@@ -1184,7 +1184,7 @@ export async function* generateForm(
       const titles = fields.filter(field=>field.node.type!=="section").map(field=>field.node.title);
       if (titles.length && (!options.blueprint || titles.length === options.blueprint.totalCount)) {
         const repeated = variation.finish(titles);
-        if (repeated.length) yield { type:"thinking", kind:"summary",
+        if (repeated.length && !practice) yield { type:"thinking", kind:"summary",
           delta:"第 "+repeated.join("、")+" 题与上一份同考点试卷的题干相同或仅数值不同，请核对是否需要换题。" };
         if (major>=21 && !practice && variation.similar) {
           const pairs=variation.similar(titles).filter(p=>!repeated.includes(p.number));
