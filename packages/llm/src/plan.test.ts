@@ -528,18 +528,34 @@ it("补中文名称时收到取消不会继续返回可确认的蓝图", async (
   await expect(planFormWithMeta({config:MOCK_CONFIG,source},{requirement:"测验"})).rejects.toMatchObject({code:"llm_cancelled"});
 });
 
-it("压轴规划示例把行动、约束和分值绑定，保留 v4 和 v3 的只读回放顺序",()=>{
-  expect(replayPromptVersions(PLAN_PROMPT_VERSION)).toEqual(["plan.v5","plan.v4","plan.v3"]);
+it("压轴规划按全卷关键步骤区分设问，保留 v5 至 v3 的只读回放顺序",()=>{
+  expect(replayPromptVersions(PLAN_PROMPT_VERSION)).toEqual(["plan.v6","plan.v5","plan.v4","plan.v3"]);
+  expect(createHash("sha256").update(buildPlanSystemPrompt("plan.v5")).digest("hex"))
+    .toBe("467787af9a3831eedb4e0a6fadb8301e4784b3da15ffe1482b70f17e79f13af8");
   const v4=buildPlanSystemPrompt("plan.v4");
   expect(createHash("sha256").update(v4).digest("hex"))
     .toBe("b6d7fb102699868a351b9248c14de2f1ab67f89f0295cc6e57d3e21f70f5ebfa");
   const system=buildPlanSystemPrompt();
+  expect(system).toContain("教师指定的重复训练");
+  expect(system).toContain("决定性步骤");
+  expect(system).toContain("多道压轴应有不同的论证任务");
   expect(system).toContain("竞争解释应各能通过初始记录");
   const parsed=parseBlueprint(JSON.parse(system.split("\n").at(-1)!));
   expect(parsed.ok && parsed.blueprint.items?.at(-1)).toMatchObject({
     difficulty:"advanced",action:expect.stringContaining("全部参数"),
     material:expect.stringContaining("位置会改变"),rubric:expect.stringContaining("完备性2分"),
   });
+});
+
+it("旧 v5 录像仍有逐题规格，不声称当时已按新版整卷去重",async()=>{
+  const source:DeltaSource={label:"replay",async *stream(){
+    yield {kind:"meta",tMs:0,promptVersion:"plan.v5"};
+    yield {kind:"content",tMs:1,delta:buildPlanSystemPrompt("plan.v5").split("\n").at(-1)!};
+  }};
+  const result=await planFormWithMeta({source,config:MOCK_CONFIG},{requirement:"二次函数"});
+  expect(result.promptVersion).toBe("plan.v5");
+  expect(result.blueprint.items).toHaveLength(8);
+  expect(result.legacyReplayNotice).toContain("未使用新版整卷去重与压轴规划要求");
 });
 
 it("v4 旧录像可以带逐题规格，提醒不再错误宣称缺失",async()=>{
