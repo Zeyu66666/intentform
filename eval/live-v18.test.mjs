@@ -50,4 +50,7 @@ it("独立核算渐近下界，复现末题只用两行就能排除线性阻力�
   const tasks=makeReviewTasks(items,resolveBlueprintItemBindings(items,blueprint));
   const rows=reviewLocally(tasks);
   expect(selectReviewSample(selectRiskTasks(tasks,rows,{}),rows).map(t=>t.number)).toEqual([5,6,7,8]);
+  expect(rows[7].level).toBeNull();
+  expect(rows[7].findings).toMatchObject([{kind:"bypass",evidence:expect.stringMatching(/5 组.*P\/v³.*1\.04.*P\/v².*2\.87/u)}]);
+  expect(rows.slice(0,7).every(row=>!row.findings.length)).toBe(true);
 });

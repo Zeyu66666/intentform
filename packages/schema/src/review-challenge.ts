@@ -110,6 +110,33 @@ function squareRatio(s: string): ReviewFinding | undefined {
   };
 }
 
+// 只筛选读数中心值有明显捷径的题。两个倍数是提醒阈值，不代替误差分析或难度判定。
+function powerTrend(s: string): ReviewFinding | undefined {
+  if (!/匀速/u.test(s) || !/牵引/u.test(s) || !/阻力/u.test(s) || !/与速度成正比/u.test(s) ||
+      !/与速度(?:的)?平方成正比/u.test(s) ||
+      /不匀速|非匀速运动|变速运动|额外|附加|固定功|空载|总输入|效率|补测|保证区分|最小误差|误差界|证明|反例/u.test(s)) return;
+  const rows = [...s.matchAll(/(?:^|[,:;。])v=(\d+(?:\.\d+)?)m\/s时P=(\d+(?:\.\d+)?)W(?=[,;。]|$)/gu)];
+  if (rows.length < 3 || rows.length !== s.match(/v=/gu)?.length || rows.length !== s.match(/P=/gu)?.length) return;
+  const v = rows.map(row => Number(row[1]));
+  const p = rows.map(row => Number(row[2]));
+  if (new Set(v).size !== v.length || [...v,...p].some(x=>!Number.isFinite(x) || x<=0)) return;
+  const spread = (power: number) => {
+    const values = p.map((watts,i) => watts/v[i]!**power);
+    return Math.max(...values)/Math.min(...values);
+  };
+  const square = spread(2), cube = spread(3);
+  if (!Number.isFinite(square) || !Number.isFinite(cube)) return;
+  const [flat,other] = square < cube ? [square,cube] : [cube,square];
+  if (flat > 1.1 || other < 2) return;
+  const [one,two] = square < cube ? ["P/v²","P/v³"] : ["P/v³","P/v²"];
+  return {
+    kind:"bypass",
+    evidence:"仅按 "+rows.length+" 组读数中心值，"+one+" 的最大值与最小值之比约 "+flat.toFixed(2)+
+      "，"+two+" 约 "+other.toFixed(2)+"。直接比较比值就能看出趋势，请核对是否还需独立论证误差和边界。",
+    correction:CHALLENGE_ACTIONS.baseline,
+  };
+}
+
 export function challengeFindings(task: ReviewTask): readonly ReviewFinding[] {
   if (task.item.type!=="short" || task.target?.difficulty!=="advanced" || task.hasFigure ||
       task.item.image || hasSharedConditions(task) || stemReferencesFigure(task.item.title)) return [];
@@ -117,6 +144,6 @@ export function challengeFindings(task: ReviewTask): readonly ReviewFinding[] {
   const hint = route(s) ?? marketRoute(s,task.target.action);
   if (hint) return [hint];
   if (!/功率|损耗/u.test(s) || !/解释|模型/u.test(s) || !/判断|辨别|排除|比较/u.test(s)) return [];
-  const result = sameSpeed(s) ?? squareRatio(s);
+  const result = sameSpeed(s) ?? squareRatio(s) ?? powerTrend(s);
   return result ? [result] : [];
 }

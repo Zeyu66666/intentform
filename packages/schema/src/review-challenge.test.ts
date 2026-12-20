@@ -49,6 +49,25 @@ it("复算空载差值的平方关系，不把错行、混合单位及非恒定�
   }
 });
 
+it("匀速牵引辨模只提示读数中心值，兼容两种趋势，跳过缺行、不同单位或额外约束",()=>{
+  const prompt="测量匀速牵引功率。数据为：v=1 m/s 时 P=2 W；v=2 m/s 时 P=16 W；v=3 m/s 时 P=54 W。"+
+    "判断阻力与速度成正比还是与速度的平方成正比，说明模型适用范围。";
+  const check=(s:string)=>challengeFindings(task(s));
+  expect(check(prompt)[0]?.evidence).toMatch(/P\/v³.*1\.00.*P\/v².*3\.00/u);
+  expect(check(prompt.replace("16 W","8 W").replace("54 W","18 W"))[0]?.evidence)
+    .toMatch(/P\/v².*1\.00.*P\/v³.*3\.00/u);
+  for(const s of [prompt.replace("16 W","12 W"),prompt.replace("1 m/s","0 m/s"),prompt.replace("16 W","16 kW"),
+    prompt.replace("3 m/s","2 m/s"),prompt.replace("2 m/s","2 km/h"),prompt.replace("P=54","P=-54"),
+    prompt.replace("牵引","制动"),prompt.replace("匀速","变速"),prompt+"另有固定功耗。",
+    prompt+"求最小误差。",prompt+"说明如何补测。",prompt+"还有 v=4 m/s 时的数据缺失。",
+    prompt.replace("与速度成正比","与速度无关")]) {
+    expect(check(s),s).toEqual([]);
+  }
+  const t=task(prompt);
+  expect(challengeFindings({...t,material:"存在未列出的控制误差"})).toEqual([]);
+  expect(challengeFindings({...t,hasFigure:true})).toEqual([]);
+});
+
 it("限本题可见材料，缺蓝图、非压轴、缺图和共享条件不推断，忽略解析",()=>{
   const base=task("根据记录判断哪种解释成立。");
   expect(challengeFindings({...base,item:{...base.item,explanation:table}})).toEqual([]);
