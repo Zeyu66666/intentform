@@ -41,7 +41,7 @@ describe("selectReviewSample", () => {
     expect(JSON.stringify({ risks, local })).toBe(before);
   });
 
-  it("按事实、压轴或简答、警告或综合、待判断选取，稳定截断并恢复原题序", () => {
+  it("按事实、压轴、简答、警告或综合、待判断选取，稳定截断并恢复原题序", () => {
     const pending = numberTask("q_pending", 1);
     const warning = numberTask("q_warning", 2);
     const finale = withTarget(numberTask("q_finale", 3), "advanced");
@@ -65,7 +65,7 @@ describe("selectReviewSample", () => {
     ]);
     const chosen = selectReviewSample(risks, local);
     expect(chosen).toHaveLength(LIMITS.reviewBatchSize);
-    expect(ids(chosen)).toEqual(["q_finale", "q_condition", "q_short", "q_answer"]);
+    expect(ids(chosen)).toEqual(["q_finale", "q_condition", "q_late_final", "q_answer"]);
     expect(blindReviewBatches(chosen)).toHaveLength(1);
     expect(ids(risks)).toEqual([
       "q_pending", "q_warning", "q_finale", "q_condition",
@@ -147,4 +147,13 @@ describe("selectReviewSample", () => {
     expect(chosen).toHaveLength(LIMITS.reviewBatchSize);
     expect(blindReviewBatches(chosen)).toHaveLength(1);
   });
+});
+
+it("同等题量优先复核靠后且有捷径或口径疑问的压轴题，不突破一批",()=>{
+  const tasks=Array.from({length:7},(_,i)=>withTarget(shortTask("q0"+(i+1),i+1),"advanced"));
+  const local=tasks.map((t,i)=>localRow(t,{findings:i===2?[finding("answer")]:
+    i===5?[finding("bypass")]:i===6?[finding("uncertain")]:[]}));
+  const selected=selectReviewSample(tasks,local);
+  expect(ids(selected)).toEqual(["q01","q03","q06","q07"]);
+  expect(blindReviewBatches(selected)).toHaveLength(1);
 });

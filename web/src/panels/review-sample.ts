@@ -19,10 +19,16 @@ function taskText(task: ReviewTask): string {
 }
 
 function sampleRank(task: ReviewTask, row: IndependentReviewRow | undefined): number {
-  if (row?.source === "local" && row.findings.some(finding => LOCAL_FACTUAL.has(finding.kind))) return 4;
+  if (row?.source === "local" && row.findings.some(finding => LOCAL_FACTUAL.has(finding.kind))) return 6;
   const levels = new Set([task.target?.difficulty, row?.level, row?.target]);
   const text = taskText(task);
-  if (task.item.type === "short" || levels.has("advanced") || FINALE_TEXT.test(text)) return 3;
+  // 先复核有解题捷径或条件疑问的压轴题，避免前部的普通简答占满一批。
+  if (levels.has("advanced")) {
+    const flagged = row?.source === "local" && row.findings.some(f=>
+      f.kind==="bypass" || f.kind==="action" || f.kind==="uncertain" || f.kind==="difficulty");
+    return flagged ? 5 : 4;
+  }
+  if (task.item.type === "short" || FINALE_TEXT.test(text)) return 3;
   if ((row?.findings.length ?? 0) > 0 || levels.has("comprehensive") || COMPREHENSIVE_TEXT.test(text)) return 2;
   if (row?.level === null) return 1;
   return 0;

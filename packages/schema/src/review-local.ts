@@ -1,3 +1,4 @@
+import { assumptionFindings } from "./review-assumptions.ts";
 import { challengeFindings } from "./review-challenge.ts";
 import { advancedHintFindings } from "./review-hints.ts";
 import { shortcutFindings } from "./review-shortcuts.ts";
@@ -81,6 +82,7 @@ export function reviewLocally(tasks: readonly ReviewTask[]): readonly Independen
     const findings: ReviewFinding[] = [...shortcutFindings(task), ...circuitShortcutFindings(task)];
     findings.push(...advancedHintFindings(task, Boolean(path?.shortcut)));
     if (!path?.shortcut && !findings.some(f=>f.kind==="bypass")) findings.push(...challengeFindings(task));
+    findings.push(...assumptionFindings(task));
     const clue=clues.get(number);
     if(clue) findings.push(clue);
     const shared = Boolean(hasFigure || item.image || (material && /闭合|接有|连有|接入|连接|开路|断开|导轨|电路/u.test(material)));
