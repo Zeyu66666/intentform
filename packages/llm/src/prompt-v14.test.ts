@@ -5,9 +5,9 @@ import { DEFAULT_PROMPT_VERSION, replayPromptVersions } from "./config.ts";
 import { buildSystemPrompt } from "./prompt.ts";
 
 it("v14 整卷与定向命题不指定压轴题路线，并按解码后的长度约束解析", () => {
-  expect(DEFAULT_PROMPT_VERSION).toBe("generate.v18");
-  expect(replayPromptVersions(DEFAULT_PROMPT_VERSION).slice(0,7))
-    .toEqual(["generate.v18","generate.v17","generate.v16","generate.v15","generate.v14","generate.v13","generate.v12"]);
+  expect(DEFAULT_PROMPT_VERSION).toBe("generate.v19");
+  expect(replayPromptVersions(DEFAULT_PROMPT_VERSION).slice(0,8))
+    .toEqual(["generate.v19","generate.v18","generate.v17","generate.v16","generate.v15","generate.v14","generate.v13","generate.v12"]);
   const previous = {
     paper:"3242f305d48f4d21c30b15fca1836ad5cfb076fc0aff71283e2e8ad44df276dc",
     items:"03ffaa73f026932fa81cd3ba3fc2bb12e71e75f3f89267ba971ef3356ea84846",

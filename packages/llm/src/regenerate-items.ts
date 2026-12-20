@@ -40,7 +40,7 @@ import {
 } from "./provider.ts";
 import { validateLine } from "./validate-line.ts";
 
-export const REGENERATE_ITEMS_PROMPT_VERSION = "regenerate.v9";
+export const REGENERATE_ITEMS_PROMPT_VERSION = "regenerate.v10";
 
 export interface RegenerateItemsDeps {
   readonly config: LlmRuntimeConfig;
@@ -62,9 +62,10 @@ export function buildRegenerateMessages(options: {
   readonly retryFeedback?: string;
 }): readonly ChatMessage[] {
   const { input, targets, promptVersion, retryFeedback } = options;
-  const current = promptVersion === REGENERATE_ITEMS_PROMPT_VERSION;
+  const latest = promptVersion === REGENERATE_ITEMS_PROMPT_VERSION;
+  const current = latest || promptVersion === "regenerate.v9";
   const challenge = current || promptVersion === "regenerate.v8"
-    ? advancedGuidance(input.blueprint, targets, input.mode === "single" ? 1 : 0, current ? 18 : 17) : "";
+    ? advancedGuidance(input.blueprint, targets, input.mode === "single" ? 1 : 0, latest ? 19 : current ? 18 : 17) : "";
   const system = current && challenge && targets.every(t=>t.type==="short" && t.difficulty==="advanced")
     ? buildBudgetPrompt(["short"],promptVersion,{advanced:true,experiment:false,challenge,regenerate:true})
     : buildSystemPrompt(promptVersion, "items") + challenge;
@@ -280,7 +281,7 @@ export async function regenerateItems(
   const logger = deps.logger ?? silentLogger;
   const targets = resolveRegenerateTargets(input);
   const major=promptMajor(deps.config.promptVersion);
-  const promptVersion = major>=18 ? REGENERATE_ITEMS_PROMPT_VERSION : major>=17 ? "regenerate.v8" : major>=14 ? "regenerate.v7" : major>=13 ? "regenerate.v6" : major>=12 ? "regenerate.v5" : major>=11 ? "regenerate.v4" : "regenerate.v3";
+  const promptVersion = major>=19 ? REGENERATE_ITEMS_PROMPT_VERSION : major>=18 ? "regenerate.v9" : major>=17 ? "regenerate.v8" : major>=14 ? "regenerate.v7" : major>=13 ? "regenerate.v6" : major>=12 ? "regenerate.v5" : major>=11 ? "regenerate.v4" : "regenerate.v3";
 
   if (deps.config.mode === "mock") {
     const items: RegeneratedItemEntry[] = targets.map((target) => {

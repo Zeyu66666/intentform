@@ -16,9 +16,17 @@ const COMMON = "压轴简答各问只给目标，把解题路线留给学生。�
 
 // 仅从当前题的规格选择固定构造。自由文本、旧题、解答和审题反馈均不拼进系统消息。
 // v17 固定为已归档的匹配逻辑。v18 增加课程范围和旧题结构筛选。
-function design(text: string, quadratic: boolean, alternate: boolean, course?: string): string {
+function design(text: string, quadratic: boolean, alternate: boolean, course?: string, major = 17): string {
   const induction = course === undefined || (/电磁|感应电|感应力|磁场|安培力|磁通量|楞次|法拉第/u.test(course) &&
     !/(?:无|忽略|不(?:涉及|含|考查|考虑|设))(?:匀强)?磁场|不(?:涉及|考查|用)电磁感应/u.test(course));
+  if (major >= 19 && induction && /功率/u.test(text) && /速度|速率/u.test(text) && /阻力|制动力/u.test(text) &&
+      /(?:线性型?|一次方?|正比).{0,12}平方|平方.{0,12}(?:线性型?|一次方?)/u.test(text) &&
+      /辨别|区分|判断|判定|比较|辨模|还是/u.test(text)) {
+    return "保留线性与平方两种阻力，把实验放在电磁制动情境。明确功率计测量对象、精度基准与适用范围。" +
+      "不能凭两行读数或一个比值就定论。可测含未知固定损耗的总输入功率，两端校准均容许两模型，" +
+      (alternate ? "要求反求兼容全部读数的最小误差并验证可取。" :
+        "让中间读数带误差，要求证明哪些补测速度能保证区分，核验区间相切的边界。");
+  }
   if (induction && /功率/u.test(text) && /速度|恒速|速率/u.test(text) &&
       /两种.{0,6}(?:解释|模型)|排除.{0,6}解释|辨模/u.test(text)) {
     if (course !== undefined) return "辨模不能靠同速换阻或单一比值即排除。给线速度，测含恒定辅助功耗的总电功率，说明其他损耗和误差，逐组核验，限制外推。" +
@@ -31,6 +39,10 @@ function design(text: string, quadratic: boolean, alternate: boolean, course?: s
         : "可让恒阻力与电磁阻力各带未知固定功耗，均吻合两端精确校准。给一次有界误差实测排除其一，再求区间内所有保证能区分的补测速度。检查预测区间恰接触时。");
   }
   if (induction && /导轨|金属棒|导体棒/u.test(text) && /临界|可达|穿出|越界/u.test(text)) {
+    if (major >= 19 && /摩擦/u.test(text) && /外力|恒力/u.test(text) && /指定速度|目标速度/u.test(text)) {
+      return "保留外力、摩擦与速度目标。要求给出有限时间可达的全部目标及证明，区分稳定值与可达值。" +
+        "可用速度差减半所需时间的下界，不用微积分。给等号和完备性论证实分，分别写明分值。";
+    }
     return "导轨棒不得先问速度与位移的关系或列候选值。可耦合有限时间穿出磁区与" +
       (alternate ? "指定电阻的热量上限，反求全部允许初速。" : "出射速度上限，反求可调外阻范围。") +
       "使不同约束各自决定一端。用电荷量与冲量，临界渐近可用剩余距离减半反证，禁用微积分。";
@@ -74,7 +86,7 @@ export function advancedGuidance(
     const course = major >= 18 ? [blueprint.title, blueprint.styleNotes, text].join(" ") : undefined;
     const last = item.previousItem?.title ?? "";
     const recentAlternative = major >= 18 && /热量|产热|发热|最小.{0,5}误差|最小.{0,4}Δ|折扣|绕.{0,8}转动/u.test(last);
-    const rule = design(text, quadratic, variant % 2 === 1 && !recentAlternative, course);
+    const rule = design(text, quadratic, variant % 2 === 1 && !recentAlternative, course, major);
     if (!rule) continue;
     const numbers = rules.get(rule) ?? [];
     numbers.push(item.number);

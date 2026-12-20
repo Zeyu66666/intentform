@@ -5,7 +5,7 @@ import {
   type LlmReasoningEffort,
 } from "@intentform/schema";
 
-import type { PlannedBatchItem } from "./generate-batches.ts";
+import type { BlueprintBatchPlan, PlannedBatchItem } from "./generate-batches.ts";
 
 type GenerationCostMode = "quick" | "standard" | "full";
 
@@ -33,6 +33,35 @@ const V14_NEGATED_RISK =
 export function requiresFullReasoning(value: string): boolean {
   const text = value.replace(V14_NEGATED_RISK, "");
   return V14_VISUAL_RISK.test(text) || V14_REASONING_RISK.test(text);
+}
+
+// 只放行主语和动作均可辨认的压轴证明。其余句、同句转折、图形等风险照旧保护。
+// 不改原需求和蓝图；分组后仍逐题检查 action、材料、分节和评分要求。
+export function isFinaleProofOnly(value: string, plan: BlueprintBatchPlan): boolean {
+  const finals = plan.batches.flatMap(b => b.entries).filter(e => e.spec.difficulty === "advanced");
+  if (!finals.length || finals.some(e => e.spec.type !== "short")) return false;
+  const numbers = new Set(finals.map(e => e.spec.number));
+  const risky = value.split(/[。；;！？\r\n]/u).map(s => s.trim()).filter(requiresFullReasoning);
+  return risky.length > 0 && risky.every(sentence => {
+    const subject = /^(?:仅|只)?(?:([一二两三四五六七八九]|\d+)道)?压轴(?:简答)?题?(?:[（(]([^（）()，,]*)[）)])?/u.exec(sentence);
+    if (!subject || requiresFullReasoning(subject[0])) return false;
+    const count = subject[1]?.replace("两","二");
+    if (count && (Number(count) || "〇一二三四五六七八九".indexOf(count)) !== finals.length) return false;
+    if (subject[2] !== undefined) {
+      const named = [...subject[2].matchAll(/第\s*(\d+)\s*题/gu)].map(m => Number(m[1]));
+      if (named.length !== numbers.size || new Set(named).size !== numbers.size || named.some(n => !numbers.has(n))) return false;
+      const other = subject[2].replace(/第\s*\d+\s*题/gu,"");
+      if (/[\d第题]|全卷|其他|其它|选择|填空|客观|基础|前几/u.test(other)) return false;
+    }
+    const [first = "", ...rest] = sentence.slice(subject[0].length).split(/[，,]/u);
+    const action = first.replace(/^(?:要求|需要|必须|需|须|应|要)/u,"");
+    if (!/证明|论证/u.test(action) ||
+        action.replace(/自主|独立|完整|严格|给出|进行|建模|转化|推导|证明|论证|[与及和并、\s]/gu,"")) return false;
+    if (rest.some(s => /全卷|所有|其余|其他|其它|选择|填空|客观|基础|第|题目|各题|每题|亦然|照此|同样|同上|一样/u.test(s))) return false;
+    return rest.every(clause => !requiresFullReasoning(clause) ||
+      (/^(?:评分|给分)(?:看重|重视|侧重)/u.test(clause) &&
+        !clause.replace(/评分|给分|看重|重视|侧重|独立|自主|建模|转化|边界|判断|论证|完备性|完整性|[与及和、\s]/gu,"")));
+  });
 }
 
 function hasV14Risk(entry: PlannedBatchItem): boolean {

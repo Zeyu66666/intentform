@@ -65,7 +65,7 @@ import type { TokenUsage } from "./provider.ts";
 import { runPublishGate } from "./publish-gate.ts";
 import { batchBudget, groupBudgetBatches, usesBatchBudget } from "./generation-budget.ts";
 import { optimizeBatches } from "./cost-batches.ts";
-import { batchPolicy, requiresFullReasoning } from "./generation-policy.ts";
+import { batchPolicy, isFinaleProofOnly, requiresFullReasoning } from "./generation-policy.ts";
 import { normalizeTokenUsage, summarizeUsage } from "./usage.ts";
 import { isStrictSubset, normalizeCodes, validateLine } from "./validate-line.ts";
 import type { GeneratedNode } from "./validate-line.ts";
@@ -415,10 +415,13 @@ export async function* generateForm(
   const variation = v14 ? options.variation : undefined;
   const diversity = variation && (variation.variant > 0 || variation.profile.length)
     ? diversityInstruction(variation.profile, variation.variant, major >= 16) : "";
-  const protect = v14 && requiresFullReasoning(requirement + "\n" + (options.blueprint?.styleNotes ?? ""));
+  const paperText = requirement + "\n" + (options.blueprint?.styleNotes ?? "");
+  const protect = v14 && requiresFullReasoning(paperText);
+  const scoped = protect && major >= 19 && basePlan !== null && usesBatchBudget(deps.config) &&
+    isFinaleProofOnly(paperText,basePlan);
   const allLow = v14 && basePlan?.batches.every(({entries}) =>
     batchPolicy(deps.config, entries, 1, false, true).reducedBatch);
-  const budgeted = v14 && major >= 15 && !protect && usesBatchBudget(deps.config);
+  const budgeted = v14 && major >= 15 && (!protect || scoped) && usesBatchBudget(deps.config);
   const optimized = basePlan && major >= 13 && !allLow
     ? optimizeBatches(basePlan, deps.config)
     : basePlan;
@@ -578,9 +581,11 @@ export async function* generateForm(
           if (batchController.signal.aborted) break;
 
           if (outOfBudget()) break;
-          const policy = batchPolicy(protect ? { ...deps.config, costMode: "full" } : deps.config,
+          // 若仅压轴要求证明，只有整批都符合精简条件的客观题才改变档位。
+          const keep = protect && (!scoped || !batchPolicy(deps.config,remaining,1,false,true).reducedBatch);
+          const policy = batchPolicy(keep ? { ...deps.config, costMode: "full" } : deps.config,
             remaining, attempt, lengthLimited, v14);
-          const budget = budgeted ? batchBudget(deps.config, remaining, attempt, lengthLimited) : undefined;
+          const budget = budgeted && !keep ? batchBudget(deps.config, remaining, attempt, lengthLimited) : undefined;
           const batchMessages = buildBatchMessages({
             compactPrompt: major >= 16 && budget !== undefined,
             variant: variation?.variant ?? 0,

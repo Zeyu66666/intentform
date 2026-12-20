@@ -55,7 +55,7 @@ export function hasItemSpecSupport(promptVersion: string): boolean {
 export function buildSystemPrompt(promptVersion: string, scope: "paper" | "items" = "paper"): string {
   const major = promptMajor(promptVersion);
   const quality = major >= 9;
-  const targeted = (quality || promptVersion === "regenerate.v9") && scope === "items";
+  const targeted = (quality || promptVersion === "regenerate.v9" || promptVersion === "regenerate.v10") && scope === "items";
   const actualDifficulty = major >= 13;
   const questionRules = major >= 14 ? INDEPENDENT_REASONING_RULES : actualDifficulty
     ? ACTUAL_DIFFICULTY_RULES
