@@ -1,0 +1,173 @@
+{
+  "meta": {
+    "version": 1,
+    "kind": "quiz",
+    "title": "高三物理《电磁感应》单元测验（校订版）",
+    "objectives": [
+      {"id":"kp_flux","name":"磁通量变化"},
+      {"id":"kp_faraday","name":"法拉第电磁感应定律"},
+      {"id":"kp_lenz","name":"楞次定律"},
+      {"id":"kp_circuit","name":"感应电路分析"},
+      {"id":"kp_joule","name":"感应焦耳热"},
+      {"id":"kp_critical","name":"导轨临界运动"},
+      {"id":"kp_model","name":"功率速度建模"}
+    ],
+    "totalScore": 40,
+    "reviewPlan": [
+      {"itemId":"q01","spec":{"number":1,"section":1,"score":4,"type":"single","knowledgePoint":"kp_flux","difficulty":"basic","action":"判断线圈平移、绕轴转动或所在磁场变化时穿过回路的磁通量是否改变，并写出改变后的磁通量数值","pitfall":"把线圈在匀强磁场中平移误认为磁通量改变；未注意到线圈平面与磁感线平行时磁通量为零"}},
+      {"itemId":"q02","spec":{"number":2,"section":1,"score":4,"type":"single","knowledgePoint":"kp_lenz","difficulty":"basic","action":"由文字给出的磁通量增加或减少条件，用楞次定律直接判定感应电流方向并说明依据","pitfall":"只记“增反减同”却漏掉从原磁场方向到感应电流方向的右手螺旋一步；磁场反向时方向判反"}},
+      {"itemId":"q03","spec":{"number":3,"section":1,"score":4,"type":"single","knowledgePoint":"kp_faraday","difficulty":"standard","action":"从磁感应强度随时间均匀变化、匝数与面积已知的文字数据中选出磁通量变化率，算清感应电动势大小与方向","pitfall":"直接用磁感应强度变化量乘面积而漏乘匝数；误把变化量与变化率混用"}},
+      {"itemId":"q04","spec":{"number":4,"section":1,"score":4,"type":"single","knowledgePoint":"kp_circuit","difficulty":"standard","action":"把切割磁感线的导体棒看作电源，在回路中判别内外电阻后用闭合电路欧姆定律求出电流与路端电压","pitfall":"把导体棒两端电压当作电动势；内外电阻划分错误导致分压算错"}},
+      {"itemId":"q05","spec":{"number":5,"section":2,"score":4,"type":"fill","knowledgePoint":"kp_joule","difficulty":"comprehensive","action":"在给出的磁场变化过程与电路中，综合电荷量与平均电流关系算出指定电阻上产生的焦耳热，并区分总热量与该电阻上的热量","material":"给出线圈匝数、面积、总电阻与两段磁场变化的时间及最终磁感应强度，全部用文字表述","pitfall":"把总焦耳热全部计入某一电阻；忽略两段过程电流方向与大小不同而直接相加"}},
+      {"itemId":"q06","spec":{"number":6,"section":2,"score":4,"type":"fill","knowledgePoint":"kp_faraday","difficulty":"comprehensive","action":"求指定时刻的感应电流大小与两个方向通过截面的电荷量绝对值之和","material":"部分面积内有分段变化的磁场，给出有效面积、时间、磁感应强度与回路总电阻","pitfall":"把每匝面积当成有效面积，或把双向电荷量按方向抵消"}},
+      {"itemId":"q07","spec":{"number":7,"section":3,"score":8,"type":"short","knowledgePoint":"kp_critical","difficulty":"advanced","action":"就给定的导轨、磁场、阻力与外力条件，论证导体棒能否在有限时间内达到指定速度，并给出临界判定条件","material":"给出棒的质量、回路总电阻、导轨间距、磁感应强度、初速度、恒定外力与滑动摩擦系数，各量彼此制约，条件全部用文字与数据给全，不配图","pitfall":"只做力平衡判断，忽略达到该状态之前的运动过程；把渐近趋近误认为有限时间到达","rubric":"电路和受力2分，稳定速度2分，区间内可达1分，严格排除临界值2分，完整结论1分"}},
+      {"itemId":"q08","spec":{"number":8,"section":3,"score":8,"type":"short","knowledgePoint":"kp_model","difficulty":"advanced","action":"判断两种阻力模型能否解释全部数据，找出能保证区分模型的全部补测速度并说明适用范围","material":"电磁制动传送带、固定功耗、五组带速与总电功率、两端校准值和有界误差","pitfall":"忽略控制器固定损耗，误把预测区间相切视为必能区分","rubric":"建模与校准2分，逐点核验2分，区间判据1分，完整范围2分，误差与适用范围1分"}}
+    ]
+  },
+  "items": [
+    {
+      "type": "section",
+      "id": "sec_1",
+      "title": "单项选择",
+      "description": "本节共 4 题，共 16 分"
+    },
+    {
+      "id": "q01",
+      "title": "匀强磁场方向竖直向下，磁感应强度大小 $B=0.4\\,\\text{T}$。一个面积 $S=0.05\\,\\text{m}^2$ 的单匝矩形线圈水平放置（线圈平面与磁感线垂直）。线圈始终处于该磁场内。下列关于磁通量大小的说法正确的是",
+      "required": true,
+      "score": 4,
+      "bloom": "understand",
+      "knowledgePoint": "kp_flux",
+      "explanation": "初始磁通量大小为 $BS=0.020\\,\\mathrm{Wb}$。水平或竖直平移以及绕竖直轴转动都不改变有效面积。绕水平边转过 $90^\\circ$ 后，线圈平面与磁场平行，磁通量为零。",
+      "type": "single",
+      "options": [
+        {"id":"a","text":"线圈沿水平方向平移一段距离，穿过线圈的磁通量变为 $0.04\\,\\text{Wb}$"},
+        {"id":"b","text":"线圈绕自身一条水平边转过 $90^\\circ$，穿过线圈的磁通量变为 $0$"},
+        {"id":"c","text":"线圈绕竖直轴转过 $90^\\circ$，穿过线圈的磁通量变为 $0$"},
+        {"id":"d","text":"线圈沿竖直方向平移一段距离，穿过线圈的磁通量变为 $0.04\\,\\text{Wb}$"}
+      ],
+      "answer": "b"
+    },
+    {
+      "id": "q02",
+      "title": "一个水平固定的闭合圆形线圈上方有一根竖直条形磁铁，N 极朝下。磁铁沿线圈轴线向下靠近线圈。从上向下看，感应电流的方向及其在线圈中心产生的磁场方向分别为",
+      "required": true,
+      "score": 4,
+      "bloom": "understand",
+      "knowledgePoint": "kp_lenz",
+      "explanation": "向下的磁通量增加。由楞次定律，感应磁场在线圈中心竖直向上。用右手螺旋定则可知，俯视时感应电流沿逆时针方向。",
+      "type": "single",
+      "options": [
+        {"id":"a","text":"逆时针，竖直向上"},
+        {"id":"b","text":"逆时针，竖直向下"},
+        {"id":"c","text":"顺时针，竖直向上"},
+        {"id":"d","text":"顺时针，竖直向下"}
+      ],
+      "answer": "a"
+    },
+    {
+      "id": "q03",
+      "title": "匝数 $N=200$、面积 $S=0.020\\ \\mathrm{m^2}$ 的闭合线圈固定不动，线圈平面与匀强磁场垂直，磁场方向沿线圈轴线竖直向上。磁感应强度在 $0.40\\ \\mathrm{s}$ 内由 $0.10\\ \\mathrm{T}$ 均匀增大到 $0.50\\ \\mathrm{T}$。感应电动势的大小与从上向下看到的感应电流方向分别为",
+      "required": true,
+      "score": 4,
+      "bloom": "apply",
+      "knowledgePoint": "kp_faraday",
+      "explanation": "由法拉第电磁感应定律，$E=NS|\\Delta B|/\\Delta t=200\\times0.020\\times0.40/0.40=4.0\\,\\mathrm{V}$。向上的磁通量增加，感应磁场向下，故俯视电流为顺时针方向。",
+      "type": "single",
+      "options": [
+        {"id":"a","text":"电动势 $0.020\\ \\mathrm{V}$，顺时针"},
+        {"id":"b","text":"电动势 $1.6\\ \\mathrm{V}$，顺时针"},
+        {"id":"c","text":"电动势 $4.0\\ \\mathrm{V}$，顺时针"},
+        {"id":"d","text":"电动势 $4.0\\ \\mathrm{V}$，逆时针"}
+      ],
+      "answer": "c"
+    },
+    {
+      "id": "q04",
+      "title": "两条光滑平行水平导轨相距 $L=0.50\\ \\mathrm{m}$，处在竖直向下的匀强磁场中，磁感应强度 $B=0.40\\ \\mathrm{T}$。一根电阻 $r=0.20\\ \\Omega$ 的导体棒垂直导轨放置，在外力作用下以 $v=4.0\\ \\mathrm{m/s}$ 沿导轨做匀速运动，导轨电阻不计。导轨一端接有阻值 $R=0.60\\ \\Omega$ 的电阻。接触良好。回路中的电流大小与导体棒两端电压（路端电压）分别为",
+      "required": true,
+      "score": 4,
+      "bloom": "apply",
+      "knowledgePoint": "kp_circuit",
+      "explanation": "棒相当于有内阻的电源。$E=BLv=0.80\\,\\mathrm{V}$，$I=E/(r+R)=1.0\\,\\mathrm{A}$。棒两端电压等于外电阻上的电压，$U=IR=0.60\\,\\mathrm{V}$。",
+      "type": "single",
+      "options": [
+        {"id":"a","text":"电流 $1.0\\ \\mathrm{A}$，路端电压 $0.80\\ \\mathrm{V}$"},
+        {"id":"b","text":"电流 $1.0\\ \\mathrm{A}$，路端电压 $0.60\\ \\mathrm{V}$"},
+        {"id":"c","text":"电流 $1.0\\ \\mathrm{A}$，路端电压 $0.20\\ \\mathrm{V}$"},
+        {"id":"d","text":"电流 $4.0\\ \\mathrm{A}$，路端电压 $0.60\\ \\mathrm{V}$"}
+      ],
+      "answer": "b"
+    },
+    {
+      "type": "section",
+      "id": "sec_2",
+      "title": "填空",
+      "description": "本节共 2 题，共 8 分"
+    },
+    {
+      "id": "q05",
+      "title": "将匝数 $N=100$、每匝面积 $S=0.050\\,\\mathrm{m^2}$、电阻 $r=2.0\\,\\Omega$ 的线圈与 $R=8.0\\,\\Omega$ 的电阻串联成闭合回路。线圈固定在方向不变的匀强磁场内，线圈平面与磁场垂直。忽略自感及其他电阻。磁感应强度先在 0.20 s 内由 0 均匀增至 0.40 T，随后在 0.30 s 内均匀减至 0.10 T。全过程中，电阻 $R$ 产生的焦耳热为 ____ J，通过它的净电荷量的大小为 ____ C。只填数值。",
+      "required": true,
+      "score": 4,
+      "bloom": "analyze",
+      "knowledgePoint": "kp_joule",
+      "explanation": "总电阻为 $10\\,\\Omega$。取第一段感应电流为正，由 $|I|=NS|\\Delta B|/[(R+r)\\Delta t]$ 得两段电流为 $1.0\\,\\mathrm{A}$ 和 $-0.50\\,\\mathrm{A}$。\n外电阻放热 $Q=8(1^2\\times0.20+0.50^2\\times0.30)=2.2\\,\\mathrm{J}$。净电荷量的大小为 $|1\\times0.20-0.50\\times0.30|=0.050\\,\\mathrm{C}$。",
+      "type": "fill",
+      "fillModes": [
+        "decimal",
+        "decimal"
+      ],
+      "answer": [
+        "2.2",
+        "0.05"
+      ]
+    },
+    {
+      "id": "q06",
+      "title": "100 匝水平线圈固定不动，每匝围成的面积为 $0.020\\,\\mathrm{m^2}$。只有完全位于每匝内部、面积为 $0.010\\,\\mathrm{m^2}$ 的圆形区域内存在竖直向上的匀强磁场。线圈与外电阻构成闭合回路，总电阻为 $10\\,\\Omega$，忽略自感。\n磁感应强度在前 0.10 s 内由 0.10 T 均匀增至 0.50 T，保持 0.10 s 后，再用 0.20 s 均匀减至 0.20 T。自开始计时，$t=0.25\\,\\mathrm{s}$ 时电流大小为 ____ A。全过程中，沿两个方向通过同一截面的电荷量的绝对值之和为 ____ C。只填数值。",
+      "required": true,
+      "score": 4,
+      "bloom": "analyze",
+      "knowledgePoint": "kp_faraday",
+      "explanation": "每匝有效面积 $S_*=0.010\\,\\mathrm{m^2}$。0.25 s 处在磁场减弱段，电流大小 $I=100S_*\\times0.30/(10\\times0.20)=0.15\\,\\mathrm{A}$。\n恒定段电流为零。另两段电荷量的大小分别为 0.040 C 和 0.030 C。按题意相加得 0.070 C，不能按方向相抵。",
+      "type": "fill",
+      "fillModes": [
+        "decimal",
+        "decimal"
+      ],
+      "answer": [
+        "0.15",
+        "0.070"
+      ]
+    },
+    {
+      "type": "section",
+      "id": "sec_3",
+      "title": "简答与论证",
+      "description": "本节共 2 题，共 16 分"
+    },
+    {
+      "id": "q07",
+      "title": "水平平行金属导轨足够长，间距 $L=0.50\\,\\mathrm m$，左端用电阻连接。整个装置处于竖直向上的匀强磁场中，$B=1.0\\,\\mathrm T$。质量 $m=0.20\\,\\mathrm{kg}$ 的导体棒垂直跨在导轨上，始终接触良好。棒与导轨间的动摩擦因数 $\\mu=0.20$，回路总电阻恒为 $R=0.50\\,\\Omega$。忽略自感、空气阻力及导轨电阻，取 $g=10\\,\\mathrm{m/s^2}$。\n从棒以 $v_0=2.0\\,\\mathrm{m/s}$ 向右运动的时刻开始，始终施加水平向右的恒力 $F_0=1.0\\,\\mathrm N$。运动中棒不反向。\n求棒的稳定速度。对于所有有限的正时间，棒能达到哪些速度？给出完整范围，论证端点能否取到，并判断 1.0 m/s 和 1.5 m/s 能否达到。只用高中方法。",
+      "required": true,
+      "score": 8,
+      "bloom": "evaluate",
+      "knowledgePoint": "kp_critical",
+      "explanation": "取向右为正。$I=BLv/R$，安培力向左，大小 $k v$，其中 $k=B^2L^2/R=0.50\\,\\mathrm{kg/s}$。摩擦力向左，大小 $\\mu mg=0.40\\,\\mathrm N$（2分）。\n合力为 $F_0-\\mu mg-kv$，令其为零得 $v_*=1.2\\,\\mathrm{m/s}$。当 $v>v_*$ 时棒减速，且 $|a|=k(v-v_*)/m$（2分）。\n对任意 $v_*<u<v_0$，达到 $u$ 前，减速的加速度大小至少为 $k(u-v_*)/m>0$，因此有限时间内必能达到 $u$（1分）。\n若一段开始时速度差为 $d=v-v_*>0$，差值减半前加速度大小至多为 $kd/m$。这段时间至少为 $(d/2)/(kd/m)=m/(2k)=0.20\\,\\mathrm s$。到达稳定值须经历无穷多次减半，有限时间不可能做到，更不能越过它（2分）。\n故稳定速度是上述极限值。初速仅在零时刻取得，有限正时间内恰有 $1.2<v<2.0$（速度单位为 m/s）。1.0 m/s 不可达，1.5 m/s 可达（1分）。",
+      "type": "short",
+      "maxLength": 500
+    },
+    {
+      "id": "q08",
+      "title": "一台电机拖动电磁制动装置的传送带匀速运行。总电表测量电机和控制器的总输入功率 $P$。控制器有未知且恒定的功耗，电机的输入功率全部用于克服制动力。速度 $v$ 视为准确。甲认为制动力大小与带速成正比，乙认为它与带速的平方成正比。两人可分别估计固定功耗，但各自的参数在全部测量中保持不变。\n带速（m/s）依次为 1.0、1.5、2.0、2.5、3.0，总功率（W）依次为 24、37、57.5、87.5、128。\n两端为精确校准值，中间三个读数的误差绝对值均不超过 5.5 W，偏差可独立变化。\n（1）现有记录能否排除其中一种解释？给出定量依据。\n（2）假设两种解释中恰有一种正确。可在 1.0 至 3.0 m/s 之间再测一次，误差绝对值仍不超过 5.5 W。找出所有能保证区分两种解释的补测速度，并证明没有遗漏。\n（3）指出一种会破坏判据的实验因素，并说明结论的适用范围。",
+      "required": true,
+      "score": 8,
+      "bloom": "evaluate",
+      "knowledgePoint": "kp_model",
+      "explanation": "匀速时 $P=P_0+Fv$。用国际单位，甲、乙分别有 $P=P_0+av^2$ 和 $P=P_0+bv^3$。代入两端校准值，得 $P_{甲}=11+13v^2$，$P_{乙}=20+4v^3$（2分）。\n中间三点甲预测 40.25、63、92.25 W，乙预测 33.5、52、82.5 W。六个偏差的绝对值均不超过 5.5 W，故两者都不能排除（2分）。\n要保证区分，两种可能的读数闭区间必须不相交。差值 $D=P_{甲}-P_{乙}=(v-1)(3-v)(4v+3)$ 在测量范围内非负，故须且只须 $D>11$。等号时两区间有共同读数（1分）。\n由 $D-11=(v-2)(-4v^2+5v+10)$，二次因子的两根为 $(5\\pm\\sqrt{185})/8$。负根在范围外，正根大于 2 且小于 3。逐段判号得 $2<v<(5+\\sqrt{185})/8$，两端均不取，速度单位为 m/s（2分）。\n例如控制器发热使固定功耗漂移，校准参数将失效。结论只适用于题设的两个模型、稳定工况、误差界和给定速度区间，外推须另做检验（1分）。",
+      "type": "short",
+      "maxLength": 500
+    }
+  ]
+}
