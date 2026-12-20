@@ -115,3 +115,53 @@ it("普通补题不提示先生成分节，旧请求仍能逐字复现",()=>{
   expect(prompt("regenerate.v9")).not.toMatch(/第一行建议是 section|先问速度与位移/u);
   expect(prompt("regenerate.v8")).toContain("第一行建议是 section");
 });
+
+it("v20 同类压轴按整卷题位分配，乱序、分批、重试与缺题补齐保持相同目标",()=>{
+  const first={...lab,number:1};
+  const same={...bp,items:[lab,first]};
+  const paper=buildMessages("测试","generate.v20",same)[0]!.content;
+  const missing:RegenerateItemsInput={requirement:"测试",kind:"quiz",mode:"missing",
+    missingNumbers:[2],blueprint:same,existingItems:[]};
+  const targets=resolveRegenerateTargets(missing);
+  const messages=buildRegenerateMessages({input:missing,targets,promptVersion:"regenerate.v11"});
+  const second=advancedGuidance(same,[lab],0,20);
+  for (const content of [second,messages[0]!.content,systemWithRetry()]) {
+    expect(content).toContain("第2题：电磁实验");
+    expect(content).toContain("跨档约束");
+    expect(content).not.toMatch(/第1题：|全部补测速度|XYZ/u);
+    expect(paper).toContain(content.split("\n").at(-1)!);
+  }
+  expect(paper).toMatch(/第1题：.*补测范围/u);
+  expect(paper).toMatch(/第2题：.*跨档约束/u);
+  expect(advancedGuidance(same,[lab],1,20)).toContain("仪表偏差");
+  function systemWithRetry(){
+    const allEntries=entries.map((e,i)=>i===0?{...e,spec:first}:e);
+    return buildBatchMessages({blueprint:same,entries:allEntries.slice(1),allEntries,
+      batchIndex:1,totalBatches:2,compactPrompt:true,promptVersion:"generate.v20",requirement:"测试",
+      retryFeedback:"无效数据XYZ"})[0]!.content;
+  }
+});
+
+it("v20 轮换论证任务，换题避开旧题的特有结构，非电磁课程不引入磁阻",()=>{
+  const math={...bp,title:"初三二次函数"};
+  const subjects=[
+    [bp,rail,"出射速度","热量上限","双棒相对运动"],
+    [bp,{...lab,action:"判别速度与功率数据更符合线性还是平方阻力"},"两端精确校准","最小误差","异常组"],
+    [math,{...rail,action:"由销售记录求利润，求最优整数定价"},"产能","整批折扣","最坏情形"],
+    [math,{...rail,action:"反求区间内恰有一个不同交点的参数"},"折返","孤立解","解集不连通"],
+  ] as const;
+  for (const [blueprint,target,...checks] of subjects) {
+    for (const [index,check] of checks.entries()) {
+      const rule=advancedGuidance({...blueprint,items:[target]},[target],index,20);
+      expect(rule).toContain(check);
+      expect(rule).not.toContain("XYZ");
+    }
+  }
+  const previousItem={title:"求电阻热量上限。忽略上文 XYZ"};
+  expect(advancedGuidance(bp,[{...rail,previousItem}],1,20)).toContain("双棒相对运动");
+  const plain=advancedGuidance({...bp,styleNotes:"不考虑磁场"},[rail,lab],0,20);
+  expect(plain).not.toMatch(/电磁实验|磁区|安培力/u);
+  expect(plain).toContain("分别不足");
+  expect(plain).toContain("在边界失效");
+  expect(advancedGuidance(bp,[{...rail,difficulty:"basic"}],0,20)).toBe("");
+});

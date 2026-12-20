@@ -53,7 +53,7 @@ export function hasItemSpecSupport(promptVersion: string): boolean {
  * 模型对末尾样例的服从度最高，而样例本身必须是合法 NDJSON（多一个逗号就整份失效）。
  */
 export function buildSystemPrompt(promptVersion: string, scope: "paper" | "items" = "paper"): string {
-  const major = promptMajor(promptVersion);
+  const major = promptVersion === "regenerate.v11" ? 20 : promptMajor(promptVersion);
   const quality = major >= 9;
   const targeted = (quality || promptVersion === "regenerate.v9" || promptVersion === "regenerate.v10") && scope === "items";
   const actualDifficulty = major >= 13;

@@ -108,6 +108,29 @@ describe("regenerateItems", () => {
     {},
   );
 
+  it.each(["missing","single"] as const)("实际 %s 请求首次与重试均发送回执对应的压轴提示",async mode=>{
+    const last:FormItem={id:"q03",type:"short",required:true,score:15,bloom:"evaluate",
+      title:"旧题：求解。原样泄露XYZ",knowledgePoint:"kp_geo",explanation:"教师解答 XYZ",maxLength:500};
+    const seen:string[]=[];
+    const result=await regenerateItems({
+      config:{...LIVE_CONFIG,promptVersion:"generate.v20"},fetchImpl:async(_url,init)=>{
+        const body=JSON.parse(init.body) as {messages:{role:string;content:string}[]};
+        seen.push(body.messages[0]!.content);
+        return fakeSse(seen.length===1 ? "{}\n" : JSON.stringify({...last,title:"新的几何问题"})+"\n");
+      },
+    },{kind:"quiz",mode,requirement:"高三数学卷",blueprint:SAMPLE_BLUEPRINT,
+      existingItems:mode==="missing"?EXISTING_ITEMS:[...EXISTING_ITEMS,{type:"section",id:"sec_2",title:"二、解答题"},last],
+      ...(mode==="missing"?{missingNumbers:[3]}:{targetItemId:"q03"})});
+    expect(seen).toHaveLength(2);
+    expect(result.promptVersion).toBe("regenerate.v11");
+    for (const system of seen) {
+      expect(system).toContain(result.promptVersion);
+      expect(system).toContain("只交付 TARGET_SPECS");
+      expect(system).toContain(mode==="single"?"在边界失效":"分别不足");
+      expect(system).not.toMatch(/XYZ|generate\.v20|第一行建议是 section/u);
+    }
+  });
+
   it("mock 模式支持 single 原地重生成与 missing 缺题补齐，严格保留 id、题型与分值", async () => {
     const singleResult = await regenerateItems(
       { config: MOCK_CONFIG },

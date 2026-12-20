@@ -88,7 +88,8 @@ export const DEFAULT_COST_MODE: LlmCostMode = "standard";
 // v17 只向正在命制的压轴简答派发相应的构造和反查要求。
 // v18 收紧学科匹配，分清试销需求、利润口径和总表功率。
 // v19 局部保护压轴证明，并保留功率实验指定的两种阻力模型。
-export const DEFAULT_PROMPT_VERSION = "generate.v19";
+// v20 同卷按题号分派不同的论证任务，补题沿用原规格。
+export const DEFAULT_PROMPT_VERSION = "generate.v20";
 
 /**
  * 回放读取的**兼容版本链**：当前提示词版本 → 允许只读回放的旧版本。
@@ -98,6 +99,7 @@ export const DEFAULT_PROMPT_VERSION = "generate.v19";
  * 生成链路与规划接口据此如实说明「本次按旧录像回放，不含新提示词的能力」。
  */
 export const LEGACY_PROMPT_VERSIONS: Readonly<Record<string, readonly string[]>> = {
+  "generate.v20": ["generate.v19", "generate.v18", "generate.v17", "generate.v16", "generate.v15", "generate.v14", "generate.v13", "generate.v12", "generate.v11", "generate.v10", "generate.v9", "generate.v8", "generate.v7"],
   "generate.v19": ["generate.v18", "generate.v17", "generate.v16", "generate.v15", "generate.v14", "generate.v13", "generate.v12", "generate.v11", "generate.v10", "generate.v9", "generate.v8", "generate.v7"],
   "generate.v18": ["generate.v17", "generate.v16", "generate.v15", "generate.v14", "generate.v13", "generate.v12", "generate.v11", "generate.v10", "generate.v9", "generate.v8", "generate.v7"],
   "generate.v17": ["generate.v16", "generate.v15", "generate.v14", "generate.v13", "generate.v12", "generate.v11", "generate.v10", "generate.v9", "generate.v8", "generate.v7"],

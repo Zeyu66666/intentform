@@ -1,6 +1,7 @@
 import type { DifficultyLevel, FormBlueprint } from "@intentform/schema";
+import { challengeVariants } from "./challenge-variants.ts";
 
-interface Target {
+export interface DesignTarget {
   readonly type: string;
   readonly number?: number;
   readonly knowledgePoint?: string;
@@ -71,9 +72,10 @@ function design(text: string, quadratic: boolean, alternate: boolean, course?: s
 }
 
 export function advancedGuidance(
-  blueprint: FormBlueprint | undefined, targets: readonly Target[], variant = 0, major = 17,
+  blueprint: FormBlueprint | undefined, targets: readonly DesignTarget[], variant = 0, major = 17,
 ): string {
   if (blueprint?.kind !== "quiz") return "";
+  if (major >= 20) return challengeVariants(blueprint,targets,variant);
   const rules = new Map<string, number[]>();
   let active = false;
   for (const item of targets) {
