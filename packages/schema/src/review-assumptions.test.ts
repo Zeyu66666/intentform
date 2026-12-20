@@ -18,7 +18,7 @@ it("区分不确定与条件错误，不用历史销量推测当前必定超产"
   expect(row.findings[0]?.evidence).toMatch(/72 件.*70 件/u);
   const prose="试销记录：售价16元时，日销量58件；售价18元时日销量46件。两种方案的日产能为45件或日产能为50件。";
   expect(assumptionFindings(task(prose))[0]?.evidence).toMatch(/58 件.*50 件/u);
-  for (const s of [market.replace("72","70"),"限产前"+market,market.replace("日销量","日需求量"),
+  for (const s of [market.replace("72","70"),"限产前"+market,"试销时供应充足。"+market,market.replace("日销量","日需求量"),
     market.replace("70件","70箱"),market.replace("n=72","x=72"),market+"允许外购补齐。"]) {
     expect(assumptionFindings(task(s)),s).toEqual([]);
   }

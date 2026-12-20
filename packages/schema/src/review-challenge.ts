@@ -24,6 +24,26 @@ function route(s: string): ReviewFinding | undefined {
   };
 }
 
+// 分问本身不代表降难。只识别同一经营情境中连续拆出的两个中间目标。
+function marketRoute(s: string, action: string): ReviewFinding | undefined {
+  if (!/销量|销售量|需求量/u.test(s) || !/售价|单价|定价/u.test(s) ||
+      !/固定(?:升级)?费/u.test(s) || !/整数/u.test(s) ||
+      /分(?:步|三问|问引导)|逐步建模|引导建模/u.test(action)) return;
+  const parts=s.split(/\(([123])\)/u);
+  if (parts.length!==7 || parts[1]!=="1" || parts[3]!=="2" || parts[5]!=="3") return;
+  const first=parts[2]!,second=parts[4]!,last=parts[6]!;
+  if (!/^(?:请)?(?:(?:根据|由|利用)记录)?求(?:出)?[^。;]{0,28}函数关系/u.test(first) ||
+      !/^(?:请)?(?:写出|列出|建立|求出?)[^。;]{0,24}利润[^。;]{0,22}(?:约束|取值范围|定义域)/u.test(second) ||
+      !/随(?:[A-Za-z]|(?:固定)?费用?)(?:的|取值)?变化/u.test(last) ||
+      !/(?:求|确定|给出)(?:出|全部|所有)?最优(?:生产|经营|定价)?方案/u.test(last) ||
+      /不要求|无须|无需|不必|不要|不得/u.test(first+second+last)) return;
+  return {
+    kind:"bypass",
+    evidence:"前两问已指定先求函数关系，再列利润与约束，减少了末问自主建模的空间。整数最优和费用变化仍需分析。",
+    correction:CHALLENGE_ACTIONS.market,
+  };
+}
+
 function fmt(n: number): string {
   return String(Number(n.toPrecision(10)));
 }
@@ -94,7 +114,7 @@ export function challengeFindings(task: ReviewTask): readonly ReviewFinding[] {
   if (task.item.type!=="short" || task.target?.difficulty!=="advanced" || task.hasFigure ||
       task.item.image || hasSharedConditions(task) || stemReferencesFigure(task.item.title)) return [];
   const s = plain(task.item.title);
-  const hint = route(s);
+  const hint = route(s) ?? marketRoute(s,task.target.action);
   if (hint) return [hint];
   if (!/功率|损耗/u.test(s) || !/解释|模型/u.test(s) || !/判断|辨别|排除|比较/u.test(s)) return [];
   const result = sameSpeed(s) ?? squareRatio(s);

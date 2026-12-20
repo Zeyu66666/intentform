@@ -61,3 +61,22 @@ it("限本题可见材料，缺蓝图、非压轴、缺图和共享条件不推�
     expect(challengeFindings({...t,material:"本节共 2 题，共 16 分"})).toHaveLength(1);
   }
 });
+
+it("仅在压轴经营题连续指定两个建模步骤并据此求最优时提醒，不替教师定档",()=>{
+  const market="商品日销量与单价满足一次函数。固定费为a元，只能选择一种生产方案，产量为整数。"+
+    "（1）根据记录求销量与售价的函数关系；（2）写出两种方案的利润函数及自变量取值范围；"+
+    "（3）随费用变化求所有最优生产方案，证明没有遗漏。";
+  const row=reviewLocally([task(market)])[0]!;
+  expect(row.level).toBeNull();
+  expect(row.findings).toHaveLength(1);
+  expect(row.findings[0]).toMatchObject({kind:"bypass",evidence:expect.stringContaining("自主建模")});
+  for(const s of [market.split("（3）")[0]!,market.replace("根据记录求","不要求"),
+    market.replace("写出","无需写出"),market.replace("固定费","总费用"),
+    market.replace("随费用变化",""),market.replace("及自变量取值范围",""),market.replace("求所有最优生产方案","说明成本变化原因"),
+    market.replace("（2）","（4）"),market.replace("（1）",""),"求最优方案并证明没有遗漏。"]) {
+    expect(challengeFindings(task(s)),s).toEqual([]);
+  }
+  expect(challengeFindings({...task(market),target:{difficulty:"advanced",action:"分三问引导学生逐步建模"}})).toEqual([]);
+  expect(challengeFindings({...task(market),material:"其他约束"})).toEqual([]);
+  expect(challengeFindings({...task(market),hasFigure:true})).toEqual([]);
+});

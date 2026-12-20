@@ -8,7 +8,7 @@ it("实际四个首稿保留原文和超限记录，按题对照旧样本，数�
     ["medium","low",17037,6127,6725,false],["medium","low",9675,6938,7561,false],
     ["low","low",7142,11993,12692,true],["low","low",21909,15351,16215,true],
   ]);
-  expect(rows.map(r=>r.notes)).toEqual([["uncertain","uncertain"],[],[],["uncertain"]]);
+  expect(rows.map(r=>r.notes)).toEqual([["bypass","uncertain","uncertain"],[],[],["uncertain"]]);
   expect(usage(fixtures.flatMap(f=>f.after))).toEqual({
     calls:4,chars:9754,input:54142,cached:32896,output:43193,reasoning:40409,total:97335,
   });
@@ -22,8 +22,9 @@ it("按真实批次验收新压轴与复用的客观题，两档输出预算和�
       expect(requests.map(r=>r.reasoningEffort)).toEqual(["low","low","low"]);
       expect(graded).toBe(6);
       if(f.subject==="math") {
-        expect(notes.get("q07")[0].evidence).toMatch(/61 件.*60 件/u);
-        expect(notes.get("q07")[1].evidence).toContain("1431−F");
+        expect(notes.get("q07")[0].evidence).toContain("自主建模");
+        expect(notes.get("q07")[1].evidence).toMatch(/61 件.*60 件/u);
+        expect(notes.get("q07")[2].evidence).toContain("1431−F");
       } else expect(notes.get("q08")[0].evidence).toContain("控制功耗");
     }
   }

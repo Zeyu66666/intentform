@@ -1,5 +1,6 @@
 // 教师点击按建议换题时只允许精确匹配本地固定动作。不得拼接证据、题面、解析或模型补充文字。
 export const CHALLENGE_ACTIONS = {
+  market:"保留记录、成本和可行条件，只问随费用变化的全部最优方案与证明，把建模步骤留给学生。",
   rail:"保留回路和边界，只问全部允许范围及端点能否达到，让学生自主建立运动关系。",
   contrast:"让两种解释都能通过单组数据，明确共同参数和误差界，要求用跨组证据作判断。",
   baseline:"用两种均能拟合初始记录的模型，另给独立证据，要求检验误差范围或设计区分实验。",
@@ -8,7 +9,7 @@ export const CHALLENGE_ACTIONS = {
   profit:"先把利润写成产量与费用的函数，求出可行最优产量后再写最大利润，并检查并列解。",
 } as const;
 
-const bypass = [CHALLENGE_ACTIONS.rail,CHALLENGE_ACTIONS.contrast,CHALLENGE_ACTIONS.baseline];
+const bypass = [CHALLENGE_ACTIONS.market,CHALLENGE_ACTIONS.rail,CHALLENGE_ACTIONS.contrast,CHALLENGE_ACTIONS.baseline];
 const uncertain = [CHALLENGE_ACTIONS.supply,CHALLENGE_ACTIONS.meter,CHALLENGE_ACTIONS.profit];
 
 export function fixedChallengeRevision(issue: {

@@ -10,7 +10,7 @@ function compact(s: string): string {
 // 历史销售可能来自限产前。本地只能提示核对口径，不据此断言矛盾或自行推算需求。
 function production(s: string): ReviewFinding | undefined {
   if (!/记录|实测|试销/u.test(s) || !/两种(?:生产)?方案|二选一/u.test(s) ||
-      /不限产|产能不限|无产能限制|不受.{0,6}(?:产能|库存|供给)|限产前|需求量|库存|外购|代工|可同时|合并产能/u.test(s)) return;
+      /不限产|产能不限|无产能限制|不受.{0,6}(?:产能|库存|供给)|限产前|(?:试销|记录|当时|历史)[^。;]{0,8}(?:供应|供货)充足|需求量|库存|外购|代工|可同时|合并产能/u.test(s)) return;
   const caps=[...s.matchAll(/(?:日(?:最[高大])?产能|每日最多生产)(?:为|是)?(\d+)件/gu)].map(m=>Number(m[1]));
   if (caps.length!==2 || !caps.every(Number.isSafeInteger)) return;
   const axes=/(?:每日|日)销量([a-zA-Z])\(件(?:,整数)?\)(?:与|和)售价([a-zA-Z])\(元(?:\/件)?\)/u.exec(s);

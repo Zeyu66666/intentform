@@ -132,3 +132,14 @@ it("按压轴建议换题时保留具体固定动作，拒绝同前缀的自由�
   expect(revisionInstruction([...findings,...rail.findings,...findings])?.length)
     .toBeLessThanOrEqual(LIMITS.regenerateInstructionMax);
 });
+
+it("三项经营题修订要求可同时使用，不带出参考解的具体数值",()=>{
+  const title="日销量x（件）与售价p（元）满足一次函数。试销记录：p=7时x=32，p=8时x=29。"+
+    "两种方案的日产能为27件或日产能为30件，产量为整数。乙另付固定费F元。"+
+    "（1）求一次函数关系；（2）写出利润及各自约束；（3）随F变化，求全部最优方案。";
+  const findings=reviewLocally([{...task,item:{...item,title,explanation:"生产按记录定价，扣费后W=1234-F。"}}])[0]!.findings;
+  const text=revisionInstruction(findings);
+  expect(text).toMatch(/建模步骤留给学生.*试销时的供应条件.*最大利润/u);
+  expect(text).not.toMatch(/1234|32|27|30/u);
+  expect(text?.length).toBeLessThanOrEqual(LIMITS.regenerateInstructionMax);
+});
