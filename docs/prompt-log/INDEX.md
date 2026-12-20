@@ -39,6 +39,13 @@
 | [P130](./P130/summary.md) | 超长解析保留评分点 | [DSH P130](./P130/raw-20261218-dsh.md) | `19750e9`、`7d04e7e`、`25b8697` |
 | [P131](./P131/summary.md) | 火山四卷分批实测 | [16 次 CLI 回执](./P131/raw-20261218-cli.jsonl) | `7de96f4` |
 | [P132](./P132/summary.md) | 出卷与重试预算 | [离线对照](../evidence/eval/ark-v14-four.md) | `4124627` |
+| [P133](./P133/summary.md) | v15 物理 A 对照 | [可见对话节选](./P133/raw-20261220-visible.md) · [三批 CLI](./P133/raw-20261220-cli.jsonl) | `ad2229c` |
+| [P134](./P134/summary.md) | 简答题干无损清理 | [P133 第 8 题](./P133/raw-20261220-cli.jsonl) | `48ad0fc`、`f200203` |
+| [P135](./P135/summary.md) | 精简提示及同蓝图复验 | [v16 三批 CLI](./P135/raw-20261220-cli.jsonl) | `f200203`、`77db4b7`、`eaf944e`、`cbe0552`、`cd52062` |
+| [P136](./P136/summary.md) | 本地审题提醒与发布判分 | [教师校订数据](../evidence/eval/physics-v16-edited.json) | `2eae556`、`eaf944e`、`75581ca` |
+| [P137](./P137/summary.md) | 停止截断后多余的自动修复 | [离线截断测试](../../eval/generation-budget.test.mjs) | `977b6a8`、`4d01b62` |
+
+12 月 20 日 P133 至 P137 由 Codex 直接实现并复核。[物理 A 复测](../evidence/eval/physics-budget-20261220.md)区分 CLI 实测、产品离线回放和交付校订。当前轮次仅归档至本机交卷检查的 16 条可见发言。
 
 P110 至 P117 对应用户追加的第二阶段收尾与成本优化要求。每个功能各开一个 DSH 会话，Codex 审核并负责接线、复验与本地提交。见[成本验收](../evidence/eval/cost-20261218.md)。
 
