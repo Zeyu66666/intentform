@@ -272,7 +272,7 @@ export interface BuildBatchMessagesOptions {
 }
 
 /**
- * 为单个并发批次组装提示词：复用 `buildSystemPrompt(promptVersion)` 的全部字段与先推导后落答案协议，
+ * 为单个并发批次组装提示词。预算批只带相关题型，其他批复用完整字段与先推导后落答案协议。
  * 在用户消息中只派发本批负责的逐题规格，并要求原样使用服务端指定的唯一 `id` 以便精确回槽。
  */
 export function buildBatchMessages(options: BuildBatchMessagesOptions): readonly ChatMessage[] {
@@ -362,7 +362,12 @@ export function buildBatchMessages(options: BuildBatchMessagesOptions): readonly
 
   return [
     { role: "system", content: options.compactPrompt
-      ? buildBudgetPrompt(entries.map(e => e.spec.type), promptVersion)
+      ? buildBudgetPrompt(entries.map(e => e.spec.type), promptVersion, {
+          advanced: entries.some(e => e.spec.difficulty === "advanced"),
+          // 学科提示只由固定规则选择，蓝图里的自由文本不进入系统消息。
+          experiment: allEntries.some(({spec}) => /实验数据|实验辨模|辨别两种模型|待检验的物理解释/u.test(
+            [spec.action,spec.material,spec.rubric].join(" "))),
+        })
       : buildSystemPrompt(promptVersion, "items") },
     { role: "user", content: userLines.join("\n") },
   ];

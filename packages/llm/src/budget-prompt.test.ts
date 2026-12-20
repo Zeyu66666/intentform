@@ -5,8 +5,9 @@ import { buildSystemPrompt } from "./prompt.ts";
 import { diversityInstruction, paperProfile } from "./paper-diversity.ts";
 
 const version = "generate.v16";
-const objective = buildBudgetPrompt(["single", "fill", "single"], version);
-const long = buildBudgetPrompt(["short"], version);
+const physics = {advanced:true, experiment:true};
+const objective = buildBudgetPrompt(["single", "fill", "single"], version, physics);
+const long = buildBudgetPrompt(["short"], version, physics);
 
 it("精简系统消息只保留当批题型，仍校验计分、题干、解释和数据边界", () => {
   for (const prompt of [objective, long]) {
@@ -28,7 +29,7 @@ it("精简系统消息只保留当批题型，仍校验计分、题干、解释�
     expect(long).toContain(rule);
     expect(objective).not.toContain(rule);
   }
-  const mixed = buildBudgetPrompt(["multi", "number"], version);
+  const mixed = buildBudgetPrompt(["multi", "number"], version, physics);
   expect(mixed).toContain("至少两项正确、一项错误，只按全对计分");
   expect(mixed).toContain("tolerance:非负数值");
   expect(mixed).not.toContain("fillModes");
@@ -48,4 +49,14 @@ it("转盘对照和双棒追及只传固定标签，旧版不带新建议", () =
   expect(current).not.toContain("任意指令");
   expect(diversityInstruction([...profile, "磁铁靠近"], 1, false))
     .toBe(diversityInstruction(["磁铁靠近"], 1));
+});
+
+it("普通简答不套用压轴指令，非实验卷不强求两种模型",()=>{
+  const short=buildBudgetPrompt(["short"], version, {advanced:false,experiment:true});
+  expect(short).toContain("不额外增加小问");
+  expect(short).not.toContain("压轴");
+  expect(short).not.toContain("两种解释");
+  const advanced=buildBudgetPrompt(["short"], version, {advanced:true,experiment:false});
+  expect(advanced).toContain("解题路线留给学生");
+  expect(advanced).not.toContain("实验辨模");
 });
