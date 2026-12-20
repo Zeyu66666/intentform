@@ -583,6 +583,7 @@ export async function* generateForm(
           const budget = budgeted ? batchBudget(deps.config, remaining, attempt, lengthLimited) : undefined;
           const batchMessages = buildBatchMessages({
             compactPrompt: major >= 16 && budget !== undefined,
+            variant: variation?.variant ?? 0,
             requirement,
             blueprint: parallelPlan.blueprint,
             entries: remaining,
@@ -809,7 +810,7 @@ export async function* generateForm(
           ...(single?.reducedBatch ? { reasoningEffort: single.reasoningEffort } : {}),
           ...(single?.disableThinking ? { disableThinking: true } : {}),
           ...budget,
-          messages: buildMessages(requirement, deps.config.promptVersion, bp).map(message =>
+          messages: buildMessages(requirement, deps.config.promptVersion, bp, variation?.variant).map(message =>
             instruction && message.role === "system" ? { ...message, content: message.content + "\n" + instruction } : message),
         } : streamInput;
         for await (const delta of source.stream(request)) {

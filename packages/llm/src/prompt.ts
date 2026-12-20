@@ -19,6 +19,7 @@ import {
 } from "@intentform/schema";
 
 import { FORMAT_AWARE_RULES, CHECKED_QUESTION_RULES, QUESTION_QUALITY_RULES, TARGETED_GENERATION_RULES, SHORTEST_PATH_RULES, ACTUAL_DIFFICULTY_RULES, INDEPENDENT_REASONING_RULES } from "./question-quality.ts";
+import { advancedGuidance } from "./advanced-design.ts";
 import { DEFAULT_PROMPT_VERSION } from "./config.ts";
 import type { ChatMessage } from "./provider.ts";
 import { normalizeBlueprintItems } from "./replay-key.ts";
@@ -238,9 +239,12 @@ export function buildMessages(
   requirement: string,
   promptVersion: string,
   blueprint?: FormBlueprint,
+  variant = 0,
 ): readonly ChatMessage[] {
+  const challenge = promptMajor(promptVersion) >= 17
+    ? advancedGuidance(blueprint, blueprint ? normalizeBlueprintItems(blueprint).items ?? [] : [], variant) : "";
   return [
-    { role: "system", content: buildSystemPrompt(promptVersion) },
+    { role: "system", content: buildSystemPrompt(promptVersion) + challenge },
     { role: "user", content: buildUserPrompt(requirement, blueprint, promptVersion) },
   ];
 }

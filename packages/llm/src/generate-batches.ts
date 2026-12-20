@@ -14,11 +14,13 @@ import type { BlueprintItemSpec, FormBlueprint, FormItem, FormKind } from "@inte
 
 type SectionNode = Extract<FormItem, { readonly type: "section" }>;
 
+import { advancedGuidance } from "./advanced-design.ts";
 import { buildBudgetPrompt } from "./budget-prompt.ts";
 import { asRecord, tryParseJson } from "./json.ts";
 import {
   buildSystemPrompt,
   formatDifficultyTierLines,
+  promptMajor,
   REQUIREMENT_CLOSE,
   REQUIREMENT_OPEN,
 } from "./prompt.ts";
@@ -260,6 +262,7 @@ function buildRetryGuidanceLines(
 
 export interface BuildBatchMessagesOptions {
   readonly compactPrompt?: boolean;
+  readonly variant?: number;
   readonly requirement: string;
   readonly blueprint: FormBlueprint;
   readonly entries: readonly PlannedBatchItem[];
@@ -288,6 +291,8 @@ export function buildBatchMessages(options: BuildBatchMessagesOptions): readonly
     retryFeedback,
   } = options;
 
+  const v17 = promptMajor(promptVersion) >= 17;
+  const challenge = v17 ? advancedGuidance(blueprint, entries.map(e => e.spec), options.variant) : "";
   const ownedNumbers = new Set(entries.map((entry) => entry.spec.number));
   const kpMap = new Map(blueprint.knowledgePoints.map((kp) => [kp.id, kp.name] as const));
   const specsPayload = entries.map((entry) => ({
@@ -365,10 +370,11 @@ export function buildBatchMessages(options: BuildBatchMessagesOptions): readonly
       ? buildBudgetPrompt(entries.map(e => e.spec.type), promptVersion, {
           advanced: entries.some(e => e.spec.difficulty === "advanced"),
           // 学科提示只由固定规则选择，蓝图里的自由文本不进入系统消息。
-          experiment: allEntries.some(({spec}) => /实验数据|实验辨模|辨别两种模型|待检验的物理解释/u.test(
+          challenge,
+          experiment: !v17 && allEntries.some(({spec}) => /实验数据|实验辨模|辨别两种模型|待检验的物理解释/u.test(
             [spec.action,spec.material,spec.rubric].join(" "))),
         })
-      : buildSystemPrompt(promptVersion, "items") },
+      : buildSystemPrompt(promptVersion, "items") + challenge },
     { role: "user", content: userLines.join("\n") },
   ];
 }

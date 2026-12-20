@@ -17,6 +17,7 @@ import { mockRegenerateTarget } from "./regenerate-mock.ts";
 export { resolveRegenerateTargets, type RegenerateItemsInput, type ResolvedRegenerateTarget } from "./regenerate-targets.ts";
 export { mockRegenerateTarget } from "./regenerate-mock.ts";
 
+import { advancedGuidance } from "./advanced-design.ts";
 import type { LlmRuntimeConfig } from "./config.ts";
 import { LlmError } from "./errors.ts";
 import { reconcileGeneratedItemConsistency } from "./generate.ts";
@@ -38,7 +39,7 @@ import {
 } from "./provider.ts";
 import { validateLine } from "./validate-line.ts";
 
-export const REGENERATE_ITEMS_PROMPT_VERSION = "regenerate.v7";
+export const REGENERATE_ITEMS_PROMPT_VERSION = "regenerate.v8";
 
 export interface RegenerateItemsDeps {
   readonly config: LlmRuntimeConfig;
@@ -60,6 +61,8 @@ export function buildRegenerateMessages(options: {
   readonly retryFeedback?: string;
 }): readonly ChatMessage[] {
   const { input, targets, promptVersion, retryFeedback } = options;
+  const challenge = promptVersion === REGENERATE_ITEMS_PROMPT_VERSION
+    ? advancedGuidance(input.blueprint, targets, input.mode === "single" ? 1 : 0) : "";
   const siblingTitles = input.existingItems
     .filter((item) => item.type !== "section" && item.id !== input.targetItemId)
     .map((item, idx) => `${String(idx + 1)}. ${item.title.slice(0, 80)}`);
@@ -157,7 +160,7 @@ export function buildRegenerateMessages(options: {
   }
 
   return [
-    { role: "system", content: buildSystemPrompt(promptVersion, "items") },
+    { role: "system", content: buildSystemPrompt(promptVersion, "items") + challenge },
     { role: "user", content: userLines.join("\n") },
   ];
 }
@@ -272,7 +275,7 @@ export async function regenerateItems(
   const logger = deps.logger ?? silentLogger;
   const targets = resolveRegenerateTargets(input);
   const major=promptMajor(deps.config.promptVersion);
-  const promptVersion = major>=14 ? REGENERATE_ITEMS_PROMPT_VERSION : major>=13 ? "regenerate.v6" : major>=12 ? "regenerate.v5" : major>=11 ? "regenerate.v4" : "regenerate.v3";
+  const promptVersion = major>=17 ? REGENERATE_ITEMS_PROMPT_VERSION : major>=14 ? "regenerate.v7" : major>=13 ? "regenerate.v6" : major>=12 ? "regenerate.v5" : major>=11 ? "regenerate.v4" : "regenerate.v3";
 
   if (deps.config.mode === "mock") {
     const items: RegeneratedItemEntry[] = targets.map((target) => {

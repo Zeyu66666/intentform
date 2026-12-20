@@ -85,7 +85,8 @@ export const DEFAULT_COST_MODE: LlmCostMode = "standard";
 // v14 将解题路线留给学生，限制解析篇幅。
 // v15 合并连续客观题，限制首轮与重试的输出预算。
 // v16 仅为预算生效的分批请求精简无关规则，并允许无损清理超长简答题排版。
-export const DEFAULT_PROMPT_VERSION = "generate.v16";
+// v17 只向正在命制的压轴简答派发相应的构造和反查要求。
+export const DEFAULT_PROMPT_VERSION = "generate.v17";
 
 /**
  * 回放读取的**兼容版本链**：当前提示词版本 → 允许只读回放的旧版本。
@@ -95,6 +96,7 @@ export const DEFAULT_PROMPT_VERSION = "generate.v16";
  * 生成链路与规划接口据此如实说明「本次按旧录像回放，不含新提示词的能力」。
  */
 export const LEGACY_PROMPT_VERSIONS: Readonly<Record<string, readonly string[]>> = {
+  "generate.v17": ["generate.v16", "generate.v15", "generate.v14", "generate.v13", "generate.v12", "generate.v11", "generate.v10", "generate.v9", "generate.v8", "generate.v7"],
   "generate.v16": ["generate.v15", "generate.v14", "generate.v13", "generate.v12", "generate.v11", "generate.v10", "generate.v9", "generate.v8", "generate.v7"],
   "generate.v15": ["generate.v14", "generate.v13", "generate.v12", "generate.v11", "generate.v10", "generate.v9", "generate.v8", "generate.v7"],
   "generate.v14": ["generate.v13", "generate.v12", "generate.v11", "generate.v10", "generate.v9", "generate.v8", "generate.v7"],
