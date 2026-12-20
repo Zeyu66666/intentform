@@ -3,6 +3,7 @@ import type { ReviewFinding, ReviewTask } from "./independent-review.ts";
 import { CHALLENGE_ACTIONS } from "./review-challenge-actions.ts";
 import { hasSharedConditions } from "./review-shortcuts.ts";
 import { parseQuadratic } from "./plot-data.ts";
+import { structuredRevision, structuredTask } from "./review-structured.ts";
 
 // 只比学生题面。题号、排版和常数可以变化，保留正负号、指数、下标和设问。
 function plain(title: string): string {
@@ -29,6 +30,8 @@ function netCharge(s: string): boolean {
 export function visibleTaskPattern(title: string) {
   if (stemReferencesFigure(title)) return;
   const s=plain(title);
+  const structured=structuredTask(s);
+  if (structured) return structured;
   if (/证明|求证|反例|是否充分|参数|解集|反求|另求|分别求|最优|取值范围|借助图|以下材料|依据上|上述材料/u.test(s)) return;
   if (netCharge(s)) return "分段变磁场求净电荷量";
   if (/抛物线|二次函数|顶点式/u.test(s)) {
@@ -78,7 +81,7 @@ export function reviewRepeats(tasks: readonly ReviewTask[]): ReadonlyMap<number,
       });
       else if (before.text!==text) results.set(number,{
         kind:"repeat",evidence:"与第 "+before.number+" 题的设问相近，都要"+route,
-        correction:"若要形成递进，可让一题保留直接判断，另一题改做逆向推断或检验适用条件",
+        correction:structuredRevision(route) ?? "若要形成递进，可让一题保留直接判断，另一题改做逆向推断或检验适用条件",
       });
     }
     const key=shape(text);

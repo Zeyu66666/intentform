@@ -15,7 +15,7 @@ const secret="test-scope";
 const cookie=SESSION_COOKIE+"="+signSession("teacher",9999,secret);
 
 it("历史四组 A、B 卷，区分原有的题干重复和基于设问的相似提示",()=>{
-  for (const [id,expected] of [["P126",[[1,2,3,4,5],[1,2,3]]],["P131",[[1,2,3,4,5],[2,3]]]]) {
+  for (const [id,expected] of [["P126",[[1,2,3,4,5,8],[1,2,3,5,8]]],["P131",[[1,2,3,4,5],[2,3]]]]) {
     const rows=papers(id);
     for (const i of [0,1]) {
       const history=createPaperHistory(secret,()=>20000);
