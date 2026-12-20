@@ -693,7 +693,13 @@ export async function* generateForm(
             }
             const stillMissing = batch.entries.filter((entry) => !filledSlots.has(entry.slotIndex));
             lengthLimited = attemptError instanceof LlmError && attemptError.detail?.includes("finish_reason=length") === true;
-            if (lengthLimited && budget && stillMissing.length && (filledSlots.size === 0 || attempt === 2)) {
+            if (lengthLimited && budget && major >= 16 && stillMissing.length === 0) {
+              // 所有目标均已逐行校验。只消除末尾触顶的误报，后续照常执行整卷门禁。
+              queue.push({ type: "thinking", kind: "summary",
+                delta: "第 " + String(batch.batchIndex + 1) + " 批达到输出上限，所有目标题已完整落位，继续整卷校验。" });
+              break;
+            }
+            if (lengthLimited && budget && stillMissing.length > 0 && (filledSlots.size === 0 || attempt === 2)) {
               // 首轮全空或补题仍截断时，保留坏行反馈，但不再把它交给公共修复链付费重做。
               for (const failure of lastFailureBySlot.values()) queue.push(fieldErrorEvent(failure));
               lastFailureBySlot.clear();

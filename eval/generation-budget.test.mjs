@@ -17,8 +17,9 @@ async function run(paper, overrides={}, cut=0) {
     const ids=JSON.parse(/<<<BATCH_SPECS\n([\s\S]*?)\nBATCH_SPECS>>>/u.exec(b.messages[1].content)[1]).map(q=>q.number);
     requests.push({ids,limit:b.max_tokens,effort:b.reasoning_effort,thinking:b.thinking});
     const exhaust=cut==="twice" && ids.includes(6);
-    const truncate=exhaust || (cut!==0 && ids[0]===cut);
-    const content=exhaust ? ids.slice(0,-1).map(id=>lines[id-1]+"\n").join("")+'{"id":"q06","type":"fill"}\n' :
+    const boundary=cut==="complete" && ids[0]===8;
+    const truncate=exhaust || boundary || (cut!==0 && ids[0]===cut);
+    const content=boundary ? lines[7] : exhaust ? ids.slice(0,-1).map(id=>lines[id-1]+"\n").join("")+'{"id":"q06","type":"fill"}\n' :
       cut===8 && truncate ? '{"id":"q08","type":"short"}\n' :
       (truncate ? ids.slice(0,-1) : ids).map(id=>lines[id-1]+"\n").join("");
     const frames=[
@@ -88,4 +89,14 @@ it("部分截断后只补缺题，补题再次截断时不让公共修复隐式�
   expect(result.events.filter(e=>e.type==="field_error" && e.id==="q06")).toHaveLength(1);
   expect(result.events.find(e=>e.type==="usage")).toMatchObject({completionTokens:12448,calls:4});
   expect(result.events.at(-1)).toMatchObject({type:"error",message:expect.stringContaining("缺失第 6")});
+});
+
+it("最后一行完整闭合才触顶，保留用量与提示，全部题通过整卷校验后完成", async()=>{
+  const result=await run(papers[3],{},"complete");
+  expect(result.requests).toHaveLength(3);
+  expect(result.repairs).toHaveLength(0);
+  expect(result.questions).toHaveLength(8);
+  expect(result.events.find(e=>e.type==="usage")).toMatchObject({completionTokens:12448,calls:3});
+  expect(result.events.at(-1)).toMatchObject({type:"done"});
+  expect(result.events.some(e=>e.type==="thinking"&&e.delta.includes("已完整落位"))).toBe(true);
 });
