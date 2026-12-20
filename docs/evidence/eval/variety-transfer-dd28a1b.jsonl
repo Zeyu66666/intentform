@@ -1,0 +1,15 @@
+{"subject":"math","number":1,"marked":true,"detected":false,"left":"从顶点式直接读出对称轴","right":null}
+{"subject":"math","number":2,"marked":true,"detected":true,"left":"代入坐标判断点在抛物线上","right":"代入坐标判断点在抛物线上"}
+{"subject":"math","number":3,"marked":true,"detected":true,"left":"定位配方的首处错误","right":"定位配方的首处错误"}
+{"subject":"math","number":4,"marked":false,"detected":false,"left":"按区间筛选水平线与抛物线的交点","right":null}
+{"subject":"math","number":5,"marked":true,"detected":true,"left":"比较二次函数两端的值","right":"比较二次函数两端的值"}
+{"subject":"math","number":6,"marked":false,"detected":false,"left":null,"right":null}
+{"subject":"math","number":7,"marked":false,"detected":false,"left":null,"right":null}
+{"subject":"math","number":8,"marked":true,"detected":false,"left":null,"right":null}
+{"subject":"physics","number":1,"marked":true,"detected":false,"left":null,"right":null}
+{"subject":"physics","number":2,"marked":true,"detected":false,"left":null,"right":null}
+{"subject":"physics","number":3,"marked":true,"detected":false,"left":"辨析磁体靠近线圈时的推理错误","right":null}
+{"subject":"physics","number":4,"marked":false,"detected":false,"left":null,"right":null}
+{"subject":"physics","number":5,"marked":true,"detected":false,"left":null,"right":null}
+{"subject":"physics","number":6,"marked":false,"detected":false,"left":null,"right":null}
+{"subject":"physics","number":8,"marked":false,"detected":false,"left":null,"right":null}
