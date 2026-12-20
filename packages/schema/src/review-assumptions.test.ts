@@ -11,6 +11,16 @@ function task(title:string,explanation="已验算"):ReviewTask {
     target:{difficulty:"advanced",action:"比较两种解释"}};
 }
 
+it("精度等级需要基准，速度传感器的相对误差不能替功率计补足条件",()=>{
+  const s="功率计精度等级为 $\\pm 1.5\\%$，最小示数为0.1 W；速度相对误差为读数的1%。判断误差是否改变结论。";
+  expect(assumptionFindings(task(s))).toMatchObject([{kind:"uncertain",correction:expect.stringContaining("满量程")}]);
+  expect(assumptionFindings(task(s.replace("；","，")))).toHaveLength(1);
+  for(const t of [s.replace("最小示数","量程"),s+"功率误差为读数的1.5%。",
+    s+"每次功率的绝对误差至多1.0 W。",s.replace("功率计","速度计"),s+"忽略功率表误差。",
+    s.replace("判断误差是否改变结论","列出仪器的分辨力")]) expect(assumptionFindings(task(t)),t).toEqual([]);
+  expect(assumptionFindings({...task(s),material:"本节共用仪表说明书"})).toEqual([]);
+});
+
 it("区分不确定与条件错误，不用历史销量推测当前必定超产",()=>{
   const row=reviewLocally([task(market)])[0]!;
   expect(row.level).toBeNull();

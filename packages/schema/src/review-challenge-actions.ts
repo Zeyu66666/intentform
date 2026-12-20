@@ -7,11 +7,12 @@ export const CHALLENGE_ACTIONS = {
   baseline:"用两种均能拟合初始记录的模型，另给独立证据，要求检验误差范围或设计区分实验。",
   supply:"注明试销时的供应条件，区分市场需求和实际销量，并说明本期是否必须满足全部需求。",
   meter:"明确仪表测量范围和固定损耗的来源。若计入控制用电，应说明总输入功率如何测得及传动效率假设。",
+  precision:"明确功率计误差按读数还是真值计算，若按满量程计算须给量程，或直接给出每次测量的绝对误差上限。",
   profit:"先把利润写成产量与费用的函数，求出可行最优产量后再写最大利润，并检查并列解。",
 } as const;
 
 const bypass = [CHALLENGE_ACTIONS.market,CHALLENGE_ACTIONS.rail,CHALLENGE_ACTIONS.contrast,CHALLENGE_ACTIONS.baseline];
-const uncertain = [CHALLENGE_ACTIONS.supply,CHALLENGE_ACTIONS.meter,CHALLENGE_ACTIONS.profit];
+const uncertain = [CHALLENGE_ACTIONS.supply,CHALLENGE_ACTIONS.meter,CHALLENGE_ACTIONS.profit,CHALLENGE_ACTIONS.precision];
 
 export function fixedChallengeRevision(issue: {
   readonly kind: string;

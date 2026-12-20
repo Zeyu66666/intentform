@@ -40,6 +40,21 @@ function measuredPower(s:string): ReviewFinding | undefined {
   };
 }
 
+// 只看功率仪表所在的分句。速度计的相对误差或仪表分度值不能补足功率误差基准。
+function powerPrecision(s:string): ReviewFinding | undefined {
+  const text=s.replace(/\\pm(?![a-zA-Z])/gu,"±").replace(/\\%/gu,"%");
+  if (!/辨别|区分|是否.{0,6}(?:改变|影响|排除)|判定|判断/u.test(text) ||
+      !/误差/u.test(text) || /忽略功率.{0,6}误差|不考虑功率.{0,6}误差/u.test(text)) return;
+  const instrument=/(?:功率计|功率表)(?:的)?(?:精度|准确度)等级(?:为|是|约为|:)?±?\d+(?:\.\d+)?%/u.exec(text);
+  if (!instrument) return;
+  const related=text.split(/[。;!?]|,(?=(?:速度|速率|计时|温度|电流表|电压表))/u)
+    .filter(clause=>/功率计|功率表|功率(?:的)?(?:绝对|相对)?误差/u.test(clause));
+  if (related.some(clause=>/量程|满度|满偏|示值的|读数的|真值的|相对(?:于)?(?:读数|示值|真值)|按(?:仪表)?(?:读数|示值|真值)|(?:误差|偏差).{0,12}\d(?:k|m)?W/u.test(clause))) return;
+  return {kind:"uncertain",
+    evidence:"功率计给出了百分数精度等级，但未识别到计算误差所用的基准。最小分度不能直接确定每个读数的误差上限",
+    correction:CHALLENGE_ACTIONS.precision};
+}
+
 // 只核对已有参考解的记号。题面验算、独立作答和难度判断均不使用这里的数值。
 function netProfit(s:string, solution:string): ReviewFinding | undefined {
   if (!/利润/u.test(s) || !/产量|生产/u.test(s) || !/固定(?:升级)?费/u.test(s)) return;
@@ -58,6 +73,6 @@ export function assumptionFindings(task:ReviewTask): readonly ReviewFinding[] {
   if (task.target?.difficulty!=="advanced" || task.item.type!=="short" || task.hasFigure ||
       task.item.image || hasSharedConditions(task) || stemReferencesFigure(task.item.title)) return [];
   const text=compact(task.item.title);
-  return [production(text), measuredPower(text), netProfit(text,task.item.explanation ?? "")]
+  return [production(text), measuredPower(text), powerPrecision(text), netProfit(text,task.item.explanation ?? "")]
     .filter((f):f is ReviewFinding=>f!==undefined);
 }
