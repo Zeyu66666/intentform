@@ -35,3 +35,26 @@ it("改变决定性条件后不笼统合并，排除动轴、插值、仪表误�
     frame+"电机有未知固定损耗。",frame+"设计补测实验。","如图，"+frame,
   ]) expect(visibleTaskPattern(title),title).toBeUndefined();
 });
+
+it("不等式和区间写法等价，题目中列出多个时段时每段都须由记录直接读出",()=>{
+  for (const window of ["1<x≤5","1\\leq x\\leq 5","1\\le x<5","1<=x<=5"]) {
+    expect(visibleTaskPattern(roots.replace("[1,5)",window))).toBe(visibleTaskPattern(roots));
+  }
+  const multi=flux+"另从 t=0 s 到 t=0.6 s 内平均感应电动势大小为多少？";
+  expect(visibleTaskPattern(multi)).toBe(visibleTaskPattern(flux));
+  expect(visibleTaskPattern(multi.replace("t=0.6 s","t=0.5 s"))).toBeUndefined();
+  expect(visibleTaskPattern(multi.replace("t=0 s","t=0.1 s"))).toBeUndefined();
+  expect(visibleTaskPattern(multi.replace("t=0 s","t=0 ms"))).toBeUndefined();
+});
+
+it("区分平面与法线的夹角、磁极靠近和移远，以及磁场和电流的不同设问",()=>{
+  const angle="单匝线圈面积为 S，匀强磁场中线圈平面与磁场方向成 60 度角。磁通量为多少？";
+  const pole="磁体的 S 极靠近闭合线圈，感应电流产生的磁场方向是？";
+  expect(visibleTaskPattern(angle)).toContain("夹角");
+  expect(visibleTaskPattern(pole)).toContain("磁极靠近");
+  for(const other of [angle.replace("平面","法线"),"仅部分在磁场内。"+angle,
+    pole.replace("靠近","先靠近再远离"),pole.replace("产生的磁场","的"),pole+"并求受力。",
+    pole.replace("磁场方向","磁场的变化规律"),"如图，"+pole]) {
+    expect(visibleTaskPattern(other),other).toBeUndefined();
+  }
+});
