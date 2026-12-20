@@ -38,3 +38,21 @@ it("并发请求轮换提示，后发先完成的卷不被旧请求覆盖，未�
   for(let i=0;i<128;i++) history(cookie("one"),String(i));
   expect(next().profile).toEqual([]);
 });
+
+it("设问按上卷的实际题号匹配，不保存或回传题面，隔离不同教师、过期和晚到旧卷",()=>{
+  let now=20000;
+  const history=createPaperHistory(secret,()=>now);
+  const next=(name="one")=>history(cookie(name),"测验")!;
+  const axis="抛物线 y=2(x-3)^2+1 的对称轴是（　）";
+  const titles=["无关题","抛物线 y=−3(x+8)²−4 的对称轴为？"];
+  const old=next(),newer=next();
+  newer.finish(["原题保密ABC","其他考点",axis]);
+  old.finish([axis]);
+  const b=next();
+  b.finish(titles);
+  expect(b.similar?.(titles)).toEqual([{number:2,previous:3,method:"从顶点式直接读出对称轴"}]);
+  expect(next("two").similar?.(titles)).toEqual([]);
+  expect(next().similar?.([axis])).toMatchObject([{number:1,previous:2}]);
+  now+=3600001;
+  expect(next().similar?.(titles)).toEqual([]);
+});

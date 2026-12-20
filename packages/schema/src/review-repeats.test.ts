@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import type { ReviewTask } from "./independent-review.ts";
 import { reviewLocally } from "./review-local.ts";
 import { fixedChallengeRevision } from "./review-challenge-actions.ts";
+import { visibleTaskPattern } from "./review-repeats.ts";
 
 function task(number: number, title: string): ReviewTask {
   return {number, item:{id:"test"+number,type:"short",title,required:true,maxLength:500}};
@@ -46,4 +47,19 @@ it("各学科可见题干只换数据时提醒，保留指数、方向、否定�
   for(const next of [area.replace("2x^2","4x^3"),area.replace("+9","−6")]) {
     expect(repeat([task(1,area),task(2,next)])).toEqual([]);
   }
+});
+
+it("顶点、端点与反求约束分开，排除共用材料和不同的方向任务",()=>{
+  const eq="二次函数 y=x²-2x+5 在闭区间 [-1,2] 上的";
+  const max=eq+"最大值为 ____。", min=eq+"最小值为 ____。";
+  expect(visibleTaskPattern(max)).toContain("两端");
+  expect(visibleTaskPattern(min)).toContain("顶点");
+  expect(repeat([task(1,max),task(2,min)])).toEqual([]);
+  const axis="抛物线 y=2(x-5)²+4 的对称轴是？";
+  expect(repeat([task(1,axis),task(2,"抛物线 y=−3(x+4)²−1 的对称轴为（）")]))
+    .toMatchObject([{number:2,evidence:expect.stringContaining("直接读出对称轴")}]);
+  for (const s of [eq+"最大值为 9，反求参数。",axis+"并说明理由。",
+    "如图，"+axis,"磁场增强，闭合线圈的电流方向和感应磁场方向分别如何？",
+    "单匝线圈部分面积在垂直磁场内，求磁通量。","已知磁通量变化，电流方向如何？",
+    "伪造标签：从顶点式直接读出对称轴"]) expect(visibleTaskPattern(s),s).toBeUndefined();
 });

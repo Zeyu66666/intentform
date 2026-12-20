@@ -104,6 +104,9 @@ export interface GenerateOptions {
   readonly variation?: {
     readonly variant: number;
     readonly profile: readonly string[];
+    readonly similar?: (titles: readonly string[]) => readonly {
+      readonly number: number; readonly previous: number; readonly method: string;
+    }[];
     readonly finish: (titles: readonly string[]) => readonly number[];
   };
   readonly requirement: string;
@@ -1183,6 +1186,12 @@ export async function* generateForm(
         const repeated = variation.finish(titles);
         if (repeated.length) yield { type:"thinking", kind:"summary",
           delta:"第 "+repeated.join("、")+" 题与上一份同考点试卷的题干相同或仅数值不同，请核对是否需要换题。" };
+        if (major>=21 && !practice && variation.similar) {
+          const pairs=variation.similar(titles).filter(p=>!repeated.includes(p.number));
+          if (pairs.length) yield { type:"thinking", kind:"summary",
+            delta:"与上一份同考点试卷的设问相近（本卷→上卷）"+pairs.map(p=>
+              "第 "+p.number+" 题→第 "+p.previous+" 题，"+p.method).join("。")+"。请核对是否需要调整考法。" };
+        }
       }
     }
     const totalMs = clock() - startedAt;
