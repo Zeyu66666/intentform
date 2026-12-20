@@ -44,6 +44,16 @@
 | [P135](./P135/summary.md) | 精简提示及同蓝图复验 | [v16 三批 CLI](./P135/raw-20261220-cli.jsonl) | `f200203`、`77db4b7`、`eaf944e`、`cbe0552`、`cd52062` |
 | [P136](./P136/summary.md) | 本地审题提醒与发布判分 | [教师校订数据](../evidence/eval/physics-v16-edited.json) | `2eae556`、`eaf944e`、`75581ca` |
 | [P137](./P137/summary.md) | 停止截断后多余的自动修复 | [离线截断测试](../../eval/generation-budget.test.mjs) | `977b6a8`、`4d01b62` |
+| [P138](./P138/summary.md) | 按题分配压轴构造 | [对话节选](./P138/raw-20261220-visible.md) · [复测标准](../evidence/eval/challenge-v17-criteria.md) | `9e1304d`、`3811695` |
+| [P139](./P139/summary.md) | 从物理题面复算解题捷径 | [物理旧题回归](../../eval/physics-budget.test.mjs) | `d71d500` |
+| [P140](./P140/summary.md) | 规划、独立复核与重点抽审 | [抽审顺序](../../web/src/panels/review-sample.ts) | `170b3f7`、`81230da` |
+| [P141](./P141/summary.md) | 用四次首稿核对质量和推理开销 | [四次 CLI 回执](./P141/raw-20261220-cli.jsonl) · [验算](../../eval/challenge-v17.test.mjs) | `3821b25`、`3811695` |
+| [P142](./P142/summary.md) | 校订专项卷和师生隔离 | [校订题发布测试](../../eval/challenge-publish.test.mjs) | `b5d47bb` |
+| [P143](./P143/summary.md) | 让换题保留具体修订要求 | [教师端回归](../../web/src/panels/PaperReview.test.ts) | `bf69697` |
+| [P144](./P144/summary.md) | 从首稿问题修正出题与换题 | [两科双档回放](../../eval/challenge-v17.test.mjs) | `ad74ea4` |
+| [P145](./P145/summary.md) | 识别被拆成小问的建模步骤 | [经营题反例](../../packages/schema/src/review-challenge.test.ts) · [浏览器摘要](../evidence/browser-20261220.json) | `e8502db`、`69acb43` |
+
+12 月 20 日 P138 至 P145 共用一次用户请求。Codex 直接实现，桌面端仅导出截至经营题反例复测的 17 条可见发言，未包含后续归档、工具输出或最终回复。P141 单独保存四次 CLI 测试夹具任务、回答、会话编号与用量，不含内部推理或凭据。没有 Claude Code 原始会话导出。[压轴专项复测](../evidence/eval/challenge-20261220.md)区分 v17 实测首稿、v18 离线回放和另行校订的交付题。
 
 12 月 20 日 P133 至 P137 由 Codex 直接实现并复核。[物理 A 复测](../evidence/eval/physics-budget-20261220.md)区分 CLI 实测、产品离线回放和交付校订。当前轮次仅归档至本机交卷检查的 16 条可见发言。
 
