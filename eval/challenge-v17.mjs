@@ -36,10 +36,10 @@ function gradeMath(questions) {
   return 6;
 }
 
-export async function replayChallenge(fixture, costMode="standard") {
+export async function replayChallenge(fixture, costMode="standard", version="generate.v17") {
   const {subject,profile,variant,before,after}=fixture;
   const {blueprint,requirement}=pilotPlans[subject];
-  const config={...resolveLlmRuntimeConfig("mock",{}),promptVersion:"generate.v17",costMode};
+  const config={...resolveLlmRuntimeConfig("mock",{}),promptVersion:version,costMode};
   const data=[...lines(before).slice(0,6),...lines(after)];
   const requests=[],events=[];
   const source={label:"live",async *stream({messages,maxTokens,reasoningEffort}){
@@ -67,12 +67,12 @@ export async function replayChallenge(fixture, costMode="standard") {
     const record=validateLine(c.reply.trim(),{kind:"quiz",compactExplanation:true,compactTitle:true});
     assert(record.ok);
     assert.deepEqual(record.node,questions[6+i]);
-    assert.equal(c.version,config.promptVersion);
+    assert.equal(c.version,"generate.v17");
     assert.equal(c.paper,fixture.paper);
     assert.deepEqual(requests[i+1].ids,c.ids);
     if(costMode==="standard") {
       assert.equal(requests[i+1].reasoningEffort,c.effort);
-      assert.equal(requests[i+1].prompt,c.prompt.slice(c.prompt.indexOf("\n\n")+2));
+      if(version===c.version) assert.equal(requests[i+1].prompt,c.prompt.slice(c.prompt.indexOf("\n\n")+2));
     }
   }
   return {requests,notes,questions,graded};

@@ -291,8 +291,9 @@ export function buildBatchMessages(options: BuildBatchMessagesOptions): readonly
     retryFeedback,
   } = options;
 
-  const v17 = promptMajor(promptVersion) >= 17;
-  const challenge = v17 ? advancedGuidance(blueprint, entries.map(e => e.spec), options.variant) : "";
+  const major = promptMajor(promptVersion);
+  const v17 = major >= 17;
+  const challenge = v17 ? advancedGuidance(blueprint, entries.map(e => e.spec), options.variant, major) : "";
   const ownedNumbers = new Set(entries.map((entry) => entry.spec.number));
   const kpMap = new Map(blueprint.knowledgePoints.map((kp) => [kp.id, kp.name] as const));
   const specsPayload = entries.map((entry) => ({

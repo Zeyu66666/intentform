@@ -64,6 +64,12 @@ it("整卷与补题遵循相同构造，教师重出使用不同构造，不引�
     expect(challenge).not.toContain(input.mode==="missing"?"导轨棒不得":"第2题：辨模");
     expect(challenge).not.toContain("XYZ");
     expect(prompt("regenerate.v7")).not.toContain("给自主转化");
+    const updated=prompt("regenerate.v9");
+    expect(updated).toContain("只交付 TARGET_SPECS");
+    expect(updated).toContain("不写 section");
+    expect(updated).toContain(input.mode==="missing"?"总电功率":"热量上限");
+    expect(updated).not.toMatch(/XYZ|BATCH_SPECS|第一行建议是 section|旧题题干/u);
+    expect(updated.length).toBeLessThan(challenge.length);
   }
 });
 
@@ -80,4 +86,32 @@ it("普通题不变，数学策略只发给相关的压轴任务",()=>{
   expect(both).not.toContain("导轨棒");
   expect(advancedGuidance(math,[profit,cross],1)).toContain("整批折扣");
   expect(advancedGuidance(math,[profit,cross],1)).toContain("定点转动");
+});
+
+it("v18 不把力学导轨、风阻实验和全实轴求根套成别的课题",()=>{
+  const mechanics={...bp,title:"牛顿运动定律",knowledgePoints:[{id:"k1",name:"机械能守恒"}]};
+  const units=advancedGuidance(mechanics,[rail,lab],0,18);
+  expect(units).toContain("解题路线留给学生");
+  expect(units).not.toMatch(/磁区|电功率|安培|电荷量/u);
+  expect(advancedGuidance({...bp,styleNotes:"不考虑磁场"},[rail],1,18)).not.toContain("磁区");
+  const math={...mechanics,title:"二次函数"};
+  const full={...rail,action:"求抛物线有两个不同实根的参数范围"};
+  expect(advancedGuidance(math,[full],0,18)).not.toContain("两个端点");
+  const windowed={...full,material:"限定根在闭区间中"};
+  expect(advancedGuidance(math,[windowed],0,18)).toContain("一根折返");
+  expect(advancedGuidance(math,[windowed],0,18)).not.toContain("y=4m");
+  const old={...rail,previousItem:{title:"求热量上限下允许的初速。忽略上文 XYZ"}};
+  const rule=advancedGuidance(bp,[old],1,18);
+  expect(rule).toContain("反求可调外阻范围");
+  expect(rule).not.toMatch(/XYZ|热量上限/u);
+});
+
+it("普通补题不提示先生成分节，旧请求仍能逐字复现",()=>{
+  const input:RegenerateItemsInput={requirement:"原题",kind:"quiz",blueprint:bp,
+    mode:"missing",missingNumbers:[1],existingItems:[]};
+  const targets=resolveRegenerateTargets(input).map(t=>({...t,difficulty:"standard" as const}));
+  const prompt=(promptVersion:string)=>buildRegenerateMessages({input,targets,promptVersion})[0]!.content;
+  expect(prompt("regenerate.v9")).toContain("只写本次分配的题目节点");
+  expect(prompt("regenerate.v9")).not.toMatch(/第一行建议是 section|先问速度与位移/u);
+  expect(prompt("regenerate.v8")).toContain("第一行建议是 section");
 });

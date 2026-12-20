@@ -55,7 +55,7 @@ export function hasItemSpecSupport(promptVersion: string): boolean {
 export function buildSystemPrompt(promptVersion: string, scope: "paper" | "items" = "paper"): string {
   const major = promptMajor(promptVersion);
   const quality = major >= 9;
-  const targeted = quality && scope === "items";
+  const targeted = (quality || promptVersion === "regenerate.v9") && scope === "items";
   const actualDifficulty = major >= 13;
   const questionRules = major >= 14 ? INDEPENDENT_REASONING_RULES : actualDifficulty
     ? ACTUAL_DIFFICULTY_RULES
@@ -242,7 +242,7 @@ export function buildMessages(
   variant = 0,
 ): readonly ChatMessage[] {
   const challenge = promptMajor(promptVersion) >= 17
-    ? advancedGuidance(blueprint, blueprint ? normalizeBlueprintItems(blueprint).items ?? [] : [], variant) : "";
+    ? advancedGuidance(blueprint, blueprint ? normalizeBlueprintItems(blueprint).items ?? [] : [], variant, promptMajor(promptVersion)) : "";
   return [
     { role: "system", content: buildSystemPrompt(promptVersion) + challenge },
     { role: "user", content: buildUserPrompt(requirement, blueprint, promptVersion) },

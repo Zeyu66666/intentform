@@ -95,3 +95,31 @@ it("实验题逐档均可拟合，公共截距差给出下界，直接代回四�
   predicted.forEach((w,i)=>expect(Math.abs(w-p[i])).toBeCloseTo(lower));
   expect(q.explanation).toContain("40/3");
 });
+
+it("v18 用 v17 首稿离线复放，两档均按题限定材料，保留客观题、预算与落位",async()=>{
+  for(const f of fixtures) {
+    for(const mode of ["quick","standard"]) {
+      const old=await replayChallenge(f,mode);
+      const {requests,questions,notes,graded}=await replayChallenge(f,mode,"generate.v18");
+      expect(questions).toEqual(old.questions);
+      expect(notes).toEqual(old.notes);
+      expect(graded).toBe(6);
+      expect(requests.map(r=>r.maxTokens)).toEqual(mode==="quick"?[6144,8192,8192]:[8192,12288,12288]);
+      expect(requests.map(r=>r.reasoningEffort)).toEqual(["low","low","low"]);
+      expect(requests[0].prompt).toBe(old.requests[0].prompt.replace("generate.v17","generate.v18"));
+      const size=rs=>rs.reduce((n,r)=>n+r.prompt.length,0);
+      expect(size(requests)).toBeLessThanOrEqual(size(old.requests));
+      const [,a,b]=requests.map(r=>r.prompt.split("<<<REQUIREMENT")[0]);
+      if(f.subject==="math") {
+        expect(a).toMatch(/供应充足.*利润通式.*整数并列/u);
+        expect(b).toContain("一根折返");
+        expect(a+b).not.toMatch(/y=4m|总电功率|磁区/u);
+      } else {
+        expect(a).toContain("热量上限");
+        expect(a).not.toContain("总电功率");
+        expect(b).toMatch(/线速度.*总电功率.*最小误差界.*证可达/u);
+        expect(a+b).not.toMatch(/利润通式|一根折返/u);
+      }
+    }
+  }
+});
