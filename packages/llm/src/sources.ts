@@ -47,6 +47,7 @@ export interface MetaDelta {
 export type SourceDelta = ContentDelta | UsageDelta | MetaDelta;
 
 export interface StreamInput {
+  readonly maxTokens?: number;
   readonly disableThinking?: boolean;
   readonly reasoningEffort?: LlmRuntimeConfig["reasoningEffort"];
   readonly requirement: string;
@@ -149,6 +150,7 @@ export function createLiveSource(
       const streamOptions = input.signal === undefined ? {} : { signal: input.signal };
       for await (const event of streamChatCompletion({
         ...providerConfig,
+        maxTokens: Math.min(input.maxTokens ?? config.maxTokens, config.maxTokens),
         reasoningEffort: input.reasoningEffort ?? config.reasoningEffort,
         ...(input.disableThinking ? { disableThinking: true } : {}),
       }, messages, streamOptions)) {

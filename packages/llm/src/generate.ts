@@ -63,6 +63,7 @@ import {
 import type { Clock, DeltaSource } from "./sources.ts";
 import type { TokenUsage } from "./provider.ts";
 import { runPublishGate } from "./publish-gate.ts";
+import { batchBudget, groupBudgetBatches, usesBatchBudget } from "./generation-budget.ts";
 import { optimizeBatches } from "./cost-batches.ts";
 import { batchPolicy, requiresFullReasoning } from "./generation-policy.ts";
 import { normalizeTokenUsage, summarizeUsage } from "./usage.ts";
@@ -417,9 +418,12 @@ export async function* generateForm(
   const protect = v14 && requiresFullReasoning(requirement + "\n" + (options.blueprint?.styleNotes ?? ""));
   const allLow = v14 && basePlan?.batches.every(({entries}) =>
     batchPolicy(deps.config, entries, 1, false, true).reducedBatch);
-  const parallelPlan = basePlan && major >= 13 && !allLow
+  const budgeted = v14 && major >= 15 && !protect && usesBatchBudget(deps.config);
+  const optimized = basePlan && major >= 13 && !allLow
     ? optimizeBatches(basePlan, deps.config)
     : basePlan;
+  const parallelPlan = budgeted && basePlan && optimized
+    ? groupBudgetBatches(basePlan, optimized, deps.config) : optimized;
   const callLimit=parallelPlan ? deps.config.generationCallLimit : undefined;
   const outOfBudget=()=>callLimit!==undefined && usageCalls.length>=callLimit;
   const parallelBatchFailures: { readonly batchIndex: number; readonly error: unknown }[] = [];
@@ -576,6 +580,7 @@ export async function* generateForm(
           if (outOfBudget()) break;
           const policy = batchPolicy(protect ? { ...deps.config, costMode: "full" } : deps.config,
             remaining, attempt, lengthLimited, v14);
+          const budget = budgeted ? batchBudget(deps.config, remaining, attempt, lengthLimited) : undefined;
           const batchMessages = buildBatchMessages({
             requirement,
             blueprint: parallelPlan.blueprint,
@@ -645,6 +650,7 @@ export async function* generateForm(
               ...streamInput,
               reasoningEffort: policy.reasoningEffort,
               ...(policy.disableThinking ? { disableThinking: true } : {}),
+              ...budget,
               messages: instruction ? batchMessages.map(message=>message.role==="system"
                 ? {...message,content:message.content+"\n"+instruction} : message) : batchMessages,
               signal: batchController.signal,
@@ -687,6 +693,15 @@ export async function* generateForm(
             const stillMissing = batch.entries.filter((entry) => !filledSlots.has(entry.slotIndex));
             if (!outOfBudget() && attempt === 1 && stillMissing.length > 0 && !batchController.signal.aborted) {
               lengthLimited = attemptError instanceof LlmError && attemptError.detail?.includes("finish_reason=length") === true;
+              if (lengthLimited && budget && filledSlots.size === 0) {
+                // 该批预算已耗尽。保留错误反馈，但不能再经公共修复链隐式发起付费请求。
+                for (const failure of lastFailureBySlot.values()) queue.push(fieldErrorEvent(failure));
+                lastFailureBySlot.clear();
+                queue.push({ type: "thinking", kind: "summary",
+                  delta: "第 " + String(batch.batchIndex + 1) + " 批已用完输出预算且未得到完整题目，停止自动重试，可单独补题。" });
+                parallelBatchFailures.push({ batchIndex: batch.batchIndex, error: attemptError });
+                break;
+              }
               const reason = lengthLimited ? "模型达到长度上限，请缩短推导，保留关键检验与完整评分点" : "请求中断";
               retryFeedback = `上一轮请求中断（${reason}），请仅补齐：${stillMissing.map((entry) => `第 ${String(entry.spec.number)} 题→${entry.recommendedId}`).join("、")}`;
               queue.push({
@@ -774,17 +789,20 @@ export async function* generateForm(
       try {
         // 短卷只有在逐题规格齐全且全批安全时调整，未绑定题号不点名压缩。
         const bp = options.blueprint;
-        const single = v14 && !protect && bp?.items && bp.items.length === bp.totalCount
-          ? batchPolicy(deps.config, bp.items.map((spec, i) => ({ spec, slotIndex: i,
+        const entries = v14 && !protect && bp?.items && bp.items.length === bp.totalCount
+          ? bp.items.map((spec, i) => ({ spec, slotIndex: i,
             sectionTitle: bp.sections[spec.section - 1]?.title ?? "", recommendedId: String(spec.number),
-          })), 1, false, true) : undefined;
+          })) : undefined;
+        const single = entries ? batchPolicy(deps.config, entries, 1, false, true) : undefined;
+        const budget = budgeted && entries ? batchBudget(deps.config, entries, 1) : undefined;
         const instruction = [single?.reducedBatch ? single.instruction : "", diversity].filter(Boolean).join("\n");
-        const request = instruction ? {
+        const request = instruction || budget ? {
           ...streamInput,
           ...(single?.reducedBatch ? { reasoningEffort: single.reasoningEffort } : {}),
           ...(single?.disableThinking ? { disableThinking: true } : {}),
+          ...budget,
           messages: buildMessages(requirement, deps.config.promptVersion, bp).map(message =>
-            message.role === "system" ? { ...message, content: message.content + "\n" + instruction } : message),
+            instruction && message.role === "system" ? { ...message, content: message.content + "\n" + instruction } : message),
         } : streamInput;
         for await (const delta of source.stream(request)) {
           if (delta.kind === "meta") {
@@ -849,7 +867,11 @@ export async function* generateForm(
 
     if (failures.length > 0) {
       yield { type: "phase", phase: "repair", ts: clock() };
-      const repair = deps.repair ?? defaultRepairFor({ ...deps.config, promptVersion: effectiveVersion });
+      const repair = deps.repair ?? defaultRepairFor({
+        ...deps.config, promptVersion: effectiveVersion,
+        ...(budgeted && parallelPlan && failures.length <= 2
+          ? { maxTokens: Math.min(deps.config.maxTokens, 4096), reasoningEffort: "low" as const } : {}),
+      });
       let pending = failures.slice();
       for (const round of [1, 2] as const) {
         if (pending.length === 0 || outOfBudget()) break;
