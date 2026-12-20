@@ -1,5 +1,6 @@
 type PaperTag =
-  | "区间端点筛两根" | "固定轴参数平移" | "经营整数最优" | "单匝垂直磁通" | "磁铁靠近" | "恒速纯平方律" | "线性摩擦复合模型";
+  | "区间端点筛两根" | "固定轴参数平移" | "经营整数最优" | "单匝垂直磁通" | "磁铁靠近" | "恒速纯平方律" | "线性摩擦复合模型"
+  | "转盘空载对照" | "双棒追及";
 
 interface TagRule { readonly tag: PaperTag; readonly detects: (normalized: string) => boolean; }
 
@@ -57,6 +58,14 @@ const RULES: readonly TagRule[] = [
       /靠近|移近|接近|趋近|插入|挪近|落向|向[^。？?]{0,12}(?:线圈|圆环|金属环|线框|回路)[^。？?]{0,8}(?:运动|移动)/u.test(s) &&
       /线圈|圆环|金属环|导线环|线框|闭合回路/u.test(s),
   },
+  { tag: "转盘空载对照", detects: (s) =>
+      /铜盘|铝盘|金属盘|导体盘|圆盘|转盘/u.test(s) && /功率/u.test(s) &&
+      /磁铁|磁极|磁场|电磁阻尼/u.test(s) && /空载|移去|移除|撤去|取下|无磁|关闭磁场|p_?0/u.test(s),
+  },
+  { tag: "双棒追及", detects: (s) =>
+      /导轨/u.test(s) && /[两双二2](?:根|个)?(?:相同|不同|细直|金属|导体|的){0,6}[棒杆]/u.test(s) &&
+      /相碰|追上|追及|间距最小|碰撞|相对速度/u.test(s),
+  },
   { tag: "恒速纯平方律", detects: (s) =>
       !/另有|还受|叠加|一次项|截距|共同作用/u.test(s) &&
       /匀速|恒速|恒定速度|恒定速率|速度不变|速率不变|保持[^。？?]{0,8}(?:匀速|恒速|速度|速率)/u.test(s) &&
@@ -82,6 +91,8 @@ const ADVICE: Readonly<Record<PaperTag, string>> = {
   "磁铁靠近": "改为磁铁移远、侧移或线圈运动，比较受力与方向。",
   "恒速纯平方律": "尝试复合损耗或有效区间，不能由单个比值直接判定。",
   "线性摩擦复合模型": "尝试分段记录或边界失效，需要辨别而非直接拟合。",
+  "转盘空载对照": "避开转盘和空载相减，改用不同控制条件检验两个初看都成立的模型。",
+  "双棒追及": "改变运动约束或临界判据，避免再求双棒相碰距离。",
 };
 
 const HEADERS = [
@@ -107,10 +118,14 @@ export function paperProfile(titles: readonly string[]): string[] {
   return RULES.filter((rule) => normalized.some((title) => rule.detects(title))).map((rule) => rule.tag);
 }
 
-export function diversityInstruction(profile: readonly string[], variant: number): string {
+export function diversityInstruction(profile: readonly string[], variant: number, extended = true): string {
   const safeVariant = Number.isFinite(variant) ? Math.trunc(variant) : 0;
   const header = HEADERS[positiveModulo(safeVariant, HEADERS.length)] ?? HEADERS[0];
   const present = new Set(profile);
+  if (!extended) {
+    present.delete("转盘空载对照");
+    present.delete("双棒追及");
+  }
   const tags = RULES.map((rule) => rule.tag).filter((tag) => present.has(tag));
   if (tags.length === 0) {
     return EMPTY_HINTS[positiveModulo(safeVariant, EMPTY_HINTS.length)] ?? EMPTY_HINTS[0];

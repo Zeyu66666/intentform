@@ -414,7 +414,7 @@ export async function* generateForm(
   const v14 = major >= 14 && source.label === "live" && kind === "quiz";
   const variation = v14 ? options.variation : undefined;
   const diversity = variation && (variation.variant > 0 || variation.profile.length)
-    ? diversityInstruction(variation.profile, variation.variant) : "";
+    ? diversityInstruction(variation.profile, variation.variant, major >= 16) : "";
   const protect = v14 && requiresFullReasoning(requirement + "\n" + (options.blueprint?.styleNotes ?? ""));
   const allLow = v14 && basePlan?.batches.every(({entries}) =>
     batchPolicy(deps.config, entries, 1, false, true).reducedBatch);
@@ -582,6 +582,7 @@ export async function* generateForm(
             remaining, attempt, lengthLimited, v14);
           const budget = budgeted ? batchBudget(deps.config, remaining, attempt, lengthLimited) : undefined;
           const batchMessages = buildBatchMessages({
+            compactPrompt: major >= 16 && budget !== undefined,
             requirement,
             blueprint: parallelPlan.blueprint,
             entries: remaining,

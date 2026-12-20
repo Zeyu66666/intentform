@@ -14,6 +14,7 @@ import type { BlueprintItemSpec, FormBlueprint, FormItem, FormKind } from "@inte
 
 type SectionNode = Extract<FormItem, { readonly type: "section" }>;
 
+import { buildBudgetPrompt } from "./budget-prompt.ts";
 import { asRecord, tryParseJson } from "./json.ts";
 import {
   buildSystemPrompt,
@@ -258,6 +259,7 @@ function buildRetryGuidanceLines(
 }
 
 export interface BuildBatchMessagesOptions {
+  readonly compactPrompt?: boolean;
   readonly requirement: string;
   readonly blueprint: FormBlueprint;
   readonly entries: readonly PlannedBatchItem[];
@@ -359,7 +361,9 @@ export function buildBatchMessages(options: BuildBatchMessagesOptions): readonly
   }
 
   return [
-    { role: "system", content: buildSystemPrompt(promptVersion, "items") },
+    { role: "system", content: options.compactPrompt
+      ? buildBudgetPrompt(entries.map(e => e.spec.type), promptVersion)
+      : buildSystemPrompt(promptVersion, "items") },
     { role: "user", content: userLines.join("\n") },
   ];
 }
