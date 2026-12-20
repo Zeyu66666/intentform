@@ -365,7 +365,7 @@ export async function* generateForm(
         },
       };
     }
-    const outcome = validateLine(raw, { seenIds, kind, compactExplanation: promptMajor(effectiveVersion) >= 14 });
+    const outcome = validateLine(raw, { seenIds, kind, compactExplanation: promptMajor(effectiveVersion) >= 14, compactTitle: promptMajor(effectiveVersion) >= 16 });
     if (outcome.ok) {
       // live / record / replay / mock 四模式执行完全一致的自洽规则，杜绝 record 与 replay 结果分叉（#3）。
       const reconciled = reconcileGeneratedItemConsistency(outcome.node, kind, effectiveVersion);
@@ -513,7 +513,7 @@ export async function* generateForm(
             },
           };
         }
-        const outcome = validateLine(raw, { seenIds, kind, compactExplanation: promptMajor(effectiveVersion) >= 14 });
+        const outcome = validateLine(raw, { seenIds, kind, compactExplanation: promptMajor(effectiveVersion) >= 14, compactTitle: promptMajor(effectiveVersion) >= 16 });
         if (!outcome.ok) {
           return {
             kind: "rejected",
@@ -686,7 +686,7 @@ export async function* generateForm(
             // 流可能在完整 JSON 的末尾、下一次换行前断开。只处理已闭合的对象，
             // 半行不可送入修复环，更不能在槽位上盖过已接收的题。
             for (const tail of batchSplitter.flush()) {
-              if (tail.trimEnd().endsWith("}") && validateLine(tail, { kind, compactExplanation: major >= 14 }).ok) {
+              if (tail.trimEnd().endsWith("}") && validateLine(tail, { kind, compactExplanation: major >= 14, compactTitle: major >= 16 }).ok) {
                 handleRawLine(tail, Math.max(0, clock() - startedAt));
               }
             }
@@ -906,7 +906,7 @@ export async function* generateForm(
           const replacement = fields.length < LIMITS.fieldsMax ? candidates.get(failure.id) : undefined;
           candidates.delete(failure.id);
           const replacementOutcome =
-            replacement === undefined ? undefined : validateLine(replacement, { seenIds, kind, compactExplanation: promptMajor(effectiveVersion) >= 14 });
+            replacement === undefined ? undefined : validateLine(replacement, { seenIds, kind, compactExplanation: promptMajor(effectiveVersion) >= 14, compactTitle: promptMajor(effectiveVersion) >= 16 });
           const replacementReconciled =
             replacementOutcome !== undefined && replacementOutcome.ok
               ? reconcileGeneratedItemConsistency(replacementOutcome.node, kind, effectiveVersion)

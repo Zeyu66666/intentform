@@ -366,7 +366,7 @@ export async function regenerateItems(
       const target = targets[routed.targetIndex];
       if (target === undefined) return;
 
-      const validated = validateLine(routed.raw, { seenIds: occupiedIds, kind: input.kind, compactExplanation: major >= 14 });
+      const validated = validateLine(routed.raw, { seenIds: occupiedIds, kind: input.kind, compactExplanation: major >= 14, compactTitle: major >= 16 });
       if (!validated.ok) {
         errors.push(`目标 ${target.id} 校验失败（${validated.codes.join("/")}: ${validated.detail}）`);
         return;
@@ -448,7 +448,7 @@ export async function regenerateItems(
         throw error;
       }
       for (const tail of splitter.flush()) {
-        if (tail.trimEnd().endsWith("}") && validateLine(tail, { kind: input.kind, compactExplanation: major >= 14 }).ok) acceptStreamLine(tail);
+        if (tail.trimEnd().endsWith("}") && validateLine(tail, { kind: input.kind, compactExplanation: major >= 14, compactTitle: major >= 16 }).ok) acceptStreamLine(tail);
       }
       lastError = error;
       errors.push(error instanceof Error ? error.message : String(error));

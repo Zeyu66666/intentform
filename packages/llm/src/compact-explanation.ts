@@ -13,7 +13,7 @@ const EXPLAINED_QUESTION_TYPES: ReadonlySet<string> = new Set([
 const CJK_EDGE = /[\p{Script=Han}\u3000-\u303f\uff00-\uffef]/u;
 const UNIT_SPACE = /(?<=[\d})])\\ (?=\\mathrm\{)/gu;
 
-interface ExplanationSpan {
+interface DisplaySpan {
   readonly start: number;
   readonly end: number;
 }
@@ -33,7 +33,8 @@ function compactBoundary(segment: string, afterMath: boolean, beforeMath: boolea
   return result;
 }
 
-function compactLayout(text: string): string {
+function compactLayout(text: string, title = false): string {
+  const prose = (s: string) => title ? s.replace(/(?<=[。：；！？])\n{2,}(?=[\p{Script=Han}$]|$)/gu, "\n") : s;
   const formula = /(?<!\\)\$\$([\s\S]+?)(?<!\\)\$\$|(?<!\\)\$([^$\n]+?)(?<!\\)\$/gu;
   let output = "";
   let last = 0;
@@ -41,11 +42,11 @@ function compactLayout(text: string): string {
     const displayBody = match[1];
     const delimiter = displayBody === undefined ? "$" : "$$";
     const body = displayBody ?? match[2] ?? "";
-    output += compactBoundary(text.slice(last, match.index), last > 0, true);
-    output += delimiter + body.replace(UNIT_SPACE, "") + delimiter;
+    output += compactBoundary(prose(text.slice(last, match.index)), last > 0, true);
+    output += delimiter + (title ? body : body.replace(UNIT_SPACE, "")) + delimiter;
     last = match.index + match[0].length;
   }
-  return output + compactBoundary(text.slice(last), last > 0, false);
+  return output + compactBoundary(prose(text.slice(last)), last > 0, false);
 }
 
 function skipJsonString(raw: string, start: number): number {
@@ -65,16 +66,16 @@ function skipJsonWhitespace(raw: string, start: number): number {
   return index;
 }
 
-function findExplanationSpan(raw: string): ExplanationSpan | undefined {
+function findDisplaySpan(raw: string, field: "title" | "explanation"): DisplaySpan | undefined {
   let depth = 0;
-  let found: ExplanationSpan | undefined;
+  let found: DisplaySpan | undefined;
   for (let index = 0; index < raw.length; ) {
     const char = raw.charAt(index);
     if (char === '"') {
       const end = skipJsonString(raw, index);
       if (depth === 1) {
         const colon = skipJsonWhitespace(raw, end);
-        if (raw.charAt(colon) === ":" && JSON.parse(raw.slice(index, end)) === "explanation") {
+        if (raw.charAt(colon) === ":" && JSON.parse(raw.slice(index, end)) === field) {
           if (found !== undefined) return undefined;
           const valueStart = skipJsonWhitespace(raw, colon + 1);
           if (raw.charAt(valueStart) !== '"') return undefined;
@@ -108,7 +109,24 @@ export function compactExplanationLine(raw: string): string {
   const compacted = compactLayout(explanation);
   if (compacted === explanation || checkLatex(compacted) !== null) return raw;
   if (normalizeDisplayText(compacted).length > LIMITS.explanationMax) return raw;
-  const span = findExplanationSpan(raw);
+  const span = findDisplaySpan(raw, "explanation");
   if (span === undefined || JSON.parse(raw.slice(span.start, span.end)) !== explanation) return raw;
+  return raw.slice(0, span.start) + JSON.stringify(compacted) + raw.slice(span.end);
+}
+
+// 超长中文简答题只清理正文与公式间的空白及段间多余空行。公式、数字、换行分隔的表格均保留。
+export function compactQuizTitleLine(raw: string): string {
+  const parsed = tryParseJson(raw);
+  const record = parsed.ok ? asRecord(parsed.value) : undefined;
+  if (record?.["type"] !== "short") return raw;
+  const title = record["title"];
+  if (typeof title !== "string" || normalizeDisplayText(title).length <= LIMITS.titleMax ||
+    !/\p{Script=Han}/u.test(title) || !title.includes("$") ||
+    /代码|空格|空行|缩进|排版|格式化|诗歌|\x60|____|\t/u.test(title) || checkLatex(title) !== null) return raw;
+  const compacted = compactLayout(title, true);
+  if (compacted === title || normalizeDisplayText(compacted).length > LIMITS.titleMax ||
+    checkLatex(compacted) !== null) return raw;
+  const span = findDisplaySpan(raw, "title");
+  if (!span || JSON.parse(raw.slice(span.start, span.end)) !== title) return raw;
   return raw.slice(0, span.start) + JSON.stringify(compacted) + raw.slice(span.end);
 }
