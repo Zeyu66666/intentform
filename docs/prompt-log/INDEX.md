@@ -52,6 +52,12 @@
 | [P143](./P143/summary.md) | 让换题保留具体修订要求 | [教师端回归](../../web/src/panels/PaperReview.test.ts) | `bf69697` |
 | [P144](./P144/summary.md) | 从首稿问题修正出题与换题 | [两科双档回放](../../eval/challenge-v17.test.mjs) | `ad74ea4` |
 | [P145](./P145/summary.md) | 识别被拆成小问的建模步骤 | [经营题反例](../../packages/schema/src/review-challenge.test.ts) · [浏览器摘要](../evidence/browser-20261220.json) | `e8502db`、`69acb43` |
+| [P146](./P146/summary.md) | 官方 API 在线规划、整卷与费用 | [可见对话](./P146/raw-20261220-visible.md) · [请求复核](../../eval/live-v18.mjs) | `f2b1db1`、`b48fbd2` |
+| [P147](./P147/summary.md) | 限定压轴证明范围和实验模型 | [实测蓝图离线重组](../../eval/live-v19.test.mjs) | `68f06d5` |
+| [P148](./P148/summary.md) | 校订试卷和两卷判分 | [发布测试](../../eval/live-publish.test.mjs) · [校订卷](../evidence/eval/live-v18-edited.json) | `2fe2e07` |
+| [P149](./P149/summary.md) | 匀速功率辨模捷径 | [本地检查](../../packages/schema/src/review-challenge.ts) · [浏览器复验](../evidence/browser-v19-20261220.json) | `9c449ad`、`980e9d7` |
+
+12 月 20 日 P146 至 P149 共用本次实卷请求和继续指令。桌面端导出截至本地审题漏报复测前的 18 条可见发言。没有 Claude Code 原始会话导出。[官方实卷报告](../evidence/eval/live-20261220.md)区分 v18 在线用量、v19 离线重组和校订交付。账户信息与预留上限仅在本地核对。
 
 12 月 20 日 P138 至 P145 共用一次用户请求。Codex 直接实现，桌面端仅导出截至经营题反例复测的 17 条可见发言，未包含后续归档、工具输出或最终回复。P141 单独保存四次 CLI 测试夹具任务、回答、会话编号与用量，不含内部推理或凭据。没有 Claude Code 原始会话导出。[压轴专项复测](../evidence/eval/challenge-20261220.md)区分 v17 实测首稿、v18 离线回放和另行校订的交付题。
 
