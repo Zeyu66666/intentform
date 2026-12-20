@@ -1,3 +1,5 @@
+import type { BlueprintItemSpec } from "@intentform/schema";
+
 type PaperTag =
   | "区间端点筛两根" | "固定轴参数平移" | "经营整数最优" | "单匝垂直磁通" | "磁铁靠近" | "恒速纯平方律" | "线性摩擦复合模型"
   | "转盘空载对照" | "双棒追及";
@@ -116,6 +118,25 @@ function positiveModulo(value: number, divisor: number): number {
 export function paperProfile(titles: readonly string[]): string[] {
   const normalized = titles.map(normalizeTitle);
   return RULES.filter((rule) => normalized.some((title) => rule.detects(title))).map((rule) => rule.tag);
+}
+
+const TOPICS: Readonly<Record<PaperTag,RegExp>> = {
+  "区间端点筛两根":/交点|数根|零点/u,
+  "固定轴参数平移":/对称轴|平移|交点|抛物线/u,
+  "经营整数最优":/利润|经营|进货|定价/u,
+  "单匝垂直磁通":/磁通量/u,
+  "磁铁靠近":/磁铁|磁体|磁极/u,
+  "恒速纯平方律":/功率|辨模/u,
+  "线性摩擦复合模型":/功率|辨模/u,
+  "转盘空载对照":/功率|辨模/u,
+  "双棒追及":/导轨|导体棒|金属棒/u,
+};
+
+// 只传与本批有关的既有标签。避免把上一卷的经验建议和本卷指定的设问同时当成硬要求。
+export function previousTopics(profile: readonly string[], targets: readonly BlueprintItemSpec[]): string {
+  const tags=RULES.map(r=>r.tag).filter(tag=>profile.includes(tag) &&
+    targets.some(t=>TOPICS[tag].test([t.action,t.material].join(" "))));
+  return tags.length ? "上卷涉及"+tags.join("、")+"。保留规定动作，改换证据或关键约束，不只换数字。" : "";
 }
 
 export function diversityInstruction(profile: readonly string[], variant: number, extended = true): string {

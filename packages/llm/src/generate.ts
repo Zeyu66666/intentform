@@ -51,7 +51,8 @@ import {
   noopRepairHook,
 } from "./repair.ts";
 import type { FailedLine, RepairHook } from "./repair.ts";
-import { diversityInstruction } from "./paper-diversity.ts";
+import { diversityInstruction, previousTopics } from "./paper-diversity.ts";
+import { repeatedPractice } from "./item-variety.ts";
 import { buildMessages, promptMajor } from "./prompt.ts";
 import { replayKey } from "./replay-key.ts";
 import {
@@ -413,8 +414,12 @@ export async function* generateForm(
   const major = promptMajor(deps.config.promptVersion);
   const v14 = major >= 14 && source.label === "live" && kind === "quiz";
   const variation = v14 ? options.variation : undefined;
-  const diversity = variation && (variation.variant > 0 || variation.profile.length)
-    ? diversityInstruction(variation.profile, variation.variant, major >= 16) : "";
+  const practice = major>=21 && repeatedPractice(options.blueprint,requirement);
+  const diversity = (targets?: readonly BlueprintItemSpec[]) => {
+    if (practice || !variation || (!variation.variant && !variation.profile.length)) return "";
+    if (major>=21 && targets?.length) return previousTopics(variation.profile,targets);
+    return diversityInstruction(variation.profile,variation.variant,major>=16);
+  };
   const paperText = requirement + "\n" + (options.blueprint?.styleNotes ?? "");
   const protect = v14 && requiresFullReasoning(paperText);
   const scoped = protect && major >= 19 && basePlan !== null && usesBatchBudget(deps.config) &&
@@ -599,7 +604,7 @@ export async function* generateForm(
             ...(producedTitles.length === 0 ? {} : { existingTitles: producedTitles }),
             ...(retryFeedback === undefined ? {} : { retryFeedback }),
           });
-          const instruction = [policy.instruction, diversity].filter(Boolean).join("\n");
+          const instruction = [policy.instruction, diversity(remaining.map(e=>e.spec))].filter(Boolean).join("\n");
           const batchSplitter = new LineSplitter();
           const attemptIssues: string[] = [];
 
@@ -809,8 +814,8 @@ export async function* generateForm(
           })) : undefined;
         const single = entries ? batchPolicy(deps.config, entries, 1, false, true) : undefined;
         const budget = budgeted && entries ? batchBudget(deps.config, entries, 1) : undefined;
-        const instruction = [single?.reducedBatch ? single.instruction : "", diversity].filter(Boolean).join("\n");
-        const request = instruction || budget ? {
+        const instruction = [single?.reducedBatch ? single.instruction : "", diversity(bp?.items)].filter(Boolean).join("\n");
+        const request = instruction || budget || (major>=21 && variation?.variant) ? {
           ...streamInput,
           ...(single?.reducedBatch ? { reasoningEffort: single.reasoningEffort } : {}),
           ...(single?.disableThinking ? { disableThinking: true } : {}),

@@ -20,6 +20,7 @@ import {
 
 import { FORMAT_AWARE_RULES, CHECKED_QUESTION_RULES, QUESTION_QUALITY_RULES, TARGETED_GENERATION_RULES, SHORTEST_PATH_RULES, ACTUAL_DIFFICULTY_RULES, INDEPENDENT_REASONING_RULES } from "./question-quality.ts";
 import { advancedGuidance } from "./advanced-design.ts";
+import { itemVariety } from "./item-variety.ts";
 import { DEFAULT_PROMPT_VERSION } from "./config.ts";
 import type { ChatMessage } from "./provider.ts";
 import { normalizeBlueprintItems } from "./replay-key.ts";
@@ -53,7 +54,7 @@ export function hasItemSpecSupport(promptVersion: string): boolean {
  * 模型对末尾样例的服从度最高，而样例本身必须是合法 NDJSON（多一个逗号就整份失效）。
  */
 export function buildSystemPrompt(promptVersion: string, scope: "paper" | "items" = "paper"): string {
-  const major = promptVersion === "regenerate.v11" ? 20 : promptMajor(promptVersion);
+  const major = promptVersion === "regenerate.v12" ? 21 : promptVersion === "regenerate.v11" ? 20 : promptMajor(promptVersion);
   const quality = major >= 9;
   const targeted = (quality || promptVersion === "regenerate.v9" || promptVersion === "regenerate.v10") && scope === "items";
   const actualDifficulty = major >= 13;
@@ -241,10 +242,12 @@ export function buildMessages(
   blueprint?: FormBlueprint,
   variant = 0,
 ): readonly ChatMessage[] {
-  const challenge = promptMajor(promptVersion) >= 17
-    ? advancedGuidance(blueprint, blueprint ? normalizeBlueprintItems(blueprint).items ?? [] : [], variant, promptMajor(promptVersion)) : "";
+  const major = promptMajor(promptVersion);
+  const targets = blueprint ? normalizeBlueprintItems(blueprint).items ?? [] : [];
+  const challenge = major >= 17 ? advancedGuidance(blueprint, targets, variant, major) : "";
+  const variety = major >= 21 && blueprint ? itemVariety(blueprint,targets,variant,requirement) : "";
   return [
-    { role: "system", content: buildSystemPrompt(promptVersion) + challenge },
+    { role: "system", content: buildSystemPrompt(promptVersion) + challenge + variety },
     { role: "user", content: buildUserPrompt(requirement, blueprint, promptVersion) },
   ];
 }

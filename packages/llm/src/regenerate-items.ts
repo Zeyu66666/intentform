@@ -19,6 +19,7 @@ export { mockRegenerateTarget } from "./regenerate-mock.ts";
 
 import { buildBudgetPrompt } from "./budget-prompt.ts";
 import { advancedGuidance } from "./advanced-design.ts";
+import { itemVariety } from "./item-variety.ts";
 import type { LlmRuntimeConfig } from "./config.ts";
 import { LlmError } from "./errors.ts";
 import { reconcileGeneratedItemConsistency } from "./generate.ts";
@@ -40,7 +41,7 @@ import {
 } from "./provider.ts";
 import { validateLine } from "./validate-line.ts";
 
-export const REGENERATE_ITEMS_PROMPT_VERSION = "regenerate.v11";
+export const REGENERATE_ITEMS_PROMPT_VERSION = "regenerate.v12";
 
 export interface RegenerateItemsDeps {
   readonly config: LlmRuntimeConfig;
@@ -62,11 +63,14 @@ export function buildRegenerateMessages(options: {
   readonly retryFeedback?: string;
 }): readonly ChatMessage[] {
   const { input, targets, promptVersion, retryFeedback } = options;
-  const designVersion = promptVersion === REGENERATE_ITEMS_PROMPT_VERSION ? 20 :
+  const designVersion = promptVersion === REGENERATE_ITEMS_PROMPT_VERSION ? 21 :
+    promptVersion === "regenerate.v11" ? 20 :
     promptVersion === "regenerate.v10" ? 19 : promptVersion === "regenerate.v9" ? 18 :
     promptVersion === "regenerate.v8" ? 17 : 0;
   const challenge = designVersion
     ? advancedGuidance(input.blueprint, targets, input.mode === "single" ? 1 : 0, designVersion) : "";
+  const variety = designVersion>=21 && input.blueprint
+    ? itemVariety(input.blueprint,targets,input.mode==="single"?1:0,input.requirement) : "";
   const system = designVersion >= 18 && challenge && targets.every(t=>t.type==="short" && t.difficulty==="advanced")
     ? buildBudgetPrompt(["short"],promptVersion,{advanced:true,experiment:false,challenge,regenerate:true})
     : buildSystemPrompt(promptVersion, "items") + challenge;
@@ -167,7 +171,7 @@ export function buildRegenerateMessages(options: {
   }
 
   return [
-    { role: "system", content: system },
+    { role: "system", content: system + variety },
     { role: "user", content: userLines.join("\n") },
   ];
 }
@@ -282,7 +286,9 @@ export async function regenerateItems(
   const logger = deps.logger ?? silentLogger;
   const targets = resolveRegenerateTargets(input);
   const major=promptMajor(deps.config.promptVersion);
-  const promptVersion = major>=20 ? REGENERATE_ITEMS_PROMPT_VERSION : major>=19 ? "regenerate.v10" : major>=18 ? "regenerate.v9" : major>=17 ? "regenerate.v8" : major>=14 ? "regenerate.v7" : major>=13 ? "regenerate.v6" : major>=12 ? "regenerate.v5" : major>=11 ? "regenerate.v4" : "regenerate.v3";
+  const promptVersion = major>=21 ? REGENERATE_ITEMS_PROMPT_VERSION : major>=20 ? "regenerate.v11" :
+    major>=19 ? "regenerate.v10" : major>=18 ? "regenerate.v9" : major>=17 ? "regenerate.v8" :
+    major>=14 ? "regenerate.v7" : major>=13 ? "regenerate.v6" : major>=12 ? "regenerate.v5" : major>=11 ? "regenerate.v4" : "regenerate.v3";
 
   if (deps.config.mode === "mock") {
     const items: RegeneratedItemEntry[] = targets.map((target) => {

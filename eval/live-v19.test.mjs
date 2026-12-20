@@ -7,7 +7,7 @@ const shape=rows=>rows.map(r=>[r.ids,r.limit,r.mode]);
 const reduced=[[[1,2,3,4,5,6],8192,"disabled"],[[7],12288,"low"],[[8],12288,"low"]];
 
 it("在线规划的两处压轴证明只保护简答，普通六题合批，题目和计分不变",async()=>{
-  expect(DEFAULT_PROMPT_VERSION).toBe("generate.v20");
+  expect(DEFAULT_PROMPT_VERSION).toBe("generate.v21");
   expect((await reproduce(v19)).map(r=>r.requestHash)).toEqual([
     "0135184cf7f1a5a6f42f1c3bec75656e256c14ddb852833913f3eebfb72277c4",
     "36113cdfe0f9344192995ee58ee8011a67351ff14c2ba9a17ba9616b93889142",

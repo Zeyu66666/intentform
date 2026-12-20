@@ -1,0 +1,96 @@
+import type { BlueprintItemSpec, FormBlueprint } from "@intentform/schema";
+import type { DesignTarget } from "./advanced-design.ts";
+
+type Choices = readonly [string,string,string];
+interface Focus {
+  readonly options: Choices;
+  readonly family: string;
+}
+
+// 提示基于该题的目标，而不是整门课的关键词。不得更改教师指定的题型、材料、动作或难度。
+const choices = {
+  heat:["主问指定电阻的分段热量分配，不额外设净电荷空","区分内外电阻发热及总热量","用不等时段检验平均电流能否直接算热量"],
+  charge:["可用部分有效面积，明确电荷量按方向抵消还是逐段取大小","可让计量时段跨过转折但不覆盖全程","可在两个阶段之间改变回路电阻，写清切换瞬间"],
+  axis:["对照顶点横坐标的正负号","可把横向平移量写成分数，干扰项区分横纵坐标","可用顶点在纵轴上的情形，区分轴与点"],
+  point:["可选纵轴截距与易混坐标对照","可用对称点成对检验，防止两个选项都对","可用函数零点，区分横坐标和交点"],
+  square:["首错可在提出二次项系数","首错可在补常数时漏乘外系数","首错可在完全平方的符号"],
+  count:["让一根落在不计入的端点","让切点落在区间内，区分重根与点数","让两根分居区间两侧，不能只看判别式"],
+  extreme:["让顶点在区间外，检查单调方向","让两端关于轴对称，区分最值与取得位置","让顶点偏离区间中点，需比较端点而非直接取顶点"],
+  gap:["让零点关于已知轴对称，仍须用已知点定系数","让对称轴含待定系数，用点和根距联合筛选","给开口方向，用根距排除不合要求的分支"],
+  flux:["可让线圈平面平行磁场","可给法线夹角并选特殊角","可让磁场只覆盖已知部分面积"],
+  lenz:["用外场增强","用外场减弱，区分场方向与变化方向","可用磁场区域移出线圈，明确观察方向"],
+  magnet:["首错可在原磁通变化","首错可在观察面改变后的电流方向","首错可在磁体所受力的方向"],
+  emf:["跨转折，磁通有增有减","取样起止至少一个在段内，需插值","可有恒定段，区分全时长与有效变化时长"],
+  circuit:["用内外电阻和运动方向判断回路电流","区分支路与干路电流，明确电流方向的参照点","可给两个反向电动势，判断合电动势与电流方向"],
+  heatRatio:["分时比较同一电阻发热，防止时间被约掉","可设中途换挡，区分总电流与支路电流","可比较不同阶段两只电阻的发热，需保留电阻分配"],
+  compare:["对照两个仅一处条件不同的情形","用容易误读的条件设计干扰项","用边界实例检验概念的适用条件"],
+  data:["区分直接给出的量与需要换算的量","可从多条记录提取一个必要条件","可由结果反推一个条件，核对唯一性"],
+  argument:["由多条信息合用确定结论","检验一个有迷惑性的解释","考查结论适用的条件"],
+} as const satisfies Record<string,Choices>;
+
+function focus(spec: BlueprintItemSpec, title:string): Focus | undefined {
+  const {action:a,material}=spec;
+  const text=a+" "+(material??"");
+  const group=(key:keyof typeof choices, family:string=key): Focus=>({options:choices[key],family});
+  if (spec.type==="short" && spec.difficulty==="advanced") return;
+  if (/磁场|磁感应强度|磁通量/u.test(text) && /两段|分段|各段|逐段/u.test(text)) {
+    if (/焦耳热|发热量/u.test(a)) return group("heat","分段电磁");
+    if (/电荷量/u.test(a)) return group("charge","分段电磁");
+    if (/平均感应电动势/u.test(a)) return group("emf");
+  }
+  if (/对称轴/u.test(a) && /顶点式/u.test(text)) return group("axis");
+  if (/图[像象]|抛物线/u.test(a) && /经过.{0,5}点/u.test(a)) return group("point");
+  if (/配方/u.test(text) && /错/u.test(a)) return group("square");
+  if (/零点|两根/u.test(a) && /距离|根距/u.test(a) && /已知点/u.test(text) && /二次函数|抛物线/u.test(title+text)) return group("gap");
+  if (/交点/u.test(a) && /个数|交点数/u.test(a) && /抛物线|二次函数/u.test(text) && /区间/u.test(text)) return group("count");
+  if (/区间/u.test(text) && /最值|最大值|最小值/u.test(a) && /顶点|二次函数|抛物线/u.test(title+text)) return group("extreme");
+  if (/磁通量大小/u.test(a) && /线圈|线框/u.test(text)) return group("flux");
+  if (/磁铁|磁体/u.test(text) && /推理|解释/u.test(a) && /错误|首错/u.test(a)) return group("magnet");
+  if (/感应磁场方向/u.test(a)) return group("lenz");
+  if (/运动方向/u.test(a) && /电流/u.test(a) && /回路/u.test(a) && /电磁|感应/u.test(title+text)) return group("circuit");
+  if (/焦耳热.{0,4}比/u.test(a) && /电阻/u.test(a) && /分段|时间变化/u.test(text)) return group("heatRatio");
+  return;
+}
+
+function groupKey(spec: BlueprintItemSpec): string {
+  return [spec.knowledgePoint,spec.type,spec.difficulty].join("/");
+}
+
+function generic(spec: BlueprintItemSpec): Choices {
+  if (spec.type==="short") return choices.argument;
+  return spec.type==="single" || spec.type==="multi" ? choices.compare : choices.data;
+}
+
+/** 整卷一次排定，实际请求只带本批题号和预定义短句。没有可靠题位时不借用其他题的规格。 */
+export function itemVariety(bp: FormBlueprint, targets: readonly DesignTarget[], variant: number, requirement=""): string {
+  if (bp.kind!=="quiz" || !bp.items?.length || repeatedPractice(bp,requirement)) return "";
+  const ordered=[...bp.items].sort((a,b)=>a.number-b.number);
+  const active=new Map(targets.filter(t=>t.number!==undefined && t.action).map(t=>[t.number,t]));
+  const records=ordered.filter(s=>s.type!=="short" || s.difficulty!=="advanced")
+    .map(spec=>({spec,focus:focus(spec,bp.title),key:groupKey(spec),action:spec.action.replace(/[\s\d.。]/gu,"")}));
+  const grouped=new Map<string,number[]>();
+  const seed=Number.isSafeInteger(variant) && variant>=0 ? variant : 0;
+  for(const record of records) {
+    const {spec,focus:f}=record;
+    const target=active.get(spec.number);
+    if (!target || target.action!==spec.action || target.type!==spec.type ||
+        target.knowledgePoint!==spec.knowledgePoint || target.difficulty!==spec.difficulty) continue;
+    const peers=records.filter(r=>f ? r.focus?.family===f.family :
+      r.key===record.key || (record.action && r.action===record.action));
+    if (!f && peers.length<2 && seed===0 && spec.difficulty!=="advanced") continue;
+    const options=f?.options??generic(spec);
+    const offset=peers.filter(r=>r.spec.number<spec.number && r.focus?.options===f?.options).length;
+    const cue=options[(offset+seed)%options.length]!;
+    const numbers=grouped.get(cue)??[];
+    numbers.push(spec.number);
+    grouped.set(cue,numbers);
+  }
+  if (!grouped.size) return "";
+  return "\n同卷避重。仅在符合教师要求、题型、难度和逐题规格时选用，不向学生明示。"+
+    [...grouped].map(([cue,ns])=>"第"+ns.join("、")+"题可选："+cue+"。").join("");
+}
+
+export function repeatedPractice(bp: FormBlueprint | undefined, requirement:string): boolean {
+  return /(?:安排|需要|要求|专门|进行|保留|仅做|为|做)(?:同一(?:题型|方法|解法)的?)?(?:重复训练|反复练习|同构训练)|(?:只换|仅换|只改)(?:数字|数值|数据)(?:[。！,，；;\s]|$)/u
+    .test([bp?.styleNotes,requirement].join(" ").replace(/(?:避免|不(?:要|得|可|能|用)|禁止|无须|无需)[^，。；\n]{0,15}/gu,""));
+}
