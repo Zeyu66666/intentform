@@ -266,6 +266,6 @@ describe("POST /api/plan", () => {
     expect(response.json.ok).toBe(true);
     expect(response.json.blueprint.items).toBeUndefined();
     expect(response.json.legacyReplayNotice).toContain("plan.v3");
-    expect(response.json.legacyReplayNotice).toContain("plan.v4");
+    expect(response.json.legacyReplayNotice).toContain("plan.v5");
   });
 });

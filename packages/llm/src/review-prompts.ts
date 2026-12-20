@@ -1,7 +1,7 @@
 import { LIMITS, type BlindSolution, type ReviewTask } from "@intentform/schema";
 import type { ChatMessage } from "./provider.ts";
 
-export const REVIEW_PROMPT_VERSION = "review.v2";
+export const REVIEW_PROMPT_VERSION = "review.v3";
 
 /** 投影只保留题面。用批内编号和顺序字母隔离可能泄题的题目、选项 id 和题序。 */
 function visible({item,material,hasFigure}:ReviewTask,number:number) {
@@ -28,7 +28,7 @@ export function blindReviewMessages(tasks:readonly ReviewTask[]): readonly ChatM
   return messages([
     "独立作答。仅用本题学生可见的材料，不借用其他题。编号与难度无关。给出可核查的最短解法摘要和决定性步骤，不写思维过程。",
     "先验所有条件是否能同时成立，有无缺失参数或开闭条件。检查边角、单位、定义域、边界、数据是否足以排除另一种模型。需看图而无文字依据时不能补画或猜测。",
-    "检验历史记录与当前限制是否相容，分清销量与需求量。判断开口方向能否直接确定极值只在端点。若实验数据有偏离，核查拟合依据、适用范围和可检验的替代解释。",
+    "区分需求与受限销量，查历史记录相容性、容量是否真起作用、整数并列最优。核对测量范围、单位与共同参数。检验是否有更少记录就能排除的解释。误差临界须给达到下界的构造，运动临界须证有限时间可达性。",
     "选择题逐项核算，单选需恰好一个正确项。多选要找齐正确项。简答题须覆盖所有小问与特殊情形。找出用较少条件、代入特例、端点、对称、量纲或现成定理绕开长解法的途径，确认仍满足全部条件。",
     "仅按学生实际必须独立完成的步骤给 level。basic 识别或直接应用；standard 选择常见方法或连接推理；comprehensive 整合多个互相制约的条件；advanced 必须自行发现非显然的策略、分类标准、关键转化或完整性论证。连续套公式、设问拆出的步骤、长题干和繁重计算都不自动升档。",
     "state 为 solved 时 answers 为字符串数组。单选用一个顺序大写字母，多选每项一个字母，填空每空一项并遵守单位与精度，number 只写数值，short 用一项给出各小问结论。",
@@ -52,6 +52,9 @@ export function compareReviewMessages(
   return messages([
     "复核 questions 中每题的独立解答 attempt 与教师参考答案 key、解析、目标难度及考查动作 target。不得照抄参考答案或把它当成正确前提。错解、条件不足、简答未覆盖、遗漏等价正确解法都要明确指出。无依据时保留疑问。",
     "检查最短解是否真正用到指定的条件与步骤、题干是否分步泄露方法、是否能用代入排除分类讨论。缺目标时不要猜原定难度。复核每个评分点和满分，特别注意等价短解被排除的情况。",
+    ...(tasks.some(q=>q.target?.difficulty==="advanced" && q.item.type==="short") ? [
+      "压轴逐条去掉关键约束反查；若不影响结论，给具体短解。实验试同速对照或单个比值。检查参考解有无将最大值当通式、将控制功耗直接计入轴功率、遗漏孤立解或只报极限不证可达。",
+    ] : []),
     "实际难度与命题目标不一致本身不是不确定，系统会单列差异。仅当解法证据不足或两种实质不同的判档依据冲突，才用 uncertain 并明确分歧。复核最简比等格式是否对学生明示。核对评分点是否重复奖励同一步骤或漏掉独立论证。",
     "逐项检查选项与干扰项，数值等价和书写要求分开看。check 写一句带本题具体条件或结论的核对依据。concerns 无问题用 []，有问题按严重性排序。",
     "kind 只能取 condition 题设、options 选项、answer 答案、rubric 评分、bypass 可绕过关键步骤、action 未落实考法、uncertain 需人工确认。evidence 给具体证据，correction 给可操作修改建议，不能包含原答案。",

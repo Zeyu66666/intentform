@@ -55,7 +55,7 @@ export interface StreamInput {
   /** 本次生成开始的时间戳（`clock()`），用于算 `tMs`。 */
   readonly startedAt: number;
   /**
-   * 覆写 prompt 版本（省赛 R-06 的蓝图链路用 `plan.v4`）。
+   * 覆写 prompt 版本（省赛 R-06 的蓝图链路用 `plan.v5`）。
    * 它进回放键，所以蓝图与生成是**两个独立的键**，互不覆盖。
    */
   readonly promptVersion?: string;
@@ -257,6 +257,7 @@ async function matchesLegacyPlanBlueprint(
 ): Promise<boolean> {
   if (input.blueprint === undefined) return false;
   const expectedFp = blueprintFingerprint(input.blueprint);
+  // 只允许逐题规格出现前的 v3，不能随当前规划版本向后扩展。
   const planLegacyVersions = LEGACY_PROMPT_VERSIONS["plan.v4"] ?? [];
   for (const planVersion of planLegacyVersions) {
     const planHash = replayKey({

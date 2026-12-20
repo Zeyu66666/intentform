@@ -84,7 +84,7 @@ it("互相提示的题分开求解，再合批核对。题号、选项和原因�
     wire({...pair,number:2},{...pair,number:8,concerns:[doubt]})));
   const out=await independentlyReview({config,fetchImpl},{...request,tasks});
   expect(out.calls).toBe(3);
-  expect(out.promptVersion).toBe("review.v2");
+  expect(out.promptVersion).toBe("review.v3");
   expect(fetchImpl.mock.calls[0]?.[1].body).not.toContain("读出电压");
   expect(fetchImpl.mock.calls[1]?.[1].body).not.toContain("闭合线圈");
   expect(out.rows[0]?.findings[0]?.evidence).toContain("第 8 题");
@@ -125,4 +125,19 @@ it("取消后不再发起第二阶段",async()=>{
   const fetchImpl=vi.fn(async()=>{controller.abort();return wire(answer);});
   await expect(independentlyReview({config,fetchImpl,signal:controller.signal},request)).rejects.toMatchObject({code:"llm_cancelled"});
   expect(fetchImpl).toHaveBeenCalledTimes(1);
+});
+
+it("压轴核对仍只用原两次请求，首次不含教师目标、解析和定向核对提示",async()=>{
+  const short:ReviewTask={number:5,item:{type:"short",title:"试判断并说明理由",id:"q_long",
+    required:true,maxLength:500,score:8,explanation:"教师参考示例"},target:{action:"目标暗记",difficulty:"advanced"}};
+  const fetchImpl=vi.fn(responses(wire({...answer,answers:["独立判断"],level:"advanced"}),wire(pair)));
+  const out=await independentlyReview({config,fetchImpl},{...request,tasks:[short]});
+  expect(out.calls).toBe(2);
+  expect(fetchImpl.mock.calls[0]?.[1].body).not.toMatch(/教师参考示例|目标暗记|最大值当通式/u);
+  expect(fetchImpl.mock.calls[1]?.[1].body).toContain("最大值当通式");
+  expect(fetchImpl.mock.calls[1]?.[1].body).toContain("教师参考示例");
+  expect(fetchImpl.mock.calls[1]?.[1].body).toContain("目标暗记");
+  const local=await independentlyReview({config,fetchImpl},{...request,mode:"local",tasks:[short]});
+  expect(local).toMatchObject({calls:0,promptVersion:"local.v2"});
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
 });

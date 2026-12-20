@@ -4344,7 +4344,7 @@ async function vc28ItemBlueprintClosedLoop() {
         legacyPlan.json?.blueprint?.items === undefined &&
         typeof legacyPlan.json?.legacyReplayNotice === "string" &&
         legacyPlan.json.legacyReplayNotice.includes("plan.v3") &&
-        legacyPlan.json.legacyReplayNotice.includes("plan.v4"),
+        legacyPlan.json.legacyReplayNotice.includes("plan.v5"),
       `VC28(4a) replay 兼容命中 plan.v3 失败或缺少 legacyReplayNotice：${String(legacyPlan.status)} ${firstLine(legacyPlan.text)}`,
     );
 

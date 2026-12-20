@@ -132,7 +132,7 @@ export async function independentlyReview(
   const {tasks,mode}=request;
   const local=reviewLocally(tasks);
   const localByNumber=new Map(local.map(row=>[row.number,row]));
-  if (mode==="local") return {mode,rows:local,calls:0,promptVersion:"local.v1"};
+  if (mode==="local") return {mode,rows:local,calls:0,promptVersion:"local.v2"};
   if ((config.mode!=="live" && config.mode!=="record") || !config.apiKey) {
     throw new LlmError("llm_config","在线审题未启用。可先使用本地检查，或在模型设置中切换为在线模式。");
   }
