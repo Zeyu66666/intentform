@@ -113,3 +113,42 @@ it("对既有样卷只报告格式冲突，不追溯改变判分", () => {
     expect(item.fillModes).toEqual([mode]);
   }
 });
+
+describe("连续同位的单选答案只作本地提醒", () => {
+  const questions = Array.from({length: 6}, (_,i) => ({
+    type:"single" as const, id:"qq"+i, required:true, title:"独立问题 "+i, answer:"x"+i,
+    options:[{id:"a",text:"甲"},{id:"x"+i,text:"乙"},{id:"c",text:"丙"}],
+  }));
+  const flags = (items: readonly FormItem[], numbers?:ReadonlyMap<string, number>) =>
+    [...reviewQuizItems(items, numbers ? {numbers} : {})]
+      .filter(([,issues])=>issues.some(issue=>issue.kind==="choiceRun"));
+  it("按正确选项实际位置判断，不依赖相同 id，长串只提醒一次",()=>{
+    const before=JSON.stringify(questions);
+    const hits=flags(questions);
+    expect(hits.map(([id])=>id)).toEqual(["qq3"]);
+    expect(hits[0]?.[1][0]?.evidence).toContain("第 1 至 4 题");
+    expect(JSON.stringify(questions)).toBe(before);
+    expect(flags(questions.slice(0,3))).toHaveLength(0);
+  });
+  it("遇到分节、实际题号间断、换位或未配置答案，不把两侧串起来",()=>{
+    const early=questions.slice(0,3), late=questions.slice(3);
+    expect(flags([...early,{type:"section",id:"sec",title:"第二节"},...late])).toHaveLength(0);
+    expect(flags(questions,new Map(questions.map((q,i)=>[q.id,i<3?i+1:i+2])))).toHaveLength(0);
+    for(const answer of ["a","unknown"]) {
+      expect(flags([...early,{...late[0]!,answer},...late.slice(1)])).toHaveLength(0);
+    }
+  });
+});
+
+it("只提示导轨题解析中的微积分，不修改答案或阻止明示可用的解法", () => {
+  const item = { ...short, title: "导体棒沿导轨进入磁场，判断能否到达右端。",
+    explanation: "由 $q=\\int I dt$ 得结果（8分）。" };
+  expect(issues(item)).toEqual(["physicsCalculus"]);
+  expect(issues({ ...item, title: "禁止使用微积分。" + item.title })).toContain("physicsCalculus");
+  expect(issues({ ...item, explanation: "由 $m\\frac{\\mathrm dv}{\\mathrm dt}=-F$ 积分（8分）。" }))
+    .toContain("physicsCalculus");
+  expect(issues({ ...item, explanation: "用平均电流求电荷量，再用冲量定理，不用微积分（8分）。" })).toEqual([]);
+  for (const title of ["允许用微积分。" + item.title, "不用配图，求函数定积分。", "求直线导轨的长度。"]) {
+    expect(issues({ ...item, title })).not.toContain("physicsCalculus");
+  }
+});

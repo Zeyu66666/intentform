@@ -16,7 +16,7 @@ export type QuizIssueKind =
   | "multiCount" | "blankCount" | "answerExample" | "longFill" | "fillMode"
   | "formatConflict" | "strictNumeric" | "missingFigure" | "missingTable" | "rubricTotal"
   | "calculationConflict" | "accelerationScope" | "signFormat" | "precisionFormat" | "choicePrefix" | "missingData"
-  | "rubricGroup" | "missingRubric" | "guidedChallenge" | "missingExplanation";
+  | "choiceRun" | "physicsCalculus" | "rubricGroup" | "missingRubric" | "guidedChallenge" | "missingExplanation";
 
 export interface QuizIssue {
   readonly kind: QuizIssueKind;
@@ -166,15 +166,26 @@ export function reviewQuizItems(
   const functions = new Map<string, number>();
   let section: Extract<FormItem,{type:"section"}> | undefined;
   let ordinal = 0;
+  let run: { last: number; position: number; count: number } | undefined;
   for (const item of items) {
-    if (item.type === "section") { section=item; continue; }
+    if (item.type === "section") { section=item; run=undefined; continue; }
     ordinal++;
     const number = options.numbers?.get(item.id) ?? ordinal;
-    if (item.type === "scale") continue;
+    if (item.type === "scale") { run=undefined; continue; }
     const binding = options.bindings?.get(item.id);
     const spec = binding?.matched ? binding.spec : undefined;
     const issues: QuizIssue[] = [];
     const report: Report = (kind, evidence, correction) => issues.push({ kind, evidence, correction });
+    // 只按教师卷面顺序提醒。自动换位会破坏引用前后选项的文字和已写出的解析。
+    const position = item.type === "single" && item.options.length >= 3 && item.answer
+      ? item.options.findIndex(option => option.id === item.answer) : -1;
+    if (position < 0) run = undefined;
+    else {
+      run = { last: number, position, count: run?.position === position && run.last === number - 1
+        ? run.count + 1 : 1 };
+      if (run.count === 4) report("choiceRun", "第 " + (number - 3) + " 至 " + number + " 题正确选项连续同位",
+        "可在本地调整选项顺序，同时核对解析中的字母和答案。无需重新出题。");
+    }
     const stem = compact(item.title).replace(/^(?:第\d+题[.、：:]?|\d+[.、．](?!\d))/u, "");
     const prior = titles.get(stem);
     const quadratic = parseQuadratic(item.title);
@@ -230,6 +241,16 @@ export function reviewQuizItems(
       case "number": break;
       case "short": {
         if (!explanation || !item.score) break;
+        // 学段信息不总能从题目恢复，只提醒教师核对导轨棒题的解法，不认定答案有错。
+        const context = [item.title, section?.title, material, spec?.action, spec?.rubric].join(" ");
+        const calculusAllowed = /大学物理|高等数学|微分方程|(?:允许|要求|可用|利用|使用|采用)(?:用)?(?:微积分|积分)/u.test(context) &&
+          !/(?:禁止|不允许|不要|不可|不能|不得|不必|不准|无需|不)(?:使用|利用|用|借助|采用)?(?:微积分|积分|微分方程)/u.test(context);
+        if (/导轨/u.test(item.title) && /磁场|电磁感应|安培力/u.test(item.title) &&
+            !calculusAllowed &&
+            /\\int(?![a-zA-Z])|\\(?:d?frac)\s*\{\s*(?:\\mathrm\s*\{?d\}?|d)\s*[vxtqI]\s*\}\s*\{\s*(?:\\mathrm\s*\{?d\}?|d)\s*[tx]\s*\}|解微分方程/u.test(explanation)) {
+          report("physicsCalculus", "导轨题解析用到微积分，请核对是否符合学生已学范围",
+            "若学生尚未学过微积分，可用电荷量与冲量等方法推导，并单独论证临界情形。");
+        }
         const { points, conflicts } = auditRubric(explanation);
         const first = conflicts[0];
         const alternatives = /另解|解法二|方法二|每[个项步问点]|各\s*\d+\s*分/u.test(explanation);
