@@ -11,13 +11,15 @@ async function run(paper, overrides={}, cut=0) {
   const lines=paper.calls.flatMap(c=>c.reply.trim().split(/\r?\n/));
   const config={...resolveLlmRuntimeConfig("mock",{}), apiKey:"test-only",
     model:"deepseek-flash", ...overrides};
-  const requests=[], events=[];
+  const requests=[], events=[], repairs=[];
   const source=createLiveSource(config,{fetchImpl:async(_,init)=>{
     const b=JSON.parse(init.body);
     const ids=JSON.parse(/<<<BATCH_SPECS\n([\s\S]*?)\nBATCH_SPECS>>>/u.exec(b.messages[1].content)[1]).map(q=>q.number);
     requests.push({ids,limit:b.max_tokens,effort:b.reasoning_effort,thinking:b.thinking});
-    const truncate=cut!==0 && ids[0]===cut;
-    const content=cut===8 && truncate ? '{"id":"q08","type":"short"}\n' :
+    const exhaust=cut==="twice" && ids.includes(6);
+    const truncate=exhaust || (cut!==0 && ids[0]===cut);
+    const content=exhaust ? ids.slice(0,-1).map(id=>lines[id-1]+"\n").join("")+'{"id":"q06","type":"fill"}\n' :
+      cut===8 && truncate ? '{"id":"q08","type":"short"}\n' :
       (truncate ? ids.slice(0,-1) : ids).map(id=>lines[id-1]+"\n").join("");
     const frames=[
       {choices:[{delta:{content}}]},
@@ -27,9 +29,9 @@ async function run(paper, overrides={}, cut=0) {
     return new Response(frames.map(frame=>"data: "+JSON.stringify(frame)+"\n\n").join("")+"data: [DONE]\n\n",
       {headers:{"content-type":"text/event-stream"}});
   }});
-  for await(const e of generateForm({config,source,repair:async()=>[]},
+  for await(const e of generateForm({config,source,repair:async input=>{repairs.push(input);return [];}},
     {kind:"quiz",blueprint,requirement,verifyAnswers:false}))events.push(e);
-  return {requests,events,questions:events.filter(e=>e.type==="field"&&e.node.type!=="section")};
+  return {requests,repairs,events,questions:events.filter(e=>e.type==="field"&&e.node.type!=="section")};
 }
 
 it("四卷按三批请求，保留题序、压轴题和全部分值，首轮上限由 65536 降到 32768",async()=>{
@@ -75,4 +77,15 @@ it("全空截断不再重复付费，部分截断只补缺失题号，保留真�
   expect(partial.requests).toHaveLength(4);
   expect(partial.requests[3]).toMatchObject({ids:[6],limit:4096,effort:"low"});
   expect(partial.events.at(-1)?.type).toBe("done");
+});
+
+it("部分截断后只补缺题，补题再次截断时不让公共修复隐式发起第五次调用", async()=>{
+  const result=await run(papers[1],{},"twice");
+  expect(result.requests).toHaveLength(4);
+  expect(result.requests.at(-1)).toMatchObject({ids:[6],limit:4096});
+  expect(result.repairs).toHaveLength(0);
+  expect(result.questions).toHaveLength(7);
+  expect(result.events.filter(e=>e.type==="field_error" && e.id==="q06")).toHaveLength(1);
+  expect(result.events.find(e=>e.type==="usage")).toMatchObject({completionTokens:12448,calls:4});
+  expect(result.events.at(-1)).toMatchObject({type:"error",message:expect.stringContaining("缺失第 6")});
 });

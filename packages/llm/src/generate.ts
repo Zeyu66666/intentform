@@ -692,17 +692,18 @@ export async function* generateForm(
               }
             }
             const stillMissing = batch.entries.filter((entry) => !filledSlots.has(entry.slotIndex));
+            lengthLimited = attemptError instanceof LlmError && attemptError.detail?.includes("finish_reason=length") === true;
+            if (lengthLimited && budget && stillMissing.length && (filledSlots.size === 0 || attempt === 2)) {
+              // 首轮全空或补题仍截断时，保留坏行反馈，但不再把它交给公共修复链付费重做。
+              for (const failure of lastFailureBySlot.values()) queue.push(fieldErrorEvent(failure));
+              lastFailureBySlot.clear();
+              queue.push({ type: "thinking", kind: "summary",
+                delta: "第 " + String(batch.batchIndex + 1) + " 批已用完输出预算，仍缺 " +
+                  String(stillMissing.length) + " 题，停止自动重试，可单独补题。" });
+              parallelBatchFailures.push({ batchIndex: batch.batchIndex, error: attemptError });
+              break;
+            }
             if (!outOfBudget() && attempt === 1 && stillMissing.length > 0 && !batchController.signal.aborted) {
-              lengthLimited = attemptError instanceof LlmError && attemptError.detail?.includes("finish_reason=length") === true;
-              if (lengthLimited && budget && filledSlots.size === 0) {
-                // 该批预算已耗尽。保留错误反馈，但不能再经公共修复链隐式发起付费请求。
-                for (const failure of lastFailureBySlot.values()) queue.push(fieldErrorEvent(failure));
-                lastFailureBySlot.clear();
-                queue.push({ type: "thinking", kind: "summary",
-                  delta: "第 " + String(batch.batchIndex + 1) + " 批已用完输出预算且未得到完整题目，停止自动重试，可单独补题。" });
-                parallelBatchFailures.push({ batchIndex: batch.batchIndex, error: attemptError });
-                break;
-              }
               const reason = lengthLimited ? "模型达到长度上限，请缩短推导，保留关键检验与完整评分点" : "请求中断";
               retryFeedback = `上一轮请求中断（${reason}），请仅补齐：${stillMissing.map((entry) => `第 ${String(entry.spec.number)} 题→${entry.recommendedId}`).join("、")}`;
               queue.push({
