@@ -69,6 +69,15 @@
 | [P160](./P160/summary.md) | 额外四份旧记录的首测及复测 | [冻结首测](../evidence/eval/variety-transfer-dd28a1b.jsonl) | `8740748`、`caad4ac`、`e978ce6` |
 | [P161](./P161/summary.md) | 四轮普通题与压轴考法轮换 | [四轮验证](../../eval/variety-requests.test.mjs) | `d85b0c1` |
 | [P162](./P162/summary.md) | 教师指定同构训练时保留解法 | [教师要求](../../packages/llm/src/item-variety.test.ts) | `2a46f02` |
+| [P163](./P163/summary.md) | 按实际规划动作分配各题考法 | [题位验证](../../eval/variety-v22.test.mjs) | `c740ff3` |
+| [P164](./P164/summary.md) | 恒力运动和五组记录的压轴边界 | [边界验算](../../eval/variety-boundaries.test.mjs) | `79e00b3` |
+| [P165](./P165/summary.md) | 单道压轴首轮精简提示 | [首轮与重试](../../eval/variety-v22.test.mjs) | `56a26ff` |
+| [P166](./P166/summary.md) | 教师指定范围内的同构训练 | [训练范围](../../eval/variety-practice.test.mjs) | `877da94` |
+| [P167](./P167/summary.md) | 同一教师连续四轮 HTTP 验收 | [HTTP](../../eval/variety-http.test.mjs) · [浏览器](../evidence/browser-v22-20261221.json) | `370c691`、`2fa2965` |
+| [P168](./P168/summary.md) | 题干数值比对保留幂次和下标 | [同卷](../../packages/schema/src/review-repeats.test.ts) · [上卷](../../server/src/paper-history.test.ts) | `dd4d72a` |
+| [P169](./P169/summary.md) | 四组独立物理压轴选练 | [四组选练](../../eval/variety-finals.mjs) · [独立验算](../../eval/variety-finals.test.mjs) | `90850c0` |
+
+12 月 21 日 P163 至 P169 接续同一目标。Codex 按用户要求直接实现、审核和提交。`3915218` 归档[桌面可见对话节选](./P163/raw-20261221-visible.md)和[四轮离线对照](../evidence/eval/variety-20261221.md)。节选保留 28 条发言，替换两处本机路径，无 Claude Code 或 DSH 原始会话导出。旧题回放、四组原创选练和真实规划分开记录。本轮没有新增模型消费。
 
 12 月 20 日 P150 至 P162 共用一次提高压轴质量和整卷多样性的请求。Codex 直接修改。[桌面可见对话节选](./P150/raw-20261220-visible.md)按原顺序保留 30 条发言，截至完整测试及 HTTP 通过的更新。没有 Claude Code 或 DSH 原始会话导出。`65fa253` 保存节选和[复测报告](../evidence/eval/variety-20261220.md)。[额外四卷判断口径](../evidence/eval/variety-transfer-criteria.md)在首测前提交，后续修改单列。示范卷由 Codex 编写，未重新消费 API 余额。
 
