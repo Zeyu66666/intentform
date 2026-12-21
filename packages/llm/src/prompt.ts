@@ -54,7 +54,8 @@ export function hasItemSpecSupport(promptVersion: string): boolean {
  * 模型对末尾样例的服从度最高，而样例本身必须是合法 NDJSON（多一个逗号就整份失效）。
  */
 export function buildSystemPrompt(promptVersion: string, scope: "paper" | "items" = "paper"): string {
-  const major = promptVersion === "regenerate.v12" ? 21 : promptVersion === "regenerate.v11" ? 20 : promptMajor(promptVersion);
+  const major = promptVersion === "regenerate.v13" ? 22 : promptVersion === "regenerate.v12" ? 21 :
+    promptVersion === "regenerate.v11" ? 20 : promptMajor(promptVersion);
   const quality = major >= 9;
   const targeted = (quality || promptVersion === "regenerate.v9" || promptVersion === "regenerate.v10") && scope === "items";
   const actualDifficulty = major >= 13;
@@ -248,7 +249,7 @@ export function buildMessages(
   const targets = blueprint ? normalizeBlueprintItems(blueprint).items ?? [] : [];
   const practice=major>=21 && repeatedPractice(blueprint,requirement);
   const challenge = major >= 17 && !practice ? advancedGuidance(blueprint, targets, variant, major) : "";
-  const variety = major >= 21 && blueprint ? itemVariety(blueprint,targets,variant,requirement) : "";
+  const variety = major >= 21 && blueprint ? itemVariety(blueprint,targets,variant,requirement,major) : "";
   return [
     { role: "system", content: buildSystemPrompt(promptVersion) + challenge + variety },
     { role: "user", content: buildUserPrompt(requirement, blueprint, promptVersion) },

@@ -41,7 +41,7 @@ import {
 } from "./provider.ts";
 import { validateLine } from "./validate-line.ts";
 
-export const REGENERATE_ITEMS_PROMPT_VERSION = "regenerate.v12";
+export const REGENERATE_ITEMS_PROMPT_VERSION = "regenerate.v13";
 
 export interface RegenerateItemsDeps {
   readonly config: LlmRuntimeConfig;
@@ -63,7 +63,8 @@ export function buildRegenerateMessages(options: {
   readonly retryFeedback?: string;
 }): readonly ChatMessage[] {
   const { input, targets, promptVersion, retryFeedback } = options;
-  const designVersion = promptVersion === REGENERATE_ITEMS_PROMPT_VERSION ? 21 :
+  const designVersion = promptVersion === REGENERATE_ITEMS_PROMPT_VERSION ? 22 :
+    promptVersion === "regenerate.v12" ? 21 :
     promptVersion === "regenerate.v11" ? 20 :
     promptVersion === "regenerate.v10" ? 19 : promptVersion === "regenerate.v9" ? 18 :
     promptVersion === "regenerate.v8" ? 17 : 0;
@@ -72,7 +73,7 @@ export function buildRegenerateMessages(options: {
   const challenge = designVersion && !practice
     ? advancedGuidance(input.blueprint, targets, input.mode === "single" ? 1 : 0, designVersion) : "";
   const variety = designVersion>=21 && input.blueprint && !practice
-    ? itemVariety(input.blueprint,targets,input.mode==="single"?1:0,input.requirement) : "";
+    ? itemVariety(input.blueprint,targets,input.mode==="single"?1:0,input.requirement,designVersion) : "";
   const system = designVersion >= 18 && challenge && targets.every(t=>t.type==="short" && t.difficulty==="advanced")
     ? buildBudgetPrompt(["short"],promptVersion,{advanced:true,experiment:false,challenge,regenerate:true})
     : buildSystemPrompt(promptVersion, "items") + challenge;
@@ -290,7 +291,7 @@ export async function regenerateItems(
   const logger = deps.logger ?? silentLogger;
   const targets = resolveRegenerateTargets(input);
   const major=promptMajor(deps.config.promptVersion);
-  const promptVersion = major>=21 ? REGENERATE_ITEMS_PROMPT_VERSION : major>=20 ? "regenerate.v11" :
+  const promptVersion = major>=22 ? REGENERATE_ITEMS_PROMPT_VERSION : major>=21 ? "regenerate.v12" : major>=20 ? "regenerate.v11" :
     major>=19 ? "regenerate.v10" : major>=18 ? "regenerate.v9" : major>=17 ? "regenerate.v8" :
     major>=14 ? "regenerate.v7" : major>=13 ? "regenerate.v6" : major>=12 ? "regenerate.v5" : major>=11 ? "regenerate.v4" : "regenerate.v3";
 

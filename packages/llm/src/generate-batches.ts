@@ -297,7 +297,7 @@ export function buildBatchMessages(options: BuildBatchMessagesOptions): readonly
   const targets = entries.map(e => e.spec);
   const practice=major>=21 && repeatedPractice(blueprint,requirement);
   const challenge = v17 && !practice ? advancedGuidance(blueprint, targets, options.variant, major) : "";
-  const variety = major>=21 ? itemVariety(blueprint,targets,options.variant??0,requirement) : "";
+  const variety = major>=21 ? itemVariety(blueprint,targets,options.variant??0,requirement,major) : "";
   const compact = major>=21 && options.compactPrompt;
   const ownedNumbers = new Set(entries.map((entry) => entry.spec.number));
   const kpMap = new Map(blueprint.knowledgePoints.map((kp) => [kp.id, kp.name] as const));

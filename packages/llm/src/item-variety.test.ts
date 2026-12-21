@@ -50,6 +50,21 @@ it("对非理科的相同训练目标轮换材料和判断任务，尊重明确�
   expect(itemVariety(school,rows.slice(1),0)).not.toContain("第1题");
 });
 
+it("不同考点没有专项考法时按题型错开，只给本批固定建议",()=>{
+  const rows=["辨识叙事视角","理解词义","判断语气","分析形象"].map((action,i)=>({
+    ...heat,number:i+1,knowledgePoint:"k"+i,material:"阅读材料XYZ",action,type:"single" as const,
+  }));
+  const school={...plan,title:"语文阅读",items:[...rows].reverse()};
+  const single=(s:BlueprintItemSpec)=>itemVariety(school,[s],0,"",22);
+  const cues=rows.map(s=>single(s).split("可选：")[1]);
+  expect(cues.every(Boolean)).toBe(true);
+  expect(new Set(cues).size).toBe(4);
+  expect(cues.join("")).not.toMatch(/XYZ|磁场|电流|函数/u);
+  expect(itemVariety(school,rows,0,"按原题只换数字。",22)).toBe("");
+  expect(itemVariety(school,rows,0,"",21)).toBe("");
+  expect(itemVariety(school,[{...rows[0]!,number:4}],0,"",22)).toBe("");
+});
+
 it("只带本批相关的既有标签，不从旧卷引进冲突指令或原题",()=>{
   const tags=["双棒追及","转盘空载对照","磁铁靠近","用户自造标签XYZ"];
   expect(previousTopics(tags,[heat,charge])).toBe("");

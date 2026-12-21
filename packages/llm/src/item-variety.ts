@@ -9,6 +9,10 @@ interface Focus {
 
 // 提示基于该题的目标，而不是整门课的关键词。不得更改教师指定的题型、材料、动作或难度。
 const choices = {
+  fluxChange:["比较匀强场内平移与转动后的磁通量","绕平行磁场的轴转动，核对有效面积是否改变","可让线圈只移出部分磁区，按剩余面积算磁通量","保持线圈不动，选定正方向后判断外场反向对磁通量的影响"],
+  direction:["明确观察面，由外场增强判断电流方向","可从线圈另一侧观察，依据外场减弱判向","给定线圈绕向，判断磁通增加时某段导线中电流的方向","可让向纸内的磁场逐渐减弱，分清感应场和电流方向"],
+  rate:["用非零初场，区分磁通量变化与变化率","可给毫秒计时，区分单匝变化率与总电动势","可让磁场均匀过零，注明正方向，核对电动势方向","可从两个非零时刻的读数求变化率，区分时刻与时长"],
+  terminal:["区分棒的电动势与有内阻时的路端电压","可令内外电阻相等，核对分压和电流","可给串联外阻，分清整段路端电压与局部电压","改变切割方向，对照电流方向与端电压极性"],
   heat:["主问指定电阻的分段热量分配，不额外设净电荷空","区分内外电阻发热及总热量","用不等时段检验平均电流能否直接算热量","可让两段电流反向，区分热量叠加与电荷抵消"],
   charge:["可用部分有效面积，明确电荷量按方向抵消还是逐段取大小","可让计量时段跨过转折但不覆盖全程","可在两个阶段之间改变回路电阻，写清切换瞬间","可在磁场方向反转时考查符号，明确正方向"],
   axis:["对照顶点横坐标的正负号","可把横向平移量写成分数，干扰项区分横纵坐标","可用顶点在纵轴上的情形，区分轴与点","可令开口向下，区分对称轴与开口方向"],
@@ -28,7 +32,7 @@ const choices = {
   argument:["由多条信息合用确定结论","检验一个有迷惑性的解释","考查结论适用的条件","从结论反推必要条件并举例验证"],
 } as const satisfies Record<string,Choices>;
 
-function focus(spec: BlueprintItemSpec, title:string): Focus | undefined {
+function focus(spec: BlueprintItemSpec, title:string, major:number): Focus | undefined {
   const {action:a,material}=spec;
   const text=a+" "+(material??"");
   const group=(key:keyof typeof choices, family:string=key): Focus=>({options:choices[key],family});
@@ -37,6 +41,12 @@ function focus(spec: BlueprintItemSpec, title:string): Focus | undefined {
     if (/焦耳热|发热量/u.test(a)) return group("heat","分段电磁");
     if (/电荷量/u.test(a)) return group("charge","分段电磁");
     if (/平均感应电动势/u.test(a)) return group("emf");
+  }
+  if (major>=22) {
+    if (/切割|导体棒|金属棒/u.test(text) && /路端电压|端电压/u.test(a) && /电流/u.test(a)) return group("terminal");
+    if (/感应电动势/u.test(a) && /匝数/u.test(text) && /变化率|均匀变化|均匀减小|均匀增大/u.test(text)) return group("rate");
+    if (/感应电流.{0,4}方向/u.test(a) && /楞次|磁通量/u.test(a) && !/磁铁|磁体/u.test(text)) return group("direction");
+    if (/线圈|线框/u.test(text) && /磁通量/u.test(a) && /平移|转动|移出|移入/u.test(a)) return group("fluxChange");
   }
   if (/对称轴/u.test(a) && /顶点式/u.test(text)) return group("axis");
   if (/图[像象]|抛物线/u.test(a) && /经过.{0,5}点/u.test(a)) return group("point");
@@ -62,12 +72,12 @@ function generic(spec: BlueprintItemSpec): Choices {
 }
 
 /** 整卷一次排定，实际请求只带本批题号和预定义短句。没有可靠题位时不借用其他题的规格。 */
-export function itemVariety(bp: FormBlueprint, targets: readonly DesignTarget[], variant: number, requirement=""): string {
+export function itemVariety(bp: FormBlueprint, targets: readonly DesignTarget[], variant: number, requirement="", major=21): string {
   if (bp.kind!=="quiz" || !bp.items?.length || repeatedPractice(bp,requirement)) return "";
   const ordered=[...bp.items].sort((a,b)=>a.number-b.number);
   const active=new Map(targets.filter(t=>t.number!==undefined && t.action).map(t=>[t.number,t]));
   const records=ordered.filter(s=>s.type!=="short" || s.difficulty!=="advanced")
-    .map(spec=>({spec,focus:focus(spec,bp.title),key:groupKey(spec),action:spec.action.replace(/[\s\d.。]/gu,"")}));
+    .map(spec=>({spec,focus:focus(spec,bp.title,major),key:groupKey(spec),action:spec.action.replace(/[\s\d.。]/gu,"")}));
   const grouped=new Map<string,number[]>();
   const seed=Number.isSafeInteger(variant) && variant>=0 ? variant : 0;
   for(const record of records) {
@@ -75,10 +85,12 @@ export function itemVariety(bp: FormBlueprint, targets: readonly DesignTarget[],
     const target=active.get(spec.number);
     if (!target || target.action!==spec.action || target.type!==spec.type ||
         target.knowledgePoint!==spec.knowledgePoint || target.difficulty!==spec.difficulty) continue;
-    const peers=records.filter(r=>f ? r.focus?.family===f.family :
-      r.key===record.key || (record.action && r.action===record.action));
-    if (!f && peers.length<2 && seed===0 && spec.difficulty!=="advanced") continue;
     const options=f?.options??generic(spec);
+    // 不同考点若都退回通用考法，也按同一组候选错开。偏移取全卷顺序，分批和补题保持一致。
+    const peers=records.filter(r=>f ? r.focus?.family===f.family :
+      major>=22 ? !r.focus && generic(r.spec)===options :
+      r.key===record.key || (record.action && r.action===record.action));
+    if (major<22 && !f && peers.length<2 && seed===0 && spec.difficulty!=="advanced") continue;
     const offset=peers.filter(r=>r.spec.number<spec.number && r.focus?.options===f?.options).length;
     const cue=options[(offset+seed)%options.length]!;
     const numbers=grouped.get(cue)??[];
