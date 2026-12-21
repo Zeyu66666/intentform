@@ -40,7 +40,7 @@ export function accounting(rows=calls) {
   return {...totals,yuan};
 }
 
-export async function reproduce(overrides={}, plan=blueprint, requirement=request.requirement) {
+export async function reproduce(overrides={}, plan=blueprint, requirement=request.requirement, variation) {
   const config = {...base,promptVersion:request.version,...overrides};
   const requests=[],events=[];
   const source = createLiveSource(config,{fetchImpl:async(_,init)=>{
@@ -55,7 +55,7 @@ export async function reproduce(overrides={}, plan=blueprint, requirement=reques
       {headers:{"content-type":"text/event-stream"}});
   }});
   for await (const e of generateForm({config,source,repair:async()=>assert.fail("不应修复")},
-    {kind:"quiz",blueprint:plan,requirement,verifyAnswers:false})) events.push(e);
+    {kind:"quiz",blueprint:plan,requirement,verifyAnswers:false,...(variation ? {variation} : {})})) events.push(e);
   assert.equal(events.at(-1).type,"done");
   const fields=events.filter(e=>e.type==="field").sort((a,b)=>a.index-b.index);
   assert.deepEqual(fields.map(e=>e.node),items);

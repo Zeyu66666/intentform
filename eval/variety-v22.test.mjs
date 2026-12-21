@@ -3,6 +3,19 @@ import {
   buildMessages, buildRegenerateMessages, generateForm, resolveLlmRuntimeConfig, resolveRegenerateTargets,
 } from "@intentform/llm";
 import { blueprint, items, questions, request, reproduce } from "./live-v18.mjs";
+import { report } from "./variety-v22.mjs";
+
+it("四轮对照用同一份真实蓝图，手工蓝图单列，建议数与字节数分开核对",async()=>{
+  const {recordedPlan:[old,current],manualPlans}=await report();
+  expect([old.planMessageBytes,current.planMessageBytes]).toEqual([7933,7933]);
+  expect(old.rounds.map(r=>r.distinct)).toEqual([4,5,5,5]);
+  expect(current.rounds.map(r=>r.distinct)).toEqual([8,8,8,8]);
+  expect([old.distinct,current.distinct]).toEqual([19,32]);
+  expect([old.totalBytes,current.totalBytes]).toEqual([152607,89926]);
+  expect(current.bySlot).toEqual(Array(8).fill(4));
+  expect(manualPlans).toHaveLength(4);
+  for(const row of manualPlans) expect(row.bySlot).toEqual(Array(8).fill(4));
+});
 
 const full=(variant,version="generate.v22")=>buildMessages(request.requirement,version,blueprint,variant)[0].content;
 const cues=system=>[...system.matchAll(/第(\d+)题可选：([^。]+)/gu)].map(m=>[Number(m[1]),m[2]]);
