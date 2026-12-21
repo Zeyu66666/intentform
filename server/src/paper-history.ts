@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { paperProfile, type GenerateOptions } from "@intentform/llm";
-import { visibleTaskPattern, type FormBlueprint } from "@intentform/schema";
+import { comparableStem, visibleTaskPattern, type FormBlueprint } from "@intentform/schema";
 import { SESSION_COOKIE, verifySession } from "./auth.ts";
 import { parseCookies } from "./http.ts";
 
@@ -55,8 +55,8 @@ export function createPaperHistory(secret: string, now = Date.now) {
         titles.forEach((title,i) => {
           const method=visibleTaskPattern(title);
           if (method && !methods.has(method)) methods.set(method,i+1);
-          const form = title.normalize("NFKC").replace(/[$\s]/gu,"").replace(/\d+(?:\.\d+)?/gu,"#");
-          if(form.length<8) return;
+          const form = comparableStem(title);
+          if(!form) return;
           const hash = digest(key+form);
           if (prior.has(hash)) repeated.push(i+1);
           shapes.add(hash);

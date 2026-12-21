@@ -36,6 +36,13 @@ it("不把共用材料、开关换阻、绝对量和有图的题按恒阻净电�
   ]) expect(repeat([first,second]),second.item.title).toEqual([]);
 });
 
+it("同卷中上标、下标和指数表达式不同的题干不能归为只换数据",()=>{
+  const expr=(n:number,term:string)=>task(n,"已知函数 f(x)=2"+term+"+3，求满足条件的所有横坐标。");
+  for(const [a,b] of [["x₁","x₂"],["x⁴","x⁵"],["x^{-2}","x^{-3}"],["x_{i+1}","x_{i+2}"]] as const) {
+    expect(repeat([expr(1,a),expr(2,b)])).toEqual([]);
+  }
+});
+
 it("各学科可见题干只换数据时提醒，保留指数、方向、否定与设问差别",()=>{
   const first=task(3,"一批 120 件产品中有 5 件不合格，随机抽取一件，求合格的概率。");
   const changed=task(6,"第6题：一批 240 件产品中有 17 件不合格，随机抽取一件，求合格的概率。");

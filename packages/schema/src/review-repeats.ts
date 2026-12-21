@@ -7,15 +7,59 @@ import { structuredRevision, structuredTask } from "./review-structured.ts";
 
 // 只比学生题面。题号、排版和常数可以变化，保留正负号、指数、下标和设问。
 function plain(title: string): string {
-  return title.replace(/²/gu,"^2").replace(/³/gu,"^3").normalize("NFKC")
+  // NFKC 会把上、下标都压成正文数字，先保留它们与字母的关系。
+  return title.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+/gu,s=>"^"+s)
+    .replace(/[₀₁₂₃₄₅₆₇₈₉₊₋]+/gu,s=>"_"+s).normalize("NFKC")
     .replace(/[$\s]/gu,"").replace(/−/gu,"-")
     .replace(/^第\d+题[、.:]?|^\d+[、.](?!\d)/u,"")
     .replace(/\\(?:mathrm|text)\{([^{}]+)\}/gu,"$1")
-    .replace(/\\[,;!]/gu,"").replace(/([_^])\{(\d+)\}/gu,"$1$2");
+    .replace(/\\[,;!]/gu,"").replace(/([_^])\{([+-]?\d+)\}/gu,"$1$2");
+}
+
+// 分段保留数字的位置，避免把字面占位符与被替换的常数混为一谈。
+// 上下标内的数字参与数学结构。分组未闭合时保守地保留余下部分。
+function numericChunks(s:string): string[] {
+  const chunks:string[]=[];
+  const number=/\d+(?:\.\d+)?/uy;
+  let start=0;
+  for(let i=0;i<s.length;) {
+    const script=s[i]==="^" || s[i]==="_";
+    if (script) {
+      const open=s[++i];
+      if (open==="{" || open==="(") {
+        const close=open==="{" ? "}" : ")";
+        let depth=1;
+        for(i++;i<s.length && depth>0;i++) {
+          if (s[i]===open) depth++;
+          if (s[i]===close) depth--;
+        }
+        continue;
+      }
+      if (open==="+" || open==="-") i++;
+    }
+    number.lastIndex=i;
+    if (!number.test(s)) {
+      if (!script) i++;
+      continue;
+    }
+    if (!script) {
+      chunks.push(s.slice(start,i));
+      start=number.lastIndex;
+    }
+    i=number.lastIndex;
+  }
+  return [...chunks,s.slice(start)];
+}
+
+/** 仅供服务端即时做带密钥摘要。返回值可能包含题面，不能存入历史或日志。 */
+export function comparableStem(title:string): string | undefined {
+  if (stemReferencesFigure(title)) return;
+  const chunks=numericChunks(plain(title));
+  return chunks.join("#").length>=8 ? JSON.stringify(chunks) : undefined;
 }
 
 function shape(s: string): string | undefined {
-  const chunks=s.split(/(?<![\d^_])\d+(?:\.\d+)?/u);
+  const chunks=numericChunks(s);
   if (chunks.length<3 || chunks.join("").replace(/[^\p{L}]/gu,"").length<12) return;
   return JSON.stringify(chunks);
 }
