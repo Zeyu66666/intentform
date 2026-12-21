@@ -52,7 +52,7 @@ import {
 } from "./repair.ts";
 import type { FailedLine, RepairHook } from "./repair.ts";
 import { diversityInstruction, previousTopics } from "./paper-diversity.ts";
-import { repeatedPractice } from "./item-variety.ts";
+import { practiceScope } from "./item-variety.ts";
 import { buildMessages, promptMajor } from "./prompt.ts";
 import { replayKey } from "./replay-key.ts";
 import {
@@ -417,10 +417,11 @@ export async function* generateForm(
   const major = promptMajor(deps.config.promptVersion);
   const v14 = major >= 14 && source.label === "live" && kind === "quiz";
   const variation = v14 ? options.variation : undefined;
-  const practice = major>=21 && repeatedPractice(options.blueprint,requirement);
+  const practice = practiceScope(options.blueprint,requirement,major);
   const diversity = (targets?: readonly BlueprintItemSpec[]) => {
-    if (practice || !variation || (!variation.variant && !variation.profile.length)) return "";
-    if (major>=21 && targets?.length) return previousTopics(variation.profile,targets);
+    if (practice.all || !variation || (!variation.variant && !variation.profile.length)) return "";
+    if (major>=21 && targets?.length) return previousTopics(variation.profile,targets.filter(t=>!practice.includes(t.number)));
+    if (practice.any) return "";
     return diversityInstruction(variation.profile,variation.variant,major>=16);
   };
   const paperText = requirement + "\n" + (options.blueprint?.styleNotes ?? "");
@@ -1186,11 +1187,11 @@ export async function* generateForm(
     if (variation && !options.signal?.aborted && failures.length === 0) {
       const titles = fields.filter(field=>field.node.type!=="section").map(field=>field.node.title);
       if (titles.length && (!options.blueprint || titles.length === options.blueprint.totalCount)) {
-        const repeated = variation.finish(titles);
-        if (repeated.length && !practice) yield { type:"thinking", kind:"summary",
+        const repeated = variation.finish(titles).filter(number=>!practice.includes(number));
+        if (repeated.length) yield { type:"thinking", kind:"summary",
           delta:"第 "+repeated.join("、")+" 题与上一份同考点试卷的题干相同或仅数值不同，请核对是否需要换题。" };
-        if (major>=21 && !practice && variation.similar) {
-          const pairs=variation.similar(titles).filter(p=>!repeated.includes(p.number));
+        if (major>=21 && !practice.all && variation.similar) {
+          const pairs=variation.similar(titles).filter(p=>!practice.includes(p.number)&&!repeated.includes(p.number));
           if (pairs.length) yield { type:"thinking", kind:"summary",
             delta:"与上一份同考点试卷的设问相近（本卷→上卷）"+pairs.map(p=>
               "第 "+p.number+" 题→第 "+p.previous+" 题，"+p.method).join("。")+"。请核对是否需要调整考法。" };

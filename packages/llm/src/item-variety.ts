@@ -1,4 +1,4 @@
-import type { BlueprintItemSpec, FormBlueprint } from "@intentform/schema";
+import { LIMITS, type BlueprintItemSpec, type FormBlueprint } from "@intentform/schema";
 import type { DesignTarget } from "./advanced-design.ts";
 
 type Choices = readonly [string,string,string,string];
@@ -73,7 +73,9 @@ function generic(spec: BlueprintItemSpec): Choices {
 
 /** 整卷一次排定，实际请求只带本批题号和预定义短句。没有可靠题位时不借用其他题的规格。 */
 export function itemVariety(bp: FormBlueprint, targets: readonly DesignTarget[], variant: number, requirement="", major=21): string {
-  if (bp.kind!=="quiz" || !bp.items?.length || repeatedPractice(bp,requirement)) return "";
+  if (bp.kind!=="quiz" || !bp.items?.length) return "";
+  const practice=practiceScope(bp,requirement,major);
+  if (practice.all) return "";
   const ordered=[...bp.items].sort((a,b)=>a.number-b.number);
   const active=new Map(targets.filter(t=>t.number!==undefined && t.action).map(t=>[t.number,t]));
   const records=ordered.filter(s=>s.type!=="short" || s.difficulty!=="advanced")
@@ -83,7 +85,7 @@ export function itemVariety(bp: FormBlueprint, targets: readonly DesignTarget[],
   for(const record of records) {
     const {spec,focus:f}=record;
     const target=active.get(spec.number);
-    if (!target || target.action!==spec.action || target.type!==spec.type ||
+    if (!target || practice.includes(spec.number) || target.action!==spec.action || target.type!==spec.type ||
         target.knowledgePoint!==spec.knowledgePoint || target.difficulty!==spec.difficulty) continue;
     const options=f?.options??generic(spec);
     // 不同考点若都退回通用考法，也按同一组候选错开。偏移取全卷顺序，分批和补题保持一致。
@@ -108,4 +110,51 @@ export function repeatedPractice(bp: FormBlueprint | undefined, requirement:stri
     if (/(?:避免|不(?:要|得|可|能|用|做|安排|需要)|禁止|无须|无需|拒绝)/u.test(clause)) return false;
     return /(?:^|安排|需要|要求|专门|进行|保留|仅做|为|做|请)(?:同一(?:题型|方法|解法)的?)?(?:重复训练|反复练习|同构训练)|(?:只换|仅换|只改)(?:数字|数值|数据)(?:即可|就行|[！!\s]|$)/u.test(clause.trim());
   }));
+}
+
+function ordinal(text:string): number {
+  if (/^\d+$/u.test(text)) return Number(text);
+  const digits="〇一二三四五六七八九";
+  const parts=text.replace("两","二").split("十");
+  if (parts.length===1) return parts[0]?.length===1 ? digits.indexOf(parts[0]) : NaN;
+  if (parts.length!==2 || parts.some(p=>p.length>1)) return NaN;
+  return (parts[0] ? digits.indexOf(parts[0]) : 1)*10+(parts[1] ? digits.indexOf(parts[1]) : 0);
+}
+
+/** v21 及以前保留整卷开关。新版本只豁免教师明确指定的题号，范围始终受蓝图约束。 */
+export function practiceScope(bp:FormBlueprint|undefined,requirement:string,major=22) {
+  const selected=new Set<number>();
+  const limit=Math.min(bp?.totalCount??LIMITS.fieldsMax,LIMITS.fieldsMax);
+  const add=(from:number,to:number)=>{
+    if (from>=1 && from<=to && to<=limit) for(let n=from;n<=to;n++) selected.add(n);
+  };
+  let all=major===21 && repeatedPractice(bp,requirement);
+  if (major>=22 && (!bp || bp.kind==="quiz")) {
+    for(const raw of [bp?.styleNotes??"",requirement]) {
+      const text=raw.normalize("NFKC").replace(/[ \t]/gu,"").replace(/(?<=\d),(?=\d)/gu,"、")
+        .replace(/(第[\d一二两三四五六七八九十、至-]+题),(?=(?:请)?(?:只换|仅换|只改|重复训练|反复练习|同构训练))/gu,"$1");
+      for(const clause of text.split(/[,。!;！；\n]/u)) {
+        if (/避免|禁止|无需|无须|拒绝|防止|并非|切勿|不(?:要|得|可|能|用|做|安排|需要|希望|想|应|允许|是|必|只|仅)/u.test(clause)) continue;
+        if (!repeatedPractice(undefined,clause) &&
+            !/(?:题|按|沿用|采用|用)(?:(?:同一|相同的?)(?:题型|方法|解法)的?)?(?:进行|做)?(?:重复训练|反复练习|同构训练)/u.test(clause)) continue;
+        const sequence=clause.replace(/[一二两三四五六七八九十]+(?=[道题、和与及到至~—-])/gu,s=>String(ordinal(s)));
+        const first=/前(\d+)道?题/u.exec(sequence);
+        if (first) add(1,Number(first[1]));
+        const groups=sequence.matchAll(/第(\d+(?:(?:题?[、和与及到至~—-]第?)\d+)*)题/gu);
+        for(const [,group] of groups) {
+          for(const part of group!.replace(/[第题]/gu,"").split(/[、和与及]/u)) {
+            const [start,end=start,extra]=part.split(/[到至~—-]/u);
+            if (extra===undefined) add(Number(start),Number(end));
+          }
+        }
+        if (first || /第.*题|前.{1,6}题/u.test(sequence)) continue;
+        const types=[["单选题","single"],["多选题","multi"],["填空题","fill"],["简答题","short"]] as const;
+        const match=types.filter(([label])=>clause.includes(label));
+        if (match.length && bp?.items?.length) {
+          for(const spec of bp.items) if (match.some(([,type])=>type===spec.type)) add(spec.number,spec.number);
+        } else all=true;
+      }
+    }
+  }
+  return {all,any:all||selected.size>0,includes:(n?:number)=>all||(n!==undefined&&selected.has(n))};
 }

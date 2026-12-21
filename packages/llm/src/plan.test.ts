@@ -528,8 +528,8 @@ it("补中文名称时收到取消不会继续返回可确认的蓝图", async (
   await expect(planFormWithMeta({config:MOCK_CONFIG,source},{requirement:"测验"})).rejects.toMatchObject({code:"llm_cancelled"});
 });
 
-it("压轴规划按全卷关键步骤区分设问，保留 v5 至 v3 的只读回放顺序",()=>{
-  expect(replayPromptVersions(PLAN_PROMPT_VERSION)).toEqual(["plan.v6","plan.v5","plan.v4","plan.v3"]);
+it("压轴规划按全卷关键步骤区分设问，保留 v6 至 v3 的只读回放顺序",()=>{
+  expect(replayPromptVersions(PLAN_PROMPT_VERSION)).toEqual(["plan.v7","plan.v6","plan.v5","plan.v4","plan.v3"]);
   expect(createHash("sha256").update(buildPlanSystemPrompt("plan.v5")).digest("hex"))
     .toBe("467787af9a3831eedb4e0a6fadb8301e4784b3da15ffe1482b70f17e79f13af8");
   const v4=buildPlanSystemPrompt("plan.v4");

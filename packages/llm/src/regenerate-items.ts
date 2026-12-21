@@ -19,7 +19,7 @@ export { mockRegenerateTarget } from "./regenerate-mock.ts";
 
 import { buildBudgetPrompt } from "./budget-prompt.ts";
 import { advancedGuidance } from "./advanced-design.ts";
-import { itemVariety, repeatedPractice } from "./item-variety.ts";
+import { itemVariety, practiceScope } from "./item-variety.ts";
 import type { LlmRuntimeConfig } from "./config.ts";
 import { LlmError } from "./errors.ts";
 import { reconcileGeneratedItemConsistency } from "./generate.ts";
@@ -68,12 +68,13 @@ export function buildRegenerateMessages(options: {
     promptVersion === "regenerate.v11" ? 20 :
     promptVersion === "regenerate.v10" ? 19 : promptVersion === "regenerate.v9" ? 18 :
     promptVersion === "regenerate.v8" ? 17 : 0;
-  const practice=designVersion>=21 && input.kind==="quiz" &&
-    repeatedPractice(input.blueprint,[input.requirement,input.instruction].join("\n"));
-  const challenge = designVersion && !practice
-    ? advancedGuidance(input.blueprint, targets, input.mode === "single" ? 1 : 0, designVersion) : "";
-  const variety = designVersion>=21 && input.blueprint && !practice
-    ? itemVariety(input.blueprint,targets,input.mode==="single"?1:0,input.requirement,designVersion) : "";
+  const scope=practiceScope(input.blueprint,[input.requirement,input.instruction].join("\n"),input.kind==="quiz" ? designVersion : 0);
+  const free=targets.filter(t=>!scope.includes(t.number));
+  const practice=scope.all || targets.length>free.length;
+  const challenge = designVersion
+    ? advancedGuidance(input.blueprint,free,input.mode==="single"?1:0,designVersion) : "";
+  const variety = designVersion>=21 && input.blueprint && free.length
+    ? itemVariety(input.blueprint,free,input.mode==="single"?1:0,input.requirement,designVersion) : "";
   const system = designVersion >= 18 && challenge && targets.every(t=>t.type==="short" && t.difficulty==="advanced")
     ? buildBudgetPrompt(["short"],promptVersion,{advanced:true,experiment:false,challenge,regenerate:true})
     : buildSystemPrompt(promptVersion, "items") + challenge;
@@ -165,6 +166,7 @@ export function buildRegenerateMessages(options: {
   if (siblingTitles.length > 0) {
     userLines.push(
       "",
+      practice && free.length ? "仅指定训练题保留解法，其余题目避免重复。卷面已有题目仅作参照。" :
       practice ? "卷面其余题目仅作参照，保留同构训练要求，不照抄原题。" :
         "卷面其余已有题目（防撞题参考，严禁重复以下题干或解题路径）：",
       ...siblingTitles.slice(0, 24),

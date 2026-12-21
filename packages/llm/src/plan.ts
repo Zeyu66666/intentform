@@ -2,7 +2,7 @@
  * 两阶段蓝图的**第一阶段**：让模型先把结构说清楚（省赛 R-06）。
  *
  * 两个刻意的设计：
- * 1. **独立 prompt 版本 `plan.v6`**：它与生成是两条提示词，回放键因此也是两个。
+ * 1. **独立 prompt 版本 `plan.v7`**：它与生成是两条提示词，回放键因此也是两个。
  *    合用一个版本号会让"蓝图改了"和"生成改了"共用一次换键，录像互相覆盖。
  * 2. **不合法就带错因定点重试一次；仅逐题规格仍未自洽时剥离 `items` 保留合法顶层蓝图，顶层也不合法则明确报错**。
  *    绝不降级成"没有蓝图也生成"——那会让两阶段在失败时静默退化成单阶段，证据链就断在这里。
@@ -28,7 +28,7 @@ import {
 import type { LlmRuntimeConfig } from "./config.ts";
 import { LEGACY_PROMPT_VERSIONS } from "./config.ts";
 import { LlmError } from "./errors.ts";
-import { repeatedPractice } from "./item-variety.ts";
+import { practiceScope, repeatedPractice } from "./item-variety.ts";
 import { silentLogger } from "./logger.ts";
 import type { LlmLogger } from "./logger.ts";
 import { REQUIREMENT_CLOSE, REQUIREMENT_OPEN } from "./prompt.ts";
@@ -36,10 +36,10 @@ import type { ChatMessage } from "./provider.ts";
 import { resolveSource } from "./generate.ts";
 import type { Clock, DeltaSource } from "./sources.ts";
 
-export const PLAN_PROMPT_VERSION = "plan.v6";
+export const PLAN_PROMPT_VERSION = "plan.v7";
 
 /**
- * 先查支持逐题规格的 v5、v4，再只读兼容没有逐题规格的 v3。
+ * 先查支持逐题规格的 v6 至 v4，再只读兼容没有逐题规格的 v3。
  * 只有 replay 允许读旧版，record 始终按当前版本录制。
  */
 export const LEGACY_PLAN_PROMPT_VERSIONS: readonly string[] =
@@ -100,7 +100,7 @@ export interface PlanMessageOptions {
 }
 
 /** 蓝图提示词。输出协议只有一条，所以写得比生成提示短得多、也更硬。 */
-export function buildPlanSystemPrompt(promptVersion: string = PLAN_PROMPT_VERSION, practice = false): string {
+export function buildPlanSystemPrompt(promptVersion: string = PLAN_PROMPT_VERSION, practice = false, partial = false): string {
   const withItems = planPromptMajor(promptVersion) >= ITEMS_PROMPT_MAJOR;
   const challenge = planPromptMajor(promptVersion) >= 5;
   const diverse = planPromptMajor(promptVersion) >= 6;
@@ -145,7 +145,9 @@ export function buildPlanSystemPrompt(promptVersion: string = PLAN_PROMPT_VERSIO
             "    压轴简答的 action 写最终决策或待证结论，material 写彼此制约的已知条件，rubric 给独立转化、边界与完备性实分。不要列出解题路线。",
             "    删去任一关键条件应改变结论。经营题分清未受限需求和可售数量；实验写清测量对象、共同参数、控制量和误差，竞争解释应各能通过初始记录。勿用长计算或超纲方法代替难度。",
           ] : []),
-          ...(diverse && !practice ? [
+          ...(diverse && partial ? [
+            "    仅明确指定的训练题可沿用同一解法。其余题按关键步骤错开考法，多道压轴应有不同的论证任务；去掉提示性小问后仍须独立构造或证明。",
+          ] : diverse && !practice ? [
             "    多道压轴应有不同的论证任务，均须用到本单元知识。选条件时先找能推翻直觉答案的边界或证据，去掉引导小问后仍要能独立求解。不要把同一套分段计算拆成几题。只写规格，不输出检查过程。",
           ] : []),
           "    survey 不给 items。",
@@ -178,8 +180,10 @@ export function buildPlanMessages(
   if (options.searchResults !== undefined && options.searchResults.length > 0) {
     parts.push("", SEARCH_OPEN, JSON.stringify(options.searchResults), SEARCH_CLOSE);
   }
+  const scope=planPromptMajor(promptVersion)>=7 ? practiceScope(undefined,requirement) : undefined;
   return [
-    { role: "system", content: buildPlanSystemPrompt(promptVersion,repeatedPractice(undefined,requirement)) },
+    { role: "system", content: buildPlanSystemPrompt(promptVersion,scope?.any??repeatedPractice(undefined,requirement),
+      scope?.any===true && !scope.all) },
     { role: "user", content: parts.join("\n") },
   ];
 }
@@ -605,7 +609,8 @@ export async function planFormWithMeta(
     if (usedPromptVersion !== PLAN_PROMPT_VERSION) {
       const version = planPromptMajor(usedPromptVersion);
       const scope = version < ITEMS_PROMPT_MAJOR ? "蓝图不含逐题规格" :
-        version < 5 ? "未使用新版压轴规划要求" : "未使用新版整卷去重与压轴规划要求";
+        version < 5 ? "未使用新版压轴规划要求" :
+        version < 6 ? "未使用新版整卷去重与压轴规划要求" : "未使用新版指定题位训练识别";
       legacyReplayNotice = `回放说明：本机录制的是 ${usedPromptVersion}，当前提示词是 ${PLAN_PROMPT_VERSION}；本次按旧录像原样回放，${scope}`;
       // 旧录像只读命中：同步通知前端与教师，同时在服务端留一条日志。
       logger(

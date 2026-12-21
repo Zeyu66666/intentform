@@ -116,6 +116,7 @@ export const LEGACY_PROMPT_VERSIONS: Readonly<Record<string, readonly string[]>>
   "generate.v10": ["generate.v9", "generate.v8", "generate.v7"],
   "generate.v9": ["generate.v8", "generate.v7"],
   "generate.v8": ["generate.v7"],
+  "plan.v7": ["plan.v6", "plan.v5", "plan.v4", "plan.v3"],
   "plan.v6": ["plan.v5", "plan.v4", "plan.v3"],
   "plan.v5": ["plan.v4", "plan.v3"],
   "plan.v4": ["plan.v3"],
