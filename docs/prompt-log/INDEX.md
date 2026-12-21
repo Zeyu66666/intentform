@@ -56,6 +56,21 @@
 | [P147](./P147/summary.md) | 限定压轴证明范围和实验模型 | [实测蓝图离线重组](../../eval/live-v19.test.mjs) | `68f06d5` |
 | [P148](./P148/summary.md) | 校订试卷和两卷判分 | [发布测试](../../eval/live-publish.test.mjs) · [校订卷](../evidence/eval/live-v18-edited.json) | `2fe2e07` |
 | [P149](./P149/summary.md) | 匀速功率辨模捷径 | [本地检查](../../packages/schema/src/review-challenge.ts) · [浏览器复验](../evidence/browser-v19-20261220.json) | `9c449ad`、`980e9d7` |
+| [P150](./P150/summary.md) | 规划时比较决定性步骤 | [规划提示](../../packages/llm/src/plan.ts) | `7bf22c5` |
+| [P151](./P151/summary.md) | 同卷数值替换与跨考点重题 | [反例与题号](../../packages/schema/src/review-repeats.test.ts) | `0c0411c` |
+| [P152](./P152/summary.md) | 压轴构造和实际换题版本 | [换题请求](../../packages/llm/src/regenerate-items.test.ts) | `d3b55c7` |
+| [P153](./P153/summary.md) | 普通题考法和跨批提示 | [题位考法](../../packages/llm/src/item-variety.ts) | `4e3c310` |
+| [P154](./P154/summary.md) | 同一教师相邻试卷的设问对照 | [隔离与并发](../../server/src/paper-history.test.ts) | `8c086e9` |
+| [P155](./P155/summary.md) | 功率计的误差基准 | [计量反例](../../packages/schema/src/review-assumptions.test.ts) | `4ca47f5` |
+| [P156](./P156/summary.md) | 数学示范卷与边界复算 | [数学示范题](../evidence/eval/variety-math.json) | `5d8259f` |
+| [P157](./P157/summary.md) | 物理示范卷与实验辨模 | [物理示范题](../evidence/eval/variety-physics.json) | `64d0b09` |
+| [P158](./P158/summary.md) | 出站请求、发卷判分与浏览器复验 | [浏览器复验](../evidence/browser-v21-20261220.json) | `e610857`、`57391ec` |
+| [P159](./P159/summary.md) | 三种重复结构及适用边界 | [结构判断](../../packages/schema/src/review-structured.ts) | `dd28a1b` |
+| [P160](./P160/summary.md) | 额外四份旧记录的首测及复测 | [冻结首测](../evidence/eval/variety-transfer-dd28a1b.jsonl) | `8740748`、`caad4ac`、`e978ce6` |
+| [P161](./P161/summary.md) | 四轮普通题与压轴考法轮换 | [四轮验证](../../eval/variety-requests.test.mjs) | `d85b0c1` |
+| [P162](./P162/summary.md) | 教师指定同构训练时保留解法 | [教师要求](../../packages/llm/src/item-variety.test.ts) | `2a46f02` |
+
+12 月 20 日 P150 至 P162 共用一次提高压轴质量和整卷多样性的请求。Codex 直接修改。[桌面可见对话节选](./P150/raw-20261220-visible.md)按原顺序保留 30 条发言，截至完整测试及 HTTP 通过的更新。没有 Claude Code 或 DSH 原始会话导出。`65fa253` 保存节选和[复测报告](../evidence/eval/variety-20261220.md)。[额外四卷判断口径](../evidence/eval/variety-transfer-criteria.md)在首测前提交，后续修改单列。示范卷由 Codex 编写，未重新消费 API 余额。
 
 12 月 20 日 P146 至 P149 共用本次实卷请求和继续指令。桌面端导出截至本地审题漏报复测前的 18 条可见发言。没有 Claude Code 原始会话导出。[官方实卷报告](../evidence/eval/live-20261220.md)区分 v18 在线用量、v19 离线重组和校订交付。账户信息与预留上限仅在本地核对。
 
