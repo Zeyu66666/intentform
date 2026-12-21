@@ -596,6 +596,9 @@ export async function* generateForm(
           const budget = budgeted && !keep ? batchBudget(deps.config, remaining, attempt, lengthLimited) : undefined;
           const batchMessages = buildBatchMessages({
             compactPrompt: major >= 16 && budget !== undefined,
+            // 仅裁掉压轴首轮用不到的题型和例题。keep、policy 和 budget 照旧保护证明与重试。
+            focusedProof: major>=22 && scoped && keep && attempt===1 &&
+              deps.config.costMode==="standard" && deps.config.reasoningEffort==="low",
             variant: variation?.variant ?? 0,
             requirement,
             blueprint: parallelPlan.blueprint,

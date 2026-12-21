@@ -15,6 +15,8 @@ import type { BlueprintItemSpec, FormBlueprint, FormItem, FormKind } from "@inte
 type SectionNode = Extract<FormItem, { readonly type: "section" }>;
 
 import { advancedGuidance } from "./advanced-design.ts";
+import { proofChecks } from "./challenge-variants.ts";
+import { requiresFullReasoning } from "./generation-policy.ts";
 import { itemVariety, repeatedPractice } from "./item-variety.ts";
 import { buildBudgetPrompt } from "./budget-prompt.ts";
 import { asRecord, tryParseJson } from "./json.ts";
@@ -263,6 +265,7 @@ function buildRetryGuidanceLines(
 
 export interface BuildBatchMessagesOptions {
   readonly compactPrompt?: boolean;
+  readonly focusedProof?: boolean;
   readonly variant?: number;
   readonly requirement: string;
   readonly blueprint: FormBlueprint;
@@ -298,7 +301,18 @@ export function buildBatchMessages(options: BuildBatchMessagesOptions): readonly
   const practice=major>=21 && repeatedPractice(blueprint,requirement);
   const challenge = v17 && !practice ? advancedGuidance(blueprint, targets, options.variant, major) : "";
   const variety = major>=21 ? itemVariety(blueprint,targets,options.variant??0,requirement,major) : "";
-  const compact = major>=21 && options.compactPrompt;
+  const only=entries.length===1 ? entries[0] : undefined;
+  let checks="";
+  if (options.focusedProof && only && challenge && !retryFeedback && !existingTitles.length) {
+    const {spec,sectionTitle}=only;
+    const name=blueprint.knowledgePoints.find(k=>k.id===spec.knowledgePoint)?.name;
+    // 证明任务已有专用规则。若同题另有读图、开放探究等要求，仍保留完整系统提示。
+    const risks=[sectionTitle,name,spec.knowledgePoint,spec.action,spec.material,spec.pitfall,spec.rubric]
+      .join("\n").replace(/证明|论证/gu,"")
+      .replace(/(^|[，。；\n])\s*不配图\s*(?=[，。；\n]|$)/gu,"$1");
+    if (!requiresFullReasoning(risks)) checks=proofChecks(blueprint,spec,major);
+  }
+  const compact = major>=21 && (options.compactPrompt || !!checks);
   const ownedNumbers = new Set(entries.map((entry) => entry.spec.number));
   const kpMap = new Map(blueprint.knowledgePoints.map((kp) => [kp.id, kp.name] as const));
   const specsPayload = entries.map((entry) => ({
@@ -341,7 +355,8 @@ export function buildBatchMessages(options: BuildBatchMessagesOptions): readonly
     "",
     `【分批并行任务（第 ${String(batchIndex + 1)} / ${String(totalBatches)} 批，共 ${String(entries.length)} 道题）】`,
     ...(compact ? [
-      `仅出 ${entries.length} 行，严格按规格顺序和原 id 落位，客观题先写 explanation 再写 answer。逐题难度如下。`,
+      checks ? "仅按指定 id 输出一行简答题，遵守以下难度与评分要求。" :
+        `仅出 ${entries.length} 行，严格按规格顺序和原 id 落位，客观题先写 explanation 再写 answer。逐题难度如下。`,
     ] : [
     "1. 系统已统一生成各分节（section）标题，**本批严禁输出任何 section 行**，只输出下面列出的这几道题目节点。",
     `2. 必须恰好输出 ${String(entries.length)} 行 NDJSON，严格按题号升序与下面规格一一对应；每道题的 id **必须原样等于规格中指定的唯一 id**（${idGuide}），严禁自行改名、重编号或输出其他批次的 id。`,
@@ -377,11 +392,11 @@ export function buildBatchMessages(options: BuildBatchMessagesOptions): readonly
   }
 
   return [
-    { role: "system", content: (options.compactPrompt
+    { role: "system", content: (options.compactPrompt || checks
       ? buildBudgetPrompt(entries.map(e => e.spec.type), promptVersion, {
           advanced: entries.some(e => e.spec.difficulty === "advanced"),
           // 学科提示只由固定规则选择，蓝图里的自由文本不进入系统消息。
-          challenge,
+          challenge: checks ? "\n"+checks+challenge : challenge,
           experiment: !v17 && allEntries.some(({spec}) => /实验数据|实验辨模|辨别两种模型|待检验的物理解释/u.test(
             [spec.action,spec.material,spec.rubric].join(" "))),
         })

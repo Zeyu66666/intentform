@@ -102,8 +102,10 @@ const designs = {
 
 function choose(bp: FormBlueprint, item: DesignTarget, major:number): Design {
   const point=bp.knowledgePoints.find(k=>k.id===item.knowledgePoint)?.name;
-  const text=[point,item.action,item.material,item.rubric].join(" ");
-  const course=[bp.title,bp.styleNotes,text].join(" ");
+  // 考点名可表明学科，但不能单凭“导轨临界运动”等名称替教师补出具体装置与设问。
+  const task=[item.action,item.material,item.rubric].join(" ");
+  const text=major>=22 ? task : [point,task].join(" ");
+  const course=[bp.title,bp.styleNotes,point,task].join(" ");
   const induction=/电磁|感应电|磁场|安培力|磁通量|楞次|法拉第/u.test(course) &&
     !/(?:无|忽略|不(?:涉及|含|考查|考虑|设))(?:匀强)?磁场|(?:非|不(?:涉及|考查|用))电磁感应/u.test(course);
   if (induction && /功率/u.test(text) && /速度|速率|恒速/u.test(text) && /判断|判定|辨别|区分|比较|辨模|排除|还是/u.test(text)) {
@@ -134,6 +136,19 @@ function choose(bp: FormBlueprint, item: DesignTarget, major:number): Design {
 function usable(item: DesignTarget): item is DesignTarget & {readonly number:number} {
   return item.type==="short" && item.difficulty==="advanced" && item.number!==undefined &&
     Number.isSafeInteger(item.number) && item.number>0;
+}
+
+/** 仅覆盖已有专项构造与验算规则的压轴。未匹配时用完整提示，不由自由文本生成系统消息。 */
+export function proofChecks(bp: FormBlueprint, item: DesignTarget, major:number): string {
+  if (major<22 || bp.kind!=="quiz" || !usable(item)) return "";
+  const design=choose(bp,item,major);
+  if (design===designs.general) return "";
+  const common="只给现象、约束和目标，不点名定律、分界或中间步骤。用学生可见信息验算，直接套公式或常规两步能解则改题。只给一种解法，保留必要推导、结论与所有等号情形。";
+  if (design===designs.market) return common+"核对各段的可行整数、单位、取整、跳变点和并列最优。";
+  if (design===designs.roots) return common+"逐一代回分界和相切点，核对区间内不同根的个数和端点开闭。";
+  if (design===designs.power || design===designs.drag || design===designs.fiveReadings)
+    return common+"明确控制量、精度与误差基准。须有独立证据排除另一解释，不规定计算比值。逐组核算，限制外推。";
+  return common+"明确闭合路径、总电阻、磁场与运动方向。逐段查变号和停顿，不能仅凭力平衡判断可达，禁用超纲微积分。";
 }
 
 export function challengeVariants(bp: FormBlueprint, targets: readonly DesignTarget[], variant: number, major:number): string {
