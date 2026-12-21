@@ -36,3 +36,29 @@ it("普通题的补题与换题只带对应的物理考法，旧版换题仍可�
     expect(cues(regenerate({...single,instruction:"请只换数字。"}))).toEqual([]);
   }
 });
+
+const advice=(prompt,number)=>prompt.split("\n").find(line=>line.startsWith("第"+number+"题："));
+it("给定恒力和摩擦的棒不变成求拉力，五组同条件实验不自行加档或补测",()=>{
+  expect(advice(full(1,"generate.v21"),7)).toContain("全部外力");
+  expect(advice(full(3,"generate.v21"),8)).toContain("两档装置");
+  const motions=[],experiments=[];
+  for(const v of [0,1,2,3]) {
+    const motion=advice(full(v),7),experiment=advice(full(v),8);
+    expect(motion).toMatch(/恒力.*摩擦.*有限正时间.*高中/u);
+    expect(motion).not.toMatch(/全部外力|全部拉力|两个不同的初速|任一恒值/u);
+    expect(experiment).toMatch(/五组.*控制量.*线性.*平方.*误差基准.*速度范围/u);
+    expect(experiment).not.toMatch(/两档|补测|精确校准|多测/u);
+    motions.push(motion);
+    experiments.push(experiment);
+  }
+  expect(new Set(motions).size).toBe(4);
+  expect(new Set(experiments).size).toBe(4);
+  for(const number of [7,8]) {
+    const targetItemId="q0"+number;
+    const m=regenerate({...input,mode:"missing",missingNumbers:[number],existingItems:items.filter(x=>x.id!==targetItemId)});
+    const s=regenerate({...input,mode:"single",targetItemId});
+    expect(advice(m,number)).toBe(advice(full(0),number));
+    expect(advice(s,number)).toBe(advice(full(1),number));
+    expect(advice(s,15-number)).toBeUndefined();
+  }
+});

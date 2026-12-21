@@ -106,6 +106,22 @@ it("v18 不把力学导轨、风阻实验和全实轴求根套成别的课题",(
   expect(rule).not.toMatch(/XYZ|热量上限/u);
 });
 
+it("v22 专项不能覆盖可调外力、变控制量、多档装置或跨题注入",()=>{
+  const motion={...rail,material:"给定初速、滑动摩擦力和恒力，证明指定速度可达。XYZ"};
+  const drag={...lab,material:"判断线性阻力还是平方阻力。5组功率数据的控制量相同。XYZ"};
+  const emit=(item: BlueprintItemSpec)=>advancedGuidance(bp,[item],0,22);
+  expect(emit(motion)).toContain("给定的恒力");
+  expect(emit(drag)).toContain("保留五组记录");
+  expect(emit(motion)+emit(drag)).not.toContain("XYZ");
+  for(const extra of ["外力可调","初速度为零","反求外力范围"]) {
+    expect(emit({...motion,material:motion.material+extra})).not.toContain("取正初速");
+  }
+  expect(emit({...motion,material:motion.material+"初速度为零"})).not.toMatch(/正初速|非零/u);
+  for(const material of ["15组，控制量相同","十五组，控制量相同","两档各五组，控制量相同","五组不同控制量"]) {
+    expect(emit({...drag,material:"判断线性阻力还是平方阻力。"+material})).not.toContain("保留五组记录");
+  }
+});
+
 it("普通补题不提示先生成分节，旧请求仍能逐字复现",()=>{
   const input:RegenerateItemsInput={requirement:"原题",kind:"quiz",blueprint:bp,
     mode:"missing",missingNumbers:[1],existingItems:[]};

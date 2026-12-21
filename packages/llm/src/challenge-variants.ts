@@ -9,6 +9,26 @@ interface Design {
 
 // 仅分配论证任务，不给具体数据或结论。每组构造都须服从该题已确认的条件。
 const designs = {
+  fiveReadings: {
+    aim:"保留五组记录，控制量不变，比较线性与平方阻力。写清功率口径、电磁制动贡献、精度、误差基准、重复次数和适用速度范围。不能靠单个比值。核验同一组参数与各条有效记录相容。",
+    variants:[
+      "可测含未知恒定损耗的总功率。两端读数两模型均能拟合，合用中间的带误差记录排除其一，证明结论唯一。",
+      "可含未知恒定损耗。反求使另一模型也能解释全部读数的最小绝对误差限，同时给出下界与达到它的参数。",
+      "可含未知恒定损耗，至多一组均值抄错。要求同时辨模、定位并确定错项的真值范围，排除其他解释。",
+      "可设只有未知公共零点偏差和逐次有界读数误差。辨模并求公共偏差的完整范围，验证两端，不能把系统误差随次数缩小。"
+    ],
+    markers:[/两端读数|中间.{0,4}记录/u,/最小.{0,5}误差|误差.{0,5}最小/u,/抄错|抄录|异常组/u,/零点偏差|公共偏差/u],
+  },
+  fixedMotion: {
+    aim:"保留导轨棒给定的恒力、摩擦、初速与指定速度。给出有限正时间可达的充要条件，用高中方法证明，不能只做力平衡。可自拟数据时取正初速、同向拉力。",
+    variants:[
+      "初速高于正的稳定速度，指定值恰为稳定速度。要求辨别它与任意邻近可达值的差别，解析可用速度差反复减半的时间下界。",
+      "初速低于正的稳定速度，目标位于两者之间。要求给出到达时间的有限上界，并证明临界目标不能同样到达。",
+      "恒力恰抵消滑动摩擦力，目标含零和一个较小正值。须区分任意接近静止和真正停下，并证明两种判断。",
+      "恒力小于滑动摩擦力，研究到首次静止为止。要求判定能否有限时间停下，并说明临界情形为何改变结论。"
+    ],
+    markers:[/初速.{0,6}高于|速度差.{0,4}减半/u,/时间.{0,4}上界|最迟/u,/恰.{0,3}抵消|任意接近静止/u,/首次静止|停下前/u],
+  },
   drag: {
     aim:"保留电磁制动与线性、平方两种阻力。可测含未知恒定损耗的总输入功率。明确控制量、误差基准和速度范围。不能靠单个比值判别。",
     variants:[
@@ -80,18 +100,28 @@ const designs = {
   },
 } as const satisfies Record<string,Design>;
 
-function choose(bp: FormBlueprint, item: DesignTarget): Design {
+function choose(bp: FormBlueprint, item: DesignTarget, major:number): Design {
   const point=bp.knowledgePoints.find(k=>k.id===item.knowledgePoint)?.name;
   const text=[point,item.action,item.material,item.rubric].join(" ");
   const course=[bp.title,bp.styleNotes,text].join(" ");
   const induction=/电磁|感应电|磁场|安培力|磁通量|楞次|法拉第/u.test(course) &&
     !/(?:无|忽略|不(?:涉及|含|考查|考虑|设))(?:匀强)?磁场|(?:非|不(?:涉及|考查|用))电磁感应/u.test(course);
   if (induction && /功率/u.test(text) && /速度|速率|恒速/u.test(text) && /判断|判定|辨别|区分|比较|辨模|排除|还是/u.test(text)) {
-    if (/阻力|制动力/u.test(text) && /(?:线性型?|一次方?|正比).{0,12}平方|平方.{0,12}(?:线性型?|一次方?)/u.test(text)) return designs.drag;
+    if (/阻力|制动力/u.test(text) && /(?:线性型?|一次方?|正比).{0,12}平方|平方.{0,12}(?:线性型?|一次方?)/u.test(text)) {
+      if (major>=22 && /(?<![\d十百千万])(?:五|5)\s*组/u.test(text) &&
+        /(?:保持|相同|同一|不变).{0,8}控制量|控制量.{0,6}(?:相同|不变)/u.test(text) &&
+        !/改变控制量|控制量不同|不同的?控制量|两档|两种装置/u.test(text)) return designs.fiveReadings;
+      return designs.drag;
+    }
     if (/两种.{0,6}(?:解释|模型)|排除.{0,6}解释|辨模/u.test(text)) return designs.power;
   }
   if (induction && /导轨|金属棒|导体棒/u.test(text) && /临界|可达|穿出|越界/u.test(text)) {
-    if (/摩擦/u.test(text) && /外力|恒力/u.test(text) && /指定速度|目标速度/u.test(text)) return designs.speed;
+    if (/摩擦/u.test(text) && /外力|恒力/u.test(text) && /指定速度|目标速度/u.test(text)) {
+      if (major>=22 && /初速(?:度)?(?:为|等于|=)\s*(?:零|0(?![\d.]))|由静止|从静止/u.test(text)) return designs.general;
+      if (major>=22 && /恒力|恒定.{0,3}力/u.test(text) && /初速/u.test(text) &&
+        /给定|给出|已知/u.test(text) && !/拉力范围|外力范围|反求|可调|两次|变力/u.test(text)) return designs.fixedMotion;
+      return designs.speed;
+    }
     if (!/电容|交流电|自感|摩擦|外力/u.test(text)) return designs.rail;
   }
   if (/二次函数|抛物线/u.test([bp.title,text].join(" "))) {
@@ -110,10 +140,10 @@ export function challengeVariants(bp: FormBlueprint, targets: readonly DesignTar
   const active=targets.filter(usable);
   if (!active.length) return "";
   // 同类压轴按全卷题号分派。同题重试、单批、整卷及漏题补齐不因切批顺序改变。
-  const earlier=(bp.items ?? targets).filter(usable).map(t=>({number:t.number,design:choose(bp,t)}));
+  const earlier=(bp.items ?? targets).filter(usable).map(t=>({number:t.number,design:choose(bp,t,major)}));
   const rules=new Map<string,number[]>();
   for (const item of active) {
-    const design=choose(bp,item);
+    const design=choose(bp,item,major);
     const offset=earlier.filter(e=>e.number<item.number && e.design===design).length;
     const seed=Number.isSafeInteger(variant) && variant>=0 ? variant : 0;
     const count=major>=21 ? design.variants.length : 3;
