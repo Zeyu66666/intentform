@@ -51,6 +51,7 @@ import {
   type SyncLateExplanationsResult,
   type ExplanationTarget,
   matchesSavedExplanation,
+  pendingExplanations,
 } from "./draft-explanations";
 
 type DraftOutcome = ReturnType<typeof buildPublishDraft>;
@@ -251,12 +252,9 @@ export async function syncLateUpdatedExplanations(options: {
 }): Promise<SyncLateExplanationsResult> {
   const {
     saved,
-    fields,
     pendingItemIds,
     syncedExplanations,
-    syncedItemSnapshots,
     explanationSync,
-    skipExplanations,
     api,
   } = options;
   const alive = options.isAlive ?? (() => true);
@@ -272,31 +270,7 @@ export async function syncLateUpdatedExplanations(options: {
   });
   if (pendingItemIds.length === 0 || api.patchForm === undefined) return idle();
 
-  const fieldById = new Map(fields.map((f) => [f.id, f]));
-  const targets: ExplanationTarget[] = [];
-  const invalidatedLocalIds: string[] = [];
-
-  for (const itemId of pendingItemIds) {
-    const field = fieldById.get(itemId);
-    if (field === undefined) {
-      invalidatedLocalIds.push(itemId);
-      continue;
-    }
-    const baseline = syncedItemSnapshots?.[itemId];
-    if (baseline !== undefined && !isSameDraftItemContent(baseline, rewriteSnapshotOfItem(field))) {
-      // 建稿后本地已改答案/题干/选项（例如改选 C 并手写 C 的解析）：立即作废该待补写项，绝不把 C 的解析写进答案为 B 的草稿。
-      invalidatedLocalIds.push(itemId);
-      continue;
-    }
-    if (explanationSync?.[itemId]?.status === "loading") continue;
-    const currentExp = itemExplanationOf(field);
-    if (currentExp === undefined) continue;
-    const persistedExp = baseline?.explanation ?? (syncedExplanations[itemId] ?? "");
-    if (currentExp === persistedExp) continue;
-    if (skipExplanations?.get(itemId) === currentExp) continue;
-    targets.push({ itemId, field, explanation: currentExp, baseline });
-  }
-
+  const { targets, invalidatedLocalIds } = pendingExplanations(options);
   if (targets.length === 0) {
     return {
       attempted: false,
@@ -603,25 +577,15 @@ export function SaveDraftPanel({
         }
 
         const pendingList = [...pendingExplanationIdsRef.current];
-        const hasReadyExplanation = pendingList.some((itemId) => {
-          if (currentExpSync?.[itemId]?.status === "loading") return false;
-          const field = currentFieldById.get(itemId);
-          if (field === undefined) return false;
-          const baseline = syncedItemSnapshotsRef.current[itemId];
-          if (baseline !== undefined && !isSameDraftItemContent(baseline, rewriteSnapshotOfItem(field))) {
-            return false;
-          }
-          const currentExp = itemExplanationOf(field);
-          if (currentExp === undefined) return false;
-          const persistedExp = baseline?.explanation ?? (syncedExplanationsRef.current[itemId] ?? "");
-          if (currentExp === persistedExp) return false;
-          if (!ignoreFailedSkip && failedExplanationSkipRef.current.get(itemId) === currentExp) {
-            return false;
-          }
-          return true;
+        const { targets } = pendingExplanations({
+          fields: currentFields,
+          pendingItemIds: pendingList,
+          syncedExplanations: syncedExplanationsRef.current,
+          syncedItemSnapshots: syncedItemSnapshotsRef.current,
+          explanationSync: currentExpSync,
+          skipExplanations: ignoreFailedSkip ? undefined : failedExplanationSkipRef.current,
         });
-
-        if (hasReadyExplanation) {
+        if (targets.length > 0) {
           draftSyncingRef.current = true;
           setLateSyncing("explanations");
           setLateSyncFailed(false);
