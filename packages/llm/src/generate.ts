@@ -80,6 +80,7 @@ import {
   fieldErrorEvent,
   checkBatchSpecCompliance,
   validateGeneratedLine,
+  acceptGeneratedLine,
 } from "./generate-lines.ts";
 
 /** 生成结果的占位版本 id：I2 没有数据库，但契约要求非空字符串。 */
@@ -227,55 +228,16 @@ export async function* generateForm(
   let slot = 0;
   let repairs = 0;
 
-  const acceptLine = (raw: string, explicitSlot?: number): LineOutcome => {
-    const targetIndex = explicitSlot ?? slot;
-    if (fields.length >= LIMITS.fieldsMax) {
-      return {
-        kind: "rejected",
-        failure: {
-          index: targetIndex,
-          id: "",
-          raw: raw.slice(0, LIMITS.rawLineMax),
-          codes: normalizeCodes(["E_SCHEMA_SHAPE"]),
-          detail: `超过单表单节点上限 ${String(LIMITS.fieldsMax)}`,
-        },
-      };
+  const lineContext = { fields, seenIds, kind, logger };
+  const acceptLine = (raw: string): LineOutcome => {
+    const full = fields.length >= LIMITS.fieldsMax;
+    const outcome = acceptGeneratedLine(lineContext, raw, slot, effectiveVersion);
+    // 达到节点上限后只发错误事件，不为超额行分配槽位或发起修复。
+    if (!full) {
+      slot += 1;
+      if (outcome.kind === "rejected") failures.push(outcome.failure);
     }
-    const outcome = validateGeneratedLine(raw, seenIds, kind, effectiveVersion);
-    if (outcome.ok) {
-      // live / record / replay / mock 四模式执行完全一致的自洽规则，杜绝 record 与 replay 结果分叉（#3）。
-      const reconciled = reconcileGeneratedItemConsistency(outcome.node, kind, effectiveVersion);
-      if (reconciled.status === "corrected") {
-        logger("info", "reconciled generated answer with explanation", `${outcome.id}: ${reconciled.note}`);
-      } else if (reconciled.status === "conflict") {
-        logger("warn", "rejected self-contradictory generated item", `${outcome.id}: ${reconciled.note}`);
-        const failure: FailedLine = {
-          index: targetIndex,
-          id: outcome.id,
-          raw: raw.slice(0, LIMITS.rawLineMax),
-          codes: normalizeCodes(["E_ANSWER_NOT_IN_OPTIONS"]),
-          detail: reconciled.note,
-        };
-        failures.push(failure);
-        if (explicitSlot === undefined) slot += 1;
-        return { kind: "rejected", failure };
-      }
-      seenIds.add(outcome.id);
-      const field: AcceptedField = { index: targetIndex, node: reconciled.node };
-      fields.push(field);
-      if (explicitSlot === undefined) slot += 1;
-      return { kind: "accepted", field };
-    }
-    const failure: FailedLine = {
-      index: targetIndex,
-      id: outcome.id,
-      raw: outcome.raw,
-      codes: outcome.codes,
-      detail: outcome.detail,
-    };
-    failures.push(failure);
-    if (explicitSlot === undefined) slot += 1;
-    return { kind: "rejected", failure };
+    return outcome;
   };
 
   const basePlan: BlueprintBatchPlan | null = shouldUseParallelBatches(
@@ -338,7 +300,6 @@ export async function* generateForm(
           tMs: Math.max(0, clock() - startedAt),
         };
       }
-      slot = parallelPlan.totalSlots;
 
       const allEntries = parallelPlan.batches.flatMap((batch) => batch.entries);
       parallelAllEntries = allEntries;
@@ -355,73 +316,6 @@ export async function* generateForm(
       } else {
         options.signal?.addEventListener("abort", onOuterAbort, { once: true });
       }
-
-      const validateBatchTargetLine = (
-        raw: string,
-        entry: PlannedBatchItem,
-      ):
-        | { readonly kind: "accepted"; readonly field: AcceptedField }
-        | { readonly kind: "rejected"; readonly failure: FailedLine } => {
-        if (fields.length >= LIMITS.fieldsMax) {
-          return {
-            kind: "rejected",
-            failure: {
-              index: entry.slotIndex,
-              id: entry.recommendedId,
-              raw: raw.slice(0, LIMITS.rawLineMax),
-              codes: normalizeCodes(["E_SCHEMA_SHAPE"]),
-              detail: `超过单表单节点上限 ${String(LIMITS.fieldsMax)}`,
-            },
-          };
-        }
-        const outcome = validateGeneratedLine(raw, seenIds, kind, effectiveVersion);
-        if (!outcome.ok) {
-          return {
-            kind: "rejected",
-            failure: {
-              index: entry.slotIndex,
-              id: entry.recommendedId,
-              raw: outcome.raw,
-              codes: outcome.codes,
-              detail: outcome.detail,
-            },
-          };
-        }
-        const specCompliance = checkBatchSpecCompliance(outcome.node, entry.spec);
-        if (specCompliance.codes.length > 0) {
-          return {
-            kind: "rejected",
-            failure: {
-              index: entry.slotIndex,
-              id: entry.recommendedId,
-              raw: raw.slice(0, LIMITS.rawLineMax),
-              codes: specCompliance.codes,
-              detail: specCompliance.details.join("；"),
-            },
-          };
-        }
-        const reconciled = reconcileGeneratedItemConsistency(outcome.node, kind, effectiveVersion);
-        if (reconciled.status === "conflict") {
-          logger("warn", "rejected self-contradictory generated item", `${outcome.id}: ${reconciled.note}`);
-          return {
-            kind: "rejected",
-            failure: {
-              index: entry.slotIndex,
-              id: entry.recommendedId,
-              raw: raw.slice(0, LIMITS.rawLineMax),
-              codes: normalizeCodes(["E_ANSWER_NOT_IN_OPTIONS"]),
-              detail: reconciled.note,
-            },
-          };
-        }
-        if (reconciled.status === "corrected") {
-          logger("info", "reconciled generated answer with explanation", `${outcome.id}: ${reconciled.note}`);
-        }
-        seenIds.add(reconciled.node.id);
-        const field: AcceptedField = { index: entry.slotIndex, node: reconciled.node };
-        fields.push(field);
-        return { kind: "accepted", field };
-      };
 
       const runSingleBatch = async (batch: GenerationBatch): Promise<void> => {
         const batchEntryById = new Map<string, PlannedBatchItem>(
@@ -492,7 +386,9 @@ export async function* generateForm(
               return;
             }
 
-            const outcome = validateBatchTargetLine(routed.raw, routed.entry);
+            const outcome = acceptGeneratedLine(
+              lineContext, routed.raw, routed.entry.slotIndex, effectiveVersion, routed.entry,
+            );
             if (outcome.kind === "accepted") {
               filledSlots.add(routed.entry.slotIndex);
               lastFailureBySlot.delete(routed.entry.slotIndex);
