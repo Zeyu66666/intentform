@@ -25,7 +25,6 @@ import {
   type Objective,
   type PatchOp,
 } from "@intentform/schema";
-import { isVersionConflict } from "../api/failures";
 import type { ApiFailure } from "../api/http";
 import { FORM_KIND_LABELS } from "../dashboard/model";
 import { rewriteSnapshotOfItem } from "../edit/answer-input";
@@ -52,6 +51,7 @@ import {
   type ExplanationTarget,
   matchesSavedExplanation,
   pendingExplanations,
+  explanationPatchResult,
 } from "./draft-explanations";
 
 type DraftOutcome = ReturnType<typeof buildPublishDraft>;
@@ -345,63 +345,15 @@ export async function syncLateUpdatedExplanations(options: {
     itemId: item.itemId,
     explanation: item.explanation === "" ? null : item.explanation,
   }));
-
   const patched = await api.patchForm(effectiveSaved.form.id, {
     baseVersionId: effectiveSaved.version.id,
     ops,
   });
   if (!alive()) return idle(effectiveSaved);
-  if (!patched.ok) {
-    const conflict = isVersionConflict(patched.failure);
-    return {
-      attempted: true,
-      saved: effectiveSaved,
-      syncedExplanations,
-      resolvedItemIds: [...invalidatedLocalIds, ...skippedRemoteIds],
-      failedItemIds: validTargets.map((t) => t.itemId),
-      notice: conflict
-        ? "草稿已在别处修改。点击「更新草稿并补充内容」后，只给未修改的题目补上解析。"
-        : "最新解析保存失败，请重试或到编辑页重新填写。",
-      failed: true,
-      versionConflict: conflict,
-    };
-  }
-
-  const nextSynced: Record<string, string> = { ...syncedExplanations };
-  for (const item of validTargets) {
-    nextSynced[item.itemId] = item.explanation;
-  }
-  const finalSaved: CreateFormResponse = {
-    ok: true,
-    form: patched.data.form,
-    version: patched.data.version,
-  };
-  const resolvedItemIds = [
-    ...invalidatedLocalIds,
-    ...skippedRemoteIds,
-    ...validTargets.map((t) => t.itemId),
-  ];
-  const remainingLoading = pendingItemIds.filter(
-    (id) => !resolvedItemIds.includes(id) && explanationSync?.[id]?.status === "loading",
-  ).length;
-  const parts: string[] = [`已将 ${String(validTargets.length)} 道题的新解析保存到草稿`];
-  if (skippedRemoteIds.length > 0) {
-    parts.push(`另有 ${String(skippedRemoteIds.length)} 道题已修改，保留最新草稿里的解析`);
-  }
-  if (remainingLoading > 0) {
-    parts.push(`另有 ${String(remainingLoading)} 题解析仍在生成中`);
-  }
-
-  return {
-    attempted: true,
-    saved: finalSaved,
-    syncedExplanations: nextSynced,
-    resolvedItemIds,
-    failedItemIds: [],
-    notice: parts.join("；"),
-    failed: false,
-    versionConflict: false,
-  };
+  return explanationPatchResult({
+    patched, effectiveSaved, syncedExplanations, validTargets, invalidatedLocalIds,
+    skippedRemoteIds, pendingItemIds, explanationSync,
+  });
 }
 
 export interface SaveDraftPanelProps {
