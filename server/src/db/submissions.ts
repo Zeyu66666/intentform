@@ -1,5 +1,5 @@
 /**
- * submissions / usage_daily / login_attempts 三张小表的仓库。
+ * 答卷、人工批改及登录失败记录。
  *
  * 提交是**只写一次**的：没有 update，没有 delete（看板只读）。行里的
  * `form_version_id` 是判分依据的指纹，`answers_json` 存序列化后的答案，
@@ -65,15 +65,6 @@ export function listSubmissionsByVersion(
     .all(formId, formVersionId);
 }
 
-export function countSubmissionsByVersion(db: Db, formId: string, formVersionId: string): number {
-  const row = db
-    .prepare<[string, string], { c: number }>(
-      "SELECT COUNT(*) AS c FROM submissions WHERE form_id = ? AND form_version_id = ?",
-    )
-    .get(formId, formVersionId);
-  return row?.c ?? 0;
-}
-
 /** 仅返回版本标识。切换后仍需按该版本独立读取答卷、批改与统计。 */
 export function listSubmissionVersions(db: Db, formId: string, publishedId: string | null) {
   return db.prepare<[string, string | null], { id: string; n: number }>(
@@ -134,23 +125,6 @@ export function listManualGrades(db: Db, submissionIds: readonly string[]): read
       `SELECT * FROM manual_grades WHERE submission_id IN (${placeholders})`,
     )
     .all(...submissionIds);
-}
-
-/** 累计当日 token 用量（I3 生成链路的账本，本层只提供读写，不在这里做限流判定）。 */
-export function addDailyTokens(db: Db, teacherId: string, day: string, tokens: number): void {
-  db.prepare(
-    `INSERT INTO usage_daily (teacher_id, day, tokens) VALUES (?, ?, ?)
-     ON CONFLICT (teacher_id, day) DO UPDATE SET tokens = tokens + excluded.tokens`,
-  ).run(teacherId, day, tokens);
-}
-
-export function getDailyTokens(db: Db, teacherId: string, day: string): number {
-  const row = db
-    .prepare<[string, string], { tokens: number }>(
-      "SELECT tokens FROM usage_daily WHERE teacher_id = ? AND day = ?",
-    )
-    .get(teacherId, day);
-  return row?.tokens ?? 0;
 }
 
 export interface LoginAttemptRow {

@@ -209,15 +209,6 @@ export function findVersion(
     .get(versionId, formId);
 }
 
-/** 取某表单最新版本（详情页在 draft 指针之外给个兜底）。 */
-export function latestVersion(db: Db, formId: string): FormVersionRow | undefined {
-  return db
-    .prepare<[string], FormVersionRow>(
-      "SELECT * FROM form_versions WHERE form_id = ? ORDER BY n DESC LIMIT 1",
-    )
-    .get(formId);
-}
-
 export function isSlugTaken(db: Db, slug: string): boolean {
   const row = db
     .prepare<[string], { c: number }>("SELECT COUNT(*) AS c FROM forms WHERE slug = ?")
