@@ -13,8 +13,8 @@ import type { FixtureChunk, LoadedFixture, WriteFixtureResult } from "./fixtures
 import { LlmError } from "./errors.ts";
 import { LEGACY_PROMPT_VERSIONS, replayPromptVersions } from "./config.ts";
 import type { LlmRuntimeConfig, ReplaySpeed } from "./config.ts";
-import type { FetchLike, ProviderConfig, TokenUsage } from "./provider.ts";
-import { streamChatCompletion } from "./provider.ts";
+import type { FetchLike, TokenUsage } from "./provider.ts";
+import { providerConfigOf, streamChatCompletion } from "./provider.ts";
 import { buildMessages, hasItemSpecSupport } from "./prompt.ts";
 import type { ChatMessage } from "./provider.ts";
 import { blueprintFingerprint, replayKey } from "./replay-key.ts";
@@ -103,25 +103,6 @@ function sleep(ms: number, signal: AbortSignal | undefined, clock: Clock): Promi
     signal?.addEventListener("abort", onAbort, { once: true });
     void clock;
   });
-}
-
-function providerConfigOf(config: LlmRuntimeConfig, fetchImpl: FetchLike | undefined): ProviderConfig {
-  if (config.apiKey === null) {
-    throw new LlmError("llm_config", `${config.mode} 模式需要 LLM_API_KEY`, {
-      detail: "apiKey is null",
-    });
-  }
-  return {
-    baseUrl: config.baseUrl,
-    apiKey: config.apiKey,
-    model: config.model,
-    timeoutMs: config.timeoutMs,
-    idleTimeoutMs: config.idleTimeoutMs,
-    maxTokens: config.maxTokens,
-    reasoningEffort: config.reasoningEffort,
-    seed: config.seed,
-    ...(fetchImpl === undefined ? {} : { fetchImpl }),
-  };
 }
 
 export interface LiveSourceOptions {

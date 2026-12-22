@@ -37,7 +37,7 @@ import {
   streamChatCompletion,
   type ChatMessage,
   type FetchLike,
-  type ProviderConfig,
+  providerConfigOf,
 } from "./provider.ts";
 import { validateLine } from "./validate-line.ts";
 
@@ -181,28 +181,6 @@ export function buildRegenerateMessages(options: {
     { role: "system", content: system + variety },
     { role: "user", content: userLines.join("\n") },
   ];
-}
-
-function providerConfigOf(
-  config: LlmRuntimeConfig,
-  fetchImpl: FetchLike | undefined,
-): ProviderConfig {
-  if (config.apiKey === null) {
-    throw new LlmError("llm_config", `${config.mode} 模式需要 LLM_API_KEY`, {
-      detail: "apiKey is null",
-    });
-  }
-  return {
-    baseUrl: config.baseUrl,
-    apiKey: config.apiKey,
-    model: config.model,
-    timeoutMs: config.timeoutMs,
-    idleTimeoutMs: config.idleTimeoutMs,
-    maxTokens: config.maxTokens,
-    reasoningEffort: config.reasoningEffort,
-    seed: config.seed,
-    ...(fetchImpl === undefined ? {} : { fetchImpl }),
-  };
 }
 
 type RegeneratedLineRoute =

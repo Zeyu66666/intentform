@@ -10,7 +10,7 @@
 
 import type { LlmReasoningEffort } from "@intentform/schema";
 
-import { DEFAULT_IDLE_TIMEOUT_MS } from "./config.ts";
+import { DEFAULT_IDLE_TIMEOUT_MS, type LlmRuntimeConfig } from "./config.ts";
 import { LlmError, redactSecrets, truncate } from "./errors.ts";
 import { asRecord, readArray, readString, tryParseJson } from "./json.ts";
 import { LineSplitter } from "./line-splitter.ts";
@@ -60,6 +60,28 @@ export interface ProviderConfig {
   /** DeepSeek 支持 `seed`；其它兼容实现可能不认，null 表示不发送。 */
   readonly seed: number | null;
   readonly fetchImpl?: FetchLike;
+}
+
+export function providerConfigOf(
+  config: LlmRuntimeConfig,
+  fetchImpl: FetchLike | undefined,
+): ProviderConfig {
+  if (config.apiKey === null) {
+    throw new LlmError("llm_config", `${config.mode} 模式需要 LLM_API_KEY`, {
+      detail: "apiKey is null",
+    });
+  }
+  return {
+    baseUrl: config.baseUrl,
+    apiKey: config.apiKey,
+    model: config.model,
+    timeoutMs: config.timeoutMs,
+    idleTimeoutMs: config.idleTimeoutMs,
+    maxTokens: config.maxTokens,
+    reasoningEffort: config.reasoningEffort,
+    seed: config.seed,
+    ...(fetchImpl === undefined ? {} : { fetchImpl }),
+  };
 }
 
 export interface StreamChatOptions {
