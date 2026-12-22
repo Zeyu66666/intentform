@@ -9,9 +9,8 @@
  * 保存和异步回写读取同一轮的最新内容。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  type Clarification,
   type ClarifySlotId,
   type FormBlueprint,
   type PlanSearchStatus,
@@ -22,9 +21,9 @@ import { createHttpClient } from "./api/http";
 import { createTeacherApi } from "./api/teacher";
 import { consumeRemedialHandoff, type PracticeSource } from "./dashboard/remediation";
 import { BlueprintCard } from "./panels/BlueprintCard";
-import { resolveRetryAction, type GenerationRetryRecord } from "./panels/blueprint-edit";
+import { resolveRetryAction } from "./panels/blueprint-edit";
 import { ClarifyForm } from "./panels/ClarifyForm";
-import { EMPTY_DRAFTS, buildClarifications, setCustom, toggleOption } from "./panels/clarify-model";
+import { buildClarifications, setCustom, toggleOption } from "./panels/clarify-model";
 import { RequirementPanel } from "./panels/RequirementPanel";
 import { PreviewPanel, type PreviewMode } from "./panels/PreviewPanel";
 import { TimelinePanel } from "./panels/TimelinePanel";
@@ -40,6 +39,7 @@ import { useRegenerateItem, useBackfillMissing } from "./useItemRecovery";
 import { usePreviewFields, useFieldChange } from "./usePreviewFields";
 import { useGenerationInput } from "./useGenerationInput";
 import { usePlanningState, usePlanningRequests } from "./useGenerationPlan";
+import { useConfirmedGeneration } from "./useConfirmedGeneration";
 
 /** 联网参考回执的人话。`off` 是默认状态，也要显示，避免「以为搜了」。 */
 function searchReceiptText(status: PlanSearchStatus, count: number): string {
@@ -74,9 +74,6 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   );
 
   const { state, start, cancel, reset } = useGenerateStream(source);
-
-  const [lastGeneration, setLastGeneration] = useState<GenerationRetryRecord | null>(null);
-  const lastGenerationRef = useRef<GenerationRetryRecord | null>(null);
 
   const [requirement, setRequirement] = useState("");
   const [previewMode, setPreviewMode] = useState<PreviewMode>("edit");
@@ -143,35 +140,10 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
     });
   }, []);
 
-  const beginGeneration = useCallback(
-    (
-      requirementText: string,
-      clarifications: readonly Clarification[],
-      blueprint?: FormBlueprint,
-      savedQuizBlueprint?: FormBlueprint,
-    ): void => {
-      preparation.current?.abort();
-      invalidateWorkspaceState();
-      setActiveBlueprint(blueprint ?? null);
-      setClarify({ status: "idle" });
-      setPlan({ status: "idle" });
-      setDrafts(EMPTY_DRAFTS);
-      const preservedQuiz =
-        savedQuizBlueprint ?? (blueprint?.kind === "quiz" ? blueprint : undefined);
-      const nextRecord: GenerationRetryRecord = {
-        requirement: requirementText,
-        clarifications,
-        confirmedKind: kind,
-        ...(blueprint === undefined ? {} : { blueprint }),
-        ...(preservedQuiz === undefined ? {} : { savedQuizBlueprint: preservedQuiz }),
-      };
-      lastGenerationRef.current = nextRecord;
-      setLastGeneration(nextRecord);
-      start(requirementText, clarifications, blueprint, kind, kind === "quiz" && verifyAnswers);
-    },
-    [start, kind, verifyAnswers, invalidateWorkspaceState],
-  );
-
+  const generation = useConfirmedGeneration({
+    planning, start, verifyAnswers, invalidateWorkspaceState, setActiveBlueprint,
+  });
+  const { beginGeneration, lastGeneration, lastGenerationRef, setLastGeneration } = generation;
   const { requestPlan, requestStart } = usePlanningRequests(planning, {
     requirement, mode, reference, webSearch, runtimeMode, planFirst, beginGeneration,
   });
