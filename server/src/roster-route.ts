@@ -77,6 +77,10 @@ export async function handleUpdateFormRoster(ctx: RouteContext): Promise<void> {
 
   const labels = extractRosterLabels(parsed.data);
   const entries = replaceRosterEntries(ctx.db, form.id, labels, new Date().toISOString());
+  if (entries === undefined) {
+    sendApiError(ctx.res, "bad_request", "名单未保存。请保留已交卷成员的原姓名或学号，同名新成员请使用不同学号。");
+    return;
+  }
   const control = getCollectionControl(ctx.db, form.id);
   const response: FormRosterResponse = {
     ok: true,

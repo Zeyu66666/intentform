@@ -117,8 +117,8 @@ export function replaceRosterEntries(
   formId: string,
   labels: readonly string[],
   nowIso: string,
-): readonly RosterEntry[] {
-  const run = db.transaction((): readonly RosterEntry[] => {
+): readonly RosterEntry[] | undefined {
+  const run = db.transaction((): readonly RosterEntry[] | undefined => {
     const existing = db
       .prepare<[string], { id: string; normalized_label: string }>(
         "SELECT id, normalized_label FROM form_roster_entries WHERE form_id = ?",
@@ -141,6 +141,16 @@ export function replaceRosterEntries(
       nextRows.push({ id, label: cleaned, normalized });
     }
 
+    // 已交成员的 ID 是成绩归属依据。删除再按姓名重建会把重交算作两个人，
+    // 自动合并同名新生也不安全。拒绝整次破坏性替换，顺序调整仍复用 ID。
+    const submitted = db.prepare<[string], { normalized_label: string }>(
+      `SELECT r.normalized_label FROM form_roster_entries r
+        WHERE r.form_id = ? AND EXISTS (
+          SELECT 1 FROM submission_identities s
+           WHERE s.form_id = r.form_id AND s.roster_entry_id = r.id
+        )`,
+    ).all(formId);
+    if (submitted.some(row => !seenNorm.has(row.normalized_label))) return undefined;
     db.prepare("DELETE FROM form_roster_entries WHERE form_id = ?").run(formId);
 
     const insertStmt = db.prepare(
@@ -154,7 +164,7 @@ export function replaceRosterEntries(
 
     return nextRows.map((entry) => ({ id: entry.id, label: entry.label }));
   });
-  return run();
+  return run.immediate();
 }
 
 export function findRosterEntryById(
