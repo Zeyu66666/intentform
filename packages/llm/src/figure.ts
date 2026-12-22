@@ -93,7 +93,14 @@ import {
   buildMockC06,
   buildMockC07,
 } from "./figure-mock-chemistry.ts";
-import { buildMathReciprocalRect, buildMathCyclicQuad, buildMathParabolaLine } from "./figure-mock-custom.ts";
+import {
+  buildMathReciprocalRect,
+  buildMathCyclicQuad,
+  buildMathParabolaLine,
+  buildMathRightTrapezoid,
+  buildPhysMirrorLens,
+  buildPhysPrismLens,
+} from "./figure-mock-custom.ts";
 
 /** 修复环最大轮次（不含首次请求，总计最多 1 + 2 = 3 次上游调用）。 */
 export const MAX_FIGURE_REPAIR_ROUNDS = 2;
@@ -665,82 +672,14 @@ function buildMockCustom(text: string): ReadyFigurePlanResult {
     case "math_parabola_line":
       return buildMathParabolaLine();
 
-    case "math_right_trapezoid": {
-      const spec: CustomFigureSpec = customFigureSpecSchema.parse({
-        templateId: "CUSTOM",
-        subject: "math",
-        title: "Right Trapezoid ABCD",
-        coordinateSystem: "canvas",
-        primitives: [
-          {
-            kind: "polyline",
-            points: [
-              [18, 14],
-              [78, 14],
-              [60, 44],
-              [18, 44],
-            ],
-            closed: true,
-            fill: "light",
-          },
-          { kind: "angle_mark", vertex: [18, 14], arm1: [18, 44], arm2: [78, 14], rightAngle: true },
-          { kind: "angle_mark", vertex: [18, 44], arm1: [18, 14], arm2: [60, 44], rightAngle: true },
-          { kind: "segment", from: [18, 44], to: [46, 14], dashed: true },
-          { kind: "segment", from: [60, 44], to: [46, 14], dashed: true },
-          { kind: "segment", from: [32, 8], to: [60, 8], arrow: "end", emphasize: true, label: "v" },
-          { kind: "point", x: 18, y: 44, label: "A" },
-          { kind: "point", x: 18, y: 14, label: "B" },
-          { kind: "point", x: 78, y: 14, label: "C" },
-          { kind: "point", x: 60, y: 44, label: "D" },
-          { kind: "point", x: 46, y: 14, label: "P" },
-        ],
-      });
-      return readyMockFigure(spec, "直角梯形 ABCD 与底边 BC 上动点 P 的几何运动示意图");
-    }
+    case "math_right_trapezoid":
+      return buildMathRightTrapezoid();
 
-    case "phys_mirror_lens": {
-      const spec: CustomFigureSpec = customFigureSpecSchema.parse({
-        templateId: "CUSTOM",
-        subject: "physics",
-        title: "Lens & Mirror Optics",
-        coordinateSystem: "canvas",
-        primitives: [
-          { kind: "segment", from: [8, 30], to: [92, 30], dashed: true },
-          { kind: "component", part: "convex_lens", x: 48, y: 30, scale: 1.2, label: "L" },
-          { kind: "component", part: "mirror", x: 80, y: 30, scale: 1.2, label: "M" },
-          { kind: "segment", from: [18, 30], to: [18, 44], arrow: "end", emphasize: true, label: "AB" },
-          { kind: "segment", from: [18, 44], to: [48, 44], arrow: "end" },
-          { kind: "segment", from: [48, 44], to: [80, 22], arrow: "end" },
-          { kind: "segment", from: [80, 22], to: [48, 12], dashed: true, arrow: "end" },
-          { kind: "segment", from: [18, 44], to: [48, 30], arrow: "end" },
-          { kind: "segment", from: [48, 30], to: [80, 15], arrow: "end" },
-          { kind: "point", x: 32, y: 30, label: "F1" },
-          { kind: "point", x: 64, y: 30, label: "F2" },
-        ],
-      });
-      return readyMockFigure(spec, "凸透镜与平面镜组合的多级光学成像光路示意图");
-    }
+    case "phys_mirror_lens":
+      return buildPhysMirrorLens();
 
-    case "phys_prism_lens": {
-      const spec: CustomFigureSpec = customFigureSpecSchema.parse({
-        templateId: "CUSTOM",
-        subject: "physics",
-        title: "Prism & Concave Lens",
-        coordinateSystem: "canvas",
-        primitives: [
-          { kind: "segment", from: [8, 30], to: [92, 30], dashed: true },
-          { kind: "component", part: "prism", x: 34, y: 30, scale: 1.3, label: "P" },
-          { kind: "component", part: "concave_lens", x: 68, y: 30, scale: 1.2, label: "L" },
-          { kind: "segment", from: [12, 34], to: [28, 34], arrow: "end", emphasize: true },
-          { kind: "segment", from: [28, 34], to: [41, 31], arrow: "end" },
-          { kind: "segment", from: [41, 31], to: [68, 24], arrow: "end" },
-          { kind: "segment", from: [68, 24], to: [90, 14], arrow: "end" },
-          { kind: "segment", from: [41, 31], to: [68, 36], arrow: "end" },
-          { kind: "segment", from: [68, 36], to: [90, 44], arrow: "end" },
-        ],
-      });
-      return readyMockFigure(spec, "三棱镜与凹透镜联用的折射及发散复合光路示意图");
-    }
+    case "phys_prism_lens":
+      return buildPhysPrismLens();
 
     case "phys_wheatstone": {
       const spec: CustomFigureSpec = customFigureSpecSchema.parse({
