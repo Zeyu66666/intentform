@@ -21,7 +21,6 @@ import {
   type PlanSearchStatus,
   assertNever,
   composeRequirement,
-  REGENERATE_ITEMS_MAX_MISSING,
   summarizeBlueprint,
 } from "@intentform/schema";
 import { createClarifyApi } from "./api/clarify";
@@ -66,7 +65,7 @@ import { useGenerateStream } from "./stream/useGenerateStream";
 import { useGenerationWorkspace, useItemInvalidation } from "./useGenerationWorkspace";
 import { useExplanationRewrite } from "./useExplanationRewrite";
 import { useAutomaticFigures, usePreviewFigures } from "./usePreviewFigures";
-import { useRegenerateItem } from "./useItemRecovery";
+import { useRegenerateItem, useBackfillMissing } from "./useItemRecovery";
 
 /**
  * 澄清的四个状态（R-05）。
@@ -171,12 +170,11 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
 
   const workspace = useGenerationWorkspace();
   const {
-    saved, setSaved, fieldEdits, fieldEditsRef, updateFieldEdits, backfilledItems, setBackfilledItems,
-    backfillStatus, setBackfillStatus, regeneratingById, resolvedDisputeIds, explanationSync,
-    explanationBaselines, setExplanationBaselines, previewFigures, invalidateWorkspaceState,
-    cancelInFlightRegenerate, markDisputeResolved, aliveRef, generationEpochRef, baseFieldNodesRef,
-    latestItemsRef, latestItemSpecsByIdRef, activeBlueprintRef, hasUnresolvedPositionGapRef,
-    backfillInFlightRef, backfillAbortRef, backfilledItemsRef, baseEntriesRef, abortPending,
+    saved, setSaved, fieldEdits, fieldEditsRef, updateFieldEdits, backfilledItems, backfillStatus,
+    regeneratingById, resolvedDisputeIds, explanationSync, explanationBaselines,
+    setExplanationBaselines, previewFigures, invalidateWorkspaceState, cancelInFlightRegenerate,
+    markDisputeResolved, aliveRef, baseFieldNodesRef, latestItemsRef, latestItemSpecsByIdRef,
+    activeBlueprintRef, hasUnresolvedPositionGapRef, baseEntriesRef, abortPending,
   } = workspace;
 
   /** 生成蓝图里的知识点，供预览里的「教学标注」下拉使用。 */
@@ -496,98 +494,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   const recovery = { api, kind, mode, lastGenerationRef, requirement };
   const handleRegenerateItem = useRegenerateItem(workspace, recovery, { invalidateExplanation, invalidateFigure });
 
-  const handleBackfillMissing = useCallback((): void => {
-    if (mode === "fixture" || backfillInFlightRef.current) return;
-    const blueprint = activeBlueprintRef.current;
-    if (blueprint === null) return;
-    const currentEntries = baseEntriesRef.current.map((entry) => ({
-      ...entry,
-      node: fieldEditsRef.current[entry.node.id] ?? entry.node,
-    }));
-    const currentNodes = currentEntries.map((entry) => entry.node);
-    const missing = analyzeMissingBlueprint(
-      currentEntries,
-      blueprint,
-      backfilledItemsRef.current,
-    ).missingNumbers;
-    if (missing.length === 0) return;
-
-    const batchNumbers = missing.slice(0, REGENERATE_ITEMS_MAX_MISSING);
-    const epoch = generationEpochRef.current;
-    const requirementText =
-      (lastGenerationRef.current?.requirement ?? requirement).trim() || blueprint.title;
-
-    backfillInFlightRef.current = true;
-    backfillAbortRef.current?.abort();
-    const controller = new AbortController();
-    backfillAbortRef.current = controller;
-    setBackfillStatus({ status: "loading" });
-
-    void api
-      .regenerateItems(
-        {
-          requirement: requirementText,
-          kind,
-          mode: "missing",
-          blueprint,
-          existingItems: currentNodes,
-          missingNumbers: batchNumbers,
-        },
-        { signal: controller.signal },
-      )
-      .then((outcome) => {
-        if (!aliveRef.current || generationEpochRef.current !== epoch || controller.signal.aborted) {
-          return;
-        }
-        if (!outcome.ok) {
-          setBackfillStatus({
-            status: "error",
-            message: describeFailure(outcome.failure, {
-              unauthorized: "请先登录教师账号后再补齐缺题",
-              notFound: "暂时无法补题，请稍后重试",
-            }),
-          });
-          return;
-        }
-        const added = outcome.data.items;
-        if (added.length === 0) {
-          setBackfillStatus({ status: "error", message: "未能补上缺少的题目，请重试" });
-          return;
-        }
-        setBackfilledItems((current) => {
-          const seenIds = new Set(current.map((entry) => entry.item.id));
-          const seenNumbers = new Set(
-            current
-              .map((entry) => entry.number)
-              .filter((number): number is number => number !== undefined),
-          );
-          const merged = [...current];
-          for (const entry of added) {
-            if (seenIds.has(entry.item.id)) continue;
-            if (entry.number !== undefined && seenNumbers.has(entry.number)) continue;
-            seenIds.add(entry.item.id);
-            if (entry.number !== undefined) seenNumbers.add(entry.number);
-            merged.push(entry);
-          }
-          backfilledItemsRef.current = merged;
-          return merged;
-        });
-        setExplanationBaselines((current) => {
-          const next = { ...current };
-          for (const entry of added) {
-            next[entry.item.id] = answerSignatureOfItem(entry.item);
-          }
-          return next;
-        });
-        setBackfillStatus({ status: "idle" });
-      })
-      .finally(() => {
-        if (backfillAbortRef.current === controller) {
-          backfillAbortRef.current = null;
-          backfillInFlightRef.current = false;
-        }
-      });
-  }, [api, kind, mode, requirement]);
+  const handleBackfillMissing = useBackfillMissing(workspace, recovery);
 
   const retryDecision = useMemo(
     () => (lastGeneration === null ? null : resolveRetryAction(lastGeneration, kind, planFirst)),
