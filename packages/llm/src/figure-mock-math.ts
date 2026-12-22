@@ -3,6 +3,8 @@ import {
   m04FigureSpecSchema,
   type M02FigureSpec,
   type M04FigureSpec,
+  m03FigureSpecSchema,
+  type M03FigureSpec,
 } from "@intentform/schema";
 import type { ReadyFigurePlanResult } from "./figure-contract.ts";
 import { readyMockFigure, roundTo, clamp, normalizeMathText, parseLeadingCoeff } from "./figure-mock-utils.ts";
@@ -122,4 +124,83 @@ export function buildMockM04(text: string): ReadyFigurePlanResult {
 
   const waveNames = waves.map((w) => w.label).join(" 与 ");
   return readyMockFigure(spec, `三角函数 ${waveNames} 的图像`);
+}
+
+export function buildMockM03(text: string): ReadyFigurePlanResult {
+  const hasExp = /指数|a\^x|e\^x|\d+\s*\^\s*x|\(1\/2\)\s*\^\s*x/iu.test(text);
+  const hasLog = /对数|\blog\b|\bln\b|log_/iu.test(text);
+
+  let base = 2;
+  let isNatural = false;
+  if (/\bln\b|e\^x|自然对数|自然指数/iu.test(text)) {
+    base = roundTo(Math.E, 3);
+    isNatural = true;
+  } else if (/0\.5|1\/2|二分之一/u.test(text)) {
+    base = 0.5;
+  } else {
+    const baseMatch = /(?:log_?\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*\^\s*x)/iu.exec(text);
+    const parsed = Number(baseMatch?.[1] ?? baseMatch?.[2] ?? "2");
+    if (Number.isFinite(parsed) && parsed >= 0.05 && parsed <= 20 && Math.abs(parsed - 1) >= 0.05) {
+      base = roundTo(parsed, 2);
+    }
+  }
+
+  const expLabel = isNatural ? "y=e^x" : `y=${String(base)}^x`;
+  const logLabel = isNatural ? "y=ln x" : `y=log_${String(base)} x`;
+
+  const showAsymptote = /渐近线/u.test(text);
+  const wantKeyPoints = /定点|交点|过点|坐标/u.test(text);
+
+  if (hasExp && hasLog) {
+    const spec: M03FigureSpec = m03FigureSpecSchema.parse({
+      templateId: "M03",
+      curves: [
+        { kind: "exp", base, label: expLabel },
+        { kind: "log", base, label: logLabel },
+      ],
+      xMin: -4,
+      xMax: 6,
+      yMin: -4,
+      yMax: 6,
+      showAsymptote,
+      ...(wantKeyPoints
+        ? {
+            highlightPoints: [
+              { label: "A", x: 0, y: 1 },
+              { label: "B", x: 1, y: 0 },
+            ],
+          }
+        : {}),
+    });
+
+    return readyMockFigure(spec, `指数函数 ${expLabel} 与对数函数 ${logLabel} 的对照图像`);
+  }
+
+  if (hasLog) {
+    const spec: M03FigureSpec = m03FigureSpecSchema.parse({
+      templateId: "M03",
+      curves: [{ kind: "log", base, label: logLabel }],
+      xMin: -1,
+      xMax: 8,
+      yMin: -4,
+      yMax: 4,
+      showAsymptote,
+      ...(wantKeyPoints ? { highlightPoints: [{ label: "A", x: 1, y: 0 }] } : {}),
+    });
+
+    return readyMockFigure(spec, `对数函数 ${logLabel} 的图像`);
+  }
+
+  const spec: M03FigureSpec = m03FigureSpecSchema.parse({
+    templateId: "M03",
+    curves: [{ kind: "exp", base, label: expLabel }],
+    xMin: -4,
+    xMax: 4,
+    yMin: -1,
+    yMax: 8,
+    showAsymptote,
+    ...(wantKeyPoints ? { highlightPoints: [{ label: "A", x: 0, y: 1 }] } : {}),
+  });
+
+  return readyMockFigure(spec, `指数函数 ${expLabel} 的图像`);
 }
