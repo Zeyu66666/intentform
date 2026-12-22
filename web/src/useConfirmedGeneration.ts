@@ -1,6 +1,6 @@
-import { useCallback, useRef, useState } from "react";
-import type { Clarification, FormBlueprint } from "@intentform/schema";
-import type { GenerationRetryRecord } from "./panels/blueprint-edit";
+import { useCallback, useRef, useState, useMemo } from "react";
+import { type Clarification, type FormBlueprint, assertNever } from "@intentform/schema";
+import { type GenerationRetryRecord, resolveRetryAction } from "./panels/blueprint-edit";
 import { EMPTY_DRAFTS } from "./panels/clarify-model";
 import type { UseGenerateStreamResult } from "./stream/useGenerateStream";
 import type { PlanningState } from "./useGenerationPlan";
@@ -52,4 +52,71 @@ export function useConfirmedGeneration({
   return { beginGeneration, lastGeneration, lastGenerationRef, setLastGeneration };
 }
 
-export type ConfirmedGeneration = ReturnType<typeof useConfirmedGeneration>;
+type ConfirmedGeneration = ReturnType<typeof useConfirmedGeneration>;
+
+interface RetryOptions {
+  readonly planning: PlanningState;
+  readonly generation: ConfirmedGeneration;
+  readonly planFirst: boolean;
+  readonly requestPlan: (text: string, answers: readonly Clarification[]) => void;
+  readonly reset: () => void;
+  readonly invalidateWorkspaceState: () => void;
+}
+
+export function useGenerationRetry({
+  planning, generation, planFirst, requestPlan, reset, invalidateWorkspaceState,
+}: RetryOptions) {
+  const { lastGeneration, lastGenerationRef, beginGeneration } = generation;
+  const { kind, setClarify, setPlan } = planning;
+  const retryDecision = useMemo(
+    () => (lastGeneration === null ? null : resolveRetryAction(lastGeneration, kind, planFirst)),
+    [lastGeneration, kind, planFirst],
+  );
+  const retryLabel =
+    retryDecision?.action === "restore_plan"
+      ? retryDecision.blueprint.kind === "quiz"
+        ? "恢复测验计划并确认"
+        : "恢复问卷计划并确认"
+      : retryDecision?.action === "replan"
+        ? "按当前类型重新安排题目"
+        : "重试这次生成";
+  const retryGeneration = useCallback((): void => {
+    const last = lastGenerationRef.current;
+    if (last === null) return;
+    const decision = resolveRetryAction(last, kind, planFirst);
+    switch (decision.action) {
+      case "rerun":
+        beginGeneration(
+          decision.requirement,
+          decision.clarifications,
+          decision.blueprint,
+          decision.savedQuizBlueprint,
+        );
+        return;
+      case "restore_plan":
+        invalidateWorkspaceState();
+        reset();
+        setClarify({ status: "idle" });
+        setPlan({
+          status: "ready",
+          blueprint: decision.blueprint,
+          clarifications: decision.clarifications,
+          ...(decision.savedQuizBlueprint === undefined
+            ? {}
+            : { savedQuizBlueprint: decision.savedQuizBlueprint }),
+          searchStatus: "off",
+          searchCount: 0,
+          usedReference: false,
+        });
+        return;
+      case "replan":
+        invalidateWorkspaceState();
+        reset();
+        requestPlan(decision.requirement, decision.clarifications);
+        return;
+      default:
+        return assertNever(decision);
+    }
+  }, [beginGeneration, invalidateWorkspaceState, kind, planFirst, requestPlan, reset]);
+  return { retryLabel, retryGeneration };
+}

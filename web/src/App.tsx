@@ -9,19 +9,17 @@
  * 保存和异步回写读取同一轮的最新内容。
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   type ClarifySlotId,
   type FormBlueprint,
   type PlanSearchStatus,
-  assertNever,
   composeRequirement,
 } from "@intentform/schema";
 import { createHttpClient } from "./api/http";
 import { createTeacherApi } from "./api/teacher";
 import { consumeRemedialHandoff, type PracticeSource } from "./dashboard/remediation";
 import { BlueprintCard } from "./panels/BlueprintCard";
-import { resolveRetryAction } from "./panels/blueprint-edit";
 import { ClarifyForm } from "./panels/ClarifyForm";
 import { buildClarifications, setCustom, toggleOption } from "./panels/clarify-model";
 import { RequirementPanel } from "./panels/RequirementPanel";
@@ -39,7 +37,7 @@ import { useRegenerateItem, useBackfillMissing } from "./useItemRecovery";
 import { usePreviewFields, useFieldChange } from "./usePreviewFields";
 import { useGenerationInput } from "./useGenerationInput";
 import { usePlanningState, usePlanningRequests } from "./useGenerationPlan";
-import { useConfirmedGeneration } from "./useConfirmedGeneration";
+import { useConfirmedGeneration, useGenerationRetry } from "./useConfirmedGeneration";
 
 /** 联网参考回执的人话。`off` 是默认状态，也要显示，避免「以为搜了」。 */
 function searchReceiptText(status: PlanSearchStatus, count: number): string {
@@ -171,56 +169,9 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
 
   const handleBackfillMissing = useBackfillMissing(workspace, recovery);
 
-  const retryDecision = useMemo(
-    () => (lastGeneration === null ? null : resolveRetryAction(lastGeneration, kind, planFirst)),
-    [lastGeneration, kind, planFirst],
-  );
-  const retryLabel =
-    retryDecision?.action === "restore_plan"
-      ? retryDecision.blueprint.kind === "quiz"
-        ? "恢复测验计划并确认"
-        : "恢复问卷计划并确认"
-      : retryDecision?.action === "replan"
-        ? "按当前类型重新安排题目"
-        : "重试这次生成";
-  const retryGeneration = useCallback((): void => {
-    const last = lastGenerationRef.current;
-    if (last === null) return;
-    const decision = resolveRetryAction(last, kind, planFirst);
-    switch (decision.action) {
-      case "rerun":
-        beginGeneration(
-          decision.requirement,
-          decision.clarifications,
-          decision.blueprint,
-          decision.savedQuizBlueprint,
-        );
-        return;
-      case "restore_plan":
-        invalidateWorkspaceState();
-        reset();
-        setClarify({ status: "idle" });
-        setPlan({
-          status: "ready",
-          blueprint: decision.blueprint,
-          clarifications: decision.clarifications,
-          ...(decision.savedQuizBlueprint === undefined
-            ? {}
-            : { savedQuizBlueprint: decision.savedQuizBlueprint }),
-          searchStatus: "off",
-          searchCount: 0,
-          usedReference: false,
-        });
-        return;
-      case "replan":
-        invalidateWorkspaceState();
-        reset();
-        requestPlan(decision.requirement, decision.clarifications);
-        return;
-      default:
-        return assertNever(decision);
-    }
-  }, [beginGeneration, invalidateWorkspaceState, kind, planFirst, requestPlan, reset]);
+  const { retryLabel, retryGeneration } = useGenerationRetry({
+    planning, generation, planFirst, requestPlan, reset, invalidateWorkspaceState,
+  });
   /** 追问块：只在后端真的回了追问时出现；「跳过」永远在旁边。 */
   const clarifySlot =
     clarify.status === "ready" ? (
