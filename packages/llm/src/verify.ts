@@ -15,7 +15,6 @@ import {
   compareMultiAnswer,
   compareNumberAnswer,
   compareSingleAnswer,
-  optionLetter,
   readableChoiceReason,
   splitFillInput,
   type AnswerDisputePayload,
@@ -61,9 +60,10 @@ import {
 import {
   NEGATED_OPTION_BEFORE,
   NEGATED_OPTION_AFTER,
-  type OptionLetterResolution,
   resolveOptionLetter,
   extractExplicitSingleOptionRef,
+  extractExclusiveSingleOptionRef,
+  printedLetters,
 } from "./verify-options.ts";
 
 export { MOCK_DISPUTED_LINE_ID };
@@ -524,41 +524,6 @@ function parsePureNumericText(text: string): ParsedNumericText | undefined {
   return unit === undefined ? { raw: match[1], value } : { raw: match[1], value, unit };
 }
 
-/**
- * 识别多选题的单项排他结论（如「故只选 B」「仅选 B」「只有 B 正确」）。
- * 刻意不匹配非排他描述（如「选了 b」）。
- */
-function extractExclusiveSingleOptionRef(
-  text: string,
-  options: readonly ChoiceOption[],
-): Exclude<OptionLetterResolution, { readonly kind: "none" }> | undefined {
-  const cleaned = sanitizeReasoningForExtraction(text);
-  if (cleaned === "") return undefined;
-
-  const tail = tailSentenceOf(cleaned);
-  const pattern =
-    /(?:(?:只选|仅选|只能选|只应选|答案仅为|答案仅是|答案只为|答案只是|仅选项|只有选项|只有|仅有)|(?:^|[，,。；;：:\s（(])(?:故|因此|所以|综上|由此|从而)?\s*仅)\s*(?:选项)?\s*[（([]?\s*(?:\\\(|\$)?([A-Ha-h])(?:\\\)|\$)?\s*[）)\]]?(?:\s*(?:项|选项))?(?:\s*(?:正确|符合题意|成立))?(?=\s*(?:$|[。，,；;！!）)\]]|[（(][^（）()]{1,24}[）)]))/giu;
-
-  let lastResolved: Exclude<OptionLetterResolution, { readonly kind: "none" }> | undefined;
-  let match = pattern.exec(tail);
-  while (match !== null) {
-    const letter = match[1];
-    const before = tail.slice(Math.max(0, match.index - 6), match.index + 1);
-    const after = tail.slice(match.index + match[0].length, match.index + match[0].length + 32);
-    if (
-      letter !== undefined &&
-      !NEGATED_OPTION_BEFORE.test(before) &&
-      !NEGATED_OPTION_AFTER.test(after) &&
-      !NEGATED_TRAILING_NOTE.test(after)
-    ) {
-      const resolved = resolveOptionLetter(letter, options);
-      if (resolved.kind !== "none") lastResolved = resolved;
-    }
-    match = pattern.exec(tail);
-  }
-  return lastResolved;
-}
-
 type MultiOptionExtractionResult =
   | { readonly kind: "none" }
   | { readonly kind: "resolved"; readonly ids: readonly string[]; readonly allAligned: boolean }
@@ -994,13 +959,6 @@ export function extractExplicitFinalNumber(
     return result.num;
   }
   return undefined;
-}
-
-function printedLetters(options: readonly ChoiceOption[]) {
-  return (...ids: readonly string[]) => ids.map(id => {
-    const index = options.findIndex(option => option.id === id);
-    return index < 0 ? "未列出的选项" : optionLetter(index);
-  }).join("、");
 }
 
 /** 检查单选题的推导文本与候选答案是否自洽。 */
