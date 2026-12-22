@@ -38,3 +38,12 @@ it("按 Compose 同名环境映射传入的出题成本、时长和限流参数�
     timeoutMs: 140000, idleTimeoutMs: 70000, seed: 7,
   });
 });
+
+it("部署模板只列实际生效的开关，输入上限仍由共享契约控制", () => {
+  for (const file of [".env.example", "compose.yaml"]) {
+    const settings = readFileSync(file, "utf8");
+    expect(settings).not.toMatch(/^\s*(LLM_REASONING_MODEL|REQUIREMENT_MAX_CHARS|SUBMISSION_MAX_KB|FIELDS_MAX|EVAL_REPORT_DIR|DAILY_TOKEN_BUDGET)\s*[:=]/m);
+    expect(settings).toMatch(/^\s*LLM_REASONING_EFFORT\s*[:=]/m);
+    expect(settings).toMatch(/^\s*LLM_GENERATION_CALL_LIMIT\s*[:=]/m);
+  }
+});

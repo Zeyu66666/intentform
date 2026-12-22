@@ -337,7 +337,7 @@ AI 辅助评分（A-23）是**教师侧**的另一个数据出口：只有教师
 
 ## 配置
 
-全部走环境变量，模板见 `.env.example`。`LLM_LOG_VERBOSE` 需要显式传入。标注「模板占位」的变量当前不会被代码读取。
+全部走环境变量，模板见 `.env.example`。`LLM_LOG_VERBOSE` 需要显式传入。
 
 **运行与存储**
 
@@ -355,13 +355,13 @@ AI 辅助评分（A-23）是**教师侧**的另一个数据出口：只有教师
 |---|---|---|
 | `LLM_BASE_URL` | `https://api.deepseek.com/v1` | OpenAI 兼容端点 |
 | `LLM_API_KEY` | 空 | 仅服务端；`live` / `record` 缺 Key 启动即报错 |
-| `LLM_CHAT_MODEL` | `deepseek-chat` | 生成模型 |
-| `LLM_REASONING_MODEL` | `deepseek-reasoner` | 模板占位：当前代码不读取；思考文本来自 `LLM_CHAT_MODEL` 上游返回的 `reasoning_content` |
+| `LLM_CHAT_MODEL` | `deepseek-chat` | 生成模型，思考文本来自同一模型返回的 `reasoning_content` |
 | `LLM_TIMEOUT_MS` | `360000` | 单次上游请求的总超时，单位为毫秒 |
 | `LLM_IDLE_TIMEOUT_MS` | `120000` | 等待上游下一段数据的最长时间，单位为毫秒 |
 | `LLM_MAX_TOKENS` | `16384` | 单次输出上限；达到上限会以 `llm_invalid_output` 明确报错，不静默落库 |
 | `LLM_REASONING_EFFORT` | `medium` | 配置模型的推理强度。可用选项以服务商支持范围为准 |
 | `LLM_COST_MODE` | `standard` | 出题成本档位，可设为 `quick`、`standard` 或 `full` |
+| `LLM_GENERATION_CALL_LIMIT` | 不限 | `live`、`record` 下单次生成的出题请求上限为 1–100 次，整卷与分批均含自动补题、重试和结构修复。规划、审题、上游参数兼容重发和手动发起的新任务不计入本次上限 |
 | `LLM_SEED` | 空 | 上游支持固定 seed 时填写 |
 | `SEARCH_BASE_URL` | `https://api.deepseek.com/v1/tools/search` | 搜索服务地址。显式留空时关闭，仅在线生成、教师勾选且配置搜索密钥时请求 |
 | `SEARCH_API_KEY` | 空 | 搜索 Key；只存服务端、响应只回 `hasSearchKey`，不进日志；离线模式零外呼 |
@@ -377,22 +377,12 @@ AI 辅助评分（A-23）是**教师侧**的另一个数据出口：只有教师
 | `COOKIE_SECURE` | `false` | 仅 HTTPS 部署开启；本地 `http://127.0.0.1` 必须关闭 |
 | `ARGON2_MEMORY_KIB` | `65536` | argon2id 内存成本，下限 8192 |
 | `ADMIN_EMAIL` | 空 | 允许修改全局模型配置的教师邮箱。留空时生产环境为只读，开发环境允许已登录教师修改。生产端点由部署配置指定 |
+| `INITIAL_TEACHER_PASSWORD` | 空 | 仅生产空库首次启动需与 `ADMIN_EMAIL` 一起设置，使用后撤下 |
 | `RATE_GENERATE_PER_MIN` | `10` | 生成 / 澄清 / 规划 / 参考试卷解析的每分钟配额（按来源 IP 哈希） |
 | `RATE_SUBMIT_PER_MIN` | `30` | 名单卷按试卷和已验证成员计，匿名卷按试卷和来源 IP 计。另有读体前的来源流量保护 |
 | `RATE_SUGGEST_PER_MIN` | `10` | 一句话改题 / 覆盖矩阵补题 / AI 辅助评分 / 配图上传的每分钟配额 |
 
-**上限与评测**
-
-| 变量 | 默认 | 说明 |
-|---|---|---|
-| `INITIAL_TEACHER_PASSWORD` | 空 | 仅生产空库首次启动需与 `ADMIN_EMAIL` 一起设置，使用后撤下 |
-| `LLM_GENERATION_CALL_LIMIT` | 不限 | `live`、`record` 下单次生成的出题请求上限为 1–100 次，整卷与分批均含自动补题、重试和结构修复。规划、审题、上游参数兼容重发和手动发起的新任务不计入本次上限 |
-| `REQUIREMENT_MAX_CHARS` | `4000` | 需求文本上限（模板占位；实际上限由 `LIMITS.requirementMaxChars` 固定） |
-| `SUBMISSION_MAX_KB` | `64` | 单次提交体积上限（模板占位；实际上限由 `LIMITS.submissionMaxBytes` 固定） |
-| `FIELDS_MAX` | `100` | 单表字段数上限（模板占位；实际上限由 `LIMITS.fieldsMax` 固定） |
-| `EVAL_REPORT_DIR` | `./eval/reports` | 模板占位：当前 `pnpm eval` 按 `--out` 写报告，默认目录是 `eval/runs/`，该变量尚未被代码读取 |
-
-服务端不读取 `LLM_REASONING_MODEL`、`DAILY_TOKEN_BUDGET`、`REQUIREMENT_MAX_CHARS`、`SUBMISSION_MAX_KB`、`FIELDS_MAX`、`EVAL_REPORT_DIR`。输入上限由 `packages/schema` 的 `LIMITS` 固定。系统未实施每日 token 或金额硬上限，部署时请在模型供应商处另设消费额度。
+输入上限由 `packages/schema` 的 `LIMITS` 固定。`pnpm eval` 默认写入 `eval/runs/`，用 `--out` 指定目录。系统未实施每日 token 或金额硬上限，请在模型供应商处另设消费额度。
 
 ## 安全设计
 

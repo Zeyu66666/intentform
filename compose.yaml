@@ -40,7 +40,6 @@ services:
       LLM_REPLAY_SPEED: ${LLM_REPLAY_SPEED:-instant}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com/v1}
       LLM_CHAT_MODEL: ${LLM_CHAT_MODEL:-deepseek-chat}
-      LLM_REASONING_MODEL: ${LLM_REASONING_MODEL:-deepseek-reasoner}
       # live/record 才需要；空值会被服务端当成“没有 Key”，启动期直接报错而不是静默降级。
       LLM_API_KEY: ${LLM_API_KEY:-}
       SEARCH_BASE_URL: ${SEARCH_BASE_URL:-}
