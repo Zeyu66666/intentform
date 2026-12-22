@@ -250,3 +250,97 @@ export function buildPhysInclinePulleySpring(): ReadyFigurePlanResult {
   });
   return readyMockFigure(spec, "斜面物块 m1 经轻质弹簧与顶端定滑轮连接悬挂重物 m2 的复合力学装置示意图");
 }
+
+
+export function buildChemGasTrain(): ReadyFigurePlanResult {
+  const spec: CustomFigureSpec = customFigureSpecSchema.parse({
+    templateId: "CUSTOM",
+    subject: "chemistry",
+    title: "Gas Train A-B-C-D-E",
+    coordinateSystem: "canvas",
+    primitives: [
+      { kind: "component", part: "flask", x: 14, y: 26, scale: 1.0, label: "A" },
+      { kind: "component", part: "funnel", x: 14, y: 42, scale: 0.85 },
+      { kind: "component", part: "burner", x: 14, y: 10, scale: 0.85 },
+      { kind: "rect", x: 30, y: 18, width: 12, height: 18, fill: "light", label: "B" },
+      { kind: "rect", x: 50, y: 18, width: 12, height: 18, fill: "light", label: "C" },
+      { kind: "component", part: "gas_jar", x: 74, y: 26, scale: 1.0, label: "D" },
+      { kind: "component", part: "beaker", x: 90, y: 20, scale: 0.8, label: "E" },
+      {
+        kind: "polyline",
+        points: [
+          [18, 34],
+          [24, 42],
+          [34, 42],
+          [34, 22],
+        ],
+      },
+      {
+        kind: "polyline",
+        points: [
+          [38, 32],
+          [38, 42],
+          [54, 42],
+          [54, 22],
+        ],
+      },
+      {
+        kind: "polyline",
+        points: [
+          [58, 32],
+          [58, 42],
+          [72, 42],
+          [72, 20],
+        ],
+      },
+      {
+        kind: "polyline",
+        points: [
+          [76, 36],
+          [76, 44],
+          [90, 44],
+          [90, 26],
+        ],
+      },
+      { kind: "segment", from: [22, 46], to: [32, 46], arrow: "end" },
+      { kind: "segment", from: [60, 46], to: [70, 46], arrow: "end" },
+    ],
+  });
+  return readyMockFigure(spec, "气体制备、洗气除杂、干燥、收集与尾气吸收串接实验装置示意图");
+}
+
+export function buildChemGalvanicCell(): ReadyFigurePlanResult {
+  const spec: CustomFigureSpec = customFigureSpecSchema.parse({
+    templateId: "CUSTOM",
+    subject: "chemistry",
+    title: "Galvanic Cell + Salt Bridge",
+    coordinateSystem: "canvas",
+    primitives: [
+      { kind: "component", part: "beaker", x: 28, y: 20, scale: 1.25, label: "ZnSO4" },
+      { kind: "component", part: "beaker", x: 72, y: 20, scale: 1.25, label: "CuSO4" },
+      { kind: "rect", x: 20, y: 18, width: 3.5, height: 22, fill: "hatch", label: "Zn" },
+      { kind: "rect", x: 76, y: 18, width: 3.5, height: 22, fill: "light", label: "Cu" },
+      {
+        kind: "polyline",
+        points: [
+          [34, 22],
+          [34, 38],
+          [66, 38],
+          [66, 22],
+        ],
+        label: "salt_bridge",
+      },
+      {
+        kind: "polyline",
+        points: [
+          [21.75, 40],
+          [21.75, 50],
+          [77.75, 50],
+          [77.75, 40],
+        ],
+      },
+      { kind: "component", part: "ammeter", x: 50, y: 50, scale: 0.9, label: "A" },
+    ],
+  });
+  return readyMockFigure(spec, "带盐桥的双液原电池装置示意图（含 Zn/ZnSO4 半电池、Cu/CuSO4 半电池与外电路检流计）");
+}
