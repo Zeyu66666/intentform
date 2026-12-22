@@ -79,6 +79,28 @@
 
 12 月 21 日 P163 至 P169 接续同一目标。Codex 按用户要求直接实现、审核和提交。`3915218` 归档[桌面可见对话节选](./P163/raw-20261221-visible.md)和[四轮离线对照](../evidence/eval/variety-20261221.md)。节选保留 28 条发言，替换两处本机路径，无 Claude Code 或 DSH 原始会话导出。旧题回放、四组原创选练和真实规划分开记录。本轮没有新增模型消费。
 
+## 12 月 22 日严重缺陷修复
+
+P170 至 P184 接续 12 月 21 日最终审查。用户要求实际修复，Codex 直接编码、复测和提交。共享[桌面可见对话节选](./P170/raw-20261222-visible.md)，共 26 条，无 Claude Code 或 DSH 原始会话导出。`0860d0d` 归档[修复验收](../evidence/eval/final-fixes-20261222.md)和[专项数据](../evidence/eval/final-fixes-20261222.json)。[浏览器记录](../evidence/browser-fixes-20261222.json)对应 `306246c`。全程离线验证。
+
+| 链 | 内容 | 回归测试 | 实现提交 |
+|---|---|---|---|
+| [P170](./P170/summary.md) | 生产构建与首位教师 | [测试](../../eval/deployment.test.mjs) | `a464b04` |
+| [P171](./P171/summary.md) | 旧看板修改开关时保留收卷状态 | [测试](../../server/src/settings-route.test.ts) | `12e2e46` |
+| [P172](./P172/summary.md) | 保存、撤销、重做和发布的事务保护 | [测试](../../eval/form-concurrency.test.mjs) | `0abc95b` |
+| [P173](./P173/summary.md) | 长时间作答续期和防重复计分 | [测试](../../eval/submit-renewal.test.mjs) | `5145276` |
+| [P174](./P174/summary.md) | 同一网络下名单成员的提交限流 | [测试](../../eval/classroom-network.test.mjs) | `cce0239` |
+| [P175](./P175/summary.md) | 已交成员身份保护 | [测试](../../server/src/roster-route.test.ts) | `02bf450` |
+| [P176](./P176/summary.md) | 历史版本的答卷入口和批改 | [测试](../../server/src/analytics-route.test.ts) | `38dfaa7` |
+| [P177](./P177/summary.md) | 单位、化学式和数学分组判分 | [测试](../../packages/schema/src/grading-boundaries.test.ts) | `54d93b5` |
+| [P178](./P178/summary.md) | 不可作答填空与整卷提交容量 | [测试](../../eval/fill-publication.test.mjs) | `b22e642` |
+| [P179](./P179/summary.md) | 付费规划、搜索和生成的访问校验 | [测试](../../eval/paid-access.test.mjs) | `124d8e2` |
+| [P180](./P180/summary.md) | 单次出题请求上限 | [测试](../../packages/llm/src/usage-generate.test.ts) | `92afd5c` |
+| [P181](./P181/summary.md) | 核对化学式和学生响应检查的回归测试 | [测试](../../eval/challenge-publish.test.mjs) | `559ca33` |
+| [P182](./P182/summary.md) | 演示初始化不再覆盖已有数据 | [测试](../../eval/seed-safety.test.mjs) | `6432280` |
+| [P183](./P183/summary.md) | 补齐 Compose 配置传递 | [测试](../../eval/deployment.test.mjs) | `b400be6` |
+| [P184](./P184/summary.md) | 阻止生产空库预建公开演示账号 | [测试](../../eval/seed-safety.test.mjs) | `306246c` |
+
 12 月 20 日 P150 至 P162 共用一次提高压轴质量和整卷多样性的请求。Codex 直接修改。[桌面可见对话节选](./P150/raw-20261220-visible.md)按原顺序保留 30 条发言，截至完整测试及 HTTP 通过的更新。没有 Claude Code 或 DSH 原始会话导出。`65fa253` 保存节选和[复测报告](../evidence/eval/variety-20261220.md)。[额外四卷判断口径](../evidence/eval/variety-transfer-criteria.md)在首测前提交，后续修改单列。示范卷由 Codex 编写，未重新消费 API 余额。
 
 12 月 20 日 P146 至 P149 共用本次实卷请求和继续指令。桌面端导出截至本地审题漏报复测前的 18 条可见发言。没有 Claude Code 原始会话导出。[官方实卷报告](../evidence/eval/live-20261220.md)区分 v18 在线用量、v19 离线重组和校订交付。账户信息与预留上限仅在本地核对。
