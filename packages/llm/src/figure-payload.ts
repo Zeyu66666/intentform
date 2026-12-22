@@ -161,3 +161,66 @@ export function parseReadyPayload(record: JsonRecord): ParseFigurePayloadResult 
     },
   };
 }
+
+export function parseClarifyPayload(record: JsonRecord): ParseFigurePayloadResult {
+  const issues: FigurePayloadIssue[] = [];
+  const question = readString(record, "question")?.trim() ?? "";
+  if (question === "" || question.length > MAX_MESSAGE_CHARS) {
+    issues.push({
+      code: "E_FIG_CLARIFY_INVALID",
+      path: "question",
+      message: `question 需为 1–${String(MAX_MESSAGE_CHARS)} 字的非空字符串`,
+      repair: "填写简明中文澄清问题 question",
+    });
+  }
+  const rawHints = readArray(record, "hints");
+  const hints: string[] = [];
+  if (rawHints === undefined || rawHints.length === 0 || rawHints.length > MAX_CLARIFY_HINTS) {
+    issues.push({
+      code: "E_FIG_CLARIFY_INVALID",
+      path: "hints",
+      message: `hints 需为 1–${String(MAX_CLARIFY_HINTS)} 条非空提示`,
+      repair: "提供 1–6 条可供教师点击的简短中文补充示例 hints",
+    });
+  } else {
+    for (let index = 0; index < rawHints.length; index += 1) {
+      const entry = rawHints[index];
+      if (typeof entry !== "string" || entry.trim() === "" || entry.trim().length > MAX_CLARIFY_HINT_CHARS) {
+        issues.push({
+          code: "E_FIG_CLARIFY_INVALID",
+          path: `hints[${String(index)}]`,
+          message: `hints[${String(index)}] 需为 1–${String(MAX_CLARIFY_HINT_CHARS)} 字字符串`,
+          repair: "确保每条 hint 均为简短非空中文字符串",
+        });
+      } else {
+        hints.push(entry.trim());
+      }
+    }
+  }
+  if (issues.length > 0) return { ok: false, issues };
+  return { ok: true, payload: { status: "clarify", question, hints } };
+}
+
+export function parseUnsupportedPayload(record: JsonRecord): ParseFigurePayloadResult {
+  const issues: FigurePayloadIssue[] = [];
+  const reason = readString(record, "reason")?.trim() ?? "";
+  const suggestion = readString(record, "suggestion")?.trim() ?? "";
+  if (reason === "" || reason.length > MAX_MESSAGE_CHARS) {
+    issues.push({
+      code: "E_FIG_UNSUPPORTED_INVALID",
+      path: "reason",
+      message: `reason 需为 1–${String(MAX_MESSAGE_CHARS)} 字的非空字符串`,
+      repair: "说明不支持该配图类型的具体原因 reason",
+    });
+  }
+  if (suggestion === "" || suggestion.length > MAX_MESSAGE_CHARS) {
+    issues.push({
+      code: "E_FIG_UNSUPPORTED_INVALID",
+      path: "suggestion",
+      message: `suggestion 需为 1–${String(MAX_MESSAGE_CHARS)} 字的非空字符串`,
+      repair: "给出替代建议 suggestion（如手动上传图片）",
+    });
+  }
+  if (issues.length > 0) return { ok: false, issues };
+  return { ok: true, payload: { status: "unsupported", reason, suggestion } };
+}
