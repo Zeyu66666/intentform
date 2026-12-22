@@ -2,7 +2,7 @@
  * 生成编排：需求 → 事件体序列（`SseEventBody`，未挂 `seq`）。
  *
  * 三条不变量：
- * 1. **事件只在这里构造**。server 层只做「挂 seq + 写帧 + 心跳」，前端拿不到 HTTP
+ * 1. **事件由生成层构造**。server 层只做「挂 seq + 写帧 + 心跳」，前端拿不到 HTTP
  *    细节；换传输（WebSocket、IPC）时这一层不用改。
  * 2. **坏行不掐流**。逐行校验失败发 `field_error` 并继续读后面，只有「一个字段都
  *    没成功」时才终结为 `llm_invalid_output`。
@@ -19,7 +19,6 @@ import {
   inferFormKind,
   serializeDisputePayload,
   summarizeBlueprint,
-  type BlueprintItemSpec,
   type FormBlueprint,
   type FormKind,
   type SseEventBody,
@@ -28,11 +27,7 @@ import type { LlmRuntimeConfig } from "./config.ts";
 import { LlmError, toErrorEventBody } from "./errors.ts";
 import {
   AsyncEventQueue,
-  buildBatchMessages,
-  planBlueprintBatches,
   resolveBatchLineTarget,
-  shouldUseParallelBatches,
-  type BlueprintBatchPlan,
   type GenerationBatch,
   type PlannedBatchItem,
 } from "./generate-batches.ts";
@@ -46,9 +41,6 @@ import {
   type FailedLine,
   type RepairHook,
 } from "./repair.ts";
-import { diversityInstruction, previousTopics } from "./paper-diversity.ts";
-import { practiceScope } from "./item-variety.ts";
-import { buildMessages, promptMajor } from "./prompt.ts";
 import { replayKey } from "./replay-key.ts";
 import {
   createLiveSource,
@@ -57,12 +49,10 @@ import {
   createReplaySource,
   type Clock,
   type DeltaSource,
+  type StreamInput,
 } from "./sources.ts";
 import type { TokenUsage } from "./provider.ts";
 import { runPublishGate } from "./publish-gate.ts";
-import { batchBudget, groupBudgetBatches, usesBatchBudget } from "./generation-budget.ts";
-import { optimizeBatches } from "./cost-batches.ts";
-import { batchPolicy, isFinaleProofOnly, requiresFullReasoning } from "./generation-policy.ts";
 import { normalizeTokenUsage } from "./usage.ts";
 import { normalizeCodes, validateLine } from "./validate-line.ts";
 import {
@@ -75,8 +65,9 @@ import {
 import { type AcceptedField, type LineOutcome, fieldErrorEvent, acceptGeneratedLine } from "./generate-lines.ts";
 import { createGenerationUsage } from "./generate-usage.ts";
 import { repairGeneration } from "./generate-repair.ts";
+import { planGeneration } from "./generate-plan.ts";
 
-/** 生成结果的占位版本 id：I2 没有数据库，但契约要求非空字符串。 */
+/** 流式结果先使用确定性的版本占位符，保存后再返回持久化版本。 */
 export function placeholderVersionId(requirement: string, model: string): string {
   const hash = replayKey({
     requirement,
@@ -125,7 +116,7 @@ export interface GeneratorDeps {
   readonly config: LlmRuntimeConfig;
   /** 注入来源（测试用）。不传则按 `config.mode` 选择。 */
   readonly source?: DeltaSource;
-  /** 修复实现。不传时 live/record 走真实上游，其余模式不修复。 */
+  /** 默认按当前来源选择上游、录像或离线修复实现。 */
   readonly repair?: RepairHook;
   /** P45 答案独立核对实现。不传时按 `config.mode` 选择默认核对器。 */
   readonly verify?: AnswerVerifier;
@@ -176,14 +167,7 @@ export async function* generateForm(
   const startedAt = clock();
   let effectiveVersion = deps.config.promptVersion;
 
-  const streamInput: {
-    readonly requirement: string;
-    readonly startedAt: number;
-    readonly signal?: AbortSignal;
-    readonly blueprint?: FormBlueprint;
-    readonly kind: FormKind;
-    readonly verifyAnswers?: boolean;
-  } = {
+  const streamInput: StreamInput = {
     requirement,
     startedAt,
     ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -233,36 +217,8 @@ export async function* generateForm(
     return outcome;
   };
 
-  const basePlan: BlueprintBatchPlan | null = shouldUseParallelBatches(
-    source.label,
-    kind,
-    options.blueprint,
-  )
-    ? planBlueprintBatches(options.blueprint)
-    : null;
-
-  const major = promptMajor(deps.config.promptVersion);
-  const v14 = major >= 14 && source.label === "live" && kind === "quiz";
-  const variation = v14 ? options.variation : undefined;
-  const practice = practiceScope(options.blueprint,requirement,major);
-  const diversity = (targets?: readonly BlueprintItemSpec[]) => {
-    if (practice.all || !variation || (!variation.variant && !variation.profile.length)) return "";
-    if (major>=21 && targets?.length) return previousTopics(variation.profile,targets.filter(t=>!practice.includes(t.number)));
-    if (practice.any) return "";
-    return diversityInstruction(variation.profile,variation.variant,major>=16);
-  };
-  const paperText = requirement + "\n" + (options.blueprint?.styleNotes ?? "");
-  const protect = v14 && requiresFullReasoning(paperText);
-  const scoped = protect && major >= 19 && basePlan !== null && usesBatchBudget(deps.config) &&
-    isFinaleProofOnly(paperText,basePlan);
-  const allLow = v14 && basePlan?.batches.every(({entries}) =>
-    batchPolicy(deps.config, entries, 1, false, true).reducedBatch);
-  const budgeted = v14 && major >= 15 && (!protect || scoped) && usesBatchBudget(deps.config);
-  const optimized = basePlan && major >= 13 && !allLow
-    ? optimizeBatches(basePlan, deps.config)
-    : basePlan;
-  const parallelPlan = budgeted && basePlan && optimized
-    ? groupBudgetBatches(basePlan, optimized, deps.config) : optimized;
+  const plan = planGeneration(deps.config, options, source.label, kind);
+  const { major, variation, practice, parallelPlan, budgeted } = plan;
   const { paid, callLimit, outOfBudget } = usage;
   const parallelBatchFailures: { readonly batchIndex: number; readonly error: unknown }[] = [];
   let parallelAllEntries: readonly PlannedBatchItem[] = [];
@@ -323,28 +279,10 @@ export async function* generateForm(
           if (batchController.signal.aborted) break;
 
           if (outOfBudget()) break;
-          // 若仅压轴要求证明，只有整批都符合精简条件的客观题才改变档位。
-          const keep = protect && (!scoped || !batchPolicy(deps.config,remaining,1,false,true).reducedBatch);
-          const policy = batchPolicy(keep ? { ...deps.config, costMode: "full" } : deps.config,
-            remaining, attempt, lengthLimited, v14);
-          const budget = budgeted && !keep ? batchBudget(deps.config, remaining, attempt, lengthLimited) : undefined;
-          const batchMessages = buildBatchMessages({
-            compactPrompt: major >= 16 && budget !== undefined,
-            // 仅裁掉压轴首轮用不到的题型和例题。keep、policy 和 budget 照旧保护证明与重试。
-            focusedProof: major>=22 && scoped && keep && attempt===1 &&
-              deps.config.costMode==="standard" && deps.config.reasoningEffort==="low",
-            variant: variation?.variant ?? 0,
-            requirement,
-            blueprint: parallelPlan.blueprint,
-            entries: remaining,
-            batchIndex: batch.batchIndex,
-            totalBatches: parallelPlan.batches.length,
-            allEntries,
-            promptVersion: deps.config.promptVersion,
-            ...(producedTitles.length === 0 ? {} : { existingTitles: producedTitles }),
-            ...(retryFeedback === undefined ? {} : { retryFeedback }),
+          const { policy, budget, messages } = plan.batchRequest({
+            parallelPlan, remaining, attempt, lengthLimited, producedTitles, retryFeedback,
+            batchIndex: batch.batchIndex, allEntries,
           });
-          const instruction = [policy.instruction, diversity(remaining.map(e=>e.spec))].filter(Boolean).join("\n");
           const batchSplitter = new LineSplitter();
           const attemptIssues: string[] = [];
 
@@ -404,8 +342,7 @@ export async function* generateForm(
               reasoningEffort: policy.reasoningEffort,
               ...(policy.disableThinking ? { disableThinking: true } : {}),
               ...budget,
-              messages: instruction ? batchMessages.map(message=>message.role==="system"
-                ? {...message,content:message.content+"\n"+instruction} : message) : batchMessages,
+              messages,
               signal: batchController.signal,
             })) {
               if (delta.kind === "meta") continue;
@@ -546,23 +483,7 @@ export async function* generateForm(
       let callUsage: TokenUsage | undefined;
       const reportUsage = usage.reserve();
       try {
-        // 短卷只有在逐题规格齐全且全批安全时调整，未绑定题号不点名压缩。
-        const bp = options.blueprint;
-        const entries = v14 && !protect && bp?.items && bp.items.length === bp.totalCount
-          ? bp.items.map((spec, i) => ({ spec, slotIndex: i,
-            sectionTitle: bp.sections[spec.section - 1]?.title ?? "", recommendedId: String(spec.number),
-          })) : undefined;
-        const single = entries ? batchPolicy(deps.config, entries, 1, false, true) : undefined;
-        const budget = budgeted && entries ? batchBudget(deps.config, entries, 1) : undefined;
-        const instruction = [single?.reducedBatch ? single.instruction : "", diversity(bp?.items)].filter(Boolean).join("\n");
-        const request = instruction || budget || (major>=21 && variation?.variant) ? {
-          ...streamInput,
-          ...(single?.reducedBatch ? { reasoningEffort: single.reasoningEffort } : {}),
-          ...(single?.disableThinking ? { disableThinking: true } : {}),
-          ...budget,
-          messages: buildMessages(requirement, deps.config.promptVersion, bp, variation?.variant).map(message =>
-            instruction && message.role === "system" ? { ...message, content: message.content + "\n" + instruction } : message),
-        } : streamInput;
+        const request = plan.singleRequest(streamInput);
         for await (const delta of source.stream(request)) {
           if (delta.kind === "meta") {
             effectiveVersion = delta.promptVersion;
