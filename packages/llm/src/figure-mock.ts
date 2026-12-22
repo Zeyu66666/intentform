@@ -1,7 +1,24 @@
-import { FIGURE_ALL_TEMPLATE_IDS, type FigureAnyTemplateId, assertNever } from "@intentform/schema";
-import { MOTION_GRAPH_PATTERN } from "./plot-data.ts";
+import {
+  FIGURE_ALL_TEMPLATE_IDS,
+  type FigureAnyTemplateId,
+  assertNever,
+  opticalPlot,
+  missingExactRefraction,
+  piecewisePlot,
+  validateFigureSpec,
+  type FigureSpec,
+} from "@intentform/schema";
+import { MOTION_GRAPH_PATTERN, conflictingPlots, motionPlot, quadraticPlot } from "./plot-data.ts";
 import { detectCustomMockScenario, buildMockCustom } from "./figure-mock-custom.ts";
-import type { ReadyFigurePlanResult } from "./figure-contract.ts";
+import {
+  type ReadyFigurePlanResult,
+  FIGURE_PROMPT_VERSION,
+  type FigurePromptInput,
+  type FigurePlanResult,
+  DRAWING_QUESTION,
+  UPLOAD_SUGGESTION,
+  DEFAULT_CLARIFY_HINTS,
+} from "./figure-contract.ts";
 import {
   buildMockM02,
   buildMockM04,
@@ -29,6 +46,7 @@ import {
   buildMockC06,
   buildMockC07,
 } from "./figure-mock-chemistry.ts";
+import { LlmError } from "./errors.ts";
 
 const EXPLICIT_TEMPLATE_ID_PATTERN =
   /(?<![A-Za-z0-9])(M0[1-8]|P0[1-9]|C0[1-7]|CUSTOM)(?![A-Za-z0-9])/iu;
@@ -180,5 +198,107 @@ export function buildMockByTemplateId(templateId: Exclude<FigureAnyTemplateId, "
       return buildMockCustom(fullText);
     default:
       return assertNever(templateId);
+  }
+}
+
+/* --------------------------------- Mock 确定性提取（全量 24 类 + CUSTOM 长尾组合图） --------------------------------- */
+
+const UNSUPPORTED_PATTERN =
+  /照片|实拍|人像|人物像|历史人物|实景|风景照|历史地图|疆域图|地形图|细胞显微|显微结构|显微镜|解剖图|实验照片|真实图片|实物图/u;
+
+export function mockFigurePlan(input: FigurePromptInput): FigurePlanResult {
+  const primaryText = [input.intent ?? "", input.stem].join("\n").trim();
+  const fullText = [primaryText, ...(input.options ?? [])].join("\n").trim();
+
+  if (UNSUPPORTED_PATTERN.test(primaryText)) {
+    return {
+      ok: true,
+      status: "unsupported",
+      reason:
+        "目前只能绘制数学、物理和化学示意图，不能生成照片、历史地图、显微图或解剖图。",
+      suggestion: UPLOAD_SUGGESTION,
+      source: "mock",
+      promptVersion: FIGURE_PROMPT_VERSION,
+    };
+  }
+
+  const fromStem = piecewisePlot(input.stem);
+  const fromIntent = input.intent && piecewisePlot(input.intent);
+  const segments = fromStem || fromIntent;
+  if (segments && !conflictingPlots(input.stem, input.intent)) {
+    return {
+      ok: true, status: "ready", spec: segments, legend: [], alt: "分段函数图像",
+      source: "mock", promptVersion: FIGURE_PROMPT_VERSION,
+    };
+  }
+  if (/\\begin\{cases\}|(?:分段函数|分段一次|分段直线(?!运动))[\s\S]*(?:[0-9]|[a-z]\s*=)/iu.test(primaryText) ||
+      (segments && conflictingPlots(input.stem, input.intent))) {
+    return {
+      ok:true, status:"clarify", source:"mock", promptVersion:FIGURE_PROMPT_VERSION,
+      question:"请确认各段的一次函数表达式、定义域与端点开闭。",
+      hints:["可写成 x≤1 时 y=x+1，x>1 时 y=−x+3"],
+    };
+  }
+
+  const templateId = detectMockTemplateId(primaryText);
+  if (templateId === "P06") {
+    if (missingExactRefraction(input.stem,input.intent)) return {
+      ok:true, status:"clarify", source:"mock", promptVersion:FIGURE_PROMPT_VERSION,
+      question:"要精确画出折射光线，请补充折射角，或给出两侧介质的折射率。",
+      hints:[],
+    };
+    const spec = opticalPlot(input.stem, input.intent);
+    if (!spec) return {
+      ok:true, status:"clarify", source:"mock", promptVersion:FIGURE_PROMPT_VERSION,
+      question:/折射角|折射率/u.test(input.stem)
+        ? "请核对入射角、折射角和两侧的折射率。要求折射率时，请提供两个角度和另一侧的介质或折射率。"
+        : "请核对入射角（5° 到 85°），并说明光从哪种介质射向哪种介质，或给出两侧的折射率。",
+      hints:[],
+    };
+    return {
+      ok:true,status:"ready",source:"mock",promptVersion:FIGURE_PROMPT_VERSION,spec,
+      alt:"光线与两种介质分界面的示意图",legend:[],
+    };
+  }
+  if (templateId === "M01" || templateId === "P07") {
+    const spec = templateId === "M01"
+      ? quadraticPlot(input.stem, input.intent ?? "")
+      : motionPlot(input.stem, input.intent ?? "");
+    if (!spec) {
+      return {
+        ok: true, status: "clarify", source: "mock", promptVersion: FIGURE_PROMPT_VERSION,
+        question: templateId === "M01"
+          ? "请补充完整的二次函数解析式，含参数的题请指定作图用的参数值。"
+          : "请按时间递增给出至少两个折点坐标和坐标轴单位。",
+        hints: templateId === "M01" ? ["例如 y=(x-2)^2+3"] : ["例如 v-t 图 (0,0)、(2,4)、(6,-2)，单位 s 和 m/s"],
+      };
+    }
+    return {
+      ok: true, status: "ready", source: "mock", promptVersion: FIGURE_PROMPT_VERSION, spec,
+      alt: spec.templateId === "M01" ? "二次函数在坐标系中的图像" :
+        spec.graphType === "x-t" ? "直线运动的位置时间图像" : "直线运动的速度时间图像",
+      legend: [],
+    };
+  }
+  if (templateId !== null) {
+    const result = buildMockByTemplateId(templateId, templateId === "M02" ? primaryText : fullText);
+    assertValidMockSpec(result.spec);
+    return result;
+  }
+
+  return {
+    ok: true,
+    status: "clarify",
+    question: DRAWING_QUESTION,
+    hints: DEFAULT_CLARIFY_HINTS,
+    source: "mock",
+    promptVersion: FIGURE_PROMPT_VERSION,
+  };
+}
+
+function assertValidMockSpec(spec: FigureSpec): void {
+  const validation = validateFigureSpec(spec);
+  if (!validation.ok) {
+    throw new LlmError("internal", `mock 生成的配图参数未通过语义校验：${validation.errors[0]?.code ?? ""}`);
   }
 }
