@@ -46,10 +46,10 @@ import {
 import {
   NUMERIC_UNIT_SUFFIX,
   analyzeTrailingNote,
-  SOURCE_UNIT_PREFIX,
   extractContextUnitsFromText,
   normalizeUnit,
   unitsConflict,
+  extractStemExpectedUnit,
 } from "./verify-units.ts";
 
 export { MOCK_DISPUTED_LINE_ID };
@@ -485,117 +485,6 @@ const NEGATED_OPTION_BEFORE = /(?:不选|非|不是|而非|排除|舍去|误选|
 const NEGATED_OPTION_AFTER = /^\s*(?:错误|不对|不符|不正确|排除|舍去|不成立|错)/u;
 const NEGATED_TRAILING_NOTE =
   /^\s*[（(][^（）()]{0,24}(?:错误|不对|不符|不正确|排除|舍去|不成立|矛盾|增根|错)[^（）()]*[）)]/u;
-
-export type StemExpectedUnitResult =
-  | { readonly kind: "none" }
-  | { readonly kind: "unit"; readonly unit: string }
-  | { readonly kind: "ambiguous"; readonly units: readonly string[] };
-
-/**
- * 从数值题题干中识别作答/换算目标单位（严格三态 `none | unit | ambiguous`）：
- * - Tier 1（最高优先级）：显式作答框单位（`答案框单位为 cm`）、显式换算目标（`换算成厘米`）、填空/提问单位（`___ cm` / `多少厘米`）与末尾括号单位；
- * - Tier 2（仅当 Tier 1 未命中时）：非原始/输入类前缀的 `单位为/单位：`；若题干出现多个不同计量单位且无明确目标，返回 `ambiguous` 阻止误判。
- */
-export function extractStemExpectedUnit(title: string | undefined): StemExpectedUnitResult {
-  if (title === undefined || title.trim() === "") return { kind: "none" };
-
-  const tier1Patterns: readonly RegExp[] = [
-    new RegExp(
-      `(?:答案框单位|答案单位|作答单位|填报单位|填写单位|结果单位|最终单位)\\s*(?:为|是|[:：])\\s*(?:\\\\\\(|\\$)?(${NUMERIC_UNIT_SUFFIX})(?:\\\\\\)|\\$)?`,
-      "gu",
-    ),
-    new RegExp(
-      `(?:换算为|换算成|化为|化成|折合为|折合成|转换为|转换成|表示为|改写为|改写成)\\s*(?:\\\\\\(|\\$)?(${NUMERIC_UNIT_SUFFIX})(?:\\\\\\)|\\$)?`,
-      "gu",
-    ),
-    new RegExp(
-      `(?:_{2,}\\s*(${NUMERIC_UNIT_SUFFIX})|(?:多少|几)\\s*(${NUMERIC_UNIT_SUFFIX})(?=\\s*(?:$|[？?。，,！!）)])))`,
-      "gu",
-    ),
-    new RegExp(
-      `[（(]\\s*(?:(?:单位|单位为|单位是)\\s*[:：]?\\s*)?(${NUMERIC_UNIT_SUFFIX})\\s*[）)]\\s*[。？?！!\\s]*$`,
-      "gu",
-    ),
-  ];
-
-  const tier1Units: string[] = [];
-  const tier1Seen = new Set<string>();
-  for (const pattern of tier1Patterns) {
-    pattern.lastIndex = 0;
-    let match = pattern.exec(title);
-    while (match !== null) {
-      const raw = match[1] ?? match[2];
-      // 排除题干末尾单大写字母选项标记（如「（A）」）被误认成安培 A
-      if (raw !== undefined && !/^[A-Z]$/u.test(raw)) {
-        const normalized = normalizeUnit(raw);
-        if (normalized !== undefined && !tier1Seen.has(normalized)) {
-          tier1Seen.add(normalized);
-          tier1Units.push(normalized);
-        }
-      }
-      match = pattern.exec(title);
-    }
-  }
-  if (tier1Units.length === 1 && tier1Units[0] !== undefined) {
-    return { kind: "unit", unit: tier1Units[0] };
-  }
-  if (tier1Units.length > 1) {
-    return { kind: "ambiguous", units: tier1Units };
-  }
-
-  // Tier 2：通用「单位为/单位是/单位：」（排除「原始记录单位为…」等输入计量单位）
-  const genericUnitPattern = new RegExp(
-    `(?:单位为|单位是|单位\\s*[:：])\\s*(?:\\\\\\(|\\$)?(${NUMERIC_UNIT_SUFFIX})(?:\\\\\\)|\\$)?`,
-    "gu",
-  );
-  const tier2Units: string[] = [];
-  const tier2Seen = new Set<string>();
-  const allMentionedUnits: string[] = [];
-  const allMentionedSeen = new Set<string>();
-
-  let genericMatch = genericUnitPattern.exec(title);
-  while (genericMatch !== null) {
-    const normalized = normalizeUnit(genericMatch[1]);
-    if (normalized !== undefined) {
-      if (!allMentionedSeen.has(normalized)) {
-        allMentionedSeen.add(normalized);
-        allMentionedUnits.push(normalized);
-      }
-      const before = title.slice(Math.max(0, genericMatch.index - 8), genericMatch.index);
-      if (!SOURCE_UNIT_PREFIX.test(before) && !tier2Seen.has(normalized)) {
-        tier2Seen.add(normalized);
-        tier2Units.push(normalized);
-      }
-    }
-    genericMatch = genericUnitPattern.exec(title);
-  }
-
-  // 同时扫描「数字 + 单位」出现的所有计量单位（不扫孤立代数变量），存在多个不同单位且无 Tier 1 目标时判 ambiguous
-  const quantityUnitPattern = new RegExp(
-    `-?\\d+(?:\\.\\d+)?\\s*(${NUMERIC_UNIT_SUFFIX})(?=\\s*(?:$|[。，,；;？?！!）)\\]的与和至到]))`,
-    "gu",
-  );
-  let qtyMatch = quantityUnitPattern.exec(title);
-  while (qtyMatch !== null) {
-    const normalized = normalizeUnit(qtyMatch[1]);
-    if (normalized !== undefined && !allMentionedSeen.has(normalized)) {
-      allMentionedSeen.add(normalized);
-      allMentionedUnits.push(normalized);
-    }
-    qtyMatch = quantityUnitPattern.exec(title);
-  }
-
-  if (allMentionedUnits.length > 1) {
-    return { kind: "ambiguous", units: allMentionedUnits };
-  }
-  if (tier2Units.length === 1 && tier2Units[0] !== undefined) {
-    return { kind: "unit", unit: tier2Units[0] };
-  }
-  if (allMentionedUnits.length === 1) {
-    return { kind: "ambiguous", units: allMentionedUnits };
-  }
-  return { kind: "none" };
-}
 
 /** Tier 1：显式最终答案声明前缀（高置信，可用于 generate/verify）。 */
 const FINAL_ANSWER_NUM_PREFIX =
@@ -2097,3 +1986,5 @@ export function createDefaultVerifier(
       items,
     );
 }
+
+export { type StemExpectedUnitResult, extractStemExpectedUnit } from "./verify-units.ts";
