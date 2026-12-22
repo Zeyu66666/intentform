@@ -5,31 +5,29 @@
  * 中间栏用 `minmax(0, 1fr)` 而不是 `1fr`——`1fr` 的最小尺寸是 `auto`，
  * 一个长公式或长单词就能把中间栏撑破、逼出横向滚动条。
  *
- * 接线：
- *   RequirementPanel  ← 需求文本 / 生成 / 取消
- *   PreviewPanel      ← `selectPreviewFields()`（按 index 排序）+ 未解决校验失败
- *   TimelinePanel     ← `buildTimeline()`（阶段分组与耗时）
- * 状态全部来自 `useGenerateStream()` 的 `useReducer`，没有第二个状态源。
+ * 流式字段由 useGenerateStream 管理，教师改动和补题按字段 ID 叠加到预览。
+ * 保存和异步回写读取同一轮的最新内容。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-
-import type {
-  BlueprintItemSpec,
-  Clarification,
-  ClarifyQuestion,
-  ClarifySlotId,
-  CreateFormResponse,
-  FormBlueprint,
-  FormItem,
-  FormKind,
-  Objective,
-  PlanSearchStatus,
-  RegeneratedItemEntry,
-  RewriteExplanationResponse,
+import {
+  type BlueprintItemSpec,
+  type Clarification,
+  type ClarifyQuestion,
+  type ClarifySlotId,
+  type CreateFormResponse,
+  type FormBlueprint,
+  type FormItem,
+  type FormKind,
+  type Objective,
+  type PlanSearchStatus,
+  type RegeneratedItemEntry,
+  type RewriteExplanationResponse,
+  assertNever,
+  composeRequirement,
+  REGENERATE_ITEMS_MAX_MISSING,
+  summarizeBlueprint,
 } from "@intentform/schema";
-import { assertNever, composeRequirement, REGENERATE_ITEMS_MAX_MISSING, summarizeBlueprint } from "@intentform/schema";
-
 import { createClarifyApi } from "./api/clarify";
 import { createPlanApi } from "./api/plan";
 import { createReferenceApi } from "./api/reference";
@@ -58,11 +56,7 @@ import {
 } from "./figure/auto-preview";
 import { figureInputIssue } from "./figure/figure-input";
 import { BlueprintCard } from "./panels/BlueprintCard";
-import {
-  resolveRetryAction,
-  transitionBlueprintKind,
-  type GenerationRetryRecord,
-} from "./panels/blueprint-edit";
+import { resolveRetryAction, transitionBlueprintKind, type GenerationRetryRecord } from "./panels/blueprint-edit";
 import { ClarifyForm } from "./panels/ClarifyForm";
 import {
   EMPTY_DRAFTS,
@@ -85,26 +79,18 @@ import {
   mergeBackfilledEntries,
 } from "./panels/item-recovery";
 import { TimelinePanel } from "./panels/TimelinePanel";
-import {
-  applySuggestedAnswer,
-  disputeAction,
-  extractDisputes,
-  type DisputeNotice,
-} from "./panels/verify-dispute";
+import { applySuggestedAnswer, disputeAction, extractDisputes, type DisputeNotice } from "./panels/verify-dispute";
 import {
   SaveDraftPanel,
   type PendingExplanationsSnapshot,
   type PendingPreviewFiguresSnapshot,
 } from "./publish/SaveDraftPanel";
 import { readWebConfig } from "./config";
-import {
-  selectPreviewFields,
-  selectUnresolvedErrors,
-  type FieldEntry,
-} from "./stream/generate-machine";
+import { selectPreviewFields, selectUnresolvedErrors, type FieldEntry } from "./stream/generate-machine";
 import { createDemoStreamSource, DEMO_NOTICE } from "./stream/demo-source";
 import { createFetchStreamSource, selectStreamMode, type StreamSource } from "./stream/source";
 import { useGenerateStream } from "./stream/useGenerateStream";
+import { useCurrentRecord, withoutEntry, waitForDraftTasks } from "./useGenerationWorkspace";
 
 /**
  * 澄清的四个状态（R-05）。
@@ -207,11 +193,11 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   /** P45 答案独立核对开关（默认关闭，保持已有生成路径与回放键不变）。 */
   const [verifyAnswers, setVerifyAnswers] = useState(false);
 
-  // 保存结果留在 App：`SaveDraftPanel` 只在 done 之后挂载，把结果存在它自己里面的化，
+  // 保存结果留在 App：`SaveDraftPanel` 只在 done 之后挂载，把结果只存在面板里，
   // 下面任何一次重渲染（预览视角切换、时间线更新）都可能把刚拿到的编辑入口弄丢。
   const [saved, setSaved] = useState<CreateFormResponse | null>(null);
   /** 保存前就地改过的题：按字段 id 覆盖生成结果，保存时一起带走。 */
-  const [fieldEdits, setFieldEdits] = useState<Readonly<Record<string, FormItem>>>({});
+  const [fieldEdits, fieldEditsRef, updateFieldEdits] = useCurrentRecord<FormItem>();
   /** A2：缺题补齐返回的额外题目，按蓝图分节与题号合入预览。 */
   const [backfilledItems, setBackfilledItems] = useState<readonly RegeneratedItemEntry[]>([]);
   const [backfillStatus, setBackfillStatus] = useState<BackfillStatus>({ status: "idle" });
@@ -225,7 +211,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   /** #3 持久化的每题「当前解析对应的答案签名基线」（收起编辑再展开不丢过期提示）。 */
   const [explanationBaselines, setExplanationBaselines] = useState<Readonly<Record<string, string | null>>>({});
   /** #5 生成完成后自动并行生成的预览配图状态。 */
-  const [previewFigures, setPreviewFigures] = useState<Readonly<Record<string, PreviewFigureEntry>>>({});
+  const [previewFigures, previewFiguresRef, updatePreviewFigures] = useCurrentRecord<PreviewFigureEntry>();
   /** 生成蓝图里的知识点，供预览里的「教学标注」下拉使用。 */
   const [objectives, setObjectives] = useState<readonly Objective[]>([]);
   /** P46 补救卷派生来源表单 id 与当前生成所使用的蓝图（N-13 对照用）。 */
@@ -240,12 +226,10 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
     Map<string, { readonly token: number; readonly promise: Promise<unknown> }>
   >(new Map());
   const baseFieldNodesRef = useRef<readonly FormItem[]>([]);
-  const fieldEditsRef = useRef<Readonly<Record<string, FormItem>>>({});
   const latestItemsRef = useRef<Map<string, FormItem>>(new Map());
   const latestItemSpecsByIdRef = useRef<ReadonlyMap<string, BlueprintItemSpec>>(new Map());
   const activeBlueprintRef = useRef<FormBlueprint | null>(null);
   const hasUnresolvedPositionGapRef = useRef(false);
-  const previewFiguresRef = useRef<Readonly<Record<string, PreviewFigureEntry>>>({});
   const autoFigureAbortRef = useRef<AbortController | null>(null);
   const autoFigureTriggeredEpochRef = useRef(-1);
   const autoFigurePromiseRef = useRef<Promise<unknown> | null>(null);
@@ -260,54 +244,16 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   const backfilledItemsRef = useRef<readonly RegeneratedItemEntry[]>([]);
   const baseEntriesRef = useRef<readonly FieldEntry[]>([]);
 
-  const updateFieldEdits = useCallback(
-    (
-      updater:
-        | Readonly<Record<string, FormItem>>
-        | ((current: Readonly<Record<string, FormItem>>) => Readonly<Record<string, FormItem>>),
-    ): void => {
-      const next = typeof updater === "function" ? updater(fieldEditsRef.current) : updater;
-      if (next === fieldEditsRef.current) return;
-      fieldEditsRef.current = next;
-      setFieldEdits(next);
-    },
-    [],
-  );
-
   const getLatestFieldNodes = useCallback(
     (): readonly FormItem[] =>
       baseFieldNodesRef.current.map((node) => fieldEditsRef.current[node.id] ?? node),
     [],
   );
 
-  const updatePreviewFigures = useCallback(
-    (
-      updater:
-        | Readonly<Record<string, PreviewFigureEntry>>
-        | ((
-            current: Readonly<Record<string, PreviewFigureEntry>>,
-          ) => Readonly<Record<string, PreviewFigureEntry>>),
-    ): void => {
-      const next = typeof updater === "function" ? updater(previewFiguresRef.current) : updater;
-      if (next === previewFiguresRef.current) return;
-      previewFiguresRef.current = next;
-      setPreviewFigures(next);
-    },
-    [],
-  );
-
   const waitForPendingExplanationRewrites = useCallback(async (): Promise<PendingExplanationsSnapshot> => {
     const pendingEntries = [...pendingRewritePromisesRef.current.values()];
     if (pendingEntries.length > 0) {
-      let timerId: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([
-        Promise.allSettled(pendingEntries.map((entry) => entry.promise)),
-        new Promise<void>((resolve) => {
-          timerId = setTimeout(resolve, 10_000);
-        }),
-      ]).finally(() => {
-        if (timerId !== undefined) clearTimeout(timerId);
-      });
+      await waitForDraftTasks(pendingEntries.map(entry => entry.promise), 10_000);
     }
     return {
       fields: getLatestFieldNodes(),
@@ -324,15 +270,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       pending.push(promise);
     }
     if (pending.length > 0) {
-      let timerId: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([
-        Promise.allSettled(pending),
-        new Promise<void>((resolve) => {
-          timerId = setTimeout(resolve, 15_000);
-        }),
-      ]).finally(() => {
-        if (timerId !== undefined) clearTimeout(timerId);
-      });
+      await waitForDraftTasks(pending, 15_000);
     }
     const figures = previewFiguresRef.current;
     const pendingItemIds = Object.entries(figures)
@@ -514,12 +452,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       active.abort();
       regenerateAbortMapRef.current.delete(itemId);
     }
-    setRegeneratingById((current) => {
-      if (current[itemId] === undefined) return current;
-      const next = { ...current };
-      delete next[itemId];
-      return next;
-    });
+    setRegeneratingById(current => withoutEntry(current, itemId));
   }, []);
 
   const beginGeneration = useCallback(
@@ -759,12 +692,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
 
           switch (decision.kind) {
             case "discard":
-              setExplanationSync((current) => {
-                if (current[itemId] === undefined) return current;
-                const next = { ...current };
-                delete next[itemId];
-                return next;
-              });
+              setExplanationSync(current => withoutEntry(current, itemId));
               return;
             case "apply": {
               let appliedItem: FormItem | null = null;
@@ -782,12 +710,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
                 const sig = answerSignatureOfItem(appliedItem);
                 setExplanationBaselines((current) => ({ ...current, [itemId]: sig }));
               }
-              setExplanationSync((current) => {
-                if (current[itemId] === undefined) return current;
-                const next = { ...current };
-                delete next[itemId];
-                return next;
-              });
+              setExplanationSync(current => withoutEntry(current, itemId));
               return;
             }
             case "fallback": {
@@ -1049,12 +972,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
 
           switch (decision.kind) {
             case "discard":
-              setExplanationSync((current) => {
-                if (current[itemId] === undefined) return current;
-                const next = { ...current };
-                delete next[itemId];
-                return next;
-              });
+              setExplanationSync(current => withoutEntry(current, itemId));
               return outcome;
             case "error":
               setExplanationSync((current) => ({
@@ -1078,12 +996,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
                 const sig = answerSignatureOfItem(appliedItem);
                 setExplanationBaselines((current) => ({ ...current, [itemId]: sig }));
               }
-              setExplanationSync((current) => {
-                if (current[itemId] === undefined) return current;
-                const next = { ...current };
-                delete next[itemId];
-                return next;
-              });
+              setExplanationSync(current => withoutEntry(current, itemId));
               return outcome;
             }
             default:
@@ -1147,12 +1060,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
             latest === undefined ||
             !isRewriteSnapshotEqual(requestSnapshot, rewriteSnapshotOfItem(latest))
           ) {
-            setRegeneratingById((current) => {
-              if (current[itemId] === undefined) return current;
-              const next = { ...current };
-              delete next[itemId];
-              return next;
-            });
+            setRegeneratingById(current => withoutEntry(current, itemId));
             return;
           }
           if (!outcome.ok) {
@@ -1179,12 +1087,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
 
           rewriteTokenRef.current.set(itemId, (rewriteTokenRef.current.get(itemId) ?? 0) + 1);
           pendingRewritePromisesRef.current.delete(itemId);
-          setExplanationSync((current) => {
-            if (current[itemId] === undefined) return current;
-            const next = { ...current };
-            delete next[itemId];
-            return next;
-          });
+          setExplanationSync(current => withoutEntry(current, itemId));
           setExplanationBaselines((current) => ({
             ...current,
             [itemId]: answerSignatureOfItem(regenerated),
@@ -1194,22 +1097,12 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
             itemId,
             (singleFigureTokenRef.current.get(itemId) ?? 0) + 1,
           );
-          updatePreviewFigures((current) => {
-            if (current[itemId] === undefined) return current;
-            const next = { ...current };
-            delete next[itemId];
-            return next;
-          });
+          updatePreviewFigures(current => withoutEntry(current, itemId));
 
           latestItemsRef.current.set(itemId, regenerated);
           updateFieldEdits((current) => ({ ...current, [itemId]: regenerated }));
           markDisputeResolved(itemId);
-          setRegeneratingById((current) => {
-            if (current[itemId] === undefined) return current;
-            const next = { ...current };
-            delete next[itemId];
-            return next;
-          });
+          setRegeneratingById(current => withoutEntry(current, itemId));
         })
         .finally(() => {
           if (regenerateAbortMapRef.current.get(itemId) === controller) {
@@ -1678,12 +1571,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
                   (rewriteTokenRef.current.get(item.id) ?? 0) + 1,
                 );
                 pendingRewritePromisesRef.current.delete(item.id);
-                setExplanationSync((current) => {
-                  if (current[item.id] === undefined) return current;
-                  const next = { ...current };
-                  delete next[item.id];
-                  return next;
-                });
+                setExplanationSync(current => withoutEntry(current, item.id));
               }
               if (
                 previous !== undefined &&
@@ -1695,12 +1583,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
                   item.id,
                   (singleFigureTokenRef.current.get(item.id) ?? 0) + 1,
                 );
-                updatePreviewFigures((current) => {
-                  if (current[item.id] === undefined) return current;
-                  const next = { ...current };
-                  delete next[item.id];
-                  return next;
-                });
+                updatePreviewFigures(current => withoutEntry(current, item.id));
               }
               updateFieldEdits((current) => ({ ...current, [item.id]: item }));
               markDisputeResolved(item.id);
