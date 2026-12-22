@@ -62,13 +62,18 @@ interface UploadedPreview extends UploadedFigureAsset {
   readonly candidate: ReadyFigureCandidate;
 }
 
+type FigureSaveApi = SaveDraftApi & Required<Pick<SaveDraftApi, "uploadAsset" | "patchForm">>;
+
+function canSaveFigures(api: SaveDraftApi): api is FigureSaveApi {
+  return api.uploadAsset !== undefined && api.patchForm !== undefined;
+}
+
 async function attachUploadedFigures({
-  api, created, uploaded, failedCount, alive, patchForm,
+  api, created, uploaded, failedCount, alive,
 }: {
-  readonly api: SaveDraftApi;
+  readonly api: FigureSaveApi;
   readonly created: CreateFormResponse;
   readonly uploaded: readonly UploadedPreview[];
-  readonly patchForm: NonNullable<SaveDraftApi["patchForm"]>;
   readonly failedCount: number;
   readonly alive: () => boolean;
 }): Promise<PersistPreviewFiguresResult> {
@@ -83,7 +88,7 @@ async function attachUploadedFigures({
     },
   }));
 
-  const patched = await patchForm.call(api, formId, { baseVersionId, ops });
+  const patched = await api.patchForm(formId, { baseVersionId, ops });
   if (!alive()) return unchanged(created, failedCount, false);
   if (!patched.ok) {
     const conflict = isVersionConflict(patched.failure);
@@ -144,7 +149,6 @@ async function attachUploadedFigures({
   };
 }
 
-
 const unchanged = (created: CreateFormResponse, failedCount = 0, patchedOk = true): PersistPreviewFiguresResult => ({
   saved: created,
   notice: null,
@@ -175,13 +179,7 @@ export async function persistPreviewFigures(options: {
   readonly isAlive?: () => boolean;
 }): Promise<PersistPreviewFiguresResult> {
   const { created, previewFigures, api } = options;
-  if (
-    previewFigures === undefined ||
-    api.uploadAsset === undefined ||
-    api.patchForm === undefined
-  ) {
-    return unchanged(created);
-  }
+  if (previewFigures === undefined || !canSaveFigures(api)) return unchanged(created);
 
   const targets = pendingPreviewFigures(previewFigures, options);
   if (targets.length === 0) return unchanged(created);
@@ -236,9 +234,7 @@ export async function persistPreviewFigures(options: {
     };
   }
 
-  return attachUploadedFigures({
-    api, created, uploaded, failedCount, alive, patchForm: api.patchForm,
-  });
+  return attachUploadedFigures({ api, created, uploaded, failedCount, alive });
 }
 
 /**
