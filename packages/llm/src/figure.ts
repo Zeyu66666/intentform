@@ -107,6 +107,7 @@ import {
   DEFAULT_CLARIFY_HINTS,
   type ReadyFigurePlanResult,
 } from "./figure-contract.ts";
+import { readyMockFigure, roundTo, clamp, normalizeMathText, parseLeadingCoeff } from "./figure-mock-utils.ts";
 
 /** 修复环最大轮次（不含首次请求，总计最多 1 + 2 = 3 次上游调用）。 */
 export const MAX_FIGURE_REPAIR_ROUNDS = 2;
@@ -163,18 +164,6 @@ export type ParseFigurePayloadResult =
 function usableFigureHint(text: string): boolean {
   return !/(?:受约束|长尾组合|图元|原语|模板编号|回喂|蓝图|校验失败|参数提取|\b(?:CUSTOM|JSON|schema|templateId|primitives?|[MPC]0\d|E_FIG_\w+|figure\.v\d+|mock|replay|[a-z]{2,}[A-Z][a-z]\w*)\b)/u.test(text)
     && (/[\u4e00-\u9fff]/u.test(text) || /[=≤≥±°∠√]/u.test(text));
-}
-
-function readyMockFigure(spec: FigureSpec, alt: string): ReadyFigurePlanResult {
-  return {
-    ok: true,
-    status: "ready",
-    spec,
-    alt,
-    legend: [],
-    source: "mock",
-    promptVersion: FIGURE_PROMPT_VERSION,
-  };
 }
 
 /* --------------------------------- 提示词与回放键 --------------------------------- */
@@ -620,41 +609,6 @@ const M02_PATTERN =
   /分段函数|一次函数|正比例函数|绝对值函数|y\s*=\s*[+-]?\s*\d*(?:\.\d+)?\s*x(?:\s*[+-]\s*\d+(?:\.\d+)?)?(?![\s*^²])/iu;
 const M06_PATTERN =
   /三角形|△|辅助线|高线|作高|中线|角平分线|垂直平分线|中垂线|直角三角形|等腰三角形/u;
-
-function roundTo(value: number, digits: number): number {
-  const factor = 10 ** digits;
-  return Math.round(value * factor) / factor;
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
-}
-
-function normalizeMathText(raw: string): string {
-  return raw
-    .replace(/[−－–]/gu, "-")
-    .replace(/＋/gu, "+")
-    .replace(/＝/gu, "=")
-    .replace(/²/gu, "^2")
-    .replace(/\\frac\{(-?\d+(?:\.\d+)?)\}\{(-?\d+(?:\.\d+)?)\}/gu, (_match, num: string, den: string) => {
-      const denominator = Number(den);
-      if (!Number.isFinite(denominator) || denominator === 0) return "1";
-      return String(roundTo(Number(num) / denominator, 3));
-    })
-    .replace(/(?<![\d.])(\d+)\s*\/\s*(\d+)(?![\d.])/gu, (_match, num: string, den: string) => {
-      const denominator = Number(den);
-      if (!Number.isFinite(denominator) || denominator === 0) return "1";
-      return String(roundTo(Number(num) / denominator, 3));
-    });
-}
-
-function parseLeadingCoeff(raw: string | undefined): number {
-  const trimmed = (raw ?? "").replace(/\s+/gu, "");
-  if (trimmed === "" || trimmed === "+") return 1;
-  if (trimmed === "-") return -1;
-  const parsed = Number(trimmed);
-  return Number.isFinite(parsed) ? parsed : 1;
-}
 
 function isM05ConicText(raw: string): boolean {
   if (/圆锥曲线|椭圆|双曲线/u.test(raw)) return true;
