@@ -354,16 +354,30 @@ describe("verifyFormAnswers · 比较器与边界容错", () => {
     });
   });
 
-  it("fill 与 number 容差内精确判 agree", async () => {
+  it("填空去除首尾空格，数值在容差内判 agree", async () => {
     const source = scriptedVerifySource([
       JSON.stringify({ id: "q_s1", verdict: "solved", answer: "a" }),
       JSON.stringify({ id: "q_m1", verdict: "solved", answer: ["a", "c"] }),
-      JSON.stringify({ id: "q_f1", verdict: "solved", answer: [" secret_h2o_ans ", "secret_o2_ans"] }),
+      JSON.stringify({ id: "q_f1", verdict: "solved", answer: [" SECRET_H2O_ANS ", "SECRET_O2_ANS"] }),
       JSON.stringify({ id: "q_n1", verdict: "solved", answer: 42.755 }),
     ]);
 
     const outcome = await verifyFormAnswers({ config, source }, SAMPLE_ITEMS);
     expect(outcome.summary).toEqual({ total: 4, agree: 4, disagree: 0, unsure: 0 });
+  });
+
+  it.each([
+    [["H2O", "O2"], ["h2o", "o2"], "disagree"],
+    [["Fe", "Co"], ["FE", "CO"], "disagree"],
+    [["Hello", "World"], [" hello ", "WORLD"], "agree"],
+  ] as const)("填空核对与学生判分一致 %j / %j", async (answer, candidate, verdict) => {
+    const source = scriptedVerifySource([
+      JSON.stringify({id: "q_f1", verdict: "solved", answer: candidate}),
+    ]);
+    const item = SAMPLE_ITEMS.find(i => i.type === "fill");
+    if (!item || item.type !== "fill") throw Error("missing test fill");
+    const outcome = await verifyFormAnswers({config, source}, [{...item, answer: [...answer]}]);
+    expect(outcome.results[0]?.verdict).toBe(verdict);
   });
 });
 
