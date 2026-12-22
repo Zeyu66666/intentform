@@ -63,9 +63,10 @@ import { selectPreviewFields, selectUnresolvedErrors } from "./stream/generate-m
 import { createDemoStreamSource, DEMO_NOTICE } from "./stream/demo-source";
 import { createFetchStreamSource, selectStreamMode, type StreamSource } from "./stream/source";
 import { useGenerateStream } from "./stream/useGenerateStream";
-import { withoutEntry, useGenerationWorkspace, useItemInvalidation } from "./useGenerationWorkspace";
+import { useGenerationWorkspace, useItemInvalidation } from "./useGenerationWorkspace";
 import { useExplanationRewrite } from "./useExplanationRewrite";
 import { useAutomaticFigures, usePreviewFigures } from "./usePreviewFigures";
+import { useRegenerateItem } from "./useItemRecovery";
 
 /**
  * 澄清的四个状态（R-05）。
@@ -171,12 +172,11 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   const workspace = useGenerationWorkspace();
   const {
     saved, setSaved, fieldEdits, fieldEditsRef, updateFieldEdits, backfilledItems, setBackfilledItems,
-    backfillStatus, setBackfillStatus, regeneratingById, setRegeneratingById, resolvedDisputeIds,
-    explanationSync, explanationBaselines, setExplanationBaselines, previewFigures, getLatestFieldNodes,
-    invalidateWorkspaceState, cancelInFlightRegenerate, markDisputeResolved, aliveRef,
-    generationEpochRef, baseFieldNodesRef, latestItemsRef, latestItemSpecsByIdRef, activeBlueprintRef,
-    hasUnresolvedPositionGapRef, regenerateTokenRef, regenerateAbortMapRef, backfillInFlightRef,
-    backfillAbortRef, backfilledItemsRef, baseEntriesRef, abortPending,
+    backfillStatus, setBackfillStatus, regeneratingById, resolvedDisputeIds, explanationSync,
+    explanationBaselines, setExplanationBaselines, previewFigures, invalidateWorkspaceState,
+    cancelInFlightRegenerate, markDisputeResolved, aliveRef, generationEpochRef, baseFieldNodesRef,
+    latestItemsRef, latestItemSpecsByIdRef, activeBlueprintRef, hasUnresolvedPositionGapRef,
+    backfillInFlightRef, backfillAbortRef, backfilledItemsRef, baseEntriesRef, abortPending,
   } = workspace;
 
   /** 生成蓝图里的知识点，供预览里的「教学标注」下拉使用。 */
@@ -493,107 +493,8 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
     usePreviewFigures(workspace, api);
 
   const { invalidateExplanation, invalidateFigure } = useItemInvalidation(workspace);
-  const handleRegenerateItem = useCallback(
-    (item: FormItem, instruction?: string): void => {
-      if (item.type === "section" || mode === "fixture") return;
-      const itemId = item.id;
-      const epoch = generationEpochRef.current;
-      const token = (regenerateTokenRef.current.get(itemId) ?? 0) + 1;
-      regenerateTokenRef.current.set(itemId, token);
-      regenerateAbortMapRef.current.get(itemId)?.abort();
-      const controller = new AbortController();
-      regenerateAbortMapRef.current.set(itemId, controller);
-
-      const requestSnapshot = rewriteSnapshotOfItem(item);
-      const requirementText =
-        (lastGenerationRef.current?.requirement ?? requirement).trim() || "生成测验题目";
-      const blueprint = activeBlueprintRef.current;
-      const currentNodes = getLatestFieldNodes();
-
-      setRegeneratingById((current) => ({ ...current, [itemId]: { status: "loading" } }));
-
-      void api
-        .regenerateItems(
-          {
-            requirement: requirementText,
-            kind,
-            mode: "single",
-            existingItems: currentNodes,
-            targetItemId: itemId,
-            ...(instruction ? { instruction } : {}),
-            ...(blueprint === null ? {} : { blueprint }),
-          },
-          { signal: controller.signal },
-        )
-        .then((outcome) => {
-          if (
-            !aliveRef.current ||
-            generationEpochRef.current !== epoch ||
-            regenerateTokenRef.current.get(itemId) !== token ||
-            controller.signal.aborted
-          ) {
-            return;
-          }
-          const latest = latestItemsRef.current.get(itemId);
-          if (
-            latest === undefined ||
-            !isRewriteSnapshotEqual(requestSnapshot, rewriteSnapshotOfItem(latest))
-          ) {
-            setRegeneratingById(current => withoutEntry(current, itemId));
-            return;
-          }
-          if (!outcome.ok) {
-            setRegeneratingById((current) => ({
-              ...current,
-              [itemId]: {
-                status: "error",
-                message: describeFailure(outcome.failure, {
-                  unauthorized: "请先登录教师账号，再重新出题",
-                  notFound: "暂时无法重新出题，请稍后重试",
-                }),
-              },
-            }));
-            return;
-          }
-          const regenerated = outcome.data.items[0]?.item;
-          if (regenerated === undefined) {
-            setRegeneratingById((current) => ({
-              ...current,
-              [itemId]: { status: "error", message: "未返回新题目，请重试" },
-            }));
-            return;
-          }
-
-          invalidateExplanation(itemId);
-          setExplanationBaselines((current) => ({
-            ...current,
-            [itemId]: answerSignatureOfItem(regenerated),
-          }));
-          invalidateFigure(itemId);
-
-          latestItemsRef.current.set(itemId, regenerated);
-          updateFieldEdits((current) => ({ ...current, [itemId]: regenerated }));
-          markDisputeResolved(itemId);
-          setRegeneratingById(current => withoutEntry(current, itemId));
-        })
-        .finally(() => {
-          if (regenerateAbortMapRef.current.get(itemId) === controller) {
-            regenerateAbortMapRef.current.delete(itemId);
-          }
-        });
-    },
-    [
-      api,
-      getLatestFieldNodes,
-      kind,
-      markDisputeResolved,
-      mode,
-      requirement,
-      updateFieldEdits,
-      invalidateExplanation,
-      invalidateFigure,
-    ],
-  );
+  const recovery = { api, kind, mode, lastGenerationRef, requirement };
+  const handleRegenerateItem = useRegenerateItem(workspace, recovery, { invalidateExplanation, invalidateFigure });
 
   const handleBackfillMissing = useCallback((): void => {
     if (mode === "fixture" || backfillInFlightRef.current) return;
