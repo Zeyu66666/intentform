@@ -12,10 +12,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type Clarification,
-  type ClarifyQuestion,
   type ClarifySlotId,
   type FormBlueprint,
-  type FormKind,
   type PlanSearchStatus,
   assertNever,
   composeRequirement,
@@ -27,15 +25,9 @@ import { createHttpClient } from "./api/http";
 import { createTeacherApi } from "./api/teacher";
 import { consumeRemedialHandoff, type PracticeSource } from "./dashboard/remediation";
 import { BlueprintCard } from "./panels/BlueprintCard";
-import { resolveRetryAction, transitionBlueprintKind, type GenerationRetryRecord } from "./panels/blueprint-edit";
+import { resolveRetryAction, type GenerationRetryRecord } from "./panels/blueprint-edit";
 import { ClarifyForm } from "./panels/ClarifyForm";
-import {
-  EMPTY_DRAFTS,
-  buildClarifications,
-  setCustom,
-  toggleOption,
-  type ClarifyDrafts,
-} from "./panels/clarify-model";
+import { EMPTY_DRAFTS, buildClarifications, setCustom, toggleOption } from "./panels/clarify-model";
 import { RequirementPanel } from "./panels/RequirementPanel";
 import { PreviewPanel, type PreviewMode } from "./panels/PreviewPanel";
 import { TimelinePanel } from "./panels/TimelinePanel";
@@ -50,43 +42,7 @@ import { useAutomaticFigures, usePreviewFigures } from "./usePreviewFigures";
 import { useRegenerateItem, useBackfillMissing } from "./useItemRecovery";
 import { usePreviewFields, useFieldChange } from "./usePreviewFields";
 import { useGenerationInput } from "./useGenerationInput";
-
-/**
- * 澄清的四个状态（R-05）。
- *
- * 「检查中」和「有问题要问」分开，是因为两者界面完全不同：
- * 前者不能点、后者要答题。合成一个 `loading: boolean` 会让按钮态与内容态互相打结。
- */
-type ClarifyState =
-  | { readonly status: "idle" }
-  | { readonly status: "loading" }
-  | { readonly status: "ready"; readonly questions: readonly ClarifyQuestion[] }
-  | { readonly status: "error"; readonly message: string };
-
-/**
- * 蓝图（R-06）的状态。`ready` 里带着**当次所用的补答**——确认生成时要把它们
- * 原样再发一遍，否则"规划看到的需求"与"生成看到的需求"会不是同一段。
- */
-type PlanState =
-  | { readonly status: "idle" }
-  | { readonly status: "loading" }
-  | {
-      readonly status: "ready";
-      readonly blueprint: FormBlueprint;
-      readonly clarifications: readonly Clarification[];
-      /** 服务端回执：联网参考是否真的发生（离线模式恒为 off）。 */
-      readonly searchStatus: PlanSearchStatus;
-      readonly searchCount: number;
-      /** 这次规划是否带了参考卷（回执用；之后改左栏文本不影响它）。 */
-      readonly usedReference: boolean;
-      readonly demoReference?: boolean;
-      /** 回放命中旧版蓝图录像时的诚实说明。 */
-      readonly itemSpecNotice?: string | undefined;
-      readonly legacyReplayNotice?: string | undefined;
-      /** 测验切问卷时保留的原测验蓝图：切回测验时恢复分值与逐题规格。 */
-      readonly savedQuizBlueprint?: FormBlueprint | undefined;
-    }
-  | { readonly status: "error"; readonly message: string };
+import { usePlanningState } from "./useGenerationPlan";
 
 /** 联网参考回执的人话。`off` 是默认状态，也要显示，避免「以为搜了」。 */
 function searchReceiptText(status: PlanSearchStatus, count: number): string {
@@ -127,8 +83,11 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
 
   const [requirement, setRequirement] = useState("");
   const [previewMode, setPreviewMode] = useState<PreviewMode>("edit");
-  const [kind, setKind] = useState<FormKind>("quiz");
-  const preparation = useRef<AbortController | null>(null);
+  const planning = usePlanningState();
+  const {
+    kind, setKind, preparation, plan, setPlan, clarify, setClarify, drafts, setDrafts,
+    lastClarificationsRef, startPreparation, cancelPreparation, handleKindChange,
+  } = planning;
   const {
     reference, referenceUpload, handleReferenceFile, runtimeMode, webSearchDisabled, webSearchHint,
   } = useGenerationInput(propRuntimeMode);
@@ -166,29 +125,6 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   const api = useMemo(() => createTeacherApi(createHttpClient()), []);
   const clarifyApi = useMemo(() => createClarifyApi(createHttpClient()), []);
   const planApi = useMemo(() => createPlanApi(createHttpClient()), []);
-  const [plan, setPlan] = useState<PlanState>({ status: "idle" });
-  /** 最近一次规划用的补答：规划失败重试时不能把教师刚答的东西弄丢。 */
-  const lastClarificationsRef = useRef<readonly Clarification[]>([]);
-
-  // 澄清（R-05）：状态与草稿都留在 App，左栏只负责画。
-  const [clarify, setClarify] = useState<ClarifyState>({ status: "idle" });
-  const [drafts, setDrafts] = useState<ClarifyDrafts>(EMPTY_DRAFTS);
-  // 追问与规划先后执行。开始新请求、修改要求或离开页面后，旧结果一律失效。
-  const startPreparation = useCallback((): AbortSignal => {
-    preparation.current?.abort();
-    const controller = new AbortController();
-    preparation.current = controller;
-    return controller.signal;
-  }, []);
-  const cancelPreparation = useCallback((): void => {
-    preparation.current?.abort();
-    preparation.current = null;
-    lastClarificationsRef.current = [];
-    setClarify({ status: "idle" });
-    setPlan({ status: "idle" });
-    setDrafts(EMPTY_DRAFTS);
-  }, []);
-
   // 从看板「生成补救卷」跳转过来时，消费单次交接包并预填需求与蓝图。
   useEffect(() => {
     const handoff = consumeRemedialHandoff();
@@ -448,38 +384,6 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
         </button>
       </section>
     ) : null;
-
-  const handleKindChange = useCallback((nextKind: FormKind): void => {
-    if (kind === nextKind) return;
-    setKind(nextKind);
-    preparation.current?.abort();
-    setClarify((current) => (current.status === "idle" ? current : { status: "idle" }));
-    setPlan((current) => {
-      if (current.status === "loading" || current.status === "error") {
-        return { status: "idle" };
-      }
-      if (current.status !== "ready") return current;
-      const transition = transitionBlueprintKind(
-        current.blueprint,
-        nextKind,
-        current.savedQuizBlueprint ?? null,
-      );
-      if (transition.blueprint === null) {
-        return { status: "idle" };
-      }
-      if (
-        transition.blueprint === current.blueprint &&
-        (transition.quizDraft ?? undefined) === current.savedQuizBlueprint
-      ) {
-        return current;
-      }
-      return {
-        ...current,
-        blueprint: transition.blueprint,
-        savedQuizBlueprint: transition.quizDraft ?? undefined,
-      };
-    });
-  }, [kind]);
 
   // 生成前的两步共用左栏同一块位置：先追问（若缺槽位），再蓝图确认。
   const preStepSlot =
