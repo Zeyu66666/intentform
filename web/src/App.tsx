@@ -16,18 +16,14 @@ import {
   type ClarifySlotId,
   type FormBlueprint,
   type FormKind,
-  type Objective,
   type PlanSearchStatus,
   assertNever,
   composeRequirement,
-  summarizeBlueprint,
 } from "@intentform/schema";
 import { createClarifyApi } from "./api/clarify";
 import { createPlanApi } from "./api/plan";
-import { createReferenceApi } from "./api/reference";
 import { describeFailure } from "./api/failures";
 import { createHttpClient } from "./api/http";
-import { readRuntimeMode } from "./api/runtime";
 import { createTeacherApi } from "./api/teacher";
 import { consumeRemedialHandoff, type PracticeSource } from "./dashboard/remediation";
 import { BlueprintCard } from "./panels/BlueprintCard";
@@ -40,7 +36,7 @@ import {
   toggleOption,
   type ClarifyDrafts,
 } from "./panels/clarify-model";
-import { RequirementPanel, type ReferenceUploadState } from "./panels/RequirementPanel";
+import { RequirementPanel } from "./panels/RequirementPanel";
 import { PreviewPanel, type PreviewMode } from "./panels/PreviewPanel";
 import { TimelinePanel } from "./panels/TimelinePanel";
 import { SaveDraftPanel } from "./publish/SaveDraftPanel";
@@ -53,6 +49,7 @@ import { useExplanationRewrite } from "./useExplanationRewrite";
 import { useAutomaticFigures, usePreviewFigures } from "./usePreviewFigures";
 import { useRegenerateItem, useBackfillMissing } from "./useItemRecovery";
 import { usePreviewFields, useFieldChange } from "./usePreviewFields";
+import { useGenerationInput } from "./useGenerationInput";
 
 /**
  * 澄清的四个状态（R-05）。
@@ -76,7 +73,6 @@ type PlanState =
   | {
       readonly status: "ready";
       readonly blueprint: FormBlueprint;
-      readonly summary: string;
       readonly clarifications: readonly Clarification[];
       /** 服务端回执：联网参考是否真的发生（离线模式恒为 off）。 */
       readonly searchStatus: PlanSearchStatus;
@@ -132,21 +128,12 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   const [requirement, setRequirement] = useState("");
   const [previewMode, setPreviewMode] = useState<PreviewMode>("edit");
   const [kind, setKind] = useState<FormKind>("quiz");
-  /** 从上传文件提取出的参考试卷：只随 `/api/plan` 发送，生成请求里没有这个字段。 */
-  const [reference, setReference] = useState("");
-  const [referenceUpload, setReferenceUpload] = useState<ReferenceUploadState>({ status: "idle" });
-  /** 上传解析的序号：连着换文件时，迟到的结果不能覆盖后选的那一份。 */
-  const referenceTokenRef = useRef(0);
   const preparation = useRef<AbortController | null>(null);
+  const {
+    reference, referenceUpload, handleReferenceFile, runtimeMode, webSearchDisabled, webSearchHint,
+  } = useGenerationInput(propRuntimeMode);
   /** 请求级联网开关；服务端四道闸会再判一次。 */
   const [webSearch, setWebSearch] = useState(false);
-  /**
-   * 服务端当前 LLM 模式（`/healthz`）。`null` = 没读到（服务未起/网络问题）。
-   * 只有确定为 `live` 才允许勾选联网，其余情况一律禁用并说明原因。
-   */
-  const hasPropRuntimeMode = propRuntimeMode !== undefined;
-  const [localRuntimeMode, setLocalRuntimeMode] = useState<string | null>(null);
-  const runtimeMode = hasPropRuntimeMode ? propRuntimeMode : localRuntimeMode;
   /**
    * 「先看蓝图再生成」开关（A-02）：默认开，走两阶段；关掉时跳过规划直接生成。
    * 关掉之后两阶段对照不会出现——界面上如实写明，而不是让时间线"少一段"。
@@ -161,18 +148,16 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
     previewFigures, invalidateWorkspaceState, markDisputeResolved, aliveRef, abortPending,
   } = workspace;
 
-  /** 生成蓝图里的知识点，供预览里的「教学标注」下拉使用。 */
-  const [objectives, setObjectives] = useState<readonly Objective[]>([]);
   /** P46 补救卷派生来源表单 id 与当前生成所使用的蓝图（N-13 对照用）。 */
   const [practiceSource, setPracticeSource] = useState<(PracticeSource & { sourceTitle: string }) | null>(null);
   const [activeBlueprint, setActiveBlueprint] = useState<FormBlueprint | null>(null);
+  const objectives = useMemo(() => activeBlueprint?.knowledgePoints ?? [], [activeBlueprint]);
 
   useEffect(() => {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
       preparation.current?.abort();
-      referenceTokenRef.current++;
       abortPending();
     };
   }, [abortPending]);
@@ -181,54 +166,6 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   const api = useMemo(() => createTeacherApi(createHttpClient()), []);
   const clarifyApi = useMemo(() => createClarifyApi(createHttpClient()), []);
   const planApi = useMemo(() => createPlanApi(createHttpClient()), []);
-  const referenceApi = useMemo(() => createReferenceApi(createHttpClient()), []);
-
-  const handleReferenceFile = useCallback(
-    (file: File | null): void => {
-      const token = referenceTokenRef.current + 1;
-      referenceTokenRef.current = token;
-      if (file === null) {
-        setReference("");
-        setReferenceUpload({ status: "idle" });
-        return;
-      }
-      setReference("");
-      setReferenceUpload({ status: "loading", filename: file.name });
-      void referenceApi.extract(file).then((outcome) => {
-        if (referenceTokenRef.current !== token) return;
-        if (!outcome.ok) {
-          setReferenceUpload({
-            status: "error",
-            filename: file.name,
-            message: describeFailure(outcome.failure, {
-              notFound: "暂时无法读取参考卷，请稍后重试",
-            }),
-          });
-          return;
-        }
-        setReference(outcome.data.text);
-        setReferenceUpload({
-          status: "ready",
-          filename: outcome.data.filename,
-          charCount: outcome.data.charCount,
-          truncated: outcome.data.truncated,
-          warnings: outcome.data.warnings,
-        });
-      });
-    },
-    [referenceApi],
-  );
-
-  useEffect(() => {
-    if (hasPropRuntimeMode) return;
-    let cancelled = false;
-    void readRuntimeMode().then((mode) => {
-      if (!cancelled) setLocalRuntimeMode(mode);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [hasPropRuntimeMode]);
   const [plan, setPlan] = useState<PlanState>({ status: "idle" });
   /** 最近一次规划用的补答：规划失败重试时不能把教师刚答的东西弄丢。 */
   const lastClarificationsRef = useRef<readonly Clarification[]>([]);
@@ -264,12 +201,10 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       ...(handoff.sourceVersionId && { sourceVersionId: handoff.sourceVersionId }),
     });
     setActiveBlueprint(handoff.blueprint);
-    setObjectives(handoff.blueprint.knowledgePoints);
     setClarify({ status: "idle" });
     setPlan({
       status: "ready",
       blueprint: handoff.blueprint,
-      summary: summarizeBlueprint(handoff.blueprint),
       clarifications: [],
       searchStatus: "off",
       searchCount: 0,
@@ -286,7 +221,6 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
     ): void => {
       preparation.current?.abort();
       invalidateWorkspaceState();
-      setObjectives(blueprint?.knowledgePoints ?? []);
       setActiveBlueprint(blueprint ?? null);
       setClarify({ status: "idle" });
       setPlan({ status: "idle" });
@@ -342,7 +276,6 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
           setPlan({
             status: "ready",
             blueprint: outcome.data.blueprint,
-            summary: outcome.data.summary,
             clarifications,
             searchStatus: outcome.data.searchStatus,
             searchCount: outcome.data.searchCount,
@@ -410,10 +343,10 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   const { handleRegenerateFigure, handleRemoveFigure, waitForPendingPreviewFigures } =
     usePreviewFigures(workspace, api);
 
-  const { invalidateExplanation, invalidateFigure } = useItemInvalidation(workspace);
-  const handleFieldChange = useFieldChange(workspace, { invalidateExplanation, invalidateFigure });
+  const invalidation = useItemInvalidation(workspace);
+  const handleFieldChange = useFieldChange(workspace, invalidation);
   const recovery = { api, kind, mode, lastGenerationRef, requirement };
-  const handleRegenerateItem = useRegenerateItem(workspace, recovery, { invalidateExplanation, invalidateFigure });
+  const handleRegenerateItem = useRegenerateItem(workspace, recovery, invalidation);
 
   const handleBackfillMissing = useBackfillMissing(workspace, recovery);
 
@@ -449,7 +382,6 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
         setPlan({
           status: "ready",
           blueprint: decision.blueprint,
-          summary: summarizeBlueprint(decision.blueprint),
           clarifications: decision.clarifications,
           ...(decision.savedQuizBlueprint === undefined
             ? {}
@@ -544,7 +476,6 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       return {
         ...current,
         blueprint: transition.blueprint,
-        summary: summarizeBlueprint(transition.blueprint),
         savedQuizBlueprint: transition.quizDraft ?? undefined,
       };
     });
@@ -575,7 +506,6 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
                 ? {
                     ...current,
                     blueprint,
-                    summary: summarizeBlueprint(blueprint),
                     ...(blueprint.kind === "survey" ? { savedQuizBlueprint: undefined } : {}),
                   }
                 : current,
@@ -625,15 +555,6 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       clarifySlot
     );
 
-  const webSearchDisabled = runtimeMode !== "live";
-  const webSearchHint =
-    runtimeMode === "live"
-      ? "请先在「模型设置」填写搜索服务地址和密钥。"
-      : runtimeMode === null
-        ? "暂时无法确认生成方式，联网搜索不可用。"
-        : runtimeMode === "mock" ? "当前为离线演示模式，联网参考不会生效。"
-          : "仅选择「在线生成」时可使用联网参考。";
-
   return (
     <div className="flex h-full min-h-0 flex-col">
       <main className="grid min-h-0 flex-1 grid-cols-1 gap-[var(--layout-gap)] overflow-y-auto p-2 xl:grid-cols-[var(--layout-left)_minmax(0,1fr)_var(--layout-right)] xl:overflow-hidden">
@@ -667,15 +588,12 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
               onCancel={state.status === "streaming" ? cancel : cancelPreparation}
               onReset={() => {
                 cancelPreparation();
-                referenceTokenRef.current++;
                 invalidateWorkspaceState();
                 reset();
                 setRequirement("");
-                setReference("");
-                setReferenceUpload({ status: "idle" });
+                handleReferenceFile(null);
                 setWebSearch(false);
                 setVerifyAnswers(false);
-                setObjectives([]);
                 setPracticeSource(null);
                 setActiveBlueprint(null);
                 lastGenerationRef.current = null;
