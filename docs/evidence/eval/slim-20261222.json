@@ -1,0 +1,189 @@
+{
+  "date": "2026-12-22",
+  "base": "b9157fd31eaab0984f0d62aab0d1df6800cd4f14",
+  "verifiedSource": "5c3bf0b72014ea659ab3befc867f9dc917cfe090",
+  "scope": "local cache cleanup, production Source Maps and internal refactoring",
+  "environment": {
+    "os": "Windows",
+    "node": "24.20.0",
+    "pnpm": "11.24.0",
+    "databases": "temporary or in-memory",
+    "models": "mock / saved replay / local fixture",
+    "paidRequests": 0,
+    "linuxContainer": false,
+    "campusNetwork": false
+  },
+  "sourceChanges": {
+    "commits": 136,
+    "maxChangedLines": 300,
+    "maxTitleBytes": 100
+  },
+  "sizes": {
+    "method": "logical bytes, no reparse points, local snapshot before final evidence commits",
+    "approxOriginalMiB": 3284.68,
+    "currentBytes": 563622663,
+    "tmpBefore": 3220709976,
+    "tmpAfter": 340956010,
+    "pluginCopiesRemoved": 28,
+    "identicalPngsRemoved": 1058,
+    "uniquePngsRetained": 1292,
+    "pngBytesSaved": 65011169,
+    "historicalDigestsUnchanged": 290,
+    "originalWebBytes": 6441764,
+    "finalDebug": {
+      "files": 90,
+      "maps": 14,
+      "total": 6459736,
+      "mapBytes": 4157648
+    },
+    "finalProduction": {
+      "files": 76,
+      "maps": 0,
+      "total": 2301436,
+      "mapBytes": 0
+    },
+    "normalizedAssetsMatched": 76
+  },
+  "businessSources": {
+    "before": {
+      "files": 286,
+      "lines": 80573,
+      "bytesLF": 3210693,
+      "over700": 22,
+      "over1000": 10,
+      "focus": {
+        "packages/llm/src/figure.ts": 2965,
+        "packages/llm/src/verify.ts": 2191,
+        "packages/schema/src/figure.ts": 1987,
+        "web/src/App.tsx": 1746,
+        "packages/schema/src/blueprint.ts": 1707,
+        "web/src/publish/SaveDraftPanel.tsx": 1579,
+        "web/src/dashboard/DashboardPage.tsx": 1362,
+        "packages/llm/src/generate.ts": 1268
+      },
+      "extraLarge": [
+        "packages/schema/src/api.ts",
+        "web/src/edit/FigureTweakFields.tsx"
+      ]
+    },
+    "after": {
+      "files": 340,
+      "lines": 80490,
+      "bytesLF": 3215355,
+      "over700": 15,
+      "over1000": 2,
+      "focus": {
+        "packages/llm/src/figure.ts": 383,
+        "packages/llm/src/verify.ts": 458,
+        "packages/schema/src/figure.ts": 742,
+        "web/src/App.tsx": 451,
+        "packages/schema/src/blueprint.ts": 476,
+        "web/src/publish/SaveDraftPanel.tsx": 633,
+        "web/src/dashboard/DashboardPage.tsx": 543,
+        "packages/llm/src/generate.ts": 668
+      },
+      "extraLarge": [
+        "packages/schema/src/api.ts",
+        "web/src/edit/FigureTweakFields.tsx"
+      ]
+    }
+  },
+  "exports": [
+    {
+      "entry": "packages/schema/src/index.ts",
+      "before": 605,
+      "after": 611,
+      "added": [
+        "isAutoGradedItem",
+        "hasScore",
+        "scoreOf",
+        "totalItemScore",
+        "decodeDocxEntities",
+        "isHttpUrl"
+      ]
+    },
+    {
+      "entry": "packages/llm/src/index.ts",
+      "before": 320,
+      "after": 321,
+      "added": [
+        "providerConfigOf"
+      ]
+    }
+  ],
+  "functional": {
+    "frozenInstallExit": 0,
+    "lint": {
+      "files": 610,
+      "warnings": 0,
+      "errors": 0
+    },
+    "typecheckPackages": 4,
+    "vitestFiles": 232,
+    "vitestPassed": 2919,
+    "httpPassed": 34,
+    "buildWebExit": 0,
+    "canonical": {
+      "sha256": "4ff1a214661c814fec42ba8501442be33c805f02601e7a398529dce682a2ac62",
+      "events": 19,
+      "bytes": 6057
+    },
+    "browser": {
+      "report": "../browser-slim-20261222.json",
+      "completedAt": "2026-12-22T08:27:50.139Z",
+      "steps": 31,
+      "cspViolations": 0
+    },
+    "extraBrowserChecks": 8,
+    "repeatedTransactionTests": {
+      "runs": 5,
+      "casesPerRun": 6,
+      "passed": 30
+    },
+    "classSimulation": {
+      "case": "shared-network-expired",
+      "mode": "mock",
+      "network": "loopback",
+      "rosterLimit": 500,
+      "memberQuota": 1,
+      "syntheticSecondsRemaining": 45,
+      "parallelism": 50,
+      "renewed": 1000,
+      "saved": 1000,
+      "full": 1000,
+      "counts": [
+        500,
+        500
+      ],
+      "ms": 1252,
+      "extra": 429,
+      "afterClose": 403
+    }
+  },
+  "comparisons": {
+    "localInjection": {
+      "figure": 147,
+      "messages": 147,
+      "semantic": 741,
+      "figurePayload": 741,
+      "answerProtection": 741,
+      "badPayload": 21,
+      "verification": 416,
+      "generation": 69
+    },
+    "uiStateCount": 14,
+    "uiRequestCount": 19,
+    "uiSingleFieldPosts": 6,
+    "uiStatusesRetried": [
+      400,
+      500
+    ],
+    "uiDigest": "a689967f9124942ba9b9ad20e75be82970fb6f97114f826a02d8a7bc394799df"
+  },
+  "archivedRelease": {
+    "date": "2026-12-15",
+    "untouched": true,
+    "browserSteps": 30,
+    "metricsCheck": "FAIL: historical 30 vs current 31; preserved on request"
+  }
+}
