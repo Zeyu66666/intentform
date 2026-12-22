@@ -255,7 +255,8 @@ export const API_PATHS = {
   llmModels: "/api/settings/llm/models",
   /** 表单级轻量名单管理（P47 N-10）。 */
   formRoster: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/roster`,
-  submissions: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/submissions`,
+  submissions: (formId: string, versionId?: string) =>
+    `/api/forms/${encodeURIComponent(formId)}/submissions${versionId ? "?versionId=" + encodeURIComponent(versionId) : ""}`,
   submissionsCsv: (formId: string, options?: {
     readonly redact?: boolean;
     readonly readable?: boolean;
@@ -910,6 +911,12 @@ export interface ItemStat {
 export interface SubmissionsResponse {
   readonly ok: true;
   readonly summary: SubmissionSummary;
+  /** 仅在有旧版答卷时提供，包含当前发布版与有答卷的历史版本。 */
+  readonly versions?: readonly {
+    readonly id: string;
+    readonly n: number;
+    readonly published: boolean;
+  }[];
   readonly rows: readonly SubmissionRow[];
   /** 这个版本里需要人工批改的题目（按 schema 顺序）；空数组表示全自动判分。 */
   readonly shortItems: readonly GradableShortItem[];

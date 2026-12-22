@@ -138,7 +138,7 @@ export interface TeacherApi {
   readonly updateLlmSettings: (request: LlmSettingsRequest) => Promise<ApiResult<LlmSettingsResponse>>;
   readonly listLlmModels: (request?: LlmModelsRequest) => Promise<ApiResult<LlmModelsResponse>>;
   readonly listForms: () => Promise<ApiResult<ListFormsResponse>>;
-  readonly submissions: (formId: string) => Promise<ApiResult<SubmissionsResponse>>;
+  readonly submissions: (formId: string, versionId?: string) => Promise<ApiResult<SubmissionsResponse>>;
   /**
    * 落库一条草稿（生成页的「保存为草稿」）。
    * 请求体由 `buildPublishDraft()` 产出，这里只负责发出去。
@@ -309,7 +309,7 @@ export function createTeacherApi(client: HttpClient): TeacherApi {
         csrf: true,
       }),
     listForms: () => client.request<ListFormsResponse>(API_PATHS.forms),
-    submissions: (formId) => client.request<SubmissionsResponse>(API_PATHS.submissions(formId)),
+    submissions: (formId, versionId) => client.request<SubmissionsResponse>(API_PATHS.submissions(formId, versionId)),
     createForm: (request) =>
       client.request<CreateFormResponse>(API_PATHS.forms, {
         method: "POST",

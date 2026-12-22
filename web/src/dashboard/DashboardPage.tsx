@@ -101,7 +101,8 @@ export function DashboardPage({ formId }: { readonly formId: string | null }): J
   const [gradingId, setGradingId] = useState<string | null>(null);
   /** 批完一题就 +1，触发提交记录重新拉取：均分与待批数都只有服务端算得对。 */
   const [reloadToken, setReloadToken] = useState(0);
-  /** 当前提交记录属于哪个表单；同表单刷新时不把表格换成 loading（否则滚动会跳回顶部）。 */
+  const [history, setHistory] = useState<{ formId: string; versionId: string } | null>(null);
+  /** 只有同表单同版本刷新才可复用原表格。 */
   const loadedSubmissionsFormRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -123,6 +124,8 @@ export function DashboardPage({ formId }: { readonly formId: string | null }): J
   const forms = formsState.status === "ready" ? formsState.forms : [];
   const selected = pickInitialForm(forms, formId);
   const selectedId = selected === null ? null : selected.id;
+  const versionId = history?.formId === selectedId ? history.versionId : undefined;
+  const selectionKey = selectedId === null ? null : `${selectedId}:${versionId ?? "current"}`;
 
   useEffect(() => {
     if (selectedId === null) {
@@ -133,11 +136,11 @@ export function DashboardPage({ formId }: { readonly formId: string | null }): J
     let cancelled = false;
     // 只有换表单才显示 loading。批改后的刷新沿用当前表格：否则整张表被卸载，
     // 浏览器会把滚动位置丢回页面顶部——教师刚填的分就在眼前消失。
-    if (loadedSubmissionsFormRef.current !== selectedId) {
-      loadedSubmissionsFormRef.current = selectedId;
+    if (loadedSubmissionsFormRef.current !== selectionKey) {
+      loadedSubmissionsFormRef.current = selectionKey;
       setSubmissionsState({ status: "loading" });
     }
-    void api.submissions(selectedId).then((outcome) => {
+    void api.submissions(selectedId, versionId).then((outcome) => {
       if (cancelled) return;
       setSubmissionsState(current => {
         if (outcome.ok) return { status: "ready", data: outcome.data };
@@ -150,7 +153,7 @@ export function DashboardPage({ formId }: { readonly formId: string | null }): J
     return () => {
       cancelled = true;
     };
-  }, [api, selectedId, reloadToken]);
+  }, [api, selectedId, versionId, selectionKey, reloadToken]);
 
   return (
     <main className={PAGE}>
@@ -186,10 +189,12 @@ export function DashboardPage({ formId }: { readonly formId: string | null }): J
             forms={forms}
             api={api}
             onSelect={(nextFormId) => {
+              setHistory(null);
               setGradingId(null);
               navigate(routeToPath({ name: "dashboard", formId: nextFormId }));
             }}
             onDeleted={(deletedId) => {
+              setHistory(null);
               setFormsState((current) =>
                 current.status === "ready"
                   ? { status: "ready", forms: current.forms.filter((form) => form.id !== deletedId) }
@@ -200,8 +205,31 @@ export function DashboardPage({ formId }: { readonly formId: string | null }): J
             }}
           />
 
+          {loadedSubmissionsFormRef.current === selectionKey && submissionsState.status === "ready" &&
+            submissionsState.data.versions && (
+              <label className="mt-3 flex flex-wrap items-center gap-2 text-sm text-ink">
+                答卷版本
+                <select
+                  className="min-h-[44px] rounded-sm border border-line bg-surface px-2"
+                  data-testid="dash-version"
+                  value={submissionsState.data.summary.versionId}
+                  onChange={event => {
+                    const choice = submissionsState.data.versions?.find(v => v.id === event.target.value);
+                    setGradingId(null);
+                    setHistory(choice && !choice.published ? { formId: selected.id, versionId: choice.id } : null);
+                  }}
+                >
+                  {submissionsState.data.versions.map(v => (
+                    <option key={v.id} value={v.id}>第 {v.n} 版{v.published ? "（当前发布）" : "（历史答卷）"}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+          {versionId && submissionsState.status === "error" && (
+            <button type="button" className={SECONDARY_BUTTON} onClick={() => setHistory(null)}>返回当前发布版</button>
+          )}
           <SubmissionsSection
-            state={loadedSubmissionsFormRef.current === selected.id ? submissionsState : { status: "loading" }}
+            state={loadedSubmissionsFormRef.current === selectionKey ? submissionsState : { status: "loading" }}
             form={selected}
             api={api}
             gradingId={gradingId}
@@ -225,7 +253,7 @@ export function DashboardPage({ formId }: { readonly formId: string | null }): J
             formId={selected.id}
             api={api}
             rosterStatus={
-              loadedSubmissionsFormRef.current === selected.id && submissionsState.status === "ready"
+              loadedSubmissionsFormRef.current === selectionKey && submissionsState.status === "ready"
                 ? submissionsState.data.rosterStatus : undefined
             }
             onRosterUpdated={() => {

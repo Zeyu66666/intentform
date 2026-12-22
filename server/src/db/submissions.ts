@@ -74,6 +74,16 @@ export function countSubmissionsByVersion(db: Db, formId: string, formVersionId:
   return row?.c ?? 0;
 }
 
+/** 仅返回版本标识。切换后仍需按该版本独立读取答卷、批改与统计。 */
+export function listSubmissionVersions(db: Db, formId: string, publishedId: string | null) {
+  return db.prepare<[string, string | null], { id: string; n: number }>(
+    `SELECT v.id, v.n FROM form_versions v
+      WHERE v.form_id = ? AND (v.id = ? OR EXISTS (
+        SELECT 1 FROM submissions s WHERE s.form_id = v.form_id AND s.form_version_id = v.id
+      )) ORDER BY v.n DESC`,
+  ).all(formId, publishedId).map(row => ({ ...row, published: row.id === publishedId }));
+}
+
 /** 按 id 取一条提交，**同时校验它属于这份表单**（归属进 SQL，不靠上层先查再判）。 */
 export function findSubmission(db: Db, formId: string, submissionId: string): SubmissionRow | undefined {
   return db
