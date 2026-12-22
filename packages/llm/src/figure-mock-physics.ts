@@ -5,9 +5,13 @@ import {
   type P01FigureSpec,
   type P02FigureSpec,
   type P03FigureSpec,
+  p04FigureSpecSchema,
+  p05FigureSpecSchema,
+  type P04FigureSpec,
+  type P05FigureSpec,
 } from "@intentform/schema";
 import type { ReadyFigurePlanResult } from "./figure-contract.ts";
-import { readyMockFigure, roundTo } from "./figure-mock-utils.ts";
+import { readyMockFigure, roundTo, clamp } from "./figure-mock-utils.ts";
 
 export function buildMockP01(text: string): ReadyFigurePlanResult {
   const topology: "series" | "parallel" = /并联/u.test(text) ? "parallel" : "series";
@@ -128,4 +132,135 @@ export function buildMockP03(text: string): ReadyFigurePlanResult {
   });
 
   return readyMockFigure(spec, `倾角 ${String(angleDeg)}° 斜面上物块 m 的受力分析示意图`);
+}
+
+export function buildMockP04(text: string): ReadyFigurePlanResult {
+  if (/动滑轮/u.test(text)) {
+    const spec: P04FigureSpec = p04FigureSpecSchema.parse({
+      templateId: "P04",
+      mechanism: "movable_pulley",
+      loadLabel: "G",
+      rightForceLabel: "F",
+      pullAngleDeg: 0,
+    });
+
+    return readyMockFigure(spec, "动滑轮提升重物 G 与拉力 F 示意图");
+  }
+
+  if (/定滑轮|滑轮/u.test(text)) {
+    const spec: P04FigureSpec = p04FigureSpecSchema.parse({
+      templateId: "P04",
+      mechanism: "fixed_pulley",
+      loadLabel: "G",
+      rightForceLabel: "F",
+      pullAngleDeg: 30,
+    });
+
+    return readyMockFigure(spec, "定滑轮提升重物 G 与拉力 F 示意图");
+  }
+
+  const spec: P04FigureSpec = p04FigureSpecSchema.parse({
+    templateId: "P04",
+    mechanism: "lever",
+    leftArm: 4,
+    rightArm: 2,
+    leftForceLabel: "F1",
+    rightForceLabel: "F2",
+    fulcrumLabel: "O",
+    tiltDeg: 0,
+    showArms: true,
+  });
+
+  return readyMockFigure(spec, "以 O 为支点的杠杆平衡示意图，标出动力 F1、阻力 F2 与力臂");
+}
+
+function scaleLensDistances(
+  rawF: number | null,
+  rawU: number | null,
+  text: string,
+): { readonly focalLength: number; readonly objectDistance: number } {
+  if (rawF !== null && rawU !== null && rawF > 0 && rawU > 0) {
+    if (rawF >= 1 && rawF <= 8 && rawU >= 0.4 && rawU <= 20) {
+      return { focalLength: roundTo(rawF, 2), objectDistance: roundTo(rawU, 2) };
+    }
+    const sMin = Math.max(1 / rawF, 0.4 / rawU);
+    const sMax = Math.min(8 / rawF, 20 / rawU);
+    if (sMin <= sMax) {
+      const preferred = clamp(2 / rawF, sMin, sMax);
+      return {
+        focalLength: clamp(roundTo(rawF * preferred, 2), 1, 8),
+        objectDistance: clamp(roundTo(rawU * preferred, 2), 0.4, 20),
+      };
+    }
+    return {
+      focalLength: clamp(roundTo(rawF, 2), 1, 8),
+      objectDistance: clamp(roundTo(rawU, 2), 0.4, 20),
+    };
+  }
+
+  let f = 2;
+  if (rawF !== null && rawF > 0) {
+    if (rawF >= 1 && rawF <= 8) {
+      f = roundTo(rawF, 2);
+    } else {
+      f = 2;
+    }
+  }
+
+  if (rawU !== null && rawU > 0) {
+    const scale = rawF !== null && rawF > 0 ? f / rawF : rawU > 20 ? 5 / rawU : 1;
+    const u = clamp(roundTo(rawU * scale, 2), 0.4, 20);
+    return { focalLength: f, objectDistance: u };
+  }
+
+  if (/一倍焦距以内|u\s*<\s*f|放大镜|虚像/iu.test(text)) {
+    return { focalLength: f, objectDistance: roundTo(clamp(f * 0.6, 0.4, 20), 2) };
+  }
+  if (/一倍到二倍|f\s*<\s*u\s*<\s*2f|投影仪|幻灯机/iu.test(text)) {
+    return { focalLength: f, objectDistance: roundTo(clamp(f * 1.5, 0.4, 20), 2) };
+  }
+  if (/二倍焦距处|u\s*=\s*2f/iu.test(text)) {
+    return { focalLength: f, objectDistance: roundTo(clamp(f * 2, 0.4, 20), 2) };
+  }
+  return { focalLength: f, objectDistance: roundTo(clamp(f * 2.5, 0.4, 20), 2) };
+}
+
+export function buildMockP05(text: string): ReadyFigurePlanResult {
+  const lensType: "convex" | "concave" =
+    /凹透镜/u.test(text) && !/凸透镜/u.test(text) ? "concave" : "convex";
+
+  const fMatch = /(?:焦距\s*(?:为|是|=)?\s*|\bf\s*=\s*)(\d+(?:\.\d+)?)/iu.exec(text);
+  const uMatch = /(?:物距\s*(?:为|是|=)?\s*|\bu\s*=\s*)(\d+(?:\.\d+)?)/iu.exec(text);
+  const rawF = fMatch?.[1] === undefined ? null : Number(fMatch[1]);
+  const rawU = uMatch?.[1] === undefined ? null : Number(uMatch[1]);
+
+  let { focalLength, objectDistance } = scaleLensDistances(rawF, rawU, text);
+  let showImage = true;
+  if (lensType === "convex" && Math.abs(objectDistance - focalLength) < 0.05) {
+    if (/焦点处|平行光|不成像|u\s*=\s*f/iu.test(text)) {
+      showImage = false;
+    } else {
+      objectDistance = roundTo(clamp(focalLength + 0.5, 0.4, 20), 2);
+    }
+  }
+
+  const spec: P05FigureSpec = p05FigureSpecSchema.parse({
+    templateId: "P05",
+    lensType,
+    focalLength,
+    objectDistance,
+    objectHeight: 1.4,
+    showRays: true,
+    showFocalPoints: true,
+    show2F: true,
+    showImage,
+    objectLabel: "AB",
+    imageLabel: "A'B'",
+  });
+
+  const lensName = lensType === "convex" ? "凸透镜" : "凹透镜";
+  return readyMockFigure(
+    spec,
+    `${lensName}成像光路示意图（焦距 f=${String(focalLength)}，物距 u=${String(objectDistance)}）`,
+  );
 }
