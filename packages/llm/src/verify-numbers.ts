@@ -1,4 +1,10 @@
-import { NUMERIC_UNIT_SUFFIX, analyzeTrailingNote, normalizeUnit } from "./verify-units.ts";
+import {
+  NUMERIC_UNIT_SUFFIX,
+  analyzeTrailingNote,
+  normalizeUnit,
+  extractContextUnitsFromText,
+  unitsConflict,
+} from "./verify-units.ts";
 import { NEGATED_TRAILING_NOTE, DISQUALIFYING_DECLARATION_PREFIX } from "./verify-reasoning.ts";
 
 /** Tier 2：推导结果声明前缀（用于 verify 冲突拦截，避免误改 generate）。 */
@@ -104,4 +110,114 @@ export function scanDeclaredNumbers(text: string, prefixPattern: string): readon
     match = regex.exec(text);
   }
   return found;
+}
+
+export function numbersConflict(a: ExtractedNumber, b: ExtractedNumber): boolean {
+  return Math.abs(a.value - b.value) > 1e-6 || unitsConflict(a.unit, b.unit);
+}
+
+export function collapseNumericCandidates(
+  candidates: readonly ExtractedNumber[],
+): { readonly unique?: ExtractedNumber; readonly ambiguousValues?: readonly string[] } {
+  if (candidates.length === 0) return {};
+  const first = candidates[0]!;
+  const distinct = candidates.filter((item) => numbersConflict(item, first));
+  if (distinct.length > 0) {
+    return {
+      ambiguousValues: [...new Set(candidates.map((item) => formatExtractedNumber(item)))],
+    };
+  }
+  // 若同值中有一条带单位、一条无单位，优先保留带单位的那条
+  const withUnit = candidates.find((item) => item.unit !== undefined);
+  return { unique: withUnit ?? candidates.at(-1) ?? first };
+}
+
+/**
+ * 分层提取推导文本中的数值与单位结论（已先截断验算尾部并清洗反证/假设分句）：
+ * - `explicit`：仅限末尾结论句中的显式最终答案声明词（故填/故答案为/正确答案为/标准答案为/答案为/答案是/最终答案为/最终结果为），
+ *   且不得与该声明之后的末尾推导/裸等式冲突；出现多个互异值或冲突单位时返回 `ambiguous`；
+ * - `derived`：推导结果前缀（计算可得/求得/解得/可得/结果为/应为/值为）或非末句的较早答案声明，
+ *   在 `verify` 中用于拦截矛盾建议并降级 `unsure`，绝不盲改 `generate`；
+ * - `bare`：末尾句结尾处的裸 `= <num>`（仅在没有任何 Tier 1/2 声明且仅限 `verify` 冲突检测时使用，
+ *   绝不用于自动改写答案）。
+ */
+export function attachContextUnit(
+  result: NumericExtractionResult,
+  tail: string,
+  cleaned: string,
+): NumericExtractionResult {
+  if (result.kind !== "explicit" && result.kind !== "derived" && result.kind !== "bare") {
+    return result;
+  }
+  const tailContextUnits = extractContextUnitsFromText(tail);
+  const allContextUnits =
+    tailContextUnits.length > 0 ? tailContextUnits : extractContextUnitsFromText(cleaned);
+  if (allContextUnits.length === 0) return result;
+  if (allContextUnits.length > 1) {
+    return {
+      kind: "ambiguous",
+      values: allContextUnits.map((u) => `${result.num.raw} ${u}`),
+    };
+  }
+  const ctxUnit = allContextUnits[0];
+  if (ctxUnit === undefined) return result;
+  if (result.num.unit !== undefined && unitsConflict(result.num.unit, ctxUnit)) {
+    return {
+      kind: "ambiguous",
+      values: [formatExtractedNumber(result.num), `${result.num.raw} ${ctxUnit}`],
+    };
+  }
+  if (result.num.unit === undefined) {
+    return {
+      ...result,
+      num: { ...result.num, unit: ctxUnit },
+    };
+  }
+  return result;
+}
+
+export function readTailEquation(tail: string): {
+  readonly tailBare: DeclaredNumberHit | undefined;
+  readonly tailBareIsJustification: boolean;
+} {
+  // 识别末句结尾裸 `= <num>`（如「所以 x=2」「所以 x=\(0\)（符合题意）」），用于与前置声明交叉核验防止假设/中途值覆盖最终结果
+  const strippedTail = tail.replace(/[。，,；;！？!\s]+$/u, "");
+  const trailingNoteText = strippedTail.match(/\s*[（(][^（）()]{1,24}[）)]$/u)?.[0] ?? "";
+  const bareTarget = NEGATED_TRAILING_NOTE.test(trailingNoteText)
+    ? strippedTail
+    : strippedTail.replace(/\s*[（(][^（）()]{1,24}[）)]$/u, "");
+  const bareRegex = new RegExp(
+    `=\\s*(?:\\\\\\(|\\$)?\\s*(-?\\d+(?:\\.\\d+)?)(?:\\s*(?:\\\\\\)|\\$))?(?:\\s*(${NUMERIC_UNIT_SUFFIX}))?(?:\\s*(?:\\\\\\)|\\$))?$`,
+    "u",
+  );
+  const bareMatch = bareRegex.exec(bareTarget);
+  let tailBare: DeclaredNumberHit | undefined;
+  if (bareMatch !== null && bareMatch[1] !== undefined) {
+    const prefixBefore = bareTarget.slice(0, bareMatch.index);
+    if (!/(?:\\frac\{[^}]*\}|\/|\()\s*$/u.test(prefixBefore)) {
+      const value = Number(bareMatch[1]);
+      if (Number.isFinite(value)) {
+        const directUnit = normalizeUnit(bareMatch[2]);
+        const noteInfo =
+          directUnit === undefined
+            ? analyzeTrailingNote(trailingNoteText)
+            : { unverifiedAnnotation: false };
+        const unit = directUnit ?? noteInfo.unit;
+        const endIndex = bareMatch.index + bareMatch[0].length;
+        tailBare = {
+          raw: bareMatch[1],
+          value,
+          startIndex: bareMatch.index,
+          endIndex,
+          ...(unit === undefined ? {} : { unit }),
+          ...(noteInfo.unverifiedAnnotation ? { unverifiedAnnotation: true } : {}),
+        };
+      }
+    }
+  }
+  const tailLastClause = strippedTail
+    .slice(Math.max(strippedTail.lastIndexOf("，"), strippedTail.lastIndexOf(",")) + 1)
+    .trim();
+  const tailBareIsJustification = JUSTIFICATION_CLAUSE_OPENER.test(tailLastClause);
+  return { tailBare, tailBareIsJustification };
 }
