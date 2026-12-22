@@ -37,7 +37,6 @@ import {
   expectedTypesOfSection,
   knowledgePointOf,
 } from "./blueprint-fields.ts";
-import { difficultySequence, type ScoreTotals, distributeItemScores } from "./blueprint-allocation.ts";
 
 export interface BlueprintSection {
   readonly title: string;
@@ -650,119 +649,6 @@ export interface BlueprintQuotaMismatch {
   readonly type: QuotaType;
   readonly planned: number;
   readonly actual: number;
-}
-
-/**
- * 按现有蓝图摊开一份**逐题规格骨架**：题型、分节、分值、考点、难度都能算出来，
- * **关键动作留空**——那是命题意图，只能由人（或模型）写。
- *
- * 因此返回值不一定能通过 `blueprintSchema`：动作没写的规格本来就不该确认生成。
- * 返回空数组表示这份蓝图摊不出规格（没有知识点、含量表题、题型/章节自相矛盾等）。
- */
-export function defaultItemSpecs(
-  blueprint: FormBlueprint,
-  requested?: (type: QuotaType) => number | undefined,
-  totals?: ScoreTotals,
-): readonly BlueprintItemSpec[] {
-  if (blueprint.kind !== "quiz" || blueprint.totalScore > blueprint.totalCount * LIMITS.scoreMax) return [];
-  if (blueprint.knowledgePoints.length === 0) return [];
-  if ((blueprint.typeMix.scale ?? 0) > 0) return [];
-
-  const sectionOfItem: number[] = [];
-  blueprint.sections.forEach((section, index) => {
-    for (let count = 0; count < section.count; count += 1) sectionOfItem.push(index + 1);
-  });
-  if (sectionOfItem.length !== blueprint.totalCount) return [];
-
-  const remaining = new Map<QuotaType, number>(
-    QUOTA_TYPES.map((type) => [type, blueprint.typeMix[type] ?? 0] as const),
-  );
-  const slottedTypes: (QuotaType | undefined)[] = Array.from(
-    { length: sectionOfItem.length },
-    () => undefined,
-  );
-  const constrainedSlots: {
-    readonly itemIndex: number;
-    readonly allowed: readonly QuotaType[];
-  }[] = [];
-  const freeSlotIndices: number[] = [];
-
-  sectionOfItem.forEach((sectionIndex, itemIndex) => {
-    const title = blueprint.sections[sectionIndex - 1]?.title ?? "";
-    const expected = expectedTypesOfSection(title);
-    if (expected === undefined) {
-      freeSlotIndices.push(itemIndex);
-      return;
-    }
-    const allowed = expected.filter((type): type is QuotaType =>
-      (QUOTA_TYPES as readonly string[]).includes(type),
-    );
-    constrainedSlots.push({ itemIndex, allowed });
-  });
-
-  // 先为题型受限的分节（按可选范围最窄优先）分配容量，再填自由分节，避免自由分节抢走稀缺题型。
-  constrainedSlots.sort(
-    (left, right) => left.allowed.length - right.allowed.length || left.itemIndex - right.itemIndex,
-  );
-  for (const slot of constrainedSlots) {
-    const chosen = slot.allowed.find((type) => (remaining.get(type) ?? 0) > 0);
-    if (chosen === undefined) return [];
-    slottedTypes[slot.itemIndex] = chosen;
-    remaining.set(chosen, (remaining.get(chosen) ?? 0) - 1);
-  }
-  for (const itemIndex of freeSlotIndices) {
-    const chosen = QUOTA_TYPES.find((type) => (remaining.get(type) ?? 0) > 0);
-    if (chosen === undefined) return [];
-    slottedTypes[itemIndex] = chosen;
-    remaining.set(chosen, (remaining.get(chosen) ?? 0) - 1);
-  }
-
-  const types: QuotaType[] = [];
-  for (const chosen of slottedTypes) {
-    if (chosen === undefined) return [];
-    types.push(chosen);
-  }
-
-  const pointIds = blueprint.knowledgePoints.map((point) => point.id);
-  const quotaLeft = new Map<string, number>();
-  const quotaKeys = new Set<string>();
-  for (const quota of blueprint.quotas ?? []) {
-    const key = `${quota.knowledgePoint}\u0000${quota.type}`;
-    quotaLeft.set(key, quota.count);
-    quotaKeys.add(key);
-  }
-  const points: string[] = [];
-  let cursor = 0;
-  for (const type of types) {
-    const quota = (blueprint.quotas ?? []).find(
-      (entry) => entry.type === type && (quotaLeft.get(`${entry.knowledgePoint}\u0000${type}`) ?? 0) > 0,
-    );
-    if (quota !== undefined) {
-      points.push(quota.knowledgePoint);
-      const key = `${quota.knowledgePoint}\u0000${type}`;
-      quotaLeft.set(key, (quotaLeft.get(key) ?? 0) - 1);
-      continue;
-    }
-    // 非配额槽位必须避开已有该题型配额的考点；若无可用非配额考点（例如仅 1 个考点且配额已满），
-    // 返回空数组交由教师决定，绝不硬塞导致配额被顶超从而生成无法确认的骨架。
-    const unquotedPoints = pointIds.filter((id) => !quotaKeys.has(`${id}\u0000${type}`));
-    if (unquotedPoints.length === 0) return [];
-    points.push(unquotedPoints[cursor % unquotedPoints.length] ?? unquotedPoints[0] ?? "");
-    cursor += 1;
-  }
-
-  const scores = distributeItemScores(blueprint.totalScore, types, requested, totals);
-  const levels = difficultySequence(blueprint.totalCount, blueprint.difficultyMix);
-
-  return types.map((type, index) => ({
-    number: index + 1,
-    section: sectionOfItem[index] ?? 1,
-    score: scores[index] ?? 0,
-    type,
-    knowledgePoint: points[index] ?? pointIds[0] ?? "",
-    difficulty: levels[index] ?? "basic",
-    action: "",
-  }));
 }
 
 /** 某个分节的题量与蓝图对不上。`actualTitle` 是成品里实际的章节标题（可能被模型改写）。 */
@@ -1545,3 +1431,5 @@ export function assessItemFigureEligibility(
 }
 
 export { QUOTA_TYPES, type QuotaType, FIELD_TYPE_LABELS, expectedTypesOfSection } from "./blueprint-fields.ts";
+
+export { defaultItemSpecs } from "./blueprint-allocation.ts";
