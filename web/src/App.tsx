@@ -18,9 +18,6 @@ import {
   assertNever,
   composeRequirement,
 } from "@intentform/schema";
-import { createClarifyApi } from "./api/clarify";
-import { createPlanApi } from "./api/plan";
-import { describeFailure } from "./api/failures";
 import { createHttpClient } from "./api/http";
 import { createTeacherApi } from "./api/teacher";
 import { consumeRemedialHandoff, type PracticeSource } from "./dashboard/remediation";
@@ -42,7 +39,7 @@ import { useAutomaticFigures, usePreviewFigures } from "./usePreviewFigures";
 import { useRegenerateItem, useBackfillMissing } from "./useItemRecovery";
 import { usePreviewFields, useFieldChange } from "./usePreviewFields";
 import { useGenerationInput } from "./useGenerationInput";
-import { usePlanningState } from "./useGenerationPlan";
+import { usePlanningState, usePlanningRequests } from "./useGenerationPlan";
 
 /** 联网参考回执的人话。`off` 是默认状态，也要显示，避免「以为搜了」。 */
 function searchReceiptText(status: PlanSearchStatus, count: number): string {
@@ -86,7 +83,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   const planning = usePlanningState();
   const {
     kind, setKind, preparation, plan, setPlan, clarify, setClarify, drafts, setDrafts,
-    lastClarificationsRef, startPreparation, cancelPreparation, handleKindChange,
+    lastClarificationsRef, cancelPreparation, handleKindChange,
   } = planning;
   const {
     reference, referenceUpload, handleReferenceFile, runtimeMode, webSearchDisabled, webSearchHint,
@@ -123,8 +120,6 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
 
   // 唯一的 HTTP 出口（`credentials: "include"` + CSRF 头都在 `http.ts` 里）。
   const api = useMemo(() => createTeacherApi(createHttpClient()), []);
-  const clarifyApi = useMemo(() => createClarifyApi(createHttpClient()), []);
-  const planApi = useMemo(() => createPlanApi(createHttpClient()), []);
   // 从看板「生成补救卷」跳转过来时，消费单次交接包并预填需求与蓝图。
   useEffect(() => {
     const handoff = consumeRemedialHandoff();
@@ -177,91 +172,9 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
     [start, kind, verifyAnswers, invalidateWorkspaceState],
   );
 
-  /**
-   * 澄清走完之后的第二站：请模型规划结构。
-   *
-   * 规划接口不可用时不静默跳过（那会让"两阶段"在演示里凭空消失），
-   * 而是给两条出路：重试，或明确降级为"跳过蓝图"。
-   */
-  const requestPlan = useCallback(
-    (requirementText: string, clarifications: readonly Clarification[]): void => {
-      const signal = startPreparation();
-      lastClarificationsRef.current = clarifications;
-      setClarify({ status: "idle" });
-      setPlan({ status: "loading" });
-      const trimmedReference = reference.trim();
-      void planApi
-        .plan({
-          requirement: requirementText,
-          kind,
-          clarifications: [...clarifications],
-          ...(trimmedReference === "" ? {} : { reference: trimmedReference }),
-          ...(webSearch && runtimeMode === "live" ? { webSearch: true } : {}),
-        }, signal)
-        .then((outcome) => {
-          if (signal.aborted) return;
-          if (!outcome.ok) {
-            setPlan({
-              status: "error",
-              message: describeFailure(outcome.failure, {
-                notFound: "暂时无法生成出题计划，请稍后重试或直接生成",
-              }),
-            });
-            return;
-          }
-          setPlan({
-            status: "ready",
-            blueprint: outcome.data.blueprint,
-            clarifications,
-            searchStatus: outcome.data.searchStatus,
-            searchCount: outcome.data.searchCount,
-            usedReference: trimmedReference !== "",
-            demoReference: runtimeMode === "mock",
-            itemSpecNotice: outcome.data.itemSpecNotice,
-            ...(outcome.data.legacyReplayNotice === undefined
-              ? {}
-              : { legacyReplayNotice: outcome.data.legacyReplayNotice }),
-          });
-        });
-    },
-    [planApi, kind, reference, webSearch, runtimeMode, startPreparation],
-  );
-
-  /**
-   * 点「生成表单」：先问一次「缺不缺槽位」，再决定是直接生成还是弹追问。
-   * 澄清接口不可用时给出两条出路（重试 / 仍然生成），**不静默跳过**——
-   * 悄悄跳过会让「意图控制」在演示里变成一段没有发生的对话。
-   */
-  const requestStart = useCallback((): void => {
-    const requirementText = requirement.trim();
-    if (requirementText === "") return;
-    if (mode === "fixture") {
-      beginGeneration(requirementText, []);
-      return;
-    }
-    const signal = startPreparation();
-    setClarify({ status: "loading" });
-    void clarifyApi.clarify({ requirement: requirementText, kind }, signal).then((outcome) => {
-      if (signal.aborted) return;
-      if (!outcome.ok) {
-        setClarify({
-          status: "error",
-          message: describeFailure(outcome.failure, {
-            notFound: "暂时无法检查出题要求，请稍后重试或直接生成",
-          }),
-        });
-        return;
-      }
-      if (outcome.data.questions.length === 0) {
-        // 需求已经够完整：看「先看蓝图」开关决定是规划还是直接生成。
-        if (planFirst) requestPlan(requirementText, []);
-        else beginGeneration(requirementText, []);
-        return;
-      }
-      setDrafts(EMPTY_DRAFTS);
-      setClarify({ status: "ready", questions: outcome.data.questions });
-    });
-  }, [requirement, mode, clarifyApi, kind, requestPlan, beginGeneration, planFirst, startPreparation]);
+  const { requestPlan, requestStart } = usePlanningRequests(planning, {
+    requirement, mode, reference, webSearch, runtimeMode, planFirst, beginGeneration,
+  });
 
   const {
     editedFields, fieldNodes, errors, hasUnresolvedPositionGap, missingAnalysis, missingNumbers,

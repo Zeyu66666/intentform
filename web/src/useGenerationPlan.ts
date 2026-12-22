@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, useMemo } from "react";
 import type {
   Clarification,
   ClarifyQuestion,
@@ -8,6 +8,11 @@ import type {
 } from "@intentform/schema";
 import { transitionBlueprintKind } from "./panels/blueprint-edit";
 import { EMPTY_DRAFTS, type ClarifyDrafts } from "./panels/clarify-model";
+import { createClarifyApi } from "./api/clarify";
+import { createPlanApi } from "./api/plan";
+import { describeFailure } from "./api/failures";
+import { createHttpClient } from "./api/http";
+import type { StreamMode } from "./stream/source";
 
 /** 澄清的加载、待答、失败和空闲状态。 */
 type ClarifyState =
@@ -103,3 +108,99 @@ export function usePlanningState() {
 }
 
 export type PlanningState = ReturnType<typeof usePlanningState>;
+
+interface PlanningRequestOptions {
+  readonly requirement: string;
+  readonly mode: StreamMode;
+  readonly reference: string;
+  readonly webSearch: boolean;
+  readonly runtimeMode: string | null;
+  readonly planFirst: boolean;
+  readonly beginGeneration: (text: string, answers: readonly Clarification[]) => void;
+}
+
+export function usePlanningRequests(
+  { kind, startPreparation, lastClarificationsRef, setClarify, setPlan, setDrafts }: PlanningState,
+  { requirement, mode, reference, webSearch, runtimeMode, planFirst, beginGeneration }: PlanningRequestOptions,
+) {
+  const clarifyApi = useMemo(() => createClarifyApi(createHttpClient()), []);
+  const planApi = useMemo(() => createPlanApi(createHttpClient()), []);
+  // 规划失败保留补答，供教师重试或明确跳过。
+  const requestPlan = useCallback(
+    (requirementText: string, clarifications: readonly Clarification[]): void => {
+      const signal = startPreparation();
+      lastClarificationsRef.current = clarifications;
+      setClarify({ status: "idle" });
+      setPlan({ status: "loading" });
+      const trimmedReference = reference.trim();
+      void planApi
+        .plan({
+          requirement: requirementText,
+          kind,
+          clarifications: [...clarifications],
+          ...(trimmedReference === "" ? {} : { reference: trimmedReference }),
+          ...(webSearch && runtimeMode === "live" ? { webSearch: true } : {}),
+        }, signal)
+        .then((outcome) => {
+          if (signal.aborted) return;
+          if (!outcome.ok) {
+            setPlan({
+              status: "error",
+              message: describeFailure(outcome.failure, {
+                notFound: "暂时无法生成出题计划，请稍后重试或直接生成",
+              }),
+            });
+            return;
+          }
+          setPlan({
+            status: "ready",
+            blueprint: outcome.data.blueprint,
+            clarifications,
+            searchStatus: outcome.data.searchStatus,
+            searchCount: outcome.data.searchCount,
+            usedReference: trimmedReference !== "",
+            demoReference: runtimeMode === "mock",
+            itemSpecNotice: outcome.data.itemSpecNotice,
+            ...(outcome.data.legacyReplayNotice === undefined
+              ? {}
+              : { legacyReplayNotice: outcome.data.legacyReplayNotice }),
+          });
+        });
+    },
+    [planApi, kind, reference, webSearch, runtimeMode, startPreparation],
+  );
+
+  // 先澄清要求，再按教师选择决定是否规划。
+  const requestStart = useCallback((): void => {
+    const requirementText = requirement.trim();
+    if (requirementText === "") return;
+    if (mode === "fixture") {
+      beginGeneration(requirementText, []);
+      return;
+    }
+    const signal = startPreparation();
+    setClarify({ status: "loading" });
+    void clarifyApi.clarify({ requirement: requirementText, kind }, signal).then((outcome) => {
+      if (signal.aborted) return;
+      if (!outcome.ok) {
+        setClarify({
+          status: "error",
+          message: describeFailure(outcome.failure, {
+            notFound: "暂时无法检查出题要求，请稍后重试或直接生成",
+          }),
+        });
+        return;
+      }
+      if (outcome.data.questions.length === 0) {
+        // 需求已经够完整：看「先看蓝图」开关决定是规划还是直接生成。
+        if (planFirst) requestPlan(requirementText, []);
+        else beginGeneration(requirementText, []);
+        return;
+      }
+      setDrafts(EMPTY_DRAFTS);
+      setClarify({ status: "ready", questions: outcome.data.questions });
+    });
+  }, [requirement, mode, clarifyApi, kind, requestPlan, beginGeneration, planFirst, startPreparation]);
+
+  return { requestPlan, requestStart };
+}
