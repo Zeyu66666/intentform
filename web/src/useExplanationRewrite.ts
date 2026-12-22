@@ -30,7 +30,7 @@ export function useExplanationRewrite(workspace: GenerationWorkspace, api: Teach
       fields: getLatestFieldNodes(),
       pendingItemIds: [...pendingRewritePromisesRef.current.keys()],
     };
-  }, [getLatestFieldNodes]);
+  }, [getLatestFieldNodes, pendingRewritePromisesRef]);
 
   // undefined 表示手动重写。采纳争议答案时即使理由为空，也沿用争议裁决。
   const rewrite = useCallback(
@@ -103,7 +103,10 @@ export function useExplanationRewrite(workspace: GenerationWorkspace, api: Teach
       pendingRewritePromisesRef.current.set(itemId, { token, promise: trackedPromise });
       return trackedPromise;
     },
-    [api, updateFieldEdits, setExplanationBaselines, setExplanationSync],
+    [
+      api, updateFieldEdits, setExplanationBaselines, setExplanationSync, rewriteTokenRef,
+      generationEpochRef, aliveRef, latestItemsRef, pendingRewritePromisesRef,
+    ],
   );
 
   const handleAcceptDispute = useCallback(
@@ -120,7 +123,7 @@ export function useExplanationRewrite(workspace: GenerationWorkspace, api: Teach
 
       void rewrite(updated, (notice.payload.reason ?? "").trim());
     },
-    [cancelInFlightRegenerate, markDisputeResolved, updateFieldEdits, rewrite],
+    [cancelInFlightRegenerate, markDisputeResolved, updateFieldEdits, rewrite, latestItemsRef],
   );
   const handleManualRewriteExplanation = useCallback(
     (item: FormItem): Promise<ApiResult<RewriteExplanationResponse>> => {

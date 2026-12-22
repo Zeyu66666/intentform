@@ -123,7 +123,7 @@ export function useGenerationWorkspace() {
   const getLatestFieldNodes = useCallback(
     (): readonly FormItem[] =>
       baseFieldNodesRef.current.map((node) => fieldEditsRef.current[node.id] ?? node),
-    [],
+    [baseFieldNodesRef, fieldEditsRef],
   );
 
   /** 所有重置/重新规划/新生成路径共用同一个失效入口，彻底阻断迟到响应污染新会话。 */
@@ -144,7 +144,11 @@ export function useGenerationWorkspace() {
     setExplanationSync({});
     setExplanationBaselines({});
     updatePreviewFigures({});
-  }, [abortPending, updateFieldEdits, updatePreviewFigures]);
+  }, [
+    abortPending, updateFieldEdits, updatePreviewFigures, generationEpochRef,
+    autoFigureTriggeredEpochRef, regenerateTokenRef, rewriteTokenRef, singleFigureTokenRef,
+    backfilledItemsRef,
+  ]);
 
   /** 手动编辑、采纳答案或再次触发单题重生成时，取消并作废同一题的旧在途重生成请求。 */
   const cancelInFlightRegenerate = useCallback((itemId: string): void => {
@@ -155,7 +159,7 @@ export function useGenerationWorkspace() {
       regenerateAbortMapRef.current.delete(itemId);
     }
     setRegeneratingById(current => withoutEntry(current, itemId));
-  }, []);
+  }, [regenerateTokenRef, regenerateAbortMapRef]);
 
   const markDisputeResolved = useCallback((id: string): void => {
     setResolvedDisputeIds((current) => {

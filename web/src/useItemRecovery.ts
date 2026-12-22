@@ -117,15 +117,10 @@ export function useRegenerateItem(
         });
     },
     [
-      api,
-      getLatestFieldNodes,
-      kind,
-      markDisputeResolved,
-      mode,
-      requirement,
-      updateFieldEdits,
-      invalidateExplanation,
-      invalidateFigure,
+      api, getLatestFieldNodes, kind, markDisputeResolved, mode, requirement, updateFieldEdits,
+      invalidateExplanation, invalidateFigure, generationEpochRef, regenerateTokenRef,
+      regenerateAbortMapRef, lastGenerationRef, activeBlueprintRef, setRegeneratingById, aliveRef,
+      latestItemsRef, setExplanationBaselines,
     ],
   );
 }
@@ -231,5 +226,9 @@ export function useBackfillMissing(
           backfillInFlightRef.current = false;
         }
       });
-  }, [api, kind, mode, requirement]);
+  }, [
+    api, kind, mode, requirement, backfillInFlightRef, activeBlueprintRef, baseEntriesRef,
+    fieldEditsRef, backfilledItemsRef, generationEpochRef, lastGenerationRef, backfillAbortRef,
+    setBackfillStatus, aliveRef, setBackfilledItems, setExplanationBaselines,
+  ]);
 }

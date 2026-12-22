@@ -125,7 +125,11 @@ export function useAutomaticFigures(
     });
     autoFigurePromiseRef.current = batchPromise;
     void batchPromise;
-  }, [enabled, fieldNodes, activeBlueprint, hasUnresolvedPositionGap, itemSpecsById, api, updatePreviewFigures]);
+  }, [
+    enabled, fieldNodes, activeBlueprint, hasUnresolvedPositionGap, itemSpecsById, api,
+    updatePreviewFigures, generationEpochRef, autoFigureTriggeredEpochRef, autoFigureAbortRef,
+    singleFigureTokenRef, latestItemsRef, latestItemSpecsByIdRef, aliveRef, autoFigurePromiseRef,
+  ]);
 }
 
 export function usePreviewFigures(workspace: GenerationWorkspace, api: TeacherApi) {
@@ -160,7 +164,10 @@ export function usePreviewFigures(workspace: GenerationWorkspace, api: TeacherAp
       })
       .map(([itemId]) => itemId);
     return { figures, pendingItemIds };
-  }, []);
+  }, [
+    autoFigurePromiseRef, singleFigurePromisesRef, previewFiguresRef, latestItemsRef,
+    latestItemSpecsByIdRef,
+  ]);
 
   const restartRequest = useCallback((itemId: string) => {
     const token = (singleFigureTokenRef.current.get(itemId) ?? 0) + 1;
@@ -226,7 +233,10 @@ export function usePreviewFigures(workspace: GenerationWorkspace, api: TeacherAp
       singleFigurePromisesRef.current.add(singlePromise);
       void singlePromise;
     },
-    [api, restartRequest, updatePreviewFigures],
+    [
+      api, restartRequest, updatePreviewFigures, generationEpochRef, latestItemSpecsByIdRef,
+      previewRequests, aliveRef, singleFigureTokenRef, latestItemsRef, singleFigurePromisesRef,
+    ],
   );
 
   const handleRemoveFigure = useCallback(

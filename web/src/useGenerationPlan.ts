@@ -167,7 +167,10 @@ export function usePlanningRequests(
           });
         });
     },
-    [planApi, kind, reference, webSearch, runtimeMode, startPreparation],
+    [
+      planApi, kind, reference, webSearch, runtimeMode, startPreparation, lastClarificationsRef,
+      setClarify, setPlan,
+    ],
   );
 
   // 先澄清要求，再按教师选择决定是否规划。
@@ -200,7 +203,10 @@ export function usePlanningRequests(
       setDrafts(EMPTY_DRAFTS);
       setClarify({ status: "ready", questions: outcome.data.questions });
     });
-  }, [requirement, mode, clarifyApi, kind, requestPlan, beginGeneration, planFirst, startPreparation]);
+  }, [
+    requirement, mode, clarifyApi, kind, requestPlan, beginGeneration, planFirst,
+    startPreparation, setClarify, setDrafts,
+  ]);
 
   return { requestPlan, requestStart };
 }

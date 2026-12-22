@@ -46,7 +46,10 @@ export function useConfirmedGeneration({
       setLastGeneration(nextRecord);
       start(requirementText, clarifications, blueprint, kind, kind === "quiz" && verifyAnswers);
     },
-    [start, kind, verifyAnswers, invalidateWorkspaceState],
+    [
+      start, kind, verifyAnswers, invalidateWorkspaceState, preparation, setActiveBlueprint,
+      setClarify, setPlan, setDrafts,
+    ],
   );
 
   return { beginGeneration, lastGeneration, lastGenerationRef, setLastGeneration };
@@ -117,6 +120,9 @@ export function useGenerationRetry({
       default:
         return assertNever(decision);
     }
-  }, [beginGeneration, invalidateWorkspaceState, kind, planFirst, requestPlan, reset]);
+  }, [
+    beginGeneration, invalidateWorkspaceState, kind, planFirst, requestPlan, reset,
+    lastGenerationRef, setClarify, setPlan,
+  ]);
   return { retryLabel, retryGeneration };
 }

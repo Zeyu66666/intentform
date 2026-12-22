@@ -111,7 +111,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       preparation.current?.abort();
       abortPending();
     };
-  }, [abortPending]);
+  }, [abortPending, aliveRef, preparation]);
 
   // 唯一的 HTTP 出口（`credentials: "include"` + CSRF 头都在 `http.ts` 里）。
   const api = useMemo(() => createTeacherApi(createHttpClient()), []);
@@ -136,7 +136,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       searchCount: 0,
       usedReference: false,
     });
-  }, []);
+  }, [setKind, setClarify, setPlan]);
 
   const generation = useConfirmedGeneration({
     planning, start, verifyAnswers, invalidateWorkspaceState, setActiveBlueprint,
