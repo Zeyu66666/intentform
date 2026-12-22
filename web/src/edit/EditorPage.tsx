@@ -315,7 +315,10 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
     setBusy(true);
     setPublishing(true);
     setNotice(null);
-    void api.publishForm(formId, { versionId: edit.baseVersionId }).then((outcome) => {
+    void api.publishForm(formId, {
+      versionId: edit.baseVersionId,
+      expectedDraftVersionId: edit.baseVersionId,
+    }).then((outcome) => {
       if (!alive.current) return;
       setBusy(false);
       setPublishing(false);

@@ -441,11 +441,11 @@ export interface FormDetailResponse {
 
 /**
  * 发布 = 把某个版本 id 写进 `forms.published_version_id`（§3.5 规则 1）。
- * 请求里显式带 `versionId` 而不是"发最新草稿"：教师看到的预览是哪一版，
- * 发的就该是哪一版，中间被别人加了草稿也不影响这次操作。
+ * 默认只能发布当前草稿。主动发布历史快照时另传当前草稿 id，防止旧窗口误发布。
  */
 export const publishRequestSchema = z.object({
   versionId: z.string().min(1).max(64),
+  expectedDraftVersionId: z.string().min(1).max(64).optional(),
 });
 
 export type PublishRequest = z.infer<typeof publishRequestSchema>;

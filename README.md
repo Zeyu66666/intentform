@@ -312,7 +312,7 @@ node --experimental-strip-types eval/run-figure.mjs --mode mock      # 36 题全
 | `GET` / `PUT` / `DELETE` | `/api/forms/:id/figure/recipes`（`:itemId`） | 跨会话教师图形配方持久化（坏行安全跳过，学生端 `/f/:slug` 绝对隔离） |
 | `GET` | `/api/assets/:id` | 读取题目配图：已发布表单匿名可读，草稿仅 owner（否则 404） |
 | `DELETE` | `/api/forms/:id` | 逻辑删除表单：写 tombstone，版本与历史提交保留；列表、短链、提交统计同时下线 |
-| `POST` | `/api/forms/:id/publish` | 发布指定版本快照 |
+| `POST` | `/api/forms/:id/publish` | `versionId` 默认须为当前草稿。主动发布历史版须另传当前 `expectedDraftVersionId`，不回退草稿 |
 | `GET` / `POST` | `/api/forms/:id/settings` | 表单设置（展示答案解析、AI 辅助评分、手动/定时收卷控制、名单重交策略） |
 | `GET` / `POST` | `/api/forms/:id/roster` | 表单级轻量花名册：查询、粘贴导入、去重与清空（仅本地库，CSV 支持 `?redact=1` 脱敏） |
 | `PATCH` | `/api/forms/:id` | 受限修改：十二种 op（含配图 `setImage`），或 RFC 6902 `jsonPatch`（翻译回受限 op 后落库）；追加草稿版本，旧 `baseVersionId` 返回 409 |
