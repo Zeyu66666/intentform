@@ -52,12 +52,7 @@ export function fmt(value: number): string {
 }
 
 /** 面向读者的简洁数学刻度格式（去无意义尾零并截断乘法溢出）。 */
-export function fmtNum(value: number): string {
-  if (!Number.isFinite(value)) return "0";
-  const rounded = Math.round(value * 100) / 100;
-  if (!Number.isFinite(rounded) || Object.is(rounded, -0) || Math.abs(rounded) < 1e-9) return "0";
-  return String(rounded);
-}
+export const fmtNum = fmt;
 
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
