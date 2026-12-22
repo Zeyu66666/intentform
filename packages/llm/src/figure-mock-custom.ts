@@ -2,7 +2,7 @@ import { customFigureSpecSchema, type CustomFigureSpec, assertNever } from "@int
 import type { ReadyFigurePlanResult } from "./figure-contract.ts";
 import { readyMockFigure, roundTo, normalizeMathText } from "./figure-mock-utils.ts";
 
-export function buildMathReciprocalRect(text: string): ReadyFigurePlanResult {
+function buildMathReciprocalRect(text: string): ReadyFigurePlanResult {
   const kMatch = /y\s*=\s*(-?\d+(?:\.\d+)?)\s*\/\s*x/iu.exec(normalizeMathText(text));
   const rawK = kMatch?.[1] === undefined ? 4 : Number(kMatch[1]);
   const k =
@@ -34,7 +34,7 @@ export function buildMathReciprocalRect(text: string): ReadyFigurePlanResult {
   return readyMockFigure(spec, `反比例函数 y = ${String(k)}/x 图像与第一象限点 P 向坐标轴作垂线围成的矩形 OAPB 面积示意图`);
 }
 
-export function buildMathCyclicQuad(): ReadyFigurePlanResult {
+function buildMathCyclicQuad(): ReadyFigurePlanResult {
   const spec: CustomFigureSpec = customFigureSpecSchema.parse({
     templateId: "CUSTOM",
     subject: "math",
@@ -71,7 +71,7 @@ export function buildMathCyclicQuad(): ReadyFigurePlanResult {
   return readyMockFigure(spec, "圆 O 的内接四边形 ABCD 及对角线 AC、BD 几何示意图");
 }
 
-export function buildMathParabolaLine(): ReadyFigurePlanResult {
+function buildMathParabolaLine(): ReadyFigurePlanResult {
   const spec: CustomFigureSpec = customFigureSpecSchema.parse({
     templateId: "CUSTOM",
     subject: "math",
@@ -105,7 +105,7 @@ export function buildMathParabolaLine(): ReadyFigurePlanResult {
 }
 
 
-export function buildMathRightTrapezoid(): ReadyFigurePlanResult {
+function buildMathRightTrapezoid(): ReadyFigurePlanResult {
   const spec: CustomFigureSpec = customFigureSpecSchema.parse({
     templateId: "CUSTOM",
     subject: "math",
@@ -138,7 +138,7 @@ export function buildMathRightTrapezoid(): ReadyFigurePlanResult {
   return readyMockFigure(spec, "直角梯形 ABCD 与底边 BC 上动点 P 的几何运动示意图");
 }
 
-export function buildPhysMirrorLens(): ReadyFigurePlanResult {
+function buildPhysMirrorLens(): ReadyFigurePlanResult {
   const spec: CustomFigureSpec = customFigureSpecSchema.parse({
     templateId: "CUSTOM",
     subject: "physics",
@@ -161,7 +161,7 @@ export function buildPhysMirrorLens(): ReadyFigurePlanResult {
   return readyMockFigure(spec, "凸透镜与平面镜组合的多级光学成像光路示意图");
 }
 
-export function buildPhysPrismLens(): ReadyFigurePlanResult {
+function buildPhysPrismLens(): ReadyFigurePlanResult {
   const spec: CustomFigureSpec = customFigureSpecSchema.parse({
     templateId: "CUSTOM",
     subject: "physics",
@@ -183,7 +183,7 @@ export function buildPhysPrismLens(): ReadyFigurePlanResult {
 }
 
 
-export function buildPhysWheatstone(): ReadyFigurePlanResult {
+function buildPhysWheatstone(): ReadyFigurePlanResult {
   const spec: CustomFigureSpec = customFigureSpecSchema.parse({
     templateId: "CUSTOM",
     subject: "physics",
@@ -222,7 +222,7 @@ export function buildPhysWheatstone(): ReadyFigurePlanResult {
   return readyMockFigure(spec, "惠斯通电桥测量待测电阻 Rx 的四臂桥式电路示意图");
 }
 
-export function buildPhysInclinePulleySpring(): ReadyFigurePlanResult {
+function buildPhysInclinePulleySpring(): ReadyFigurePlanResult {
   const spec: CustomFigureSpec = customFigureSpecSchema.parse({
     templateId: "CUSTOM",
     subject: "physics",
@@ -252,7 +252,7 @@ export function buildPhysInclinePulleySpring(): ReadyFigurePlanResult {
 }
 
 
-export function buildChemGasTrain(): ReadyFigurePlanResult {
+function buildChemGasTrain(): ReadyFigurePlanResult {
   const spec: CustomFigureSpec = customFigureSpecSchema.parse({
     templateId: "CUSTOM",
     subject: "chemistry",
@@ -309,7 +309,7 @@ export function buildChemGasTrain(): ReadyFigurePlanResult {
   return readyMockFigure(spec, "气体制备、洗气除杂、干燥、收集与尾气吸收串接实验装置示意图");
 }
 
-export function buildChemGalvanicCell(): ReadyFigurePlanResult {
+function buildChemGalvanicCell(): ReadyFigurePlanResult {
   const spec: CustomFigureSpec = customFigureSpecSchema.parse({
     templateId: "CUSTOM",
     subject: "chemistry",
@@ -346,7 +346,7 @@ export function buildChemGalvanicCell(): ReadyFigurePlanResult {
 }
 
 
-export function buildChemElectrolysis(): ReadyFigurePlanResult {
+function buildChemElectrolysis(): ReadyFigurePlanResult {
   const spec: CustomFigureSpec = customFigureSpecSchema.parse({
     templateId: "CUSTOM",
     subject: "chemistry",
@@ -383,7 +383,7 @@ export function buildChemElectrolysis(): ReadyFigurePlanResult {
   return readyMockFigure(spec, "直流电源驱动的电解池/电解水装置示意图（含电解槽、两根惰性电极与集气管）");
 }
 
-export function buildChemPhCurve(): ReadyFigurePlanResult {
+function buildChemPhCurve(): ReadyFigurePlanResult {
   const spec: CustomFigureSpec = customFigureSpecSchema.parse({
     templateId: "CUSTOM",
     subject: "chemistry",

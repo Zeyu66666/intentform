@@ -19,14 +19,12 @@ import {
   CUSTOM_COMPONENT_PARTS,
   LIMITS,
   assertNever,
-  figureAnnotationSchema,
   figureLegendItemSchema,
   figureSpecSchema,
   protectFigureAnswer,
   validateFigureSpec,
   type FigureAnnotation,
   type FigureLegendItem,
-  type FigureSpec,
 } from "@intentform/schema";
 import type { LlmRuntimeConfig } from "./config.ts";
 import { LlmError } from "./errors.ts";
@@ -52,17 +50,21 @@ import {
   DEFAULT_CLARIFY_HINTS,
 } from "./figure-contract.ts";
 import { mockFigurePlan } from "./figure-mock.ts";
+import {
+  MAX_FIGURE_LEGEND_ITEMS,
+  MAX_FIGURE_ANNOTATIONS,
+  MAX_CLARIFY_HINTS,
+  MAX_CLARIFY_HINT_CHARS,
+  MAX_MESSAGE_CHARS,
+  figureAnnotationsSchema,
+  type FigureModelPayload,
+  type FigurePayloadIssue,
+  type ParseFigurePayloadResult,
+  extractJsonSlice,
+} from "./figure-payload.ts";
 
 /** 修复环最大轮次（不含首次请求，总计最多 1 + 2 = 3 次上游调用）。 */
 export const MAX_FIGURE_REPAIR_ROUNDS = 2;
-
-export const MAX_FIGURE_LEGEND_ITEMS = 8;
-export const MAX_FIGURE_ANNOTATIONS = 12;
-const MAX_CLARIFY_HINTS = 6;
-const MAX_CLARIFY_HINT_CHARS = 80;
-const MAX_MESSAGE_CHARS = 200;
-
-const figureAnnotationsSchema = figureAnnotationSchema.array().max(MAX_FIGURE_ANNOTATIONS).optional();
 
 export interface GenerateFigurePlanOptions {
   readonly config: LlmRuntimeConfig;
@@ -73,36 +75,6 @@ export interface GenerateFigurePlanOptions {
   readonly signal?: AbortSignal | undefined;
   readonly clock?: Clock | undefined;
 }
-
-export type FigureModelPayload =
-  | {
-      readonly status: "ready";
-      readonly spec: FigureSpec;
-      readonly alt: string;
-      readonly legend: readonly FigureLegendItem[];
-      readonly annotations?: readonly FigureAnnotation[];
-    }
-  | {
-      readonly status: "clarify";
-      readonly question: string;
-      readonly hints: readonly string[];
-    }
-  | {
-      readonly status: "unsupported";
-      readonly reason: string;
-      readonly suggestion: string;
-    };
-
-export interface FigurePayloadIssue {
-  readonly code: string;
-  readonly path: string;
-  readonly message: string;
-  readonly repair: string;
-}
-
-export type ParseFigurePayloadResult =
-  | { readonly ok: true; readonly payload: FigureModelPayload }
-  | { readonly ok: false; readonly issues: readonly FigurePayloadIssue[] };
 
 // 只检查系统生成的追问与原因，题干、教师标注和回放原件保持原样。
 function usableFigureHint(text: string): boolean {
@@ -239,17 +211,6 @@ function buildFigureRepairFeedback(
     `你上一次的输出未通过校验（第 ${String(round)} 轮修复）。请仅输出修正后的**单个合法 JSON 对象**（不要代码围栏、不要解释文字）：`,
     details,
   ].join("\n");
-}
-
-/* --------------------------------- 模型输出解析与校验 --------------------------------- */
-
-function extractJsonSlice(rawText: string): string | null {
-  const trimmed = rawText.trim();
-  const withoutFence = trimmed.replace(/^```(?:json)?\s*/iu, "").replace(/\s*```$/iu, "");
-  const start = withoutFence.indexOf("{");
-  const end = withoutFence.lastIndexOf("}");
-  if (start === -1 || end <= start) return null;
-  return withoutFence.slice(start, end + 1);
 }
 
 /**
@@ -660,3 +621,11 @@ export {
   type FigurePlanSource,
   type FigurePlanResult,
 } from "./figure-contract.ts";
+
+export {
+  MAX_FIGURE_LEGEND_ITEMS,
+  MAX_FIGURE_ANNOTATIONS,
+  type FigureModelPayload,
+  type FigurePayloadIssue,
+  type ParseFigurePayloadResult,
+} from "./figure-payload.ts";

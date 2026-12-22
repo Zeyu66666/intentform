@@ -106,7 +106,7 @@ function isM05ConicText(raw: string): boolean {
   return false;
 }
 
-export function detectMockTemplateId(primaryText: string): FigureAnyTemplateId | null {
+function detectMockTemplateId(primaryText: string): FigureAnyTemplateId | null {
   const explicitMatch = EXPLICIT_TEMPLATE_ID_PATTERN.exec(primaryText);
   if (explicitMatch?.[1] !== undefined) {
     const upper = explicitMatch[1].toUpperCase();
@@ -150,7 +150,7 @@ export function detectMockTemplateId(primaryText: string): FigureAnyTemplateId |
   return null;
 }
 
-export function buildMockByTemplateId(templateId: Exclude<FigureAnyTemplateId, "M01" | "P06" | "P07">, fullText: string): ReadyFigurePlanResult {
+function buildMockByTemplateId(templateId: Exclude<FigureAnyTemplateId, "M01" | "P06" | "P07">, fullText: string): ReadyFigurePlanResult {
   switch (templateId) {
     case "M02":
       return buildMockM02(fullText);
