@@ -10,38 +10,30 @@
  * 页面永远从 `formId` prop 重新取数。这样刷新、分享链接、后退键三件事都对，
  * 也不需要第二份"当前选中"状态。
  *
- * CSV 走 `<a download>` 而非 fetch：导出是浏览器下载（`Content-Disposition`），
- * 用 fetch 取 blob 再触发下载要多写一遍错误处理，拿不到 200 时用户只会看到"没动静"。
+ * CSV 由记录卡直接下载，沿用服务器的文件名和权限检查。
  *
  * 版面按「表单身份 → 关键数字 → 明细表」排：教师打开看板先确认自己在看哪份卷子，
  * 再看提交数与平均分，最后才逐题、逐提交地读。设置项排在数据之后，避免和数字抢视线。
  */
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-
-import {
-  type CollectionStat,
-  type FormSettingsRequest,
-  type FormSummary,
-  type ItemStat,
-  type RosterStatusSummary,
-  type SubmissionRow,
-  type SubmissionsResponse,
+import type {
+  CollectionStat,
+  FormSettingsRequest,
+  FormSummary,
+  ItemStat,
+  RosterStatusSummary,
+  SubmissionRow,
+  SubmissionsResponse,
 } from "@intentform/schema";
-
 import { describeFailure, isUnauthorized } from "../api/failures";
-import type { ApiFailure } from "../api/http";
-import { createHttpClient } from "../api/http";
+import { type ApiFailure, createHttpClient } from "../api/http";
 import { createTeacherApi, type TeacherApi } from "../api/teacher";
-import {
-  collectionStatusText,
-  fromDatetimeLocalValue,
-  toDatetimeLocalValue,
-} from "../dashboard/classroom";
-import { csvFileName, csvHref } from "../dashboard/csv";
-import { GradeForm } from "../dashboard/GradeForm";
-import { DerivedFromCard, MasteryCard } from "../dashboard/MasteryCard";
-import { RosterCard } from "../dashboard/RosterCard";
+import { collectionStatusText, fromDatetimeLocalValue, toDatetimeLocalValue } from "./classroom";
+import { csvFileName, csvHref } from "./csv";
+import { GradeForm } from "./GradeForm";
+import { DerivedFromCard, MasteryCard } from "./MasteryCard";
+import { RosterCard } from "./RosterCard";
 import {
   EMPTY_SUBMISSIONS_TEXT,
   UNPUBLISHED_TEXT,
@@ -62,24 +54,15 @@ import {
   statsOf,
   statusLabel,
   type DashboardStats,
-} from "../dashboard/model";
+} from "./model";
 import { formatDateTime } from "../format";
 import { Link } from "../Link";
 import { MathText } from "../render/Latex";
 import { LOGIN_PATH, editorAddItemPath, routeToPath } from "../router";
 import { navigate } from "../useRoute";
+import { PRIMARY_LINK, SECONDARY_LINK, SECONDARY_BUTTON, DANGER_BUTTON, SectionHeader } from "./DashboardParts";
 
 const PAGE = "mx-auto w-full max-w-6xl px-2 py-4";
-
-/** 两种按钮共用同一套触控高度；主操作只有一个，避免一屏里全是蓝色块。 */
-const PRIMARY_LINK =
-  "inline-flex min-h-[44px] items-center justify-center rounded-sm bg-accent px-3 text-sm font-medium text-white transition-opacity hover:opacity-90";
-const SECONDARY_LINK =
-  "inline-flex min-h-[44px] items-center justify-center rounded-sm border border-line px-3 text-sm text-ink transition-colors hover:border-accent hover:text-accent";
-const SECONDARY_BUTTON =
-  "min-h-[44px] rounded-sm border border-line px-3 text-sm text-ink transition-colors hover:border-accent hover:text-accent disabled:opacity-50";
-const DANGER_BUTTON =
-  "min-h-[44px] rounded-sm border border-danger px-3 text-sm text-danger transition-colors hover:bg-danger hover:text-white disabled:opacity-50";
 
 type FormsState =
   | { readonly status: "loading" }
@@ -719,22 +702,6 @@ function LoadingCard({ text }: { readonly text: string }): JSX.Element {
       <span aria-hidden="true" className="size-2 animate-pulse rounded-full bg-accent" />
       <p className="m-0 text-sm text-muted">{text}</p>
     </section>
-  );
-}
-
-/** 小标题带一条底边：几张表连排时，边界靠线而不是靠间距猜。 */
-function SectionHeader({
-  title,
-  action,
-}: {
-  readonly title: string;
-  readonly action?: JSX.Element;
-}): JSX.Element {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2">
-      <h2 className="m-0 text-base font-semibold text-ink">{title}</h2>
-      {action ?? null}
-    </div>
   );
 }
 
