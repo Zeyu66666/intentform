@@ -28,7 +28,6 @@ import { RosterCard } from "./RosterCard";
 import {
   EMPTY_SUBMISSIONS_TEXT,
   UNPUBLISHED_TEXT,
-  coverageGapsOf,
   formOptionLabel,
   isPublished,
   needsGrading,
@@ -43,11 +42,11 @@ import {
 import { formatDateTime } from "../format";
 import { Link } from "../Link";
 import { MathText } from "../render/Latex";
-import { LOGIN_PATH, editorAddItemPath, routeToPath } from "../router";
+import { LOGIN_PATH, routeToPath } from "../router";
 import { navigate } from "../useRoute";
 import { PRIMARY_LINK, SECONDARY_LINK, SECONDARY_BUTTON, DANGER_BUTTON, SectionHeader } from "./DashboardParts";
 import { SettingsRow } from "./SettingsRow";
-import { StatsGrid, CollectionCard, ItemStatsCard } from "./SummaryCards";
+import { StatsGrid, CollectionCard, ItemStatsCard, CoverageCard } from "./SummaryCards";
 
 const PAGE = "mx-auto w-full max-w-6xl px-2 py-4";
 
@@ -723,84 +722,6 @@ function RecordsCard({
           </table>
         </div>
       )}
-    </section>
-  );
-}
-
-/**
- * 覆盖缺口：一行一个知识点，右侧一个「增加题目」按钮，点开才展开五档面板。
- *
- * 原来把六个层级全摆成按钮：一屏十个知识点就是六十个只差两个字的标签，教师还得
- * 自己数「哪一层是 0」才知道下一步做什么。现在行上只说一句现状（「还缺 背诵、拆解」），
- * 面板里是五档「考什么」——每档是一句人话而不是一个术语；点哪一档就进补题流程，
- * 落到该档里还缺的那一层。
- *
- * 没有缺口时整张卡不出现，避免变成一块只证明"都覆盖了"的摆设。
- */
-function CoverageCard({
-  formId,
-  rows,
-}: {
-  readonly formId: string;
-  readonly rows: SubmissionsResponse["coverageMatrix"]["rows"];
-}): JSX.Element | null {
-  const [openId, setOpenId] = useState<string | null>(null);
-
-  const gaps = coverageGapsOf(rows);
-
-  if (gaps.length === 0) return null;
-
-  return (
-    <section className="rounded-md border border-line bg-surface" data-testid="dash-coverage">
-      <SectionHeader title="还可以考查哪些能力" />
-      <ul className="m-0 flex list-none flex-col divide-y divide-line" data-testid="dash-coverage-gaps">
-        {gaps.map((gap) => {
-          const open = openId === gap.objectiveId;
-          const panelId = `coverage-panel-${gap.objectiveId}`;
-          return (
-            <li key={gap.objectiveId} className="flex flex-col" data-testid={`coverage-gap-${gap.objectiveId}`}>
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2">
-                <span className="text-sm font-medium text-ink">{gap.objectiveName}</span>
-                <span className="text-xs text-muted">{`尚未考查：${gap.missingLabels.join("、")}`}</span>
-                <button
-                  type="button"
-                  data-testid={`coverage-add-${gap.objectiveId}`}
-                  aria-expanded={open}
-                  aria-controls={panelId}
-                  className="ml-auto inline-flex min-h-[36px] items-center rounded-sm border border-line px-2 text-xs text-accent transition-colors hover:border-accent"
-                  onClick={() => {
-                    setOpenId(open ? null : gap.objectiveId);
-                  }}
-                >
-                  增加题目
-                </button>
-              </div>
-              {open ? (
-                <ul
-                  id={panelId}
-                  data-testid={panelId}
-                  className="m-0 flex list-none flex-col border-t border-line bg-bg"
-                >
-                  {gap.tiers.map((tier, index) => (
-                    <li key={tier.id} className="px-3">
-                      <Link
-                        href={editorAddItemPath(formId, gap.objectiveId, tier.bloom)}
-                        data-testid={`coverage-tier-${gap.objectiveId}-${tier.bloom}`}
-                        aria-label={`为${gap.objectiveName}补一道「${tier.title}」题`}
-                        className={`flex min-h-[36px] items-center text-sm text-accent underline-offset-2 hover:underline ${
-                          index === 0 ? "" : "border-t border-line"
-                        }`}
-                      >
-                        {tier.title}
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-            </li>
-          );
-        })}
-      </ul>
     </section>
   );
 }

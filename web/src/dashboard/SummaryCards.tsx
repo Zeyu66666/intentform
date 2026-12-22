@@ -1,4 +1,4 @@
-import type { SubmissionRow, CollectionStat, ItemStat } from "@intentform/schema";
+import type { SubmissionRow, CollectionStat, ItemStat, SubmissionsResponse } from "@intentform/schema";
 import {
   needsGrading,
   type DashboardStats,
@@ -8,10 +8,13 @@ import {
   correctRateText,
   rateToBarWidth,
   rateBarWidth,
+  coverageGapsOf,
 } from "./model";
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
 import { MathText } from "../render/Latex";
 import { SectionHeader } from "./DashboardParts";
+import { Link } from "../Link";
+import { editorAddItemPath } from "../router";
 
 /**
  * 关键数字卡。四个数字回答四个问题：交了多少、均分多少、卷面多少、还要批多少。
@@ -277,6 +280,75 @@ export function ItemStatsCard({ stats }: { readonly stats: readonly ItemStat[] }
           </tbody>
         </table>
       </div>
+    </section>
+  );
+}
+
+/** 仅为有缺口的考点展示补题入口。 */
+export function CoverageCard({
+  formId,
+  rows,
+}: {
+  readonly formId: string;
+  readonly rows: SubmissionsResponse["coverageMatrix"]["rows"];
+}): JSX.Element | null {
+  const [openId, setOpenId] = useState<string | null>(null);
+
+  const gaps = coverageGapsOf(rows);
+
+  if (gaps.length === 0) return null;
+
+  return (
+    <section className="rounded-md border border-line bg-surface" data-testid="dash-coverage">
+      <SectionHeader title="还可以考查哪些能力" />
+      <ul className="m-0 flex list-none flex-col divide-y divide-line" data-testid="dash-coverage-gaps">
+        {gaps.map((gap) => {
+          const open = openId === gap.objectiveId;
+          const panelId = `coverage-panel-${gap.objectiveId}`;
+          return (
+            <li key={gap.objectiveId} className="flex flex-col" data-testid={`coverage-gap-${gap.objectiveId}`}>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2">
+                <span className="text-sm font-medium text-ink">{gap.objectiveName}</span>
+                <span className="text-xs text-muted">{`尚未考查：${gap.missingLabels.join("、")}`}</span>
+                <button
+                  type="button"
+                  data-testid={`coverage-add-${gap.objectiveId}`}
+                  aria-expanded={open}
+                  aria-controls={panelId}
+                  className="ml-auto inline-flex min-h-[36px] items-center rounded-sm border border-line px-2 text-xs text-accent transition-colors hover:border-accent"
+                  onClick={() => {
+                    setOpenId(open ? null : gap.objectiveId);
+                  }}
+                >
+                  增加题目
+                </button>
+              </div>
+              {open ? (
+                <ul
+                  id={panelId}
+                  data-testid={panelId}
+                  className="m-0 flex list-none flex-col border-t border-line bg-bg"
+                >
+                  {gap.tiers.map((tier, index) => (
+                    <li key={tier.id} className="px-3">
+                      <Link
+                        href={editorAddItemPath(formId, gap.objectiveId, tier.bloom)}
+                        data-testid={`coverage-tier-${gap.objectiveId}-${tier.bloom}`}
+                        aria-label={`为${gap.objectiveName}补一道「${tier.title}」题`}
+                        className={`flex min-h-[36px] items-center text-sm text-accent underline-offset-2 hover:underline ${
+                          index === 0 ? "" : "border-t border-line"
+                        }`}
+                      >
+                        {tier.title}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
 }
