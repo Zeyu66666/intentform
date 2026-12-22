@@ -183,6 +183,96 @@ describe("persistPreviewFigures（#5 保存草稿自动上传落盘）", () => {
     },
   };
 
+  it.each(["rasterize", "upload", "patch"])("在 %s 后取消不再发下一步请求或报告关联成功", async stop => {
+    let alive = true;
+    const calls: string[] = [];
+    const finish = (name: string) => {
+      calls.push(name);
+      if (stop === name) alive = false;
+    };
+    const result = await persistPreviewFigures({
+      created: CREATED, fields: FIELDS, previewFigures: { q_1: READY },
+      isAlive: () => alive,
+      rasterize: async () => {
+        finish("rasterize");
+        return new File([], "plot.png");
+      },
+      api: {
+        ...API,
+        uploadAsset: async () => {
+          finish("upload");
+          return { ok: true, data: { ok: true, assetId: "asset_one", mime: "image/png", byteLength: 1 } };
+        },
+        patchForm: async () => {
+          finish("patch");
+          return { ok: false, failure: { status: 409, code: "version_conflict", message: "冲突" } };
+        },
+        saveFigureRecipe: async () => {
+          finish("recipe");
+          throw new Error("不得保存配方");
+        },
+      },
+    });
+    const order = ["rasterize", "upload", "patch"];
+    expect(calls).toEqual(order.slice(0, order.indexOf(stop) + 1));
+    expect(result).toEqual({
+      saved: CREATED, notice: null, syncedCandidates: {}, uploadedCount: 0,
+      failedCount: 0, patchedOk: false, versionConflict: false,
+    });
+  });
+
+  it.each(["missing", "failed", "cancelled"])("晚到补图刷新草稿 %s 时不得使用旧版补写", async mode => {
+    let alive = true;
+    let attempts = 0;
+    const result = await syncLateReadyPreviewFigures({
+      saved: CREATED, fields: FIELDS, previewFigures: { q_1: READY, q_2: READY },
+      syncedCandidates: { q_1: READY.candidate }, refreshBeforeSync: true, isAlive: () => alive,
+      api: {
+        ...API,
+        ...(mode === "missing" ? {} : {
+          getForm: async (): Promise<ApiResult<FormDetailResponse>> => {
+            if (mode === "cancelled") alive = false;
+            return { ok: false, failure: { status: 500, code: "internal", message: "读取失败" } };
+          },
+        }),
+        uploadAsset: async () => { attempts++; throw new Error("禁止上传"); },
+        patchForm: async () => { attempts++; throw new Error("禁止保存"); },
+      },
+    });
+    expect(attempts).toBe(0);
+    expect(result.saved).toBe(CREATED);
+    expect(result.attempted).toBe(alive);
+    expect(result.versionConflict).toBe(alive);
+    expect(result.failedItemIds).toEqual(alive ? ["q_2"] : []);
+  });
+
+  it("晚到解析仅补写已完成且有变化的题，取消后不把本次结果标记为已保存", async () => {
+    const updates: PatchFormRequest[] = [];
+    let alive = true;
+    const result = await syncLateUpdatedExplanations({
+      saved: CREATED,
+      fields: FIELDS.map(field => ({ ...field, explanation: "新解析" })),
+      pendingItemIds: ["q_1", "q_2"], syncedExplanations: { q_1: "原解析", q_2: "原解析" },
+      explanationSync: { q_1: { status: "loading" } },
+      isAlive: () => alive,
+      api: {
+        ...API,
+        patchForm: async (_, request) => {
+          updates.push(request);
+          alive = false;
+          return { ok: false, failure: { status: 409, code: "version_conflict", message: "冲突" } };
+        },
+      },
+    });
+    expect(updates).toEqual([{
+      baseVersionId: CREATED.version.id,
+      ops: [{ op: "setExplanation", itemId: "q_2", explanation: "新解析" }],
+    }]);
+    expect(result).toMatchObject({
+      attempted: false, failed: false, versionConflict: false, failedItemIds: [], resolvedItemIds: [],
+    });
+  });
+
   it("保存前重查旧预览图，签名一致也不自动上传与二次项系数矛盾的图", async () => {
     const item: FormItem = {id:"q_1",type:"short",title:"画出 y=-x² 的图像",required:true,score:5,maxLength:200};
     let requests = 0;
