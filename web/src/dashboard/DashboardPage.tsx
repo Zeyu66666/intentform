@@ -16,13 +16,12 @@
  * 再看提交数与平均分，最后才逐题、逐提交地读。设置项排在数据之后，避免和数字抢视线。
  */
 
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormSummary, RosterStatusSummary, SubmissionRow, SubmissionsResponse } from "@intentform/schema";
 import { describeFailure, isUnauthorized } from "../api/failures";
 import { type ApiFailure, createHttpClient } from "../api/http";
 import { createTeacherApi, type TeacherApi } from "../api/teacher";
 import { csvFileName, csvHref } from "./csv";
-import { GradeForm } from "./GradeForm";
 import { DerivedFromCard, MasteryCard } from "./MasteryCard";
 import { RosterCard } from "./RosterCard";
 import {
@@ -30,16 +29,13 @@ import {
   UNPUBLISHED_TEXT,
   formOptionLabel,
   isPublished,
-  needsGrading,
   pickInitialForm,
-  rowScoreText,
   sharePath,
   sortRowsNewestFirst,
   statsOf,
   statusLabel,
   type DashboardStats,
 } from "./model";
-import { formatDateTime } from "../format";
 import { Link } from "../Link";
 import { MathText } from "../render/Latex";
 import { LOGIN_PATH, routeToPath } from "../router";
@@ -47,6 +43,7 @@ import { navigate } from "../useRoute";
 import { PRIMARY_LINK, SECONDARY_LINK, SECONDARY_BUTTON, DANGER_BUTTON, SectionHeader } from "./DashboardParts";
 import { SettingsRow } from "./SettingsRow";
 import { StatsGrid, CollectionCard, ItemStatsCard, CoverageCard } from "./SummaryCards";
+import { type GradingActions, SubmissionRecord } from "./RecordsCard";
 
 const PAGE = "mx-auto w-full max-w-6xl px-2 py-4";
 
@@ -561,21 +558,15 @@ function RecordsCard({
   gradingId,
   onToggleGrading,
   onGraded,
-}: {
-  readonly formId: string;
+}: GradingActions & {
   readonly formPublished: boolean;
   readonly isSurvey: boolean;
   readonly stats: DashboardStats;
   readonly rows: readonly SubmissionRow[];
   readonly rosterStatus?: RosterStatusSummary | undefined;
-  readonly shortItems: SubmissionsResponse["shortItems"];
-  readonly api: TeacherApi;
   readonly gradingId: string | null;
-  readonly onToggleGrading: (submissionId: string) => void;
-  readonly onGraded: (graded: SubmissionRow) => void;
 }): JSX.Element {
   const [redactCsv, setRedactCsv] = useState(false);
-  const gradingRow = gradingId === null ? null : (rows.find((row) => row.submissionId === gradingId) ?? null);
   const hasManualItems = shortItems.length > 0;
   const showRosterCol =
     rosterStatus?.enabled === true || rows.some((row) => row.rosterLabel !== undefined);
@@ -650,86 +641,26 @@ function RecordsCard({
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => {
-                const stamp = stampParts(row.createdAt);
-                return (
-                  <Fragment key={row.submissionId}>
-                    <tr
-                      className="border-b border-line last:border-0 transition-colors hover:bg-bg"
-                      data-testid="dash-row"
-                    >
-                      <td className="whitespace-nowrap px-3 py-2">
-                        <span className="block tabular-nums text-ink">{stamp.date}</span>
-                        {stamp.time === "" ? null : (
-                          <span className="block text-xs tabular-nums text-muted">{stamp.time}</span>
-                        )}
-                      </td>
-                      {showRosterCol ? (
-                        <td className="whitespace-nowrap px-3 py-2 text-ink">
-                          <span>{row.rosterLabel ?? "匿名"}</span>
-                          {row.isLatest === false ? (
-                            <span className="ml-1 rounded-sm border border-line px-1 text-xs text-muted">
-                              已重交，本次不计入统计
-                            </span>
-                          ) : null}
-                        </td>
-                      ) : null}
-                      {isSurvey ? null : (
-                        <>
-                          <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-ink">
-                            {rowScoreText(row)}
-                          </td>
-                          {hasManualItems ? (
-                            <td className="whitespace-nowrap px-3 py-2 text-right">
-                              <button
-                                type="button"
-                                data-testid={`${needsGrading(row) ? "dash-grade" : "dash-regrade"}-${row.submissionId}`}
-                                aria-expanded={gradingId === row.submissionId}
-                                className="min-h-[44px] rounded-sm border border-accent px-3 text-sm text-accent transition-colors hover:bg-accent hover:text-white"
-                                onClick={() => {
-                                  onToggleGrading(row.submissionId);
-                                }}
-                              >
-                                {gradingId === row.submissionId ? "收起批改" : needsGrading(row) ? "批改" : "查看或改分"}
-                              </button>
-                            </td>
-                          ) : null}
-                        </>
-                      )}
-                    </tr>
-                    {gradingId === row.submissionId && gradingRow !== null ? (
-                      <tr className="bg-bg">
-                        <td colSpan={tableColSpan} className="p-2">
-                          {/* 批改面板跟着这一行走：教师点哪行，输入框就在哪行下面，
-                              不再跳到整张表末尾。 */}
-                          <GradeForm
-                            formId={formId}
-                            row={gradingRow}
-                            shortItems={shortItems}
-                            api={api}
-                            onGraded={onGraded}
-                            onClose={() => {
-                              onToggleGrading(gradingRow.submissionId);
-                            }}
-                          />
-                        </td>
-                      </tr>
-                    ) : null}
-                  </Fragment>
-                );
-              })}
+              {rows.map(row => (
+                <SubmissionRecord
+                  key={row.submissionId}
+                  row={row}
+                  showRosterCol={showRosterCol}
+                  isSurvey={isSurvey}
+                  hasManualItems={hasManualItems}
+                  expanded={gradingId === row.submissionId}
+                  tableColSpan={tableColSpan}
+                  formId={formId}
+                  api={api}
+                  shortItems={shortItems}
+                  onToggleGrading={onToggleGrading}
+                  onGraded={onGraded}
+                />
+              ))}
             </tbody>
           </table>
         </div>
       )}
     </section>
   );
-}
-
-/** `YYYY-MM-DD HH:mm` → 日期与时间两行显示；解析失败时原样留在日期行。 */
-function stampParts(iso: string): { readonly date: string; readonly time: string } {
-  const stamp = formatDateTime(iso);
-  const space = stamp.indexOf(" ");
-  if (space < 0) return { date: stamp, time: "" };
-  return { date: stamp.slice(0, space), time: stamp.slice(space + 1) };
 }
