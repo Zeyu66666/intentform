@@ -33,6 +33,8 @@ services:
       # 生产同源部署留空；放在反向代理后时填真实外部地址。
       APP_ORIGIN: ${APP_ORIGIN:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-}
+      ARGON2_MEMORY_KIB: ${ARGON2_MEMORY_KIB:-}
       # 默认 replay：零外部调用、不要 Key，适合先验证部署。
       LLM_MODE: ${LLM_MODE:-replay}
       LLM_REPLAY_SPEED: ${LLM_REPLAY_SPEED:-instant}
@@ -50,6 +52,11 @@ services:
       RATE_SUGGEST_PER_MIN: ${RATE_SUGGEST_PER_MIN:-}
       LLM_GENERATION_CALL_LIMIT: ${LLM_GENERATION_CALL_LIMIT:-}
       LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-}
+      LLM_COST_MODE: ${LLM_COST_MODE:-}
+      LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-}
+      LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-}
+      LLM_IDLE_TIMEOUT_MS: ${LLM_IDLE_TIMEOUT_MS:-}
+      LLM_SEED: ${LLM_SEED:-}
     volumes:
       # 唯一需要持久化的东西：SQLite 库（含题目配图的 BLOB）。
       - intentform-data:/app/data

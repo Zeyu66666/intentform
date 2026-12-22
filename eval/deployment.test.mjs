@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 import { it, expect } from "vitest";
+import { resolveLlmRuntimeConfig } from "@intentform/llm";
+import { readServerEnv } from "../server/src/env.ts";
 
 it("构建阶段包含 workspace 和根 TypeScript 配置", () => {
   const dockerfile = readFileSync("Dockerfile", "utf8");
@@ -14,4 +16,25 @@ it("Compose 显式传入首次登录、限流与出题额度", () => {
     "RATE_GENERATE_PER_MIN", "RATE_SUGGEST_PER_MIN", "LLM_GENERATION_CALL_LIMIT", "LLM_MAX_TOKENS"]) {
     expect(compose).toContain(name + ": ${" + name + ":-}");
   }
+});
+
+it("按 Compose 同名环境映射传入的出题成本、时长和限流参数能被服务实际读取", () => {
+  const compose = readFileSync("compose.yaml","utf8");
+  const selected = {
+    RATE_SUBMIT_PER_MIN: "90", RATE_SUGGEST_PER_MIN: "14", RATE_GENERATE_PER_MIN: "15",
+    LLM_GENERATION_CALL_LIMIT: "1", LLM_MAX_TOKENS: "4096", LLM_COST_MODE: "quick",
+    LLM_REASONING_EFFORT: "low", LLM_SEED: "7", LLM_TIMEOUT_MS: "140000",
+    LLM_IDLE_TIMEOUT_MS: "70000", SESSION_TTL_HOURS: "8", ARGON2_MEMORY_KIB: "32768",
+  };
+  const entries = [...compose.matchAll(/^      ([A-Z0-9_]+): \$\{([A-Z0-9_]+):-\}\r?$/gm)];
+  const env = Object.fromEntries(entries.filter(m => Object.hasOwn(selected,m[2])).map(m=>[m[1],selected[m[2]]]));
+  expect(env).toEqual(selected);
+  expect(readServerEnv(env)).toMatchObject({
+    rateSubmitPerMin: 90, rateSuggestPerMin: 14, rateGeneratePerMin: 15,
+    sessionTtlHours: 8, argon2MemoryKib: 32768,
+  });
+  expect(resolveLlmRuntimeConfig("mock",env)).toMatchObject({
+    generationCallLimit: 1, maxTokens: 4096, costMode: "quick", reasoningEffort: "low",
+    timeoutMs: 140000, idleTimeoutMs: 70000, seed: 7,
+  });
 });
