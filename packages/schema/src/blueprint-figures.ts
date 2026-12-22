@@ -6,6 +6,16 @@
 
 /* --------------------------- 蓝图与单题可配图判定（#5） --------------------------- */
 
+import type { BlueprintFigurePlanItem, FormBlueprint } from "./blueprint.ts";
+
+/* --------------------------- 蓝图与单题可配图判定（#5） --------------------------- */
+
+/* --------------------------- 蓝图与单题可配图判定（#5） --------------------------- */
+
+/* --------------------------- 蓝图与单题可配图判定（#5） --------------------------- */
+
+/* --------------------------- 蓝图与单题可配图判定（#5） --------------------------- */
+
 export interface BlueprintFigureEligibilityItem {
   readonly knowledgePoint: string;
   readonly name: string;
@@ -285,4 +295,52 @@ export function assessTextFigureEligibility(text: string): TextAssessment {
     eligible: false,
     reason: "通常只需文字或算式",
   };
+}
+
+/**
+ * 评估蓝图中各知识点是否适合生成后自动配图（#5）。
+ *
+ * 纯函数，前后端共用：
+ * - 问卷类（`kind === "survey"`）一律不推荐也不启用自动配图。
+ * - 若蓝图已有 `figurePlan` 覆盖项，则保留教师的 `enabled` 开关状态。
+ */
+export function assessBlueprintFigureEligibility(
+  blueprint: FormBlueprint,
+): BlueprintFigureEligibility {
+  const planByKp = new Map<string, BlueprintFigurePlanItem>();
+  for (const entry of blueprint.figurePlan ?? []) {
+    planByKp.set(entry.knowledgePoint, entry);
+  }
+
+  const items: BlueprintFigureEligibilityItem[] = blueprint.knowledgePoints.map((kp) => {
+    if (blueprint.kind === "survey") {
+      return {
+        knowledgePoint: kp.id,
+        name: kp.name,
+        recommended: false,
+        enabled: false,
+        reason: "问卷类表单无需自动学科配图",
+      };
+    }
+    const textResult = assessTextFigureEligibility(kp.name);
+    const override = planByKp.get(kp.id);
+    const recommended = textResult.eligible;
+    const enabled = override === undefined ? recommended : override.enabled;
+    const templateHint = override?.templateHint ?? textResult.templateHint;
+    // 旧计划可能保存着模型给出的编号或过期说明。重新按当前考点解释建议。
+    const reason = recommended === enabled ? textResult.reason :
+      enabled ? "生成题目后，将尝试为这个考点配图" : "这个考点的题目不会自动配图";
+    return {
+      knowledgePoint: kp.id,
+      name: kp.name,
+      recommended,
+      enabled,
+      ...(templateHint === undefined ? {} : { templateHint }),
+      reason,
+    };
+  });
+
+  const eligibleCount = items.filter((item) => item.recommended).length;
+  const enabledCount = items.filter((item) => item.enabled).length;
+  return { items, eligibleCount, enabledCount };
 }
