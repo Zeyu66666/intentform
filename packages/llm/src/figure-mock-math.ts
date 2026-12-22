@@ -5,6 +5,8 @@ import {
   type M04FigureSpec,
   m03FigureSpecSchema,
   type M03FigureSpec,
+  m05FigureSpecSchema,
+  type M05FigureSpec,
 } from "@intentform/schema";
 import type { ReadyFigurePlanResult } from "./figure-contract.ts";
 import { readyMockFigure, roundTo, clamp, normalizeMathText, parseLeadingCoeff } from "./figure-mock-utils.ts";
@@ -203,4 +205,114 @@ export function buildMockM03(text: string): ReadyFigurePlanResult {
   });
 
   return readyMockFigure(spec, `指数函数 ${expLabel} 的图像`);
+}
+
+export function buildMockM05(text: string): ReadyFigurePlanResult {
+  const normalized = text.replace(/[−－–]/gu, "-").replace(/＋/gu, "+").replace(/＝/gu, "=").replace(/²/gu, "^2");
+
+  const isHyperbola =
+    /双曲线/u.test(text) ||
+    /x\s*\^\s*2\s*\/\s*\d+(?:\.\d+)?\s*-\s*y\s*\^\s*2/iu.test(normalized) ||
+    /y\s*\^\s*2\s*\/\s*\d+(?:\.\d+)?\s*-\s*x\s*\^\s*2/iu.test(normalized);
+  const isParabola =
+    !isHyperbola &&
+    (/抛物线|准线/u.test(text) ||
+      /y\s*\^\s*2\s*=\s*[+-]?\s*\d*(?:\.\d+)?\s*x(?![\s*^])/iu.test(normalized) ||
+      /x\s*\^\s*2\s*=\s*[+-]?\s*\d*(?:\.\d+)?\s*y(?![\s*^])/iu.test(normalized));
+
+  if (isParabola) {
+    const vertMatch = /x\s*\^\s*2\s*=\s*[+-]?\s*(\d+(?:\.\d+)?)\s*y/iu.exec(normalized);
+    const horizMatch = /y\s*\^\s*2\s*=\s*[+-]?\s*(\d+(?:\.\d+)?)\s*x/iu.exec(normalized);
+    const orientation: "horizontal" | "vertical" =
+      vertMatch !== null || /焦点在\s*y\s*轴|开口向[上下]/iu.test(text) ? "vertical" : "horizontal";
+    const twoP = Number(vertMatch?.[1] ?? horizMatch?.[1] ?? "4");
+    const pMatch = /\bp\s*=\s*(\d+(?:\.\d+)?)/iu.exec(normalized);
+    const rawP = pMatch?.[1] !== undefined ? Number(pMatch[1]) : twoP / 2;
+    const p = clamp(Number.isFinite(rawP) && rawP > 0 ? roundTo(rawP, 2) : 2, 0.5, 8);
+
+    const spec: M05FigureSpec = m05FigureSpecSchema.parse({
+      templateId: "M05",
+      conicType: "parabola",
+      orientation,
+      a: clamp(p, 0.5, 10),
+      p,
+      showFoci: /焦点/u.test(text),
+      showDirectrix: /准线/u.test(text),
+      showVertices: /顶点/u.test(text),
+    });
+
+    return readyMockFigure(
+      spec,
+      `圆锥曲线抛物线（${orientation === "horizontal" ? "焦点在 x 轴" : "焦点在 y 轴"}，p=${String(p)}）`,
+    );
+  }
+
+  if (isHyperbola) {
+    const yFirst = /y\s*\^\s*2\s*\/\s*(\d+(?:\.\d+)?)\s*-\s*x\s*\^\s*2\s*\/\s*(\d+(?:\.\d+)?)/iu.exec(
+      normalized,
+    );
+    const xFirst = /x\s*\^\s*2\s*\/\s*(\d+(?:\.\d+)?)\s*-\s*y\s*\^\s*2\s*\/\s*(\d+(?:\.\d+)?)/iu.exec(
+      normalized,
+    );
+    let orientation: "horizontal" | "vertical" =
+      yFirst !== null || /焦点在\s*y\s*轴/iu.test(text) ? "vertical" : "horizontal";
+    let a = 3;
+    let b = 2;
+    if (yFirst !== null) {
+      orientation = "vertical";
+      a = clamp(roundTo(Math.sqrt(Number(yFirst[1])), 2), 0.5, 10);
+      b = clamp(roundTo(Math.sqrt(Number(yFirst[2])), 2), 0.5, 10);
+    } else if (xFirst !== null) {
+      orientation = "horizontal";
+      a = clamp(roundTo(Math.sqrt(Number(xFirst[1])), 2), 0.5, 10);
+      b = clamp(roundTo(Math.sqrt(Number(xFirst[2])), 2), 0.5, 10);
+    }
+
+    const spec: M05FigureSpec = m05FigureSpecSchema.parse({
+      templateId: "M05",
+      conicType: "hyperbola",
+      orientation,
+      a,
+      b,
+      showFoci: /焦点/u.test(text),
+      showAsymptotes: /渐近线/u.test(text),
+      showVertices: /顶点/u.test(text),
+    });
+
+    return readyMockFigure(spec, `双曲线标准图像（a=${String(a)}, b=${String(b)}）`);
+  }
+
+  // 椭圆
+  const ellipseMatch =
+    /x\s*\^\s*2\s*\/\s*(\d+(?:\.\d+)?)\s*\+\s*y\s*\^\s*2\s*\/\s*(\d+(?:\.\d+)?)/iu.exec(normalized);
+  let orientation: "horizontal" | "vertical" = /焦点在\s*y\s*轴/iu.test(text) ? "vertical" : "horizontal";
+  let a = 4;
+  let b = 3;
+  if (ellipseMatch !== null) {
+    const rx = Math.sqrt(Number(ellipseMatch[1]));
+    const ry = Math.sqrt(Number(ellipseMatch[2]));
+    if (Number.isFinite(rx) && Number.isFinite(ry) && rx > 0 && ry > 0) {
+      if (ry > rx) {
+        orientation = "vertical";
+        a = clamp(roundTo(ry, 2), 0.5, 10);
+        b = clamp(roundTo(rx, 2), 0.5, 10);
+      } else {
+        orientation = "horizontal";
+        a = clamp(roundTo(rx, 2), 0.5, 10);
+        b = clamp(roundTo(ry, 2), 0.5, 10);
+      }
+    }
+  }
+
+  const spec: M05FigureSpec = m05FigureSpecSchema.parse({
+    templateId: "M05",
+    conicType: "ellipse",
+    orientation,
+    a,
+    b,
+    showFoci: /焦点/u.test(text),
+    showVertices: /顶点/u.test(text),
+  });
+
+  return readyMockFigure(spec, `椭圆标准图像（a=${String(a)}, b=${String(b)}）`);
 }
