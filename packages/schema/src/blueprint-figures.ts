@@ -2,6 +2,10 @@
 
 /* --------------------------- 蓝图与单题可配图判定（#5） --------------------------- */
 
+/* --------------------------- 蓝图与单题可配图判定（#5） --------------------------- */
+
+/* --------------------------- 蓝图与单题可配图判定（#5） --------------------------- */
+
 export interface BlueprintFigureEligibilityItem {
   readonly knowledgePoint: string;
   readonly name: string;
@@ -191,3 +195,94 @@ export const POSITIVE_FIGURE_RULES: readonly FigureRule[] = [
     reason: "函数图像题适合自动生成坐标系曲线图",
   },
 ];
+
+/** 纯代数/求值/集合/逻辑/文字计算题负向意图规则（无显式作图指令时优先排除，避免关键词误触发）。 */
+const NEGATIVE_NON_VISUAL_RULES: readonly { readonly pattern: RegExp; readonly reason: string }[] = [
+  {
+    pattern:
+      /(?:求|计算|则|那么)\s*\$?[fghFGH]\s*\([^)]*\)\s*(?:\$?\s*(?:=|等于|的值)|\$?(?=$|[。，,；;！？?\s]))|求.{0,8}函数值/u,
+    reason: "纯函数代入求值题，无需自动配图",
+  },
+  {
+    pattern:
+      /集合|元素个数|真子集|子集|交集|并集|补集|充要条件|充分条件|必要条件|全称量词|存在量词|命题的否定/u,
+    reason: "集合与常用逻辑题，无需自动配图",
+  },
+  { pattern: /复数|虚数|共轭复数/u, reason: "纯代数计算（复数），无需自动配图" },
+  {
+    pattern: /二项式|二项展开|排列组合|古典概型|条件概率|二项分布|正态分布|独立性检验/u,
+    reason: "纯代数/概率计算，无需自动配图",
+  },
+  {
+    pattern: /数列|等差|等比|通项公式|前\s*\$?n\$?\s*项和|递推数列|错位相减|裂项相消/u,
+    reason: "纯数列代数计算，无需自动配图",
+  },
+  {
+    pattern: /分段函数/u,
+    reason: "纯分段函数求值，无需自动配图",
+  },
+  {
+    pattern:
+      /定义域|值域|因式分解|解方程|解不等式|不等式的解集|基本不等式|对数运算|指数运算|幂运算|恒等变换|化简求值|矩阵|行列式/u,
+    reason: "这类题通常可以直接列式求解",
+  },
+];
+
+interface TextAssessment {
+  readonly eligible: boolean;
+  readonly explicitCue?: boolean;
+  readonly negativeReason?: string;
+  readonly templateHint?: string;
+  readonly reason: string;
+}
+
+function matchPositiveFigureRule(text: string): FigureRule | undefined {
+  for (const rule of POSITIVE_FIGURE_RULES) {
+    if (rule.pattern.test(text)) return rule;
+  }
+  return undefined;
+}
+
+export function assessTextFigureEligibility(text: string): TextAssessment {
+  const normalized = text.trim();
+  if (normalized.length === 0) {
+    return { eligible: false, reason: "内容为空，无需自动配图" };
+  }
+
+  // (1) 显式作图/看图/图像/光路/电路/受力分析指令最优先
+  if (EXPLICIT_FIGURE_CUE_PATTERN.test(normalized)) {
+    const matched = matchPositiveFigureRule(normalized);
+    return {
+      eligible: true,
+      explicitCue: true,
+      ...(matched?.templateHint === undefined ? {} : { templateHint: matched.templateHint }),
+      reason: matched?.reason ?? "题目要求看图或作图",
+    };
+  }
+
+  // (2) 无显式作图指令时，先按题干任务意图排除纯求值、集合运算、纯方程不等式与代数计算
+  for (const rule of NEGATIVE_NON_VISUAL_RULES) {
+    if (rule.pattern.test(normalized)) {
+      return {
+        eligible: false,
+        negativeReason: rule.reason,
+        reason: rule.reason,
+      };
+    }
+  }
+
+  // (3) 最后匹配强几何/物理/化学图形场景
+  const positive = matchPositiveFigureRule(normalized);
+  if (positive !== undefined) {
+    return {
+      eligible: true,
+      ...(positive.templateHint === undefined ? {} : { templateHint: positive.templateHint }),
+      reason: positive.reason,
+    };
+  }
+
+  return {
+    eligible: false,
+    reason: "通常只需文字或算式",
+  };
+}
