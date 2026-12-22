@@ -21,18 +21,7 @@ import {
   type FigureValidationResult,
   repeatedFigureLabel,
 } from "./figure-validation.ts";
-import { FIGURE_CUSTOM_TEMPLATE_ID, FIGURE_SUBJECTS } from "./figure-templates.ts";
-import {
-  CUSTOM_COMPONENT_PARTS,
-  customCoordSchema,
-  customPointTupleSchema,
-  customPointPrimitiveSchema,
-  customSegmentPrimitiveSchema,
-  customPolylinePrimitiveSchema,
-  customCirclePrimitiveSchema,
-  customArcPrimitiveSchema,
-  customCurvePrimitiveSchema,
-} from "./figure-custom.ts";
+import { type CustomPrimitive, customFigureSpecSchema, type CustomFigureSpec } from "./figure-custom.ts";
 
 /* ----------------------------------- 图例条目与图内标注 ----------------------------------- */
 
@@ -596,73 +585,6 @@ export const c07FigureSpecSchema = z.object({
   containerLabel: z.string().trim().min(1).max(16).optional(),
 });
 
-export const customRectPrimitiveSchema = z.object({
-  kind: z.literal("rect"),
-  x: customCoordSchema,
-  y: customCoordSchema,
-  width: z.number().finite().min(0.2).max(100),
-  height: z.number().finite().min(0.2).max(60),
-  rotateDeg: z.number().finite().min(-180).max(180).optional(),
-  fill: z.enum(["none", "light", "hatch"]).optional(),
-  dashed: z.boolean().optional(),
-  label: z.string().trim().min(1).max(16).optional(),
-});
-
-export const customAngleMarkPrimitiveSchema = z.object({
-  kind: z.literal("angle_mark"),
-  vertex: customPointTupleSchema,
-  arm1: customPointTupleSchema,
-  arm2: customPointTupleSchema,
-  rightAngle: z.boolean().optional(),
-  label: z.string().trim().min(1).max(12).optional(),
-});
-
-export const customComponentPrimitiveSchema = z.object({
-  kind: z.literal("component"),
-  part: z.enum(CUSTOM_COMPONENT_PARTS),
-  x: customCoordSchema,
-  y: customCoordSchema,
-  scale: z.number().finite().min(0.4).max(2.5).optional(),
-  rotateDeg: z.number().finite().min(-180).max(180).optional(),
-  label: z.string().trim().min(1).max(16).optional(),
-});
-
-export const customNotePrimitiveSchema = z.object({
-  kind: z.literal("note"),
-  x: customCoordSchema,
-  y: customCoordSchema,
-  text: z.string().trim().min(1).max(36),
-  align: z.enum(["start", "middle", "end"]).optional(),
-});
-
-export const customPrimitiveSchema = z.discriminatedUnion("kind", [
-  customPointPrimitiveSchema,
-  customSegmentPrimitiveSchema,
-  customPolylinePrimitiveSchema,
-  customCirclePrimitiveSchema,
-  customArcPrimitiveSchema,
-  customCurvePrimitiveSchema,
-  customRectPrimitiveSchema,
-  customAngleMarkPrimitiveSchema,
-  customComponentPrimitiveSchema,
-  customNotePrimitiveSchema,
-]);
-
-export type CustomPrimitive = z.infer<typeof customPrimitiveSchema>;
-
-/** CUSTOM：受约束长尾组合图（覆盖 24 类标准模板之外的数理化复合图示）。 */
-export const customFigureSpecSchema = z.object({
-  templateId: z.literal(FIGURE_CUSTOM_TEMPLATE_ID),
-  subject: z.enum(FIGURE_SUBJECTS),
-  title: z.string().trim().min(1).max(32).optional(),
-  coordinateSystem: z.enum(["canvas", "cartesian"]),
-  xMin: z.number().finite().min(-100).max(100).optional(),
-  xMax: z.number().finite().min(-100).max(100).optional(),
-  yMin: z.number().finite().min(-100).max(100).optional(),
-  yMax: z.number().finite().min(-100).max(100).optional(),
-  primitives: z.array(customPrimitiveSchema).min(1).max(40),
-});
-
 /* --------------------------------- 24 类 + CUSTOM 联合 Schema --------------------------------- */
 
 export const figureSpecSchema = z.discriminatedUnion("templateId", [
@@ -729,7 +651,6 @@ export type C04FigureSpec = z.infer<typeof c04FigureSpecSchema>;
 export type C05FigureSpec = z.infer<typeof c05FigureSpecSchema>;
 export type C06FigureSpec = z.infer<typeof c06FigureSpecSchema>;
 export type C07FigureSpec = z.infer<typeof c07FigureSpecSchema>;
-export type CustomFigureSpec = z.infer<typeof customFigureSpecSchema>;
 export type FigureSpec = z.infer<typeof figureSpecSchema>;
 
 /** 覆盖求顶点及其坐标题的默认展示，避免渲染器标记或模型文案给出答案。 */
@@ -1745,4 +1666,15 @@ export {
   customCirclePrimitiveSchema,
   customArcPrimitiveSchema,
   customCurvePrimitiveSchema,
+} from "./figure-custom.ts";
+
+export {
+  customRectPrimitiveSchema,
+  customAngleMarkPrimitiveSchema,
+  customComponentPrimitiveSchema,
+  customNotePrimitiveSchema,
+  customPrimitiveSchema,
+  type CustomPrimitive,
+  customFigureSpecSchema,
+  type CustomFigureSpec,
 } from "./figure-custom.ts";

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { FIGURE_CUSTOM_TEMPLATE_ID, FIGURE_SUBJECTS } from "./figure-templates.ts";
 
 /* --------------------------------- 受约束长尾组合图 CUSTOM（P51） --------------------------------- */
 
@@ -92,3 +93,71 @@ export const customCurvePrimitiveSchema = z.object({
   dashed: z.boolean().optional(),
   label: z.string().trim().min(1).max(20).optional(),
 });
+
+export const customRectPrimitiveSchema = z.object({
+  kind: z.literal("rect"),
+  x: customCoordSchema,
+  y: customCoordSchema,
+  width: z.number().finite().min(0.2).max(100),
+  height: z.number().finite().min(0.2).max(60),
+  rotateDeg: z.number().finite().min(-180).max(180).optional(),
+  fill: z.enum(["none", "light", "hatch"]).optional(),
+  dashed: z.boolean().optional(),
+  label: z.string().trim().min(1).max(16).optional(),
+});
+
+export const customAngleMarkPrimitiveSchema = z.object({
+  kind: z.literal("angle_mark"),
+  vertex: customPointTupleSchema,
+  arm1: customPointTupleSchema,
+  arm2: customPointTupleSchema,
+  rightAngle: z.boolean().optional(),
+  label: z.string().trim().min(1).max(12).optional(),
+});
+
+export const customComponentPrimitiveSchema = z.object({
+  kind: z.literal("component"),
+  part: z.enum(CUSTOM_COMPONENT_PARTS),
+  x: customCoordSchema,
+  y: customCoordSchema,
+  scale: z.number().finite().min(0.4).max(2.5).optional(),
+  rotateDeg: z.number().finite().min(-180).max(180).optional(),
+  label: z.string().trim().min(1).max(16).optional(),
+});
+
+export const customNotePrimitiveSchema = z.object({
+  kind: z.literal("note"),
+  x: customCoordSchema,
+  y: customCoordSchema,
+  text: z.string().trim().min(1).max(36),
+  align: z.enum(["start", "middle", "end"]).optional(),
+});
+
+export const customPrimitiveSchema = z.discriminatedUnion("kind", [
+  customPointPrimitiveSchema,
+  customSegmentPrimitiveSchema,
+  customPolylinePrimitiveSchema,
+  customCirclePrimitiveSchema,
+  customArcPrimitiveSchema,
+  customCurvePrimitiveSchema,
+  customRectPrimitiveSchema,
+  customAngleMarkPrimitiveSchema,
+  customComponentPrimitiveSchema,
+  customNotePrimitiveSchema,
+]);
+
+export type CustomPrimitive = z.infer<typeof customPrimitiveSchema>;
+
+/** CUSTOM：受约束长尾组合图（覆盖 24 类标准模板之外的数理化复合图示）。 */
+export const customFigureSpecSchema = z.object({
+  templateId: z.literal(FIGURE_CUSTOM_TEMPLATE_ID),
+  subject: z.enum(FIGURE_SUBJECTS),
+  title: z.string().trim().min(1).max(32).optional(),
+  coordinateSystem: z.enum(["canvas", "cartesian"]),
+  xMin: z.number().finite().min(-100).max(100).optional(),
+  xMax: z.number().finite().min(-100).max(100).optional(),
+  yMin: z.number().finite().min(-100).max(100).optional(),
+  yMax: z.number().finite().min(-100).max(100).optional(),
+  primitives: z.array(customPrimitiveSchema).min(1).max(40),
+});
+export type CustomFigureSpec = z.infer<typeof customFigureSpecSchema>;
