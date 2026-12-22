@@ -14,7 +14,7 @@ export function refractionAngle(
 }
 
 export function validatePhysicsFigure(
-  spec: Readonly<Extract<FigureSpec, { templateId: "P01" | "P02" | "P03" | "P04" }>>,
+  spec: Readonly<Extract<FigureSpec, { templateId: "P01" | "P02" | "P03" | "P04" | "P05" | "P06" | "P07" | "P08" | "P09" }>>,
   errors: FigureValidationError[],
 ): void {
   switch (spec.templateId) {
@@ -114,6 +114,99 @@ export function validatePhysicsFigure(
             message: "杠杆模板必须提供正的右侧力臂长度 rightArm",
             repair: "补充区间 [0.5, 10] 内的 leftArm 与 rightArm",
           });
+        }
+      }
+      break;
+    }
+
+    case "P05": {
+      if (
+        spec.lensType === "convex" &&
+        spec.showImage !== false &&
+        Math.abs(spec.objectDistance - spec.focalLength) < 0.05
+      ) {
+        errors.push({
+          code: "E_FIG_OPTICS_AT_FOCUS",
+          path: "objectDistance",
+          message: `凸透镜物距 u=${String(spec.objectDistance)} 位于焦点 f=${String(spec.focalLength)} 处，不形成有限实/虚像`,
+          repair: "调整 objectDistance 避开焦距 f（|u - f| >= 0.05），或显式设置 showImage: false 以展示一倍焦距平行光",
+        });
+      }
+      break;
+    }
+
+    case "P06": {
+      if (!spec.incidentOnly && spec.phenomenon === "refraction" && refractionAngle(spec) === undefined) {
+        errors.push({
+          code: "E_FIG_TOTAL_INTERNAL_REFLECTION",
+          path: "incidentAngleDeg",
+          message: `入射角 ${String(spec.incidentAngleDeg)}° 在 n1=${String(spec.n1)} -> n2=${String(spec.n2)} 条件下已发生全反射，不存在折射光线`,
+          repair: "保持入射角和两侧折射率不变，改用 phenomenon=both 表示全反射。若题目明确要求折射光线则请教师核对条件",
+        });
+      }
+      break;
+    }
+
+    case "P07": {
+      for (let index = 1; index < spec.points.length; index += 1) {
+        const prev = spec.points[index - 1];
+        const cur = spec.points[index];
+        if (prev !== undefined && cur !== undefined && cur[0] <= prev[0]) {
+          errors.push({
+            code: "E_FIG_MOTION_TIME_ORDER",
+            path: `points[${String(index)}][0]`,
+            message: `时刻点 t[${String(index)}]=${String(cur[0])} 未严格大于前一点 t[${String(index - 1)}]=${String(prev[0])}`,
+            repair: "按时间严格递增顺序排列 points，确保每一点的横坐标 t 严格大于前一点",
+          });
+        }
+      }
+      break;
+    }
+
+    case "P08": {
+      if (spec.source === "straight_wire" && spec.currentDir === undefined) {
+        errors.push({
+          code: "E_FIG_MAGNETIC_PARAMS",
+          path: "currentDir",
+          message: "通电直导线（straight_wire）必须指定电流方向 currentDir",
+          repair: "补充 currentDir（up / down / into / out 之一）",
+        });
+      }
+      break;
+    }
+
+    case "P09": {
+      if (spec.forces !== undefined) {
+        const seenForces = new Set<string>();
+        for (let index = 0; index < spec.forces.length; index += 1) {
+          const force = spec.forces[index];
+          if (force === undefined) continue;
+          if (seenForces.has(force)) {
+            errors.push({
+              code: "E_FIG_FLUID_DUPLICATE",
+              path: `forces[${String(index)}]`,
+              message: `浮力/受力项 "${force}" 重复`,
+              repair: "移除 forces 中重复的力符号（G / F_buoy / N / T 各最多出现一次）",
+            });
+          } else {
+            seenForces.add(force);
+          }
+        }
+      }
+
+      if (spec.depthMarkers !== undefined) {
+        const seenMarkers = new Set<string>();
+        for (let index = 0; index < spec.depthMarkers.length; index += 1) {
+          const marker = spec.depthMarkers[index];
+          if (marker === undefined) continue;
+          if (repeatedFigureLabel(seenMarkers, marker.label)) {
+            errors.push({
+              code: "E_FIG_FLUID_DUPLICATE",
+              path: `depthMarkers[${String(index)}].label`,
+              message: `深度标尺标签 "${marker.label}" 重复`,
+              repair: "为每个深度标尺指定互不重复的标签（例如 A、B 或 h1、h2）",
+            });
+          }
         }
       }
       break;
