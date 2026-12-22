@@ -18,7 +18,6 @@
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type {
-  CollectionStat,
   FormSummary,
   ItemStat,
   RosterStatusSummary,
@@ -35,8 +34,6 @@ import { RosterCard } from "./RosterCard";
 import {
   EMPTY_SUBMISSIONS_TEXT,
   UNPUBLISHED_TEXT,
-  collectionRateBarWidth,
-  collectionRateText,
   correctRateText,
   coverageGapsOf,
   ratePercentText,
@@ -60,7 +57,7 @@ import { LOGIN_PATH, editorAddItemPath, routeToPath } from "../router";
 import { navigate } from "../useRoute";
 import { PRIMARY_LINK, SECONDARY_LINK, SECONDARY_BUTTON, DANGER_BUTTON, SectionHeader } from "./DashboardParts";
 import { SettingsRow } from "./SettingsRow";
-import { StatsGrid } from "./SummaryCards";
+import { StatsGrid, CollectionCard } from "./SummaryCards";
 
 const PAGE = "mx-auto w-full max-w-6xl px-2 py-4";
 
@@ -559,91 +556,6 @@ function SubmissionsSection({
         <CoverageCard formId={form.id} rows={state.data.coverageMatrix.rows} />
       )}
     </div>
-  );
-}
-
-/** 问卷回收：逐字段填写率 + 选项分布（A-09）。 */
-function CollectionCard({ stats }: { readonly stats: readonly CollectionStat[] }): JSX.Element {
-  return (
-    <section className="rounded-md border border-line bg-surface" data-testid="dash-collection-stats">
-      <SectionHeader title="回收情况" />
-      {stats.length === 0 ? (
-        <p className="m-0 px-3 py-3 text-sm text-muted">这份问卷还没有需要填写的问题</p>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-sm">
-            <caption className="sr-only">问卷回收情况</caption>
-            <thead>
-              <tr className="border-b border-line bg-bg text-left text-xs text-muted">
-                <th scope="col" className="px-3 py-2 font-medium">
-                  问题
-                </th>
-                <th scope="col" className="px-3 py-2 text-right font-medium">
-                  已填写
-                </th>
-                <th scope="col" className="px-3 py-2 font-medium">
-                  填写率
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {stats.map((stat) => (
-                <Fragment key={stat.itemId}>
-                  <tr
-                    className="border-b border-line last:border-0 transition-colors hover:bg-bg"
-                    data-testid="dash-collection-stat"
-                  >
-                    <td className="px-3 py-2 text-ink">
-                      <MathText text={stat.title} />
-                    </td>
-                    <td className="px-3 py-2 text-right tabular-nums text-ink">
-                      {`${String(stat.answered)}/${String(stat.total)}`}
-                    </td>
-                    <td className="px-3 py-2">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`w-12 text-right tabular-nums ${stat.rate === null ? "text-muted" : "text-ink"}`}
-                        >
-                          {collectionRateText(stat)}
-                        </span>
-                        {stat.rate === null ? null : (
-                          <span aria-hidden="true" className="h-2 w-16 overflow-hidden rounded-sm bg-line">
-                            <span
-                              className="block h-full bg-accent"
-                              style={{ width: `${String(collectionRateBarWidth(stat))}%` }}
-                            />
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                  {stat.options === undefined ? null : (
-                    <tr className="border-b border-line last:border-0">
-                      <td colSpan={3} className="px-3 pb-2">
-                        {/* 各选项分布（A-09）：分母与上一行一致；多选的占比之和可能超过 100%。 */}
-                        <ul className="m-0 flex list-none flex-wrap gap-1 p-0 text-xs">
-                          {stat.options.map((option) => (
-                            <li
-                              key={option.optionId}
-                              data-testid="dash-collection-option"
-                              className="flex items-center gap-1 rounded-sm bg-bg px-2 py-1"
-                            >
-                              <span className="text-muted">{option.label}</span>
-                              <span className="tabular-nums text-ink">{String(option.count)}</span>
-                              <span className="text-muted">{`（${ratePercentText(option.rate)}）`}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </td>
-                    </tr>
-                  )}
-                </Fragment>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
   );
 }
 
