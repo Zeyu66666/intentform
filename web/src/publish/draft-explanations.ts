@@ -1,4 +1,4 @@
-import type { CreateFormResponse, FormItem } from "@intentform/schema";
+import type { CreateFormResponse, FormItem, PatchOp } from "@intentform/schema";
 import {
   answerSignatureOfItem,
   isRewriteSnapshotEqual,
@@ -26,14 +26,14 @@ export interface SyncLateExplanationsResult {
   readonly versionConflict: boolean;
 }
 
-export interface ExplanationTarget {
+interface ExplanationTarget {
   readonly itemId: string;
   readonly field: FormItem;
   readonly explanation: string;
   readonly baseline: RewriteItemSnapshot | undefined;
 }
 
-export function matchesSavedExplanation(
+function matchesSavedExplanation(
   target: ExplanationTarget,
   remoteField: FormItem,
   syncedExplanations: Readonly<Record<string, string>>,
@@ -86,7 +86,7 @@ export function pendingExplanations({
   return { targets, invalidatedLocalIds };
 }
 
-export function explanationPatchResult({
+function explanationPatchResult({
   patched, effectiveSaved, syncedExplanations, validTargets, invalidatedLocalIds,
   skippedRemoteIds, pendingItemIds, explanationSync,
 }: {
@@ -150,4 +150,128 @@ export function explanationPatchResult({
     failed: false,
     versionConflict: false,
   };
+}
+
+/**
+ * 解析重写超过等待超时才返回时的自动补写（#3）：
+ * 使用最新 `saved.version.id` 乐观锁执行 `patchForm(setExplanation)`，遇到 `409 version_conflict`
+ * 时支持刷新版本并核对目标题目的答案与题干一致后再落盘，绝不将旧解析永久留在草稿中。
+ */
+export async function syncLateUpdatedExplanations(options: {
+  readonly saved: CreateFormResponse;
+  readonly fields: readonly FormItem[];
+  readonly pendingItemIds: readonly string[];
+  readonly syncedExplanations: Readonly<Record<string, string>>;
+  /** 创建草稿时各题的完整内容快照（题干/选项/答案/原解析）；本地任一内容变化即作废该待补写项。 */
+  readonly syncedItemSnapshots?: DraftExplanationSnapshots;
+  readonly explanationSync?: Readonly<Record<string, ExplanationSyncStatus>>;
+  readonly skipExplanations?: ReadonlyMap<string, string>;
+  readonly refreshBeforeSync?: boolean;
+  readonly api: SaveDraftApi;
+  readonly isAlive?: () => boolean;
+}): Promise<SyncLateExplanationsResult> {
+  const {
+    saved,
+    pendingItemIds,
+    syncedExplanations,
+    explanationSync,
+    api,
+  } = options;
+  const alive = options.isAlive ?? (() => true);
+  const idle = (current = saved): SyncLateExplanationsResult => ({
+    attempted: false,
+    saved: current,
+    syncedExplanations,
+    resolvedItemIds: [],
+    failedItemIds: [],
+    notice: null,
+    failed: false,
+    versionConflict: false,
+  });
+  if (pendingItemIds.length === 0 || api.patchForm === undefined) return idle();
+
+  const { targets, invalidatedLocalIds } = pendingExplanations(options);
+  if (targets.length === 0) {
+    return {
+      attempted: false,
+      saved,
+      syncedExplanations,
+      resolvedItemIds: invalidatedLocalIds,
+      failedItemIds: [],
+      notice:
+        invalidatedLocalIds.length > 0
+          ? `有 ${String(invalidatedLocalIds.length)} 道题已修改，未添加原解析`
+          : null,
+      failed: false,
+      versionConflict: false,
+    };
+  }
+
+  let effectiveSaved = saved;
+  let validTargets = targets;
+  const skippedRemoteIds: string[] = [];
+
+  if (options.refreshBeforeSync === true) {
+    const refreshFailed = (notice: string): SyncLateExplanationsResult => ({
+      attempted: true,
+      saved,
+      syncedExplanations,
+      resolvedItemIds: invalidatedLocalIds,
+      failedItemIds: targets.map(t => t.itemId),
+      notice,
+      failed: true,
+      versionConflict: true,
+    });
+    if (api.getForm === undefined) return refreshFailed("无法读取最新草稿，请到编辑页核对最新解析");
+    const detail = await api.getForm(saved.form.id);
+    if (!alive()) return idle();
+    if (!detail.ok) return refreshFailed("未能打开最新草稿，请稍后重试或去编辑页核对解析");
+    effectiveSaved = {
+      ok: true,
+      form: detail.data.form,
+      version: detail.data.version,
+    };
+    const remoteById = new Map(detail.data.schema.items.map((f) => [f.id, f]));
+    const nextTargets: ExplanationTarget[] = [];
+    for (const target of targets) {
+      const remoteField = remoteById.get(target.itemId);
+      if (remoteField === undefined) {
+        skippedRemoteIds.push(target.itemId);
+        continue;
+      }
+      if (!matchesSavedExplanation(target, remoteField, syncedExplanations)) {
+        skippedRemoteIds.push(target.itemId);
+        continue;
+      }
+      nextTargets.push(target);
+    }
+    validTargets = nextTargets;
+    if (validTargets.length === 0) {
+      return {
+        attempted: true,
+        saved: effectiveSaved,
+        syncedExplanations,
+        resolvedItemIds: [...invalidatedLocalIds, ...skippedRemoteIds],
+        failedItemIds: [],
+        notice: `已打开第 ${String(effectiveSaved.version.n)} 版草稿。另有 ${String(skippedRemoteIds.length)} 道题已修改，保留最新草稿里的解析`,
+        failed: false,
+        versionConflict: false,
+      };
+    }
+  }
+
+  const ops: PatchOp[] = validTargets.map((item) => ({
+    op: "setExplanation",
+    itemId: item.itemId,
+    explanation: item.explanation === "" ? null : item.explanation,
+  }));
+  const patched = await api.patchForm(effectiveSaved.form.id, {
+    baseVersionId: effectiveSaved.version.id,
+    ops,
+  });
+  if (!alive()) return idle(effectiveSaved);
+  return explanationPatchResult({
+    patched, effectiveSaved, syncedExplanations, validTargets, invalidatedLocalIds,
+    skippedRemoteIds, pendingItemIds, explanationSync,
+  });
 }
