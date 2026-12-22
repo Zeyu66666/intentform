@@ -204,6 +204,18 @@ const DEFAULT_CLARIFY_HINTS: readonly string[] = [
 
 type ReadyFigurePlanResult = Extract<FigurePlanResult, { readonly status: "ready" }>;
 
+function readyMockFigure(spec: FigureSpec, alt: string): ReadyFigurePlanResult {
+  return {
+    ok: true,
+    status: "ready",
+    spec,
+    alt,
+    legend: [],
+    source: "mock",
+    promptVersion: FIGURE_PROMPT_VERSION,
+  };
+}
+
 /* --------------------------------- 提示词与回放键 --------------------------------- */
 
 function neutralizeClosingTag(text: string, tagName: string): string {
@@ -727,15 +739,7 @@ function buildMockM02(text: string): ReadyFigurePlanResult {
       ...(highlightPoints === undefined ? {} : { highlightPoints }),
     });
 
-    return {
-      ok: true,
-      status: "ready",
-      spec,
-      alt: isAbs ? "绝对值分段函数 y = |x| 的图像" : "分段一次函数图像",
-      legend: [],
-      source: "mock",
-      promptVersion: FIGURE_PROMPT_VERSION,
-    };
+    return readyMockFigure(spec, isAbs ? "绝对值分段函数 y = |x| 的图像" : "分段一次函数图像");
   }
 
   const normalized = normalizeMathText(text);
@@ -768,15 +772,7 @@ function buildMockM02(text: string): ReadyFigurePlanResult {
   });
 
   const bStr = b === 0 ? "" : b > 0 ? ` + ${String(b)}` : ` - ${String(Math.abs(b))}`;
-  return {
-    ok: true,
-    status: "ready",
-    spec,
-    alt: `一次函数 y = ${String(k)}x${bStr} 的直线图像`,
-    legend: [],
-    source: "mock",
-    promptVersion: FIGURE_PROMPT_VERSION,
-  };
+  return readyMockFigure(spec, `一次函数 y = ${String(k)}x${bStr} 的直线图像`);
 }
 
 function buildMockM03(text: string): ReadyFigurePlanResult {
@@ -826,15 +822,7 @@ function buildMockM03(text: string): ReadyFigurePlanResult {
         : {}),
     });
 
-    return {
-      ok: true,
-      status: "ready",
-      spec,
-      alt: `指数函数 ${expLabel} 与对数函数 ${logLabel} 的对照图像`,
-      legend: [],
-      source: "mock",
-      promptVersion: FIGURE_PROMPT_VERSION,
-    };
+    return readyMockFigure(spec, `指数函数 ${expLabel} 与对数函数 ${logLabel} 的对照图像`);
   }
 
   if (hasLog) {
@@ -849,15 +837,7 @@ function buildMockM03(text: string): ReadyFigurePlanResult {
       ...(wantKeyPoints ? { highlightPoints: [{ label: "A", x: 1, y: 0 }] } : {}),
     });
 
-    return {
-      ok: true,
-      status: "ready",
-      spec,
-      alt: `对数函数 ${logLabel} 的图像`,
-      legend: [],
-      source: "mock",
-      promptVersion: FIGURE_PROMPT_VERSION,
-    };
+    return readyMockFigure(spec, `对数函数 ${logLabel} 的图像`);
   }
 
   const spec: M03FigureSpec = m03FigureSpecSchema.parse({
@@ -871,15 +851,7 @@ function buildMockM03(text: string): ReadyFigurePlanResult {
     ...(wantKeyPoints ? { highlightPoints: [{ label: "A", x: 0, y: 1 }] } : {}),
   });
 
-  return {
-    ok: true,
-    status: "ready",
-    spec,
-    alt: `指数函数 ${expLabel} 的图像`,
-    legend: [],
-    source: "mock",
-    promptVersion: FIGURE_PROMPT_VERSION,
-  };
+  return readyMockFigure(spec, `指数函数 ${expLabel} 的图像`);
 }
 
 function buildMockM04(text: string): ReadyFigurePlanResult {
@@ -932,15 +904,7 @@ function buildMockM04(text: string): ReadyFigurePlanResult {
   });
 
   const waveNames = waves.map((w) => w.label).join(" 与 ");
-  return {
-    ok: true,
-    status: "ready",
-    spec,
-    alt: `三角函数 ${waveNames} 的图像`,
-    legend: [],
-    source: "mock",
-    promptVersion: FIGURE_PROMPT_VERSION,
-  };
+  return readyMockFigure(spec, `三角函数 ${waveNames} 的图像`);
 }
 
 function buildMockM05(text: string): ReadyFigurePlanResult {
@@ -977,15 +941,10 @@ function buildMockM05(text: string): ReadyFigurePlanResult {
       showVertices: /顶点/u.test(text),
     });
 
-    return {
-      ok: true,
-      status: "ready",
+    return readyMockFigure(
       spec,
-      alt: `圆锥曲线抛物线（${orientation === "horizontal" ? "焦点在 x 轴" : "焦点在 y 轴"}，p=${String(p)}）`,
-      legend: [],
-      source: "mock",
-      promptVersion: FIGURE_PROMPT_VERSION,
-    };
+      `圆锥曲线抛物线（${orientation === "horizontal" ? "焦点在 x 轴" : "焦点在 y 轴"}，p=${String(p)}）`,
+    );
   }
 
   if (isHyperbola) {
@@ -1020,15 +979,7 @@ function buildMockM05(text: string): ReadyFigurePlanResult {
       showVertices: /顶点/u.test(text),
     });
 
-    return {
-      ok: true,
-      status: "ready",
-      spec,
-      alt: `双曲线标准图像（a=${String(a)}, b=${String(b)}）`,
-      legend: [],
-      source: "mock",
-      promptVersion: FIGURE_PROMPT_VERSION,
-    };
+    return readyMockFigure(spec, `双曲线标准图像（a=${String(a)}, b=${String(b)}）`);
   }
 
   // 椭圆
@@ -1063,15 +1014,7 @@ function buildMockM05(text: string): ReadyFigurePlanResult {
     showVertices: /顶点/u.test(text),
   });
 
-  return {
-    ok: true,
-    status: "ready",
-    spec,
-    alt: `椭圆标准图像（a=${String(a)}, b=${String(b)}）`,
-    legend: [],
-    source: "mock",
-    promptVersion: FIGURE_PROMPT_VERSION,
-  };
+  return readyMockFigure(spec, `椭圆标准图像（a=${String(a)}, b=${String(b)}）`);
 }
 
 function buildMockM06(text: string): ReadyFigurePlanResult {
@@ -1148,15 +1091,7 @@ function buildMockM06(text: string): ReadyFigurePlanResult {
     ...(rightAngleAt === undefined ? {} : { rightAngleAt }),
   });
 
-  return {
-    ok: true,
-    status: "ready",
-    spec,
-    alt: `三角形 ABC 及${auxKindLabel} ${fromVertex}${footLabel} 示意图`,
-    legend: [],
-    source: "mock",
-    promptVersion: FIGURE_PROMPT_VERSION,
-  };
+  return readyMockFigure(spec, `三角形 ABC 及${auxKindLabel} ${fromVertex}${footLabel} 示意图`);
 }
 
 function buildMockM07(text: string): ReadyFigurePlanResult {
@@ -1181,15 +1116,7 @@ function buildMockM07(text: string): ReadyFigurePlanResult {
     ...(showCentralAngle === undefined ? {} : { showCentralAngle }),
   });
 
-  return {
-    ok: true,
-    status: "ready",
-    spec,
-    alt: `圆 O 及弦 AB、过切点 P 的切线示意图（半径 r=${String(radius)}）`,
-    legend: [],
-    source: "mock",
-    promptVersion: FIGURE_PROMPT_VERSION,
-  };
+  return readyMockFigure(spec, `圆 O 及弦 AB、过切点 P 的切线示意图（半径 r=${String(radius)}）`);
 }
 
 function buildMockM08(text: string): ReadyFigurePlanResult {
@@ -1204,15 +1131,7 @@ function buildMockM08(text: string): ReadyFigurePlanResult {
       showHiddenDashed: true,
     });
 
-    return {
-      ok: true,
-      status: "ready",
-      spec,
-      alt: "三棱锥 P-ABC 立体几何线框示意图",
-      legend: [],
-      source: "mock",
-      promptVersion: FIGURE_PROMPT_VERSION,
-    };
+    return readyMockFigure(spec, "三棱锥 P-ABC 立体几何线框示意图");
   }
 
   if (/四棱锥|金字塔/u.test(text)) {
@@ -1227,15 +1146,7 @@ function buildMockM08(text: string): ReadyFigurePlanResult {
       showHiddenDashed: true,
     });
 
-    return {
-      ok: true,
-      status: "ready",
-      spec,
-      alt: "四棱锥 P-ABCD 立体几何线框示意图",
-      legend: [],
-      source: "mock",
-      promptVersion: FIGURE_PROMPT_VERSION,
-    };
+    return readyMockFigure(spec, "四棱锥 P-ABCD 立体几何线框示意图");
   }
 
   if (/棱柱/u.test(text)) {
@@ -1249,15 +1160,7 @@ function buildMockM08(text: string): ReadyFigurePlanResult {
       showHiddenDashed: true,
     });
 
-    return {
-      ok: true,
-      status: "ready",
-      spec,
-      alt: "三棱柱 ABC-A1B1C1 立体几何线框示意图",
-      legend: [],
-      source: "mock",
-      promptVersion: FIGURE_PROMPT_VERSION,
-    };
+    return readyMockFigure(spec, "三棱柱 ABC-A1B1C1 立体几何线框示意图");
   }
 
   const isCube = /正方体|立方体/u.test(text);
@@ -1272,15 +1175,7 @@ function buildMockM08(text: string): ReadyFigurePlanResult {
     showHiddenDashed: true,
   });
 
-  return {
-    ok: true,
-    status: "ready",
-    spec,
-    alt: `${isCube ? "正方体" : "长方体"} ABCD-A1B1C1D1 立体几何线框示意图`,
-    legend: [],
-    source: "mock",
-    promptVersion: FIGURE_PROMPT_VERSION,
-  };
+  return readyMockFigure(spec, `${isCube ? "正方体" : "长方体"} ABCD-A1B1C1D1 立体几何线框示意图`);
 }
 
 function buildMockP01(text: string): ReadyFigurePlanResult {
@@ -1309,15 +1204,10 @@ function buildMockP01(text: string): ReadyFigurePlanResult {
 
   const topoName = topology === "parallel" ? "并联" : "串联";
   const compName = isBulb ? "小灯泡" : "定值电阻";
-  return {
-    ok: true,
-    status: "ready",
+  return readyMockFigure(
     spec,
-    alt: `${compName} ${components[0]?.label ?? ""} 与 ${components[1]?.label ?? ""} 的基础${topoName}电路示意图`,
-    legend: [],
-    source: "mock",
-    promptVersion: FIGURE_PROMPT_VERSION,
-  };
+    `${compName} ${components[0]?.label ?? ""} 与 ${components[1]?.label ?? ""} 的基础${topoName}电路示意图`,
+  );
 }
 
 function buildMockP02(text: string): ReadyFigurePlanResult {
@@ -1361,15 +1251,7 @@ function buildMockP02(text: string): ReadyFigurePlanResult {
     meterLabels: { ammeter: "A", voltmeter: "V" },
   });
 
-  return {
-    ok: true,
-    status: "ready",
-    spec,
-    alt: `${variantName}示意图`,
-    legend: [],
-    source: "mock",
-    promptVersion: FIGURE_PROMPT_VERSION,
-  };
+  return readyMockFigure(spec, `${variantName}示意图`);
 }
 
 function buildMockP03(text: string): ReadyFigurePlanResult {
@@ -1414,15 +1296,7 @@ function buildMockP03(text: string): ReadyFigurePlanResult {
     showAxes,
   });
 
-  return {
-    ok: true,
-    status: "ready",
-    spec,
-    alt: `倾角 ${String(angleDeg)}° 斜面上物块 m 的受力分析示意图`,
-    legend: [],
-    source: "mock",
-    promptVersion: FIGURE_PROMPT_VERSION,
-  };
+  return readyMockFigure(spec, `倾角 ${String(angleDeg)}° 斜面上物块 m 的受力分析示意图`);
 }
 
 function buildMockP04(text: string): ReadyFigurePlanResult {
@@ -1435,15 +1309,7 @@ function buildMockP04(text: string): ReadyFigurePlanResult {
       pullAngleDeg: 0,
     });
 
-    return {
-      ok: true,
-      status: "ready",
-      spec,
-      alt: "动滑轮提升重物 G 与拉力 F 示意图",
-      legend: [],
-      source: "mock",
-      promptVersion: FIGURE_PROMPT_VERSION,
-    };
+    return readyMockFigure(spec, "动滑轮提升重物 G 与拉力 F 示意图");
   }
 
   if (/定滑轮|滑轮/u.test(text)) {
@@ -1455,15 +1321,7 @@ function buildMockP04(text: string): ReadyFigurePlanResult {
       pullAngleDeg: 30,
     });
 
-    return {
-      ok: true,
-      status: "ready",
-      spec,
-      alt: "定滑轮提升重物 G 与拉力 F 示意图",
-      legend: [],
-      source: "mock",
-      promptVersion: FIGURE_PROMPT_VERSION,
-    };
+    return readyMockFigure(spec, "定滑轮提升重物 G 与拉力 F 示意图");
   }
 
   const spec: P04FigureSpec = p04FigureSpecSchema.parse({
@@ -1478,15 +1336,7 @@ function buildMockP04(text: string): ReadyFigurePlanResult {
     showArms: true,
   });
 
-  return {
-    ok: true,
-    status: "ready",
-    spec,
-    alt: "以 O 为支点的杠杆平衡示意图，标出动力 F1、阻力 F2 与力臂",
-    legend: [],
-    source: "mock",
-    promptVersion: FIGURE_PROMPT_VERSION,
-  };
+  return readyMockFigure(spec, "以 O 为支点的杠杆平衡示意图，标出动力 F1、阻力 F2 与力臂");
 }
 
 function scaleLensDistances(
@@ -1574,15 +1424,10 @@ function buildMockP05(text: string): ReadyFigurePlanResult {
   });
 
   const lensName = lensType === "convex" ? "凸透镜" : "凹透镜";
-  return {
-    ok: true,
-    status: "ready",
+  return readyMockFigure(
     spec,
-    alt: `${lensName}成像光路示意图（焦距 f=${String(focalLength)}，物距 u=${String(objectDistance)}）`,
-    legend: [],
-    source: "mock",
-    promptVersion: FIGURE_PROMPT_VERSION,
-  };
+    `${lensName}成像光路示意图（焦距 f=${String(focalLength)}，物距 u=${String(objectDistance)}）`,
+  );
 }
 
 function buildMockP08(text: string): ReadyFigurePlanResult {
@@ -1601,17 +1446,12 @@ function buildMockP08(text: string): ReadyFigurePlanResult {
       hideFieldDirection,
     });
 
-    return {
-      ok: true,
-      status: "ready",
+    return readyMockFigure(
       spec,
-      alt: hideFieldDirection
+      hideFieldDirection
         ? "通电螺线管与周围小磁针分布示意图（磁感线方向已隐藏，供判断）"
         : "通电螺线管磁场分布与小磁针指向示意图",
-      legend: [],
-      source: "mock",
-      promptVersion: FIGURE_PROMPT_VERSION,
-    };
+    );
   }
 
   if (/直导线|通电导线|垂直纸面/u.test(text)) {
@@ -1630,17 +1470,12 @@ function buildMockP08(text: string): ReadyFigurePlanResult {
       hideFieldDirection,
     });
 
-    return {
-      ok: true,
-      status: "ready",
+    return readyMockFigure(
       spec,
-      alt: hideFieldDirection
+      hideFieldDirection
         ? "通电直导线周围磁场示意图（磁感线方向已隐藏，供判断）"
         : "通电直导线周围环形磁感线分布示意图",
-      legend: [],
-      source: "mock",
-      promptVersion: FIGURE_PROMPT_VERSION,
-    };
+    );
   }
 
   const orientation: "horizontal" | "vertical" = /竖直|垂直/u.test(text) ? "vertical" : "horizontal";
@@ -1655,17 +1490,12 @@ function buildMockP08(text: string): ReadyFigurePlanResult {
     hideFieldDirection,
   });
 
-  return {
-    ok: true,
-    status: "ready",
+  return readyMockFigure(
     spec,
-    alt: hideFieldDirection
+    hideFieldDirection
       ? "条形磁铁周围磁感线与小磁针示意图（磁场方向已隐藏，供判断）"
       : "条形磁铁磁极与外部磁感线分布示意图",
-    legend: [],
-    source: "mock",
-    promptVersion: FIGURE_PROMPT_VERSION,
-  };
+  );
 }
 
 function buildMockP09(text: string): ReadyFigurePlanResult {
@@ -1712,15 +1542,7 @@ function buildMockP09(text: string): ReadyFigurePlanResult {
     depthMarkers,
   });
 
-  return {
-    ok: true,
-    status: "ready",
-    spec,
-    alt: `物体在液体中${stateName}时的浮力与液体压强示意图`,
-    legend: [],
-    source: "mock",
-    promptVersion: FIGURE_PROMPT_VERSION,
-  };
+  return readyMockFigure(spec, `物体在液体中${stateName}时的浮力与液体压强示意图`);
 }
 
 function buildMockC01(text: string): ReadyFigurePlanResult {
