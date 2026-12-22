@@ -1562,17 +1562,12 @@ function buildMockC01(text: string): ReadyFigurePlanResult {
     ...(allowErrorDemo ? { allowErrorDemo: true } : {}),
   });
 
-  return {
-    ok: true,
-    status: "ready",
+  return readyMockFigure(
     spec,
-    alt: allowErrorDemo
+    allowErrorDemo
       ? "待纠错的化学过滤装置示意图"
       : "标准化学过滤装置示意图（含铁架台、漏斗、滤纸、玻璃棒引流与烧杯）",
-    legend: [],
-    source: "mock",
-    promptVersion: FIGURE_PROMPT_VERSION,
-  };
+  );
 }
 
 function buildMockC02(text: string): ReadyFigurePlanResult {
@@ -1601,17 +1596,12 @@ function buildMockC02(text: string): ReadyFigurePlanResult {
     ...(allowErrorDemo ? { allowErrorDemo: true } : {}),
   });
 
-  return {
-    ok: true,
-    status: "ready",
+  return readyMockFigure(
     spec,
-    alt: allowErrorDemo
+    allowErrorDemo
       ? "待纠错的实验室蒸馏装置示意图"
       : "标准实验室蒸馏装置示意图（温度计水银球位于支管口，冷凝水下进上出）",
-    legend: [],
-    source: "mock",
-    promptVersion: FIGURE_PROMPT_VERSION,
-  };
+  );
 }
 
 function buildMockC03(text: string): ReadyFigurePlanResult {
@@ -1635,15 +1625,10 @@ function buildMockC03(text: string): ReadyFigurePlanResult {
     showStand: true,
   });
 
-  return {
-    ok: true,
-    status: "ready",
+  return readyMockFigure(
     spec,
-    alt: `${buretteType === "alkali" ? "碱式" : "酸式"}滴定管酸碱中和滴定装置示意图（读数 ${String(readingMl)} mL）`,
-    legend: [],
-    source: "mock",
-    promptVersion: FIGURE_PROMPT_VERSION,
-  };
+    `${buretteType === "alkali" ? "碱式" : "酸式"}滴定管酸碱中和滴定装置示意图（读数 ${String(readingMl)} mL）`,
+  );
 }
 
 function buildMockC04(text: string): ReadyFigurePlanResult {
@@ -1673,15 +1658,7 @@ function buildMockC04(text: string): ReadyFigurePlanResult {
     tubeDepth: "deep",
   });
 
-  return {
-    ok: true,
-    status: "ready",
-    spec,
-    alt: `${methodName}收集气体 ${gasLabel} 的实验装置示意图`,
-    legend: [],
-    source: "mock",
-    promptVersion: FIGURE_PROMPT_VERSION,
-  };
+  return readyMockFigure(spec, `${methodName}收集气体 ${gasLabel} 的实验装置示意图`);
 }
 
 function buildMockC05(text: string): ReadyFigurePlanResult {
@@ -1696,15 +1673,7 @@ function buildMockC05(text: string): ReadyFigurePlanResult {
       showBurner: true,
     });
 
-    return {
-      ok: true,
-      status: "ready",
-      spec,
-      alt: "蒸发皿蒸发浓缩结晶实验装置示意图，含玻璃棒搅拌与加热装置",
-      legend: [],
-      source: "mock",
-      promptVersion: FIGURE_PROMPT_VERSION,
-    };
+    return readyMockFigure(spec, "蒸发皿蒸发浓缩结晶实验装置示意图，含玻璃棒搅拌与加热装置");
   }
 
   const isCCl4 = /四氯化碳|\bCCl4\b/u.test(text);
@@ -1717,15 +1686,7 @@ function buildMockC05(text: string): ReadyFigurePlanResult {
     lowerLayerLabel,
   });
 
-  return {
-    ok: true,
-    status: "ready",
-    spec,
-    alt: "分液漏斗萃取分液装置示意图，标出上下两相液层",
-    legend: [],
-    source: "mock",
-    promptVersion: FIGURE_PROMPT_VERSION,
-  };
+  return readyMockFigure(spec, "分液漏斗萃取分液装置示意图，标出上下两相液层");
 }
 
 function buildMockC06(text: string): ReadyFigurePlanResult {
@@ -1801,15 +1762,7 @@ function buildMockC06(text: string): ReadyFigurePlanResult {
     ...(customFunctionalGroup === undefined ? {} : { customFunctionalGroup }),
   });
 
-  return {
-    ok: true,
-    status: "ready",
-    spec,
-    alt: `${moleculeCn}（${formulaLabel}）有机分子结构式示意图`,
-    legend: [],
-    source: "mock",
-    promptVersion: FIGURE_PROMPT_VERSION,
-  };
+  return readyMockFigure(spec, `${moleculeCn}（${formulaLabel}）有机分子结构式示意图`);
 }
 
 function buildMockC07(text: string): ReadyFigurePlanResult {
@@ -1832,15 +1785,7 @@ function buildMockC07(text: string): ReadyFigurePlanResult {
       containerLabel: "HCl + NaOH",
     });
 
-    return {
-      ok: true,
-      status: "ready",
-      spec,
-      alt: "酸碱中和反应前后溶液中离子与水分子微观变化示意图",
-      legend: [],
-      source: "mock",
-      promptVersion: FIGURE_PROMPT_VERSION,
-    };
+    return readyMockFigure(spec, "酸碱中和反应前后溶液中离子与水分子微观变化示意图");
   }
 
   const spec: C07FigureSpec = c07FigureSpecSchema.parse({
@@ -1853,15 +1798,7 @@ function buildMockC07(text: string): ReadyFigurePlanResult {
     containerLabel: "NaCl(aq)",
   });
 
-  return {
-    ok: true,
-    status: "ready",
-    spec,
-    alt: "氯化钠水溶液中钠离子与氯离子微观分布示意图",
-    legend: [],
-    source: "mock",
-    promptVersion: FIGURE_PROMPT_VERSION,
-  };
+  return readyMockFigure(spec, "氯化钠水溶液中钠离子与氯离子微观分布示意图");
 }
 
 type CustomMockScenario =
@@ -1937,15 +1874,7 @@ function buildMockCustom(text: string): ReadyFigurePlanResult {
           { kind: "point", x: 0, y: side, label: "B" },
         ],
       });
-      return {
-        ok: true,
-        status: "ready",
-        spec,
-        alt: `反比例函数 y = ${String(k)}/x 图像与第一象限点 P 向坐标轴作垂线围成的矩形 OAPB 面积示意图`,
-        legend: [],
-        source: "mock",
-        promptVersion: FIGURE_PROMPT_VERSION,
-      };
+      return readyMockFigure(spec, `反比例函数 y = ${String(k)}/x 图像与第一象限点 P 向坐标轴作垂线围成的矩形 OAPB 面积示意图`);
     }
 
     case "math_cyclic_quad": {
@@ -1982,15 +1911,7 @@ function buildMockCustom(text: string): ReadyFigurePlanResult {
           { kind: "point", x: -1.6, y: -3.66, label: "D" },
         ],
       });
-      return {
-        ok: true,
-        status: "ready",
-        spec,
-        alt: "圆 O 的内接四边形 ABCD 及对角线 AC、BD 几何示意图",
-        legend: [],
-        source: "mock",
-        promptVersion: FIGURE_PROMPT_VERSION,
-      };
+      return readyMockFigure(spec, "圆 O 的内接四边形 ABCD 及对角线 AC、BD 几何示意图");
     }
 
     case "math_parabola_line": {
@@ -2023,15 +1944,7 @@ function buildMockCustom(text: string): ReadyFigurePlanResult {
           { kind: "point", x: 1, y: -2, label: "V" },
         ],
       });
-      return {
-        ok: true,
-        status: "ready",
-        spec,
-        alt: "抛物线 y = 0.5x^2 - x - 1.5 与直线 l 相交于 A、B 两点及围成区域示意图",
-        legend: [],
-        source: "mock",
-        promptVersion: FIGURE_PROMPT_VERSION,
-      };
+      return readyMockFigure(spec, "抛物线 y = 0.5x^2 - x - 1.5 与直线 l 相交于 A、B 两点及围成区域示意图");
     }
 
     case "math_right_trapezoid": {
@@ -2064,15 +1977,7 @@ function buildMockCustom(text: string): ReadyFigurePlanResult {
           { kind: "point", x: 46, y: 14, label: "P" },
         ],
       });
-      return {
-        ok: true,
-        status: "ready",
-        spec,
-        alt: "直角梯形 ABCD 与底边 BC 上动点 P 的几何运动示意图",
-        legend: [],
-        source: "mock",
-        promptVersion: FIGURE_PROMPT_VERSION,
-      };
+      return readyMockFigure(spec, "直角梯形 ABCD 与底边 BC 上动点 P 的几何运动示意图");
     }
 
     case "phys_mirror_lens": {
@@ -2095,15 +2000,7 @@ function buildMockCustom(text: string): ReadyFigurePlanResult {
           { kind: "point", x: 64, y: 30, label: "F2" },
         ],
       });
-      return {
-        ok: true,
-        status: "ready",
-        spec,
-        alt: "凸透镜与平面镜组合的多级光学成像光路示意图",
-        legend: [],
-        source: "mock",
-        promptVersion: FIGURE_PROMPT_VERSION,
-      };
+      return readyMockFigure(spec, "凸透镜与平面镜组合的多级光学成像光路示意图");
     }
 
     case "phys_prism_lens": {
@@ -2124,15 +2021,7 @@ function buildMockCustom(text: string): ReadyFigurePlanResult {
           { kind: "segment", from: [68, 36], to: [90, 44], arrow: "end" },
         ],
       });
-      return {
-        ok: true,
-        status: "ready",
-        spec,
-        alt: "三棱镜与凹透镜联用的折射及发散复合光路示意图",
-        legend: [],
-        source: "mock",
-        promptVersion: FIGURE_PROMPT_VERSION,
-      };
+      return readyMockFigure(spec, "三棱镜与凹透镜联用的折射及发散复合光路示意图");
     }
 
     case "phys_wheatstone": {
@@ -2171,15 +2060,7 @@ function buildMockCustom(text: string): ReadyFigurePlanResult {
           { kind: "point", x: 50, y: 18, label: "D" },
         ],
       });
-      return {
-        ok: true,
-        status: "ready",
-        spec,
-        alt: "惠斯通电桥测量待测电阻 Rx 的四臂桥式电路示意图",
-        legend: [],
-        source: "mock",
-        promptVersion: FIGURE_PROMPT_VERSION,
-      };
+      return readyMockFigure(spec, "惠斯通电桥测量待测电阻 Rx 的四臂桥式电路示意图");
     }
 
     case "phys_incline_pulley_spring": {
@@ -2208,15 +2089,7 @@ function buildMockCustom(text: string): ReadyFigurePlanResult {
           { kind: "rect", x: 66, y: 18, width: 8, height: 8, fill: "light", label: "m2" },
         ],
       });
-      return {
-        ok: true,
-        status: "ready",
-        spec,
-        alt: "斜面物块 m1 经轻质弹簧与顶端定滑轮连接悬挂重物 m2 的复合力学装置示意图",
-        legend: [],
-        source: "mock",
-        promptVersion: FIGURE_PROMPT_VERSION,
-      };
+      return readyMockFigure(spec, "斜面物块 m1 经轻质弹簧与顶端定滑轮连接悬挂重物 m2 的复合力学装置示意图");
     }
 
     case "chem_gas_train": {
@@ -2273,15 +2146,7 @@ function buildMockCustom(text: string): ReadyFigurePlanResult {
           { kind: "segment", from: [60, 46], to: [70, 46], arrow: "end" },
         ],
       });
-      return {
-        ok: true,
-        status: "ready",
-        spec,
-        alt: "气体制备、洗气除杂、干燥、收集与尾气吸收串接实验装置示意图",
-        legend: [],
-        source: "mock",
-        promptVersion: FIGURE_PROMPT_VERSION,
-      };
+      return readyMockFigure(spec, "气体制备、洗气除杂、干燥、收集与尾气吸收串接实验装置示意图");
     }
 
     case "chem_galvanic_cell": {
@@ -2317,15 +2182,7 @@ function buildMockCustom(text: string): ReadyFigurePlanResult {
           { kind: "component", part: "ammeter", x: 50, y: 50, scale: 0.9, label: "A" },
         ],
       });
-      return {
-        ok: true,
-        status: "ready",
-        spec,
-        alt: "带盐桥的双液原电池装置示意图（含 Zn/ZnSO4 半电池、Cu/CuSO4 半电池与外电路检流计）",
-        legend: [],
-        source: "mock",
-        promptVersion: FIGURE_PROMPT_VERSION,
-      };
+      return readyMockFigure(spec, "带盐桥的双液原电池装置示意图（含 Zn/ZnSO4 半电池、Cu/CuSO4 半电池与外电路检流计）");
     }
 
     case "chem_electrolysis": {
@@ -2362,15 +2219,7 @@ function buildMockCustom(text: string): ReadyFigurePlanResult {
           },
         ],
       });
-      return {
-        ok: true,
-        status: "ready",
-        spec,
-        alt: "直流电源驱动的电解池/电解水装置示意图（含电解槽、两根惰性电极与集气管）",
-        legend: [],
-        source: "mock",
-        promptVersion: FIGURE_PROMPT_VERSION,
-      };
+      return readyMockFigure(spec, "直流电源驱动的电解池/电解水装置示意图（含电解槽、两根惰性电极与集气管）");
     }
 
     case "chem_ph_curve": {
@@ -2408,15 +2257,7 @@ function buildMockCustom(text: string): ReadyFigurePlanResult {
           { kind: "point", x: 20, y: 7, label: "P" },
         ],
       });
-      return {
-        ok: true,
-        status: "ready",
-        spec,
-        alt: "强碱滴定强酸的 pH 滴定曲线与酚酞、甲基橙指示剂变色区间示意图",
-        legend: [],
-        source: "mock",
-        promptVersion: FIGURE_PROMPT_VERSION,
-      };
+      return readyMockFigure(spec, "强碱滴定强酸的 pH 滴定曲线与酚酞、甲基橙指示剂变色区间示意图");
     }
 
     default:
