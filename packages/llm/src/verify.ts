@@ -43,24 +43,13 @@ import {
   type SourceDelta,
 } from "./sources.ts";
 import { unitsConflict, extractStemExpectedUnit } from "./verify-units.ts";
-import { FINAL_ANSWER_NUM_PREFIX, tailSentenceOf, sanitizeReasoningForExtraction } from "./verify-reasoning.ts";
 import {
   extractExplicitSingleOptionRef,
   extractExclusiveSingleOptionRef,
   printedLetters,
   extractExplicitMultiOptionRefs,
 } from "./verify-options.ts";
-import {
-  DERIVED_RESULT_NUM_PREFIX,
-  parsePureNumericText,
-  type NumericExtractionResult,
-  formatExtractedNumber,
-  scanDeclaredNumbers,
-  numbersConflict,
-  collapseNumericCandidates,
-  attachContextUnit,
-  readTailEquation,
-} from "./verify-numbers.ts";
+import { parsePureNumericText, formatExtractedNumber, extractNumericConclusion } from "./verify-numbers.ts";
 
 export { MOCK_DISPUTED_LINE_ID };
 
@@ -490,127 +479,6 @@ export type SelfConsistencyOutcome<T> =
   | { readonly status: "consistent" }
   | { readonly status: "corrected"; readonly corrected: T; readonly note: string }
   | { readonly status: "conflict"; readonly note: string };
-
-function extractNumericConclusion(text: string): NumericExtractionResult {
-  const cleaned = sanitizeReasoningForExtraction(text);
-  if (cleaned === "") return { kind: "none" };
-
-  const tail = tailSentenceOf(cleaned);
-  return attachContextUnit(extractNumericConclusionRaw(cleaned, tail), tail, cleaned);
-}
-
-function extractNumericConclusionRaw(cleaned: string, tail: string): NumericExtractionResult {
-  const { tailBare, tailBareIsJustification } = readTailEquation(tail);
-  const derivedTailHits = scanDeclaredNumbers(tail, DERIVED_RESULT_NUM_PREFIX);
-
-  // Tier 1 (仅认末句最终结论): 高置信显式最终答案声明词，并交叉校验声明之后的末尾结论不得冲突
-  const tailExplicitHits = scanDeclaredNumbers(tail, FINAL_ANSWER_NUM_PREFIX);
-  if (tailExplicitHits.length > 0) {
-    const collapsed = collapseNumericCandidates(tailExplicitHits);
-    if (collapsed.ambiguousValues !== undefined) {
-      return { kind: "ambiguous", values: collapsed.ambiguousValues };
-    }
-    if (collapsed.unique !== undefined) {
-      const lastExplicitEnd = tailExplicitHits.at(-1)?.endIndex ?? 0;
-      const laterDerivedConflict = derivedTailHits.find(
-        (hit) => hit.startIndex >= lastExplicitEnd && numbersConflict(hit, collapsed.unique!),
-      );
-      if (laterDerivedConflict !== undefined) {
-        return {
-          kind: "ambiguous",
-          values: [
-            formatExtractedNumber(collapsed.unique),
-            formatExtractedNumber(laterDerivedConflict),
-          ],
-        };
-      }
-      if (
-        tailBare !== undefined &&
-        !tailBareIsJustification &&
-        tailBare.startIndex >= lastExplicitEnd &&
-        numbersConflict(tailBare, collapsed.unique)
-      ) {
-        return {
-          kind: "ambiguous",
-          values: [formatExtractedNumber(collapsed.unique), formatExtractedNumber(tailBare)],
-        };
-      }
-      return { kind: "explicit", num: collapsed.unique };
-    }
-  }
-
-  // Tier 2 (末句推导结果声明，支持带单位，如「计算可得 240 元」)
-  if (derivedTailHits.length > 0) {
-    const collapsed = collapseNumericCandidates(derivedTailHits);
-    if (collapsed.ambiguousValues !== undefined) {
-      return { kind: "ambiguous", values: collapsed.ambiguousValues };
-    }
-    if (collapsed.unique !== undefined) {
-      const earlierExplicit = scanDeclaredNumbers(cleaned, FINAL_ANSWER_NUM_PREFIX);
-      if (earlierExplicit.some((item) => numbersConflict(item, collapsed.unique!))) {
-        return {
-          kind: "ambiguous",
-          values: [
-            ...new Set([
-              ...earlierExplicit.map(formatExtractedNumber),
-              formatExtractedNumber(collapsed.unique),
-            ]),
-          ],
-        };
-      }
-      const lastDerivedEnd = derivedTailHits.at(-1)?.endIndex ?? 0;
-      if (
-        tailBare !== undefined &&
-        !tailBareIsJustification &&
-        tailBare.startIndex >= lastDerivedEnd &&
-        numbersConflict(tailBare, collapsed.unique)
-      ) {
-        return {
-          kind: "ambiguous",
-          values: [formatExtractedNumber(collapsed.unique), formatExtractedNumber(tailBare)],
-        };
-      }
-      return { kind: "derived", num: collapsed.unique };
-    }
-  }
-
-  // 先看前文明确答案，再看推导结果。这两类都只能提示冲突，不能自动改答案。
-  for (const prefix of [FINAL_ANSWER_NUM_PREFIX, DERIVED_RESULT_NUM_PREFIX]) {
-    const hits = scanDeclaredNumbers(cleaned, prefix);
-    if (hits.length === 0) continue;
-    const collapsed = collapseNumericCandidates(hits);
-    if (collapsed.ambiguousValues !== undefined) {
-      return { kind: "ambiguous", values: collapsed.ambiguousValues };
-    }
-    if (collapsed.unique !== undefined) {
-      if (tailBare !== undefined && numbersConflict(tailBare, collapsed.unique)) {
-        return {
-          kind: "ambiguous",
-          values: [formatExtractedNumber(collapsed.unique), formatExtractedNumber(tailBare)],
-        };
-      }
-      return { kind: "derived", num: collapsed.unique };
-    }
-  }
-
-  // Tier 3: 仅限无任何声明词时，返回末尾句结尾的裸 `= <num>`（用于 verify 拦阻自相矛盾的建议答案）
-  if (tailBare !== undefined) {
-    return { kind: "bare", num: tailBare };
-  }
-
-  return { kind: "none" };
-}
-
-/** 供单测/外部读取高置信显式数值结论（仅返回 Tier 1/2 唯一非歧义结论）。 */
-export function extractExplicitFinalNumber(
-  text: string,
-): { readonly raw: string; readonly value: number; readonly unit?: string } | undefined {
-  const result = extractNumericConclusion(text);
-  if (result.kind === "explicit" || result.kind === "derived") {
-    return result.num;
-  }
-  return undefined;
-}
 
 /** 检查单选题的推导文本与候选答案是否自洽。 */
 export function checkSingleSelfConsistency(
@@ -1283,3 +1151,5 @@ export { stripHypotheticalClauses } from "./verify-reasoning.ts";
 export { extractExplicitSingleOption } from "./verify-options.ts";
 
 export { extractExplicitMultiOptions } from "./verify-options.ts";
+
+export { extractExplicitFinalNumber } from "./verify-numbers.ts";

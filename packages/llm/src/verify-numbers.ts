@@ -5,10 +5,16 @@ import {
   extractContextUnitsFromText,
   unitsConflict,
 } from "./verify-units.ts";
-import { NEGATED_TRAILING_NOTE, DISQUALIFYING_DECLARATION_PREFIX } from "./verify-reasoning.ts";
+import {
+  NEGATED_TRAILING_NOTE,
+  DISQUALIFYING_DECLARATION_PREFIX,
+  FINAL_ANSWER_NUM_PREFIX,
+  tailSentenceOf,
+  sanitizeReasoningForExtraction,
+} from "./verify-reasoning.ts";
 
 /** Tier 2：推导结果声明前缀（用于 verify 冲突拦截，避免误改 generate）。 */
-export const DERIVED_RESULT_NUM_PREFIX =
+const DERIVED_RESULT_NUM_PREFIX =
   "(?:计算可得|计算得|算得|求得|解得|可得|结果为|结果是|应为|值为|值是)";
 
 interface ParsedNumericText {
@@ -36,7 +42,7 @@ export function parsePureNumericText(text: string): ParsedNumericText | undefine
   return unit === undefined ? { raw: match[1], value } : { raw: match[1], value, unit };
 }
 
-export interface ExtractedNumber {
+interface ExtractedNumber {
   readonly raw: string;
   readonly value: number;
   readonly unit?: string;
@@ -44,12 +50,12 @@ export interface ExtractedNumber {
   readonly unverifiedAnnotation?: boolean;
 }
 
-export interface DeclaredNumberHit extends ExtractedNumber {
+interface DeclaredNumberHit extends ExtractedNumber {
   readonly startIndex: number;
   readonly endIndex: number;
 }
 
-export type NumericExtractionResult =
+type NumericExtractionResult =
   | { readonly kind: "none" }
   | { readonly kind: "explicit"; readonly num: ExtractedNumber }
   | { readonly kind: "derived"; readonly num: ExtractedNumber }
@@ -61,9 +67,9 @@ export function formatExtractedNumber(num: ExtractedNumber): string {
 }
 
 /** 判断末句末尾裸 `= <num>` 是否只是「因为/由于/其中」引出的说明性等式而非最终结论。 */
-export const JUSTIFICATION_CLAUSE_OPENER = /^(?:因为|由于|其中|即)/u;
+const JUSTIFICATION_CLAUSE_OPENER = /^(?:因为|由于|其中|即)/u;
 
-export function scanDeclaredNumbers(text: string, prefixPattern: string): readonly DeclaredNumberHit[] {
+function scanDeclaredNumbers(text: string, prefixPattern: string): readonly DeclaredNumberHit[] {
   const regex = new RegExp(
     `${prefixPattern}\\s*(?:\\\\\\(|\\$)?\\s*(?:(?:[A-Za-z](?:_[A-Za-z0-9]+)?|f\\([^)]*\\))\\s*=\\s*)?(-?\\d+(?:\\.\\d+)?)(?:\\s*(?:\\\\\\)|\\$))?(?:\\s*(${NUMERIC_UNIT_SUFFIX}))?(?:\\s*(?:\\\\\\)|\\$))?(?=\\s*(?:$|[。，,；;！!）)\\]]|[（(][^（）()]{1,24}[）)]))`,
     "gu",
@@ -112,11 +118,11 @@ export function scanDeclaredNumbers(text: string, prefixPattern: string): readon
   return found;
 }
 
-export function numbersConflict(a: ExtractedNumber, b: ExtractedNumber): boolean {
+function numbersConflict(a: ExtractedNumber, b: ExtractedNumber): boolean {
   return Math.abs(a.value - b.value) > 1e-6 || unitsConflict(a.unit, b.unit);
 }
 
-export function collapseNumericCandidates(
+function collapseNumericCandidates(
   candidates: readonly ExtractedNumber[],
 ): { readonly unique?: ExtractedNumber; readonly ambiguousValues?: readonly string[] } {
   if (candidates.length === 0) return {};
@@ -141,7 +147,7 @@ export function collapseNumericCandidates(
  * - `bare`：末尾句结尾处的裸 `= <num>`（仅在没有任何 Tier 1/2 声明且仅限 `verify` 冲突检测时使用，
  *   绝不用于自动改写答案）。
  */
-export function attachContextUnit(
+function attachContextUnit(
   result: NumericExtractionResult,
   tail: string,
   cleaned: string,
@@ -176,7 +182,7 @@ export function attachContextUnit(
   return result;
 }
 
-export function readTailEquation(tail: string): {
+function readTailEquation(tail: string): {
   readonly tailBare: DeclaredNumberHit | undefined;
   readonly tailBareIsJustification: boolean;
 } {
@@ -220,4 +226,125 @@ export function readTailEquation(tail: string): {
     .trim();
   const tailBareIsJustification = JUSTIFICATION_CLAUSE_OPENER.test(tailLastClause);
   return { tailBare, tailBareIsJustification };
+}
+
+export function extractNumericConclusion(text: string): NumericExtractionResult {
+  const cleaned = sanitizeReasoningForExtraction(text);
+  if (cleaned === "") return { kind: "none" };
+
+  const tail = tailSentenceOf(cleaned);
+  return attachContextUnit(extractNumericConclusionRaw(cleaned, tail), tail, cleaned);
+}
+
+function extractNumericConclusionRaw(cleaned: string, tail: string): NumericExtractionResult {
+  const { tailBare, tailBareIsJustification } = readTailEquation(tail);
+  const derivedTailHits = scanDeclaredNumbers(tail, DERIVED_RESULT_NUM_PREFIX);
+
+  // Tier 1 (仅认末句最终结论): 高置信显式最终答案声明词，并交叉校验声明之后的末尾结论不得冲突
+  const tailExplicitHits = scanDeclaredNumbers(tail, FINAL_ANSWER_NUM_PREFIX);
+  if (tailExplicitHits.length > 0) {
+    const collapsed = collapseNumericCandidates(tailExplicitHits);
+    if (collapsed.ambiguousValues !== undefined) {
+      return { kind: "ambiguous", values: collapsed.ambiguousValues };
+    }
+    if (collapsed.unique !== undefined) {
+      const lastExplicitEnd = tailExplicitHits.at(-1)?.endIndex ?? 0;
+      const laterDerivedConflict = derivedTailHits.find(
+        (hit) => hit.startIndex >= lastExplicitEnd && numbersConflict(hit, collapsed.unique!),
+      );
+      if (laterDerivedConflict !== undefined) {
+        return {
+          kind: "ambiguous",
+          values: [
+            formatExtractedNumber(collapsed.unique),
+            formatExtractedNumber(laterDerivedConflict),
+          ],
+        };
+      }
+      if (
+        tailBare !== undefined &&
+        !tailBareIsJustification &&
+        tailBare.startIndex >= lastExplicitEnd &&
+        numbersConflict(tailBare, collapsed.unique)
+      ) {
+        return {
+          kind: "ambiguous",
+          values: [formatExtractedNumber(collapsed.unique), formatExtractedNumber(tailBare)],
+        };
+      }
+      return { kind: "explicit", num: collapsed.unique };
+    }
+  }
+
+  // Tier 2 (末句推导结果声明，支持带单位，如「计算可得 240 元」)
+  if (derivedTailHits.length > 0) {
+    const collapsed = collapseNumericCandidates(derivedTailHits);
+    if (collapsed.ambiguousValues !== undefined) {
+      return { kind: "ambiguous", values: collapsed.ambiguousValues };
+    }
+    if (collapsed.unique !== undefined) {
+      const earlierExplicit = scanDeclaredNumbers(cleaned, FINAL_ANSWER_NUM_PREFIX);
+      if (earlierExplicit.some((item) => numbersConflict(item, collapsed.unique!))) {
+        return {
+          kind: "ambiguous",
+          values: [
+            ...new Set([
+              ...earlierExplicit.map(formatExtractedNumber),
+              formatExtractedNumber(collapsed.unique),
+            ]),
+          ],
+        };
+      }
+      const lastDerivedEnd = derivedTailHits.at(-1)?.endIndex ?? 0;
+      if (
+        tailBare !== undefined &&
+        !tailBareIsJustification &&
+        tailBare.startIndex >= lastDerivedEnd &&
+        numbersConflict(tailBare, collapsed.unique)
+      ) {
+        return {
+          kind: "ambiguous",
+          values: [formatExtractedNumber(collapsed.unique), formatExtractedNumber(tailBare)],
+        };
+      }
+      return { kind: "derived", num: collapsed.unique };
+    }
+  }
+
+  // 先看前文明确答案，再看推导结果。这两类都只能提示冲突，不能自动改答案。
+  for (const prefix of [FINAL_ANSWER_NUM_PREFIX, DERIVED_RESULT_NUM_PREFIX]) {
+    const hits = scanDeclaredNumbers(cleaned, prefix);
+    if (hits.length === 0) continue;
+    const collapsed = collapseNumericCandidates(hits);
+    if (collapsed.ambiguousValues !== undefined) {
+      return { kind: "ambiguous", values: collapsed.ambiguousValues };
+    }
+    if (collapsed.unique !== undefined) {
+      if (tailBare !== undefined && numbersConflict(tailBare, collapsed.unique)) {
+        return {
+          kind: "ambiguous",
+          values: [formatExtractedNumber(collapsed.unique), formatExtractedNumber(tailBare)],
+        };
+      }
+      return { kind: "derived", num: collapsed.unique };
+    }
+  }
+
+  // Tier 3: 仅限无任何声明词时，返回末尾句结尾的裸 `= <num>`（用于 verify 拦阻自相矛盾的建议答案）
+  if (tailBare !== undefined) {
+    return { kind: "bare", num: tailBare };
+  }
+
+  return { kind: "none" };
+}
+
+/** 供单测/外部读取高置信显式数值结论（仅返回 Tier 1/2 唯一非歧义结论）。 */
+export function extractExplicitFinalNumber(
+  text: string,
+): { readonly raw: string; readonly value: number; readonly unit?: string } | undefined {
+  const result = extractNumericConclusion(text);
+  if (result.kind === "explicit" || result.kind === "derived") {
+    return result.num;
+  }
+  return undefined;
 }
