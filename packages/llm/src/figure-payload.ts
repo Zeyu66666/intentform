@@ -8,15 +8,15 @@ import {
   figureSpecSchema,
   validateFigureSpec,
 } from "@intentform/schema";
-import { type JsonRecord, readArray, readString } from "./json.ts";
+import { type JsonRecord, readArray, readString, asRecord, tryParseJson } from "./json.ts";
 
 export const MAX_FIGURE_LEGEND_ITEMS = 8;
 export const MAX_FIGURE_ANNOTATIONS = 12;
-export const MAX_CLARIFY_HINTS = 6;
-export const MAX_CLARIFY_HINT_CHARS = 80;
-export const MAX_MESSAGE_CHARS = 200;
+const MAX_CLARIFY_HINTS = 6;
+const MAX_CLARIFY_HINT_CHARS = 80;
+const MAX_MESSAGE_CHARS = 200;
 
-export const figureAnnotationsSchema = figureAnnotationSchema.array().max(MAX_FIGURE_ANNOTATIONS).optional();
+const figureAnnotationsSchema = figureAnnotationSchema.array().max(MAX_FIGURE_ANNOTATIONS).optional();
 
 export type FigureModelPayload =
   | {
@@ -50,7 +50,7 @@ export type ParseFigurePayloadResult =
 
 /* --------------------------------- 模型输出解析与校验 --------------------------------- */
 
-export function extractJsonSlice(rawText: string): string | null {
+function extractJsonSlice(rawText: string): string | null {
   const trimmed = rawText.trim();
   const withoutFence = trimmed.replace(/^```(?:json)?\s*/iu, "").replace(/\s*```$/iu, "");
   const start = withoutFence.indexOf("{");
@@ -59,7 +59,7 @@ export function extractJsonSlice(rawText: string): string | null {
   return withoutFence.slice(start, end + 1);
 }
 
-export function parseReadyPayload(record: JsonRecord): ParseFigurePayloadResult {
+function parseReadyPayload(record: JsonRecord): ParseFigurePayloadResult {
   const issues: FigurePayloadIssue[] = [];
 
   const specResult = figureSpecSchema.safeParse(record["spec"]);
@@ -162,7 +162,7 @@ export function parseReadyPayload(record: JsonRecord): ParseFigurePayloadResult 
   };
 }
 
-export function parseClarifyPayload(record: JsonRecord): ParseFigurePayloadResult {
+function parseClarifyPayload(record: JsonRecord): ParseFigurePayloadResult {
   const issues: FigurePayloadIssue[] = [];
   const question = readString(record, "question")?.trim() ?? "";
   if (question === "" || question.length > MAX_MESSAGE_CHARS) {
@@ -201,7 +201,7 @@ export function parseClarifyPayload(record: JsonRecord): ParseFigurePayloadResul
   return { ok: true, payload: { status: "clarify", question, hints } };
 }
 
-export function parseUnsupportedPayload(record: JsonRecord): ParseFigurePayloadResult {
+function parseUnsupportedPayload(record: JsonRecord): ParseFigurePayloadResult {
   const issues: FigurePayloadIssue[] = [];
   const reason = readString(record, "reason")?.trim() ?? "";
   const suggestion = readString(record, "suggestion")?.trim() ?? "";
@@ -223,4 +223,76 @@ export function parseUnsupportedPayload(record: JsonRecord): ParseFigurePayloadR
   }
   if (issues.length > 0) return { ok: false, issues };
   return { ok: true, payload: { status: "unsupported", reason, suggestion } };
+}
+
+/**
+ * 解析并校验模型返回的配图规划载荷（JSON 语法 + 状态结构 + `figureSpecSchema` + `validateFigureSpec`）。
+ *
+ * 不抛异常，而是返回结构化 `issues`（含 `code` / `path` / `message` / `repair`），
+ * 便于修复环直接回喂模型，也便于 `check-fixtures.ts` 输出诊断明细。
+ */
+export function parseFigureModelPayload(rawText: string): ParseFigurePayloadResult {
+  const slice = extractJsonSlice(rawText);
+  if (slice === null) {
+    return {
+      ok: false,
+      issues: [
+        {
+          code: "E_FIG_JSON_PARSE",
+          path: "",
+          message: "模型输出中未找到 JSON 对象",
+          repair: "只输出一个合法 JSON 对象，不要代码围栏或额外说明",
+        },
+      ],
+    };
+  }
+
+  const jsonParsed = tryParseJson(slice);
+  if (!jsonParsed.ok) {
+    return {
+      ok: false,
+      issues: [
+        {
+          code: "E_FIG_JSON_PARSE",
+          path: "",
+          message: `JSON 解析失败：${jsonParsed.reason}`,
+          repair: "修正 JSON 语法错误，只输出一个合法 JSON 对象",
+        },
+      ],
+    };
+  }
+
+  const record = asRecord(jsonParsed.value);
+  if (record === undefined) {
+    return {
+      ok: false,
+      issues: [
+        {
+          code: "E_FIG_JSON_PARSE",
+          path: "",
+          message: "顶层结果必须是 JSON 对象",
+          repair: '输出形如 {"status":"ready"|"clarify"|"unsupported", ...} 的 JSON 对象',
+        },
+      ],
+    };
+  }
+
+  const status = readString(record, "status")?.trim();
+  if (status === "ready") return parseReadyPayload(record);
+
+  if (status === "clarify") return parseClarifyPayload(record);
+
+  if (status === "unsupported") return parseUnsupportedPayload(record);
+
+  return {
+    ok: false,
+    issues: [
+      {
+        code: "E_FIG_STATUS_INVALID",
+        path: "status",
+        message: `无效的 status：${status ?? "<空>"}`,
+        repair: 'status 必须是 "ready"、"clarify" 或 "unsupported" 之一',
+      },
+    ],
+  };
 }

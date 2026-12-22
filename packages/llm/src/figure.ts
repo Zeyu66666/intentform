@@ -18,7 +18,6 @@
 import { CUSTOM_COMPONENT_PARTS, assertNever, protectFigureAnswer } from "@intentform/schema";
 import type { LlmRuntimeConfig } from "./config.ts";
 import { LlmError } from "./errors.ts";
-import { asRecord, readString, tryParseJson } from "./json.ts";
 import { silentLogger, type LlmLogger } from "./logger.ts";
 import type { ChatMessage, FetchLike } from "./provider.ts";
 import { checkRequestedPlot, conflictingPlots } from "./plot-data.ts";
@@ -44,10 +43,7 @@ import {
   type FigureModelPayload,
   type FigurePayloadIssue,
   type ParseFigurePayloadResult,
-  extractJsonSlice,
-  parseReadyPayload,
-  parseClarifyPayload,
-  parseUnsupportedPayload,
+  parseFigureModelPayload,
 } from "./figure-payload.ts";
 
 /** 修复环最大轮次（不含首次请求，总计最多 1 + 2 = 3 次上游调用）。 */
@@ -198,78 +194,6 @@ function buildFigureRepairFeedback(
     `你上一次的输出未通过校验（第 ${String(round)} 轮修复）。请仅输出修正后的**单个合法 JSON 对象**（不要代码围栏、不要解释文字）：`,
     details,
   ].join("\n");
-}
-
-/**
- * 解析并校验模型返回的配图规划载荷（JSON 语法 + 状态结构 + `figureSpecSchema` + `validateFigureSpec`）。
- *
- * 不抛异常，而是返回结构化 `issues`（含 `code` / `path` / `message` / `repair`），
- * 便于修复环直接回喂模型，也便于 `check-fixtures.ts` 输出诊断明细。
- */
-export function parseFigureModelPayload(rawText: string): ParseFigurePayloadResult {
-  const slice = extractJsonSlice(rawText);
-  if (slice === null) {
-    return {
-      ok: false,
-      issues: [
-        {
-          code: "E_FIG_JSON_PARSE",
-          path: "",
-          message: "模型输出中未找到 JSON 对象",
-          repair: "只输出一个合法 JSON 对象，不要代码围栏或额外说明",
-        },
-      ],
-    };
-  }
-
-  const jsonParsed = tryParseJson(slice);
-  if (!jsonParsed.ok) {
-    return {
-      ok: false,
-      issues: [
-        {
-          code: "E_FIG_JSON_PARSE",
-          path: "",
-          message: `JSON 解析失败：${jsonParsed.reason}`,
-          repair: "修正 JSON 语法错误，只输出一个合法 JSON 对象",
-        },
-      ],
-    };
-  }
-
-  const record = asRecord(jsonParsed.value);
-  if (record === undefined) {
-    return {
-      ok: false,
-      issues: [
-        {
-          code: "E_FIG_JSON_PARSE",
-          path: "",
-          message: "顶层结果必须是 JSON 对象",
-          repair: '输出形如 {"status":"ready"|"clarify"|"unsupported", ...} 的 JSON 对象',
-        },
-      ],
-    };
-  }
-
-  const status = readString(record, "status")?.trim();
-  if (status === "ready") return parseReadyPayload(record);
-
-  if (status === "clarify") return parseClarifyPayload(record);
-
-  if (status === "unsupported") return parseUnsupportedPayload(record);
-
-  return {
-    ok: false,
-    issues: [
-      {
-        code: "E_FIG_STATUS_INVALID",
-        path: "status",
-        message: `无效的 status：${status ?? "<空>"}`,
-        repair: 'status 必须是 "ready"、"clarify" 或 "unsupported" 之一',
-      },
-    ],
-  };
 }
 
 /* --------------------------------- 主编排与修复环 --------------------------------- */
@@ -450,6 +374,7 @@ export {
 } from "./figure-contract.ts";
 
 export {
+  parseFigureModelPayload,
   MAX_FIGURE_LEGEND_ITEMS,
   MAX_FIGURE_ANNOTATIONS,
   type FigureModelPayload,
