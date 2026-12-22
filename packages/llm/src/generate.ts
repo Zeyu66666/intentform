@@ -13,9 +13,7 @@
 import {
   LIMITS,
   SCHEMA_VERSION,
-  formatVerifySummary,
   inferFormKind,
-  serializeDisputePayload,
   summarizeBlueprint,
   type FormBlueprint,
   type FormKind,
@@ -53,18 +51,12 @@ import type { TokenUsage } from "./provider.ts";
 import { runPublishGate } from "./publish-gate.ts";
 import { normalizeTokenUsage } from "./usage.ts";
 import { normalizeCodes, validateLine } from "./validate-line.ts";
-import {
-  createDefaultVerifier,
-  stripAnswersForVerify,
-  toDisputePayload,
-  type AnswerVerifier,
-  type VerifyFormResult,
-} from "./verify.ts";
+import type { AnswerVerifier } from "./verify.ts";
 import { type AcceptedField, type LineOutcome, fieldErrorEvent, acceptGeneratedLine } from "./generate-lines.ts";
 import { createGenerationUsage } from "./generate-usage.ts";
 import { repairGeneration } from "./generate-repair.ts";
 import { planGeneration } from "./generate-plan.ts";
-import { blueprintSummaryEvent } from "./generate-review.ts";
+import { blueprintSummaryEvent, verificationEvents } from "./generate-review.ts";
 
 /** 流式结果先使用确定性的版本占位符，保存后再返回持久化版本。 */
 export function placeholderVersionId(requirement: string, model: string): string {
@@ -626,82 +618,19 @@ export async function* generateForm(
 
     if (options.verifyAnswers === true && kind === "quiz") {
       yield { type: "phase", phase: "verify", ts: clock() };
-      const items = fields.map((field) => field.node);
-      const verifier =
-        deps.verify ??
-        createDefaultVerifier(deps.config, {
-          clock: wallClock,
-          ...(source.label === "live" ? { onUsage: usage.verificationReporter() } : {}),
-          logger,
-        });
-
-      let verification: VerifyFormResult;
-      try {
-        verification = await verifier(
-          items,
-          options.signal === undefined ? undefined : { signal: options.signal },
-        );
-      } catch (error) {
-        // replay 未命中/配置错误与用户取消必须显式外抛，绝不静默伪造核对通过或回落 mock。
-        if (
-          (error instanceof LlmError &&
-            (error.code === "llm_config" || error.code === "llm_cancelled")) ||
-          options.signal?.aborted === true
-        ) {
-          throw error;
-        }
-        logger(
-          "warn",
-          "answer verification failed",
-          error instanceof Error ? error.message : String(error),
-        );
-        const blindItems = stripAnswersForVerify(items);
-        verification = {
-          results: blindItems.map((item) => ({
-            id: item.id,
-            itemType: item.type,
-            verdict: "unsure" as const,
-          })),
-          summary: {
-            total: blindItems.length,
-            agree: 0,
-            disagree: 0,
-            unsure: blindItems.length,
-          },
-        };
-      }
-
-      const fieldById = new Map<string, AcceptedField>(
-        fields.map((field) => [field.node.id, field]),
-      );
-      for (const result of verification.results) {
-        if (result.verdict !== "disagree") continue;
-        const field = fieldById.get(result.id);
-        if (field === undefined) continue;
-        const payload = toDisputePayload(result);
-        yield {
-          type: "field_error",
-          index: field.index,
-          id: field.node.id,
-          codes: ["E_ANSWER_DISPUTED"],
-          raw: serializeDisputePayload(payload),
-        };
-      }
-      yield {
-        type: "thinking",
-        kind: "summary",
-        delta: formatVerifySummary(verification.summary),
-      };
+      yield* verificationEvents({
+        deps, fields, logger, wallClock, usage, label: source.label, signal: options.signal,
+      });
     }
 
     if (variation && !options.signal?.aborted && failures.length === 0) {
-      const titles = fields.filter(field=>field.node.type!=="section").map(field=>field.node.title);
+      const titles = fields.filter(field => field.node.type !== "section").map(field => field.node.title);
       if (titles.length && (!options.blueprint || titles.length === options.blueprint.totalCount)) {
-        const repeated = variation.finish(titles).filter(number=>!practice.includes(number));
+        const repeated = variation.finish(titles).filter(number => !practice.includes(number));
         if (repeated.length) yield { type:"thinking", kind:"summary",
           delta:"第 "+repeated.join("、")+" 题与上一份同考点试卷的题干相同或仅数值不同，请核对是否需要换题。" };
-        if (major>=21 && !practice.all && variation.similar) {
-          const pairs=variation.similar(titles).filter(p=>!practice.includes(p.number)&&!repeated.includes(p.number));
+        if (major >= 21 && !practice.all && variation.similar) {
+          const pairs = variation.similar(titles).filter(p => !practice.includes(p.number) && !repeated.includes(p.number));
           if (pairs.length) yield { type:"thinking", kind:"summary",
             delta:"与上一份同考点试卷的设问相近（本卷→上卷）"+pairs.map(p=>
               "第 "+p.number+" 题→第 "+p.previous+" 题，"+p.method).join("。")+"。请核对是否需要调整考法。" };
@@ -714,10 +643,12 @@ export async function* generateForm(
     yield {
       type: "done",
       versionId: placeholderVersionId(requirement, deps.config.model),
-      stats: {fields:fields.length,errors:failures.length,repairs,ms:totalMs},
+      stats: { fields: fields.length, errors: failures.length, repairs, ms: totalMs },
     };
   } catch (error) {
-    if (paid && usage.hasCalls() && !options.signal?.aborted) yield usage.event(requirement, fields, clock() - startedAt);
+    if (paid && usage.hasCalls() && !options.signal?.aborted) {
+      yield usage.event(requirement, fields, clock() - startedAt);
+    }
     if (options.signal?.aborted === true && !(error instanceof LlmError)) {
       yield toErrorEventBody(new LlmError("llm_cancelled", "生成已被取消"));
       return;

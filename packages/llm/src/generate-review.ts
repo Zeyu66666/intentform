@@ -3,8 +3,21 @@ import {
   compareWithBlueprint,
   type FormBlueprint,
   type SseEventBody,
+  formatVerifySummary,
+  serializeDisputePayload,
 } from "@intentform/schema";
 import type { AcceptedField } from "./generate-lines.ts";
+import { LlmError } from "./errors.ts";
+import type { LlmLogger } from "./logger.ts";
+import type { Clock, DeltaSource } from "./sources.ts";
+import {
+  createDefaultVerifier,
+  stripAnswersForVerify,
+  toDisputePayload,
+  type VerifyFormResult,
+} from "./verify.ts";
+import type { GenerationUsage } from "./generate-usage.ts";
+import type { GeneratorDeps } from "./generate.ts";
 
 export function blueprintSummaryEvent(blueprint: FormBlueprint, fields: readonly AcceptedField[]): SseEventBody {
   // 蓝图 vs 成品：真实发生的偏差，写进时间线。数与判定都在 schema 的纯函数里，
@@ -70,5 +83,86 @@ export function blueprintSummaryEvent(blueprint: FormBlueprint, fields: readonly
     type: "thinking",
     kind: "summary",
     delta: `蓝图对照：题量 ${String(blueprint.totalCount)} → ${String(itemCount)}（差 ${String(deviation.countDelta)}）；总分差 ${String(deviation.scoreDelta)}${notes.length === 0 ? "" : `；${notes.join("；")}`}；${deviation.isExact ? "题型、知识点与分节完全对上" : "结构与蓝图有偏差"}`,
+  };
+}
+
+interface VerificationInput {
+  readonly deps: GeneratorDeps;
+  readonly fields: readonly AcceptedField[];
+  readonly logger: LlmLogger;
+  readonly wallClock: Clock;
+  readonly usage: GenerationUsage;
+  readonly label: DeltaSource["label"];
+  readonly signal: AbortSignal | undefined;
+}
+
+export async function* verificationEvents({
+  deps, fields, logger, wallClock, usage, label, signal,
+}: VerificationInput): AsyncGenerator<SseEventBody, void, undefined> {
+  const items = fields.map((field) => field.node);
+  const verifier =
+    deps.verify ??
+    createDefaultVerifier(deps.config, {
+      clock: wallClock,
+      ...(label === "live" ? { onUsage: usage.verificationReporter() } : {}),
+      logger,
+    });
+
+  let verification: VerifyFormResult;
+  try {
+    verification = await verifier(
+      items,
+      signal === undefined ? undefined : { signal },
+    );
+  } catch (error) {
+    // replay 未命中/配置错误与用户取消必须显式外抛，绝不静默伪造核对通过或回落 mock。
+    if (
+      (error instanceof LlmError &&
+        (error.code === "llm_config" || error.code === "llm_cancelled")) ||
+      signal?.aborted === true
+    ) {
+      throw error;
+    }
+    logger(
+      "warn",
+      "answer verification failed",
+      error instanceof Error ? error.message : String(error),
+    );
+    const blindItems = stripAnswersForVerify(items);
+    verification = {
+      results: blindItems.map((item) => ({
+        id: item.id,
+        itemType: item.type,
+        verdict: "unsure" as const,
+      })),
+      summary: {
+        total: blindItems.length,
+        agree: 0,
+        disagree: 0,
+        unsure: blindItems.length,
+      },
+    };
+  }
+
+  const fieldById = new Map<string, AcceptedField>(
+    fields.map((field) => [field.node.id, field]),
+  );
+  for (const result of verification.results) {
+    if (result.verdict !== "disagree") continue;
+    const field = fieldById.get(result.id);
+    if (field === undefined) continue;
+    const payload = toDisputePayload(result);
+    yield {
+      type: "field_error",
+      index: field.index,
+      id: field.node.id,
+      codes: ["E_ANSWER_DISPUTED"],
+      raw: serializeDisputePayload(payload),
+    };
+  }
+  yield {
+    type: "thinking",
+    kind: "summary",
+    delta: formatVerifySummary(verification.summary),
   };
 }
