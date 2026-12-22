@@ -39,9 +39,6 @@ import {
   findItemSpecById,
   hasUnresolvedPositionGapFromErrors,
   mapPreviewFigureOutcome,
-  runAutoPreviewFigures,
-  selectAutoPreviewFigureItems,
-  type PreviewFigureEntry,
 } from "./figure/auto-preview";
 import { figureInputIssue } from "./figure/figure-input";
 import { BlueprintCard } from "./panels/BlueprintCard";
@@ -71,6 +68,7 @@ import { createFetchStreamSource, selectStreamMode, type StreamSource } from "./
 import { useGenerateStream } from "./stream/useGenerateStream";
 import { withoutEntry, waitForDraftTasks, useGenerationWorkspace } from "./useGenerationWorkspace";
 import { useExplanationRewrite } from "./useExplanationRewrite";
+import { useAutomaticFigures } from "./usePreviewFigures";
 
 /**
  * 澄清的四个状态（R-05）。
@@ -181,10 +179,9 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
     previewFiguresRef, updatePreviewFigures, getLatestFieldNodes, invalidateWorkspaceState,
     cancelInFlightRegenerate, markDisputeResolved, aliveRef, generationEpochRef, rewriteTokenRef,
     pendingRewritePromisesRef, baseFieldNodesRef, latestItemsRef, latestItemSpecsByIdRef,
-    activeBlueprintRef, hasUnresolvedPositionGapRef, autoFigureAbortRef, autoFigureTriggeredEpochRef,
-    autoFigurePromiseRef, singleFigureTokenRef, previewRequests, singleFigurePromisesRef,
-    regenerateTokenRef, regenerateAbortMapRef, backfillInFlightRef, backfillAbortRef,
-    backfilledItemsRef, baseEntriesRef, abortPending,
+    activeBlueprintRef, hasUnresolvedPositionGapRef, autoFigurePromiseRef, singleFigureTokenRef,
+    previewRequests, singleFigurePromisesRef, regenerateTokenRef, regenerateAbortMapRef,
+    backfillInFlightRef, backfillAbortRef, backfilledItemsRef, baseEntriesRef, abortPending,
   } = workspace;
 
   /** 生成蓝图里的知识点，供预览里的「教学标注」下拉使用。 */
@@ -519,102 +516,10 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
     handleManualRewriteExplanation, handleAcceptDispute, waitForPendingExplanationRewrites,
   } = useExplanationRewrite(workspace, api);
 
-  // #5 流式生成进入 done 或缺题补齐恢复完整（P1-4）且为判分卷时，自动筛选可配图题并行生成预览 SVG。
-  useEffect(() => {
-    const readyForFigures = state.status === "done" || recoveredComplete;
-    if (!readyForFigures || kind !== "quiz" || mode === "fixture") return;
-    const epoch = generationEpochRef.current;
-    if (autoFigureTriggeredEpochRef.current === epoch) return;
-    autoFigureTriggeredEpochRef.current = epoch;
-
-    const targets = selectAutoPreviewFigureItems(fieldNodes, activeBlueprint, {
-      hasUnresolvedPositionGap,
-    });
-    if (targets.length === 0) return;
-
-    autoFigureAbortRef.current?.abort();
-    const controller = new AbortController();
-    autoFigureAbortRef.current = controller;
-
-    const batchTokens = new Map<string, number>();
-    for (const item of targets) {
-      const nextToken = (singleFigureTokenRef.current.get(item.id) ?? 0) + 1;
-      singleFigureTokenRef.current.set(item.id, nextToken);
-      batchTokens.set(item.id, nextToken);
-    }
-
-    updatePreviewFigures((current) => {
-      const next: Record<string, PreviewFigureEntry> = { ...current };
-      for (const item of targets) {
-        if (next[item.id]?.status !== "removed") {
-          next[item.id] = {
-            status: "loading",
-            contentSignature: figureContentSignatureOf(item, itemSpecsById.get(item.id)),
-          };
-        }
-      }
-      return next;
-    });
-
-    const batchPromise = runAutoPreviewFigures({
-      items: targets,
-      itemSpecsById,
-      previewFigure: api.previewFigure,
-      signal: controller.signal,
-      getCurrentContentSignature: (itemId) => {
-        if (singleFigureTokenRef.current.get(itemId) !== batchTokens.get(itemId)) return undefined;
-        const current = latestItemsRef.current.get(itemId);
-        if (current === undefined) return undefined;
-        return figureContentSignatureOf(current, latestItemSpecsByIdRef.current.get(itemId));
-      },
-      onUpdate: ({ itemId, entry, contentSignature }) => {
-        if (
-          !aliveRef.current ||
-          controller.signal.aborted ||
-          autoFigureAbortRef.current !== controller ||
-          generationEpochRef.current !== epoch ||
-          singleFigureTokenRef.current.get(itemId) !== batchTokens.get(itemId)
-        ) {
-          return;
-        }
-        const currentItem = latestItemsRef.current.get(itemId);
-        if (
-          contentSignature !== undefined &&
-          (currentItem === undefined ||
-            figureContentSignatureOf(currentItem, latestItemSpecsByIdRef.current.get(itemId)) !==
-              contentSignature)
-        ) {
-          return;
-        }
-        updatePreviewFigures((current) => {
-          if (current[itemId]?.status === "removed") return current;
-          if (entry === null) {
-            const existing = current[itemId];
-            if (existing === undefined) return current;
-            if (
-              contentSignature !== undefined &&
-              existing.contentSignature !== undefined &&
-              existing.contentSignature !== contentSignature
-            ) {
-              return current;
-            }
-            const next = { ...current };
-            delete next[itemId];
-            return next;
-          }
-          return { ...current, [itemId]: entry };
-        });
-      },
-    }).finally(() => {
-      if (autoFigurePromiseRef.current === batchPromise) {
-        autoFigurePromiseRef.current = null;
-      }
-      if (!aliveRef.current || autoFigureAbortRef.current !== controller) return;
-      autoFigureAbortRef.current = null;
-    });
-    autoFigurePromiseRef.current = batchPromise;
-    void batchPromise;
-  }, [state.status, recoveredComplete, kind, mode, fieldNodes, activeBlueprint, hasUnresolvedPositionGap, itemSpecsById, api, updatePreviewFigures]);
+  useAutomaticFigures(workspace, api, {
+    enabled: (state.status === "done" || recoveredComplete) && kind === "quiz" && mode !== "fixture",
+    fieldNodes, activeBlueprint, hasUnresolvedPositionGap, itemSpecsById,
+  });
 
   const handleRegenerateFigure = useCallback(
     (item: FormItem): void => {
