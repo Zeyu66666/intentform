@@ -142,11 +142,16 @@ teacher@example.com / intentform-demo
 
 ```bash
 export SESSION_SECRET="$(openssl rand -hex 32)"
+export ADMIN_EMAIL='teacher@example.com' # 换成自己的邮箱
+read -rsp '首位教师密码（至少 8 位）' INITIAL_TEACHER_PASSWORD
+export INITIAL_TEACHER_PASSWORD
 docker compose up -d --build
 # http://<主机>:8787
 ```
 
-默认 `LLM_MODE=replay`，不需要任何模型 Key。数据落在 `intentform-data` volume；
+生产空库首次启动用上述邮箱和密码登录。已有教师时不再初始化，不改密码。
+确认登录后执行 `unset INITIAL_TEACHER_PASSWORD` 并运行 `docker compose up -d --force-recreate`。
+请勿对生产库运行 `pnpm seed`。默认 `LLM_MODE=replay`，数据落在 `intentform-data` volume；
 live 模式的 `LLM_API_KEY` 从宿主环境注入，不要写进 `compose.yaml` 或 `.env`。
 完整边界（备份、HTTPS、单副本原因）见 [`docs/deploy-docker.md`](docs/deploy-docker.md)。
 
@@ -377,7 +382,7 @@ AI 辅助评分（A-23）是**教师侧**的另一个数据出口：只有教师
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `DAILY_TOKEN_BUDGET` | `2000000` | 每日 token 预算（模板占位，当前未被代码读取） |
+| `INITIAL_TEACHER_PASSWORD` | 空 | 仅生产空库首次启动需与 `ADMIN_EMAIL` 一起设置，使用后撤下 |
 | `REQUIREMENT_MAX_CHARS` | `4000` | 需求文本上限（模板占位；实际上限由 `LIMITS.requirementMaxChars` 固定） |
 | `SUBMISSION_MAX_KB` | `64` | 单次提交体积上限（模板占位；实际上限由 `LIMITS.submissionMaxBytes` 固定） |
 | `FIELDS_MAX` | `100` | 单表字段数上限（模板占位；实际上限由 `LIMITS.fieldsMax` 固定） |

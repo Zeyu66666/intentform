@@ -31,6 +31,7 @@ import { FIELD_TYPES, SCHEMA_VERSION } from "@intentform/schema";
 import { GENERATE_PATH, createGenerateHandler } from "./generate-route.ts";
 import { createApiApp } from "./app.ts";
 import { openDatabase } from "./db/index.ts";
+import { ensureInitialTeacher } from "./initial-teacher.ts";
 import { readServerEnv, type ServerEnv } from "./env.ts";
 import { clientIp } from "./http.ts";
 import { createLlmRuntime } from "./llm-runtime.ts";
@@ -152,6 +153,12 @@ export function startServer(env: NodeJS.ProcessEnv = process.env): ReturnType<ty
   // I4 持久层：数据库打开即完成幂等迁移，句柄跟着这条连接活。
   const production = isProductionEnvironment(serverEnv.rawEnv);
   const db = openDatabase(serverEnv.databasePath);
+  try {
+    if (production) ensureInitialTeacher(db, serverEnv);
+  } catch (error) {
+    db.close();
+    throw error;
+  }
   // 限流器在 `main.ts` 建、同时交给 API 应用和 `/api/generate`：两条写路径共用
   // 同一份内存计数，否则「生成限流」和「提交限流」会各自从 0 开始，也就没有全局视图。
   const limiter = createRateLimiter();

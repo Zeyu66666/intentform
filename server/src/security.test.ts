@@ -42,6 +42,8 @@ describe("生产页面 CSP", () => {
       NODE_ENV: "production",
       PORT: String(port),
       SESSION_SECRET: "security-test-secret",
+      ADMIN_EMAIL: "bootstrap@example.com",
+      INITIAL_TEACHER_PASSWORD: "csp-test-only",
       DATABASE_PATH: databasePath,
       WEB_INDEX_HTML: indexHtml,
       LLM_MODE: "mock",

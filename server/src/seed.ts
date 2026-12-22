@@ -353,6 +353,11 @@ function main(): void {
     process.exitCode = 1;
     return;
   }
+  if (process.env["NODE_ENV"] === "production" && existsSync(env.databasePath)) {
+    process.stderr.write("[seed] 拒绝重建已有生产库，请改用独立演示库\n");
+    process.exitCode = 1;
+    return;
+  }
   resetDatabaseFile(env.databasePath);
   const db = openDatabase(env.databasePath);
   try {
