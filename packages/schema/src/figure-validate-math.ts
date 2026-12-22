@@ -1,9 +1,9 @@
 import { assertNever, LIMITS } from "./constants.ts";
-import type { FigureValidationError } from "./figure-validation.ts";
+import { repeatedFigureLabel, type FigureValidationError } from "./figure-validation.ts";
 import type { FigureSpec } from "./figure.ts";
 
 export function validateMathFigure(
-  spec: Readonly<Extract<FigureSpec, { templateId: "M01" | "M02" | "M03" | "M04" | "M05" }>>,
+  spec: Readonly<Extract<FigureSpec, { templateId: "M01" | "M02" | "M03" | "M04" | "M05" | "M06" | "M07" | "M08" }>>,
   errors: FigureValidationError[],
 ): void {
   switch (spec.templateId) {
@@ -222,6 +222,113 @@ export function validateMathFigure(
           message: `${spec.conicType === "ellipse" ? "椭圆" : "双曲线"}模板必须提供正半轴参数 b`,
           repair: "补充区间 [0.5, 10] 内的半轴参数 b",
         });
+      }
+      break;
+    }
+
+    case "M06": {
+      const { A, B, C } = spec.vertices;
+      const ab = Math.hypot(B[0] - A[0], B[1] - A[1]);
+      const bc = Math.hypot(C[0] - B[0], C[1] - B[1]);
+      const ca = Math.hypot(A[0] - C[0], A[1] - C[1]);
+      const area =
+        0.5 * Math.abs((B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]));
+
+      if (area < 0.25 || ab < 0.5 || bc < 0.5 || ca < 0.5) {
+        errors.push({
+          code: "E_FIG_DEGENERATE_TRIANGLE",
+          path: "vertices",
+          message: `三角形退化或过窄（面积=${area.toFixed(3)}，边长=${ab.toFixed(2)}/${bc.toFixed(2)}/${ca.toFixed(2)}）`,
+          repair: "调整顶点 A/B/C 坐标，确保三点不共线、面积 >= 0.25 且三边长均 >= 0.5",
+        });
+      }
+      break;
+    }
+
+    case "M07": {
+      const pointLabels = new Set<string>();
+      for (let index = 0; index < spec.points.length; index += 1) {
+        const pt = spec.points[index];
+        if (pt === undefined) continue;
+        if (pointLabels.has(pt.label)) {
+          errors.push({
+            code: "E_FIG_CIRCLE_REF",
+            path: `points[${String(index)}].label`,
+            message: `圆上点标签 "${pt.label}" 重复`,
+            repair: "为圆上各点指定互不重复的标签（例如 A、B、C、P）",
+          });
+        } else {
+          pointLabels.add(pt.label);
+        }
+      }
+
+      if (spec.chords !== undefined) {
+        for (let index = 0; index < spec.chords.length; index += 1) {
+          const chord = spec.chords[index];
+          if (chord === undefined) continue;
+          const [p1, p2] = chord;
+          if (p1 === p2) {
+            errors.push({
+              code: "E_FIG_CIRCLE_REF",
+              path: `chords[${String(index)}]`,
+              message: `弦的两端点不能为同一点 "${p1}"`,
+              repair: "指定两个不同的圆上点标签组成弦",
+            });
+          } else if (!pointLabels.has(p1) || !pointLabels.has(p2)) {
+            errors.push({
+              code: "E_FIG_CIRCLE_REF",
+              path: `chords[${String(index)}]`,
+              message: `弦 ["${p1}", "${p2}"] 引用了未在 points 中声明的点`,
+              repair: "确保弦的两个端点标签均已在 points 列表中定义",
+            });
+          }
+        }
+      }
+
+      if (spec.tangents !== undefined) {
+        for (let index = 0; index < spec.tangents.length; index += 1) {
+          const tangent = spec.tangents[index];
+          if (tangent === undefined) continue;
+          if (!pointLabels.has(tangent.atLabel)) {
+            errors.push({
+              code: "E_FIG_CIRCLE_REF",
+              path: `tangents[${String(index)}].atLabel`,
+              message: `切线切点 "${tangent.atLabel}" 未在 points 中声明`,
+              repair: "将切点 atLabel 设为 points 列表中已有的点标签",
+            });
+          }
+        }
+      }
+
+      if (spec.showCentralAngle !== undefined) {
+        const [p1, p2] = spec.showCentralAngle;
+        if (p1 === p2 || !pointLabels.has(p1) || !pointLabels.has(p2)) {
+          errors.push({
+            code: "E_FIG_CIRCLE_REF",
+            path: "showCentralAngle",
+            message: `圆心角引用 ["${p1}", "${p2}"] 无效，需为 points 中两个不同的点`,
+            repair: "指定 points 中两个互异的点标签作为圆心角端点",
+          });
+        }
+      }
+      break;
+    }
+
+    case "M08": {
+      if (spec.vertexLabels !== undefined) {
+        const seen = new Set<string>();
+        for (let index = 0; index < spec.vertexLabels.length; index += 1) {
+          const label = spec.vertexLabels[index];
+          if (label === undefined) continue;
+          if (repeatedFigureLabel(seen, label)) {
+            errors.push({
+              code: "E_FIG_SOLID_LABELS",
+              path: `vertexLabels[${String(index)}]`,
+              message: `立体几何顶点标签 "${label}" 重复`,
+              repair: "为每个顶点指定互不重复的标签（例如 A、B、C、D、A1、B1、C1、D1）",
+            });
+          }
+        }
       }
       break;
     }
