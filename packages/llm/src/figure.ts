@@ -61,7 +61,6 @@ import {
   type FigureAnnotation,
   type FigureAnyTemplateId,
   type FigureLegendItem,
-  type FigureSource,
   type FigureSpec,
   type M02FigureSpec,
   type M03FigureSpec,
@@ -78,13 +77,18 @@ import {
   type P08FigureSpec,
   type P09FigureSpec,
 } from "@intentform/schema";
-
 import type { LlmRuntimeConfig } from "./config.ts";
 import { LlmError } from "./errors.ts";
 import { asRecord, readArray, readString, tryParseJson } from "./json.ts";
 import { silentLogger, type LlmLogger } from "./logger.ts";
 import type { ChatMessage, FetchLike } from "./provider.ts";
-import { checkRequestedPlot, conflictingPlots, motionPlot, MOTION_GRAPH_PATTERN, quadraticPlot } from "./plot-data.ts";
+import {
+  checkRequestedPlot,
+  conflictingPlots,
+  motionPlot,
+  MOTION_GRAPH_PATTERN,
+  quadraticPlot,
+} from "./plot-data.ts";
 import { isStrictSubset } from "./validate-line.ts";
 import {
   createLiveSource,
@@ -93,9 +97,16 @@ import {
   type Clock,
   type DeltaSource,
 } from "./sources.ts";
-
-/** 配图提取提示词版本，进 `replayKey` 与响应元数据。 */
-export const FIGURE_PROMPT_VERSION = "figure.v4";
+import {
+  FIGURE_PROMPT_VERSION,
+  type FigurePromptInput,
+  type FigurePlanSource,
+  type FigurePlanResult,
+  DRAWING_QUESTION,
+  UPLOAD_SUGGESTION,
+  DEFAULT_CLARIFY_HINTS,
+  type ReadyFigurePlanResult,
+} from "./figure-contract.ts";
 
 /** 修复环最大轮次（不含首次请求，总计最多 1 + 2 = 3 次上游调用）。 */
 export const MAX_FIGURE_REPAIR_ROUNDS = 2;
@@ -108,12 +119,6 @@ const MAX_MESSAGE_CHARS = 200;
 
 const figureAnnotationsSchema = figureAnnotationSchema.array().max(MAX_FIGURE_ANNOTATIONS).optional();
 
-export interface FigurePromptInput {
-  readonly stem: string;
-  readonly options?: readonly string[] | undefined;
-  readonly intent?: string | undefined;
-}
-
 export interface GenerateFigurePlanOptions {
   readonly config: LlmRuntimeConfig;
   readonly input: FigurePromptInput;
@@ -123,36 +128,6 @@ export interface GenerateFigurePlanOptions {
   readonly signal?: AbortSignal | undefined;
   readonly clock?: Clock | undefined;
 }
-
-export type FigurePlanSource = Exclude<FigureSource, "deterministic">;
-
-export type FigurePlanResult =
-  | {
-      readonly ok: true;
-      readonly status: "ready";
-      readonly spec: FigureSpec;
-      readonly alt: string;
-      readonly legend: readonly FigureLegendItem[];
-      readonly annotations?: readonly FigureAnnotation[];
-      readonly source: FigurePlanSource;
-      readonly promptVersion: string;
-    }
-  | {
-      readonly ok: true;
-      readonly status: "clarify";
-      readonly question: string;
-      readonly hints: readonly string[];
-      readonly source: FigurePlanSource;
-      readonly promptVersion: string;
-    }
-  | {
-      readonly ok: true;
-      readonly status: "unsupported";
-      readonly reason: string;
-      readonly suggestion: string;
-      readonly source: FigurePlanSource;
-      readonly promptVersion: string;
-    };
 
 export type FigureModelPayload =
   | {
@@ -184,25 +159,11 @@ export type ParseFigurePayloadResult =
   | { readonly ok: true; readonly payload: FigureModelPayload }
   | { readonly ok: false; readonly issues: readonly FigurePayloadIssue[] };
 
-const DRAWING_QUESTION = "请补充画图需要的条件，例如函数解析式、几何关系、电路连接方式或实验装置名称。";
-const UPLOAD_SUGGESTION = "可以直接上传已有图片，支持 PNG、JPEG 和 WebP 格式。";
-
 // 只检查系统生成的追问与原因，题干、教师标注和回放原件保持原样。
 function usableFigureHint(text: string): boolean {
   return !/(?:受约束|长尾组合|图元|原语|模板编号|回喂|蓝图|校验失败|参数提取|\b(?:CUSTOM|JSON|schema|templateId|primitives?|[MPC]0\d|E_FIG_\w+|figure\.v\d+|mock|replay|[a-z]{2,}[A-Z][a-z]\w*)\b)/u.test(text)
     && (/[\u4e00-\u9fff]/u.test(text) || /[=≤≥±°∠√]/u.test(text));
 }
-
-const DEFAULT_CLARIFY_HINTS: readonly string[] = [
-  "二次函数 y = x^2 - 2x - 3 的图像，标出顶点与对称轴",
-  "三角形 ABC 过顶点 A 作 BC 边上的高 AD",
-  "倾角 30° 斜面上物块的重力、支持力与摩擦力受力分析",
-  "焦距 10cm 的凸透镜在物距 25cm 处的成像光路图",
-  "串联电阻 R1、R2 与电源开关的基础电路图",
-  "实验室标准过滤装置或蒸馏装置示意图",
-];
-
-type ReadyFigurePlanResult = Extract<FigurePlanResult, { readonly status: "ready" }>;
 
 function readyMockFigure(spec: FigureSpec, alt: string): ReadyFigurePlanResult {
   return {
@@ -2626,3 +2587,10 @@ export async function generateFigurePlan(
     promptVersion: usedVersion,
   };
 }
+
+export {
+  FIGURE_PROMPT_VERSION,
+  type FigurePromptInput,
+  type FigurePlanSource,
+  type FigurePlanResult,
+} from "./figure-contract.ts";
