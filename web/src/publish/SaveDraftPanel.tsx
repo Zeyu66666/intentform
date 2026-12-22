@@ -53,20 +53,13 @@ import {
   isSameDraftItemContent,
   isFigureEntryMatchingField,
 } from "./draft-snapshots";
+import {
+  type PersistPreviewFiguresResult,
+  type SyncLateFiguresResult,
+  pendingPreviewFigures,
+} from "./draft-figures";
 
 type DraftOutcome = ReturnType<typeof buildPublishDraft>;
-
-export interface PersistPreviewFiguresResult {
-  readonly saved: CreateFormResponse;
-  readonly notice: string | null;
-  /** 本次成功关联落盘的 `(itemId -> candidate)`，用于避免重复上传并追踪未落盘项。 */
-  readonly syncedCandidates: Readonly<Record<string, ReadyFigureCandidate>>;
-  readonly uploadedCount: number;
-  readonly failedCount: number;
-  readonly patchedOk: boolean;
-  /** `patchForm` 是否因 `409 version_conflict` 失败，需要刷新草稿版本再核对关联。 */
-  readonly versionConflict: boolean;
-}
 
 /**
  * 将保留的自动生成预览图依次光栅化 → 上传资产 → 合并一条 `patchForm(setImage)` + `saveFigureRecipe` 落盘。
@@ -87,7 +80,7 @@ export async function persistPreviewFigures(options: {
   readonly rasterize?: (input: RasterizeFigureInput) => Promise<File>;
   readonly isAlive?: () => boolean;
 }): Promise<PersistPreviewFiguresResult> {
-  const { created, fields, previewFigures, api } = options;
+  const { created, previewFigures, api } = options;
   const unchanged = (failedCount = 0, patchedOk = true): PersistPreviewFiguresResult => ({
     saved: created,
     notice: null,
@@ -105,18 +98,7 @@ export async function persistPreviewFigures(options: {
     return unchanged();
   }
 
-  const fieldById = new Map(fields.filter((f) => f.type !== "section").map((f) => [f.id, f]));
-  const itemSpecsById = findItemSpecById(fields, options.blueprint, {
-    hasUnresolvedPositionGap: options.hasUnresolvedPositionGap,
-  });
-  const targets: { readonly itemId: string; readonly candidate: ReadyFigureCandidate }[] = [];
-  for (const [itemId, entry] of Object.entries(previewFigures)) {
-    if (entry.status !== "ready") continue;
-    const field = fieldById.get(itemId);
-    if (field === undefined) continue;
-    if (!isFigureEntryMatchingField(entry, field, itemSpecsById.get(itemId))) continue;
-    targets.push({ itemId, candidate: entry.candidate });
-  }
+  const targets = pendingPreviewFigures(previewFigures, options);
   if (targets.length === 0) return unchanged();
 
   const rasterizeFn = options.rasterize ?? rasterizeFigureToPng;
@@ -422,16 +404,6 @@ export async function saveDraftWithFigures(options: {
   };
 }
 
-export interface SyncLateFiguresResult {
-  readonly attempted: boolean;
-  readonly saved: CreateFormResponse;
-  readonly syncedCandidates: Readonly<Record<string, ReadyFigureCandidate>>;
-  readonly notice: string | null;
-  readonly failed: boolean;
-  readonly versionConflict: boolean;
-  readonly failedItemIds: readonly string[];
-}
-
 /**
  * 超时后或晚到就绪的自动配图补写：
  * - 严格按题干/选项内容签名核对，不匹配当前题干的旧候选直接跳过；
@@ -451,7 +423,7 @@ export async function syncLateReadyPreviewFigures(options: {
   readonly rasterize?: (input: RasterizeFigureInput) => Promise<File>;
   readonly isAlive?: () => boolean;
 }): Promise<SyncLateFiguresResult> {
-  const { saved, fields, previewFigures, syncedCandidates, skipCandidates, api } = options;
+  const { saved, fields, previewFigures, syncedCandidates, api } = options;
   const idle = (): SyncLateFiguresResult => ({
     attempted: false,
     saved,
@@ -464,24 +436,9 @@ export async function syncLateReadyPreviewFigures(options: {
   if (previewFigures === undefined) return idle();
 
   const alive = options.isAlive ?? (() => true);
-  const fieldById = new Map(fields.filter((f) => f.type !== "section").map((f) => [f.id, f]));
-  const localSpecsById = findItemSpecById(fields, options.blueprint, {
-    hasUnresolvedPositionGap: options.hasUnresolvedPositionGap,
-  });
-  const unsynced: Record<string, PreviewFigureEntry> = {};
-  const targetIds: string[] = [];
-
-  for (const [itemId, entry] of Object.entries(previewFigures)) {
-    if (entry.status !== "ready") continue;
-    const field = fieldById.get(itemId);
-    if (field === undefined) continue;
-    if (!isFigureEntryMatchingField(entry, field, localSpecsById.get(itemId))) continue;
-    if (syncedCandidates[itemId] === entry.candidate) continue;
-    if (skipCandidates?.get(itemId) === entry.candidate) continue;
-    unsynced[itemId] = entry;
-    targetIds.push(itemId);
-  }
-
+  const pending = pendingPreviewFigures(previewFigures, options);
+  const unsynced = Object.fromEntries(pending.map(({ itemId, entry }) => [itemId, entry]));
+  const targetIds = pending.map(({ itemId }) => itemId);
   if (targetIds.length === 0) return idle();
 
   let effectiveSaved = saved;
@@ -1115,22 +1072,14 @@ export function SaveDraftPanel({
       // 2) 检查晚到就绪或待重试的预览配图：按题干/选项/主考点/蓝图绑定签名校验并复用已上传资产。
       const currentFigures = previewFiguresRef.current;
       if (currentFigures === undefined) return;
-      const currentSpecsById = findItemSpecById(currentFields, blueprintRef.current, {
+      const pendingFigures = pendingPreviewFigures(currentFigures, {
+        fields: currentFields,
+        blueprint: blueprintRef.current,
         hasUnresolvedPositionGap: hasUnresolvedPositionGapRef.current,
+        syncedCandidates: syncedCandidatesRef.current,
+        skipCandidates: ignoreFailedSkip ? undefined : failedSkipRef.current,
       });
-
-      const hasPendingFigureWork = Object.entries(currentFigures).some(([itemId, entry]) => {
-        if (entry.status !== "ready") return false;
-        const field = currentFieldById.get(itemId);
-        if (field === undefined || field.type === "section") return false;
-        if (!isFigureEntryMatchingField(entry, field, currentSpecsById.get(itemId))) return false;
-        if (syncedCandidatesRef.current[itemId] === entry.candidate) return false;
-        if (!ignoreFailedSkip && failedSkipRef.current.get(itemId) === entry.candidate) {
-          return false;
-        }
-        return true;
-      });
-      if (!hasPendingFigureWork) return;
+      if (!pendingFigures.length) return;
 
       draftSyncingRef.current = true;
       setLateSyncing("figures");
@@ -1445,3 +1394,5 @@ export function SaveDraftPanel({
 }
 
 export type { SaveDraftApi, UploadedFigureAsset, DraftExplanationSnapshots } from "./draft-snapshots";
+
+export type { PersistPreviewFiguresResult, SyncLateFiguresResult } from "./draft-figures";
