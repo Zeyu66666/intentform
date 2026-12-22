@@ -89,6 +89,10 @@ export function setCollectionControl(
   );
 }
 
+export function hasRoster(db: Db, formId: string): boolean {
+  return db.prepare("SELECT 1 FROM form_roster_entries WHERE form_id = ? LIMIT 1").get(formId) !== undefined;
+}
+
 /** 按教师导入顺序读取表单的轻量名单。 */
 export function listRosterEntries(db: Db, formId: string): readonly RosterEntry[] {
   return db

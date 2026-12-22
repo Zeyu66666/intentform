@@ -13,6 +13,7 @@
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createRateLimiter } from "./rate-limit.ts";
 
 import {
   FIGURE_ENGINE_VERSION,
@@ -387,6 +388,7 @@ describe("POST /api/forms/:id/figure", () => {
         url,
         params: { id: created.json.form.id },
         db: app.db,
+        limiter: createRateLimiter(),
         env: app.env,
         llm: { config: runtime.config, logger: silentLogger },
       });
@@ -467,6 +469,7 @@ describe("POST /api/forms/:id/figure", () => {
         url,
         params: { id: created.json.form.id },
         db: app.db,
+        limiter: createRateLimiter(),
         env: app.env,
       });
     });
@@ -936,6 +939,7 @@ describe("POST /api/figure/preview 免落库预览与黑白极简门禁", () => 
         url,
         params: {},
         db: app.db,
+        limiter: createRateLimiter(),
         env: app.env,
         llm: { config: runtime.config, logger: silentLogger },
       });

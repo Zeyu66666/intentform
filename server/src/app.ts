@@ -11,6 +11,7 @@
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { ROSTER_MAX_ENTRIES } from "@intentform/schema";
 import { handleLogin, handleLogout, handleMe } from "./auth.ts";
 import { handleSuggestPatch } from "./suggest-route.ts";
 import { handleSupplementItem } from "./supplement-route.ts";
@@ -215,12 +216,16 @@ export const ROUTES: readonly RouteDef[] = [
   // 用 POST + (提交, 题目) 覆盖写表达"录入一次"，比 PUT 一个虚拟资源更直白。
   { method: "POST", pattern: "/api/forms/:id/submissions/:submissionId/grades", handler: handleGradeSubmission },
 
-  // 匿名写接口：限流按「来源 IP 哈希 × 每分钟」计，超了 429。
+  // 读体前只挡来源洪峰，留出两个满额班同时交卷及各一次续期的空间。
+  // 读体后按已验证的名单成员或同卷匿名来源执行实际提交配额。
   {
     method: "POST",
     pattern: "/api/submissions",
     handler: handleSubmit,
-    rateLimit: { name: "submissions", limitPerWindow: (env) => env.rateSubmitPerMin },
+    rateLimit: {
+      name: "submit-burst",
+      limitPerWindow: (env) => Math.max(4 * ROSTER_MAX_ENTRIES, env.rateSubmitPerMin),
+    },
   },
 
   { method: "GET", pattern: "/f/:slug", handler: handleFillView },
@@ -316,6 +321,7 @@ export function createApiApp(deps: ApiAppDeps): ApiApp {
         url,
         params: route.params,
         db: deps.db,
+        limiter,
         env: deps.env,
         ...(deps.llm === undefined ? {} : { llm: deps.llm }),
       };

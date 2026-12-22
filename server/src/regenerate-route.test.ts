@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { createRateLimiter } from "./rate-limit.ts";
 import { API_PATHS, type FormBlueprint, type RegenerateItemsResponse } from "@intentform/schema";
 import { REGENERATE_ITEMS_PROMPT_VERSION } from "@intentform/llm";
 
@@ -240,6 +241,7 @@ describe("POST /api/items/regenerate", () => {
       req,
       res,
       db: app.db,
+      limiter: createRateLimiter(),
       env: app.env,
       params: {},
       url: new URL("http://127.0.0.1/api/items/regenerate"),

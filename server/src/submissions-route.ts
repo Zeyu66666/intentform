@@ -36,7 +36,7 @@ import {
   getCollectionControl,
   hasRosterSubmission,
   insertSubmissionIdentity,
-  listRosterEntries,
+  hasRoster,
   wasSubmitTokenUsed,
 } from "./db/classroom.ts";
 import { findPublishedFormBySlug, findVersion, getFormSettings } from "./db/forms.ts";
@@ -54,6 +54,16 @@ import { newId } from "./ids.ts";
 import { buildSubmitReview } from "./review.ts";
 import { verifyRosterSubmitCode } from "./roster-submit-code.ts";
 import { verifySubmitToken } from "./submit-token.ts";
+import { rateLimitKey } from "./rate-limit.ts";
+
+function allowAttempt(ctx: RouteContext, bucket: string, memberId?: string): boolean {
+  const key = rateLimitKey(bucket, ctx.env.sessionSecret, memberId ?? clientIp(ctx.req));
+  const verdict = ctx.limiter.hit(key, ctx.env.rateSubmitPerMin);
+  if (verdict.ok) return true;
+  sendApiError(ctx.res, "rate_limited", `请求过于频繁，请 ${verdict.retryAfterSeconds} 秒后再试`,
+    { "retry-after": String(verdict.retryAfterSeconds) });
+  return false;
+}
 
 class DuplicateSubmissionError extends Error {
   constructor(message: string) {
@@ -71,6 +81,7 @@ export async function handleSubmit(ctx: RouteContext): Promise<void> {
   if (!body.ok) return;
   const parsed = submitRequestSchema.safeParse(body.value);
   if (!parsed.success) {
+    if (!allowAttempt(ctx, "submit-invalid")) return;
     sendApiError(ctx.res, "bad_request", describeZodError(parsed.error));
     return;
   }
@@ -86,6 +97,7 @@ export async function handleSubmit(ctx: RouteContext): Promise<void> {
 
   const form = findPublishedFormBySlug(ctx.db, request.slug);
   if (form === undefined || form.published_version_id === null) {
+    if (!allowAttempt(ctx, "submit-invalid")) return;
     sendApiError(ctx.res, "not_found", "收集页不存在或已下线");
     return;
   }
@@ -102,9 +114,21 @@ export async function handleSubmit(ctx: RouteContext): Promise<void> {
     return;
   }
 
-  const rosterEnabled = listRosterEntries(ctx.db, form.id).length > 0;
+  const rosterEnabled = hasRoster(ctx.db, form.id);
+  let matchedEntry: RosterEntry | undefined;
+  if (rosterEnabled && request.rosterSubmitCode !== undefined) {
+    const entryId = verifyRosterSubmitCode(form.id, request.rosterSubmitCode, ctx.env.sessionSecret);
+    if (entryId !== undefined) matchedEntry = findRosterEntryById(ctx.db, form.id, entryId);
+  }
+  const bucket = `submit:${form.id}`;
   if (rosterEnabled && request.submitToken === undefined) {
+    if (!allowAttempt(ctx, bucket + ":invalid")) return;
     sendApiError(ctx.res, "bad_request", "缺少提交令牌，请刷新页面后重试");
+    return;
+  }
+  if (rosterEnabled && matchedEntry === undefined) {
+    if (!allowAttempt(ctx, bucket + ":invalid")) return;
+    sendApiError(ctx.res, "bad_request", "请核对老师发放的个人提交码");
     return;
   }
 
@@ -117,6 +141,7 @@ export async function handleSubmit(ctx: RouteContext): Promise<void> {
       nowMs,
     );
     if (!verdict.ok) {
+      if (!allowAttempt(ctx, bucket + ":token", matchedEntry?.id)) return;
       if (verdict.reason === "invalid") {
         sendApiError(ctx.res, "bad_request", "提交凭据无效，请保留作答并联系老师");
       } else if (wasSubmitTokenUsed(ctx.db, verdict.tokenId)) {
@@ -132,17 +157,7 @@ export async function handleSubmit(ctx: RouteContext): Promise<void> {
     verifiedToken = { tokenId: verdict.tokenId, expiresAtSec: verdict.expiresAtSec };
   }
 
-  let matchedEntry: RosterEntry | undefined;
-  if (rosterEnabled) {
-    const entryId = request.rosterSubmitCode === undefined
-      ? undefined
-      : verifyRosterSubmitCode(form.id, request.rosterSubmitCode, ctx.env.sessionSecret);
-    matchedEntry = entryId === undefined ? undefined : findRosterEntryById(ctx.db, form.id, entryId);
-    if (matchedEntry === undefined) {
-      sendApiError(ctx.res, "bad_request", "请核对老师发放的个人提交码");
-      return;
-    }
-  }
+  if (!allowAttempt(ctx, bucket, matchedEntry?.id)) return;
 
   const version = findVersion(ctx.db, form.id, request.formVersionId);
   if (version === undefined) {
