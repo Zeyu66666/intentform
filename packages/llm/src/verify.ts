@@ -388,32 +388,37 @@ function evaluateObjectiveItem(
   const reason = entry?.reason && (item.type === "single" || item.type === "multi")
     ? readableChoiceReason(item.options, entry.reason) : entry?.reason;
   const reasonPart = reason === undefined ? {} : { reason };
-  if (entry === undefined || entry.verdict === "unsure") {
-    return { id: item.id, itemType: item.type, verdict: "unsure", ...reasonPart };
-  }
+  const unsure = (note?: string): VerifyUnsureResult => ({
+    id: item.id,
+    itemType: item.type,
+    verdict: "unsure",
+    ...(note === undefined ? reasonPart : { reason: appendConflictReason(reason, note) }),
+  });
+  const agree = (): VerifyAgreeResult => ({
+    id: item.id,
+    itemType: item.type,
+    verdict: "agree",
+    ...reasonPart,
+  });
+  if (entry === undefined || entry.verdict === "unsure") return unsure();
 
   switch (item.type) {
     case "single": {
       if (typeof entry.answer !== "string") {
-        return { id: item.id, itemType: "single", verdict: "unsure", ...reasonPart };
+        return unsure();
       }
       const rawCandidate = entry.answer.trim();
       const optionIds = new Set(item.options.map((option) => option.id));
       if (rawCandidate === "" || !optionIds.has(rawCandidate)) {
-        return { id: item.id, itemType: "single", verdict: "unsure", ...reasonPart };
+        return unsure();
       }
       const consistency = checkSingleSelfConsistency(item.options, rawCandidate, entry.reason);
       if (consistency.status === "conflict") {
-        return {
-          id: item.id,
-          itemType: "single",
-          verdict: "unsure",
-          reason: appendConflictReason(reason, consistency.note),
-        };
+        return unsure(consistency.note);
       }
       const candidate = consistency.status === "corrected" ? consistency.corrected : rawCandidate;
       if (compareSingleAnswer(item.answer, candidate)) {
-        return { id: item.id, itemType: "single", verdict: "agree", ...reasonPart };
+        return agree();
       }
       return {
         id: item.id,
@@ -427,20 +432,15 @@ function evaluateObjectiveItem(
       const optionIds = new Set(item.options.map((option) => option.id));
       const rawCandidate = parseMultiCandidate(entry.answer, optionIds);
       if (rawCandidate === undefined) {
-        return { id: item.id, itemType: "multi", verdict: "unsure", ...reasonPart };
+        return unsure();
       }
       const consistency = checkMultiSelfConsistency(item.options, rawCandidate, entry.reason);
       if (consistency.status === "conflict") {
-        return {
-          id: item.id,
-          itemType: "multi",
-          verdict: "unsure",
-          reason: appendConflictReason(reason, consistency.note),
-        };
+        return unsure(consistency.note);
       }
       const candidate = consistency.status === "corrected" ? consistency.corrected : rawCandidate;
       if (compareMultiAnswer(item.answer, candidate)) {
-        return { id: item.id, itemType: "multi", verdict: "agree", ...reasonPart };
+        return agree();
       }
       return {
         id: item.id,
@@ -453,20 +453,15 @@ function evaluateObjectiveItem(
     case "fill": {
       const rawCandidate = parseFillCandidate(entry.answer, item.answer.length);
       if (rawCandidate === undefined) {
-        return { id: item.id, itemType: "fill", verdict: "unsure", ...reasonPart };
+        return unsure();
       }
       const consistency = checkFillSelfConsistency(rawCandidate, entry.reason);
       if (consistency.status === "conflict") {
-        return {
-          id: item.id,
-          itemType: "fill",
-          verdict: "unsure",
-          reason: appendConflictReason(reason, consistency.note),
-        };
+        return unsure(consistency.note);
       }
       const candidate = consistency.status === "corrected" ? consistency.corrected : rawCandidate;
       if (compareFillAnswer(item.answer, candidate, item.fillModes)) {
-        return { id: item.id, itemType: "fill", verdict: "agree", ...reasonPart };
+        return agree();
       }
       return {
         id: item.id,
@@ -479,7 +474,7 @@ function evaluateObjectiveItem(
     case "number": {
       const rawCandidate = parseNumberCandidate(entry.answer);
       if (rawCandidate === undefined) {
-        return { id: item.id, itemType: "number", verdict: "unsure", ...reasonPart };
+        return unsure();
       }
       const consistency = checkNumberSelfConsistency(
         rawCandidate,
@@ -489,38 +484,14 @@ function evaluateObjectiveItem(
         item.title,
       );
       if (consistency.status === "conflict") {
-        return {
-          id: item.id,
-          itemType: "number",
-          verdict: "unsure",
-          reason: appendConflictReason(reason, consistency.note),
-        };
+        return unsure(consistency.note);
       }
       const candidate = consistency.status === "corrected" ? consistency.corrected : rawCandidate;
       if (compareNumberAnswer(item.answer, candidate)) {
-        return { id: item.id, itemType: "number", verdict: "agree", ...reasonPart };
+        return agree();
       }
-      // 准备输出 disagree 建议值前，若理由明确带单位或未确认括注但题干未给出同单位确认（或存在多单位歧义），降级 unsure 避免误导教师
-      if (entry.reason !== undefined) {
-        const extracted = extractNumericConclusion(entry.reason);
-        const expectedUnit = extractStemExpectedUnit(item.title);
-        if (
-          (extracted.kind === "explicit" || extracted.kind === "derived" || extracted.kind === "bare") &&
-          (extracted.num.unverifiedAnnotation === true ||
-            (extracted.num.unit !== undefined &&
-              (expectedUnit.kind !== "unit" || expectedUnit.unit !== extracted.num.unit)))
-        ) {
-          return {
-            id: item.id,
-            itemType: "number",
-            verdict: "unsure",
-            reason: appendConflictReason(
-              entry.reason,
-              `无法确认理由中的单位/限定（${formatExtractedNumber(extracted.num)}）与题干作答单位相容`,
-            ),
-          };
-        }
-      }
+      const warning = numericUnitWarning(entry.reason, item.title);
+      if (warning !== undefined) return unsure(warning);
       return {
         id: item.id,
         itemType: "number",
@@ -703,18 +674,30 @@ export function createDefaultVerifier(
 
 export { type StemExpectedUnitResult, extractStemExpectedUnit } from "./verify-units.ts";
 
-export { stripVerificationTail } from "./verify-reasoning.ts";
-
-export { stripHypotheticalClauses } from "./verify-reasoning.ts";
-
-export { extractExplicitSingleOption } from "./verify-options.ts";
-
-export { extractExplicitMultiOptions } from "./verify-options.ts";
-
+export { stripHypotheticalClauses, stripVerificationTail } from "./verify-reasoning.ts";
+export { extractExplicitSingleOption, extractExplicitMultiOptions } from "./verify-options.ts";
 export { extractExplicitFinalNumber } from "./verify-numbers.ts";
+export {
+  type SelfConsistencyMode,
+  type SelfConsistencyOutcome,
+  checkSingleSelfConsistency,
+  checkMultiSelfConsistency,
+  checkFillSelfConsistency,
+  checkNumberSelfConsistency,
+} from "./verify-consistency.ts";
 
-export type { SelfConsistencyMode, SelfConsistencyOutcome } from "./verify-consistency.ts";
-
-export { checkSingleSelfConsistency, checkMultiSelfConsistency } from "./verify-consistency.ts";
-
-export { checkFillSelfConsistency, checkNumberSelfConsistency } from "./verify-consistency.ts";
+/** 数值不同且推导的单位或限定无法确认时，只提示教师核对。 */
+function numericUnitWarning(reason: string | undefined, title: string): string | undefined {
+  if (reason === undefined) return undefined;
+  const extracted = extractNumericConclusion(reason);
+  const expectedUnit = extractStemExpectedUnit(title);
+  if (
+    (extracted.kind === "explicit" || extracted.kind === "derived" || extracted.kind === "bare") &&
+    (extracted.num.unverifiedAnnotation === true ||
+      (extracted.num.unit !== undefined &&
+        (expectedUnit.kind !== "unit" || expectedUnit.unit !== extracted.num.unit)))
+  ) {
+    return `无法确认理由中的单位/限定（${formatExtractedNumber(extracted.num)}）与题干作答单位相容`;
+  }
+  return undefined;
+}
