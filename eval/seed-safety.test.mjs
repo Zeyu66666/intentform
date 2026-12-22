@@ -15,6 +15,17 @@ function run(path, nodeEnv) {
   });
 }
 
+it("生产模式不能在尚不存在的数据库中预建公开演示账号", () => {
+  const dir = mkdtempSync(join(tmpdir(),"intentform-no-demo-"));
+  try {
+    const path = join(dir, "production.db");
+    const result = run(path, "production");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("生产环境");
+    expect(existsSync(path)).toBe(false);
+  } finally { rmSync(dir, { recursive:true, force:true }); }
+}, 20000);
+
 it("新演示库只建一次，未指定环境及生产模式均不覆盖旧库或泄露口令", () => {
   const dir = mkdtempSync(join(tmpdir(),"intentform-seed-"));
   try {

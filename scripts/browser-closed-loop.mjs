@@ -878,7 +878,8 @@ async function main() {
 
   try {
     await buildWeb();
-    await runToCompletion(SEED_ENTRY, env, "种子数据写入");
+    // 只在测试进程创建独立临时库。随后仍以生产模式启动服务，核对响应头与页面。
+    await runToCompletion(SEED_ENTRY, { ...env, NODE_ENV: "test" }, "种子数据写入");
     const server = await spawnProductionServer(env, apiPort);
     children.push(server.child);
     const browser = await spawnChrome(chrome, debugPort, chromeProfile);

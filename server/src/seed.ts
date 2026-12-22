@@ -351,6 +351,11 @@ function reserveDemoDatabase(databasePath: string): boolean {
 }
 
 function main(): void {
+  if (process.env["NODE_ENV"]?.trim() === "production") {
+    process.stderr.write("[seed] 生产环境禁止创建公开演示账号，已保留原文件。请用服务启动流程初始化首位教师\n");
+    process.exitCode = 1;
+    return;
+  }
   const env = readServerEnv(process.env);
   if (env.databasePath === ":memory:") {
     process.stderr.write("[seed] DATABASE_PATH 是 :memory:，种子数据写完就随进程消失了\n");
