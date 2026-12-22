@@ -1,0 +1,143 @@
+{
+  "date": "2026-12-22",
+  "base": "5edffc52faa3df7891bd7f8c8d33f86578c1e635",
+  "source": "306246cce8f532117f71c1f9852cc73d4d9e99c5",
+  "environment": {
+    "os": "Windows",
+    "node": "24.20.0",
+    "pnpm": "11.24.0",
+    "databases": "temporary or in-memory",
+    "models": "mock / saved replay / local fixture",
+    "paidRequests": 0,
+    "linuxContainer": false,
+    "campusNetwork": false
+  },
+  "checks": {
+    "frozenInstallExit": 0,
+    "lint": {"files":552,"warnings":0,"errors":0},
+    "typecheckPackages": 4,
+    "vitestFiles": 229,
+    "vitestPassed": 2904,
+    "httpPassed": 34,
+    "buildWebExit": 0,
+    "canonical": {"sha256":"4ff1a214661c814fec42ba8501442be33c805f02601e7a398529dce682a2ac62","events":19,"bytes":6057},
+    "browser": {"report":"../browser-fixes-20261222.json","steps":31,"cspViolations":0},
+    "extraBrowserChecks": 8
+  },
+  "dockerfileLocalStages": [
+    {"case":"build-install","exit":0},
+    {"case":"build-web","exit":0},
+    {"case":"runtime-install","exit":0},
+    {"case":"runtime-boot","exit":0}
+  ],
+  "production": {
+    "case": "production-restart",
+    "requiresInitialPassword": true,
+    "mode": "replay",
+    "home": 200,
+    "assets": 3,
+    "health": 200,
+    "login": 200,
+    "demo": 401,
+    "submitted": 201,
+    "seedPreserved": true,
+    "restartLogin": 200,
+    "duplicate": 409,
+    "counts": [1,1,"ok"]
+  },
+  "sqlite": {
+    "case": "sqlite-restart",
+    "firstReopen": {"scores":[24,15],"avg":19.5,"pending":1,"version":1,"count":2,"submitted":2},
+    "secondReopen": {"scores":[24,18],"avg":21,"pending":0,"version":1,"count":2,"submitted":2},
+    "draftN": 2,
+    "sameCsv": true,
+    "rosterLabelsHidden": true,
+    "foreignKeyIssues": 0,
+    "integrity": "ok"
+  },
+  "classSimulation": {
+    "case": "shared-network-expired",
+    "mode": "mock",
+    "network": "loopback",
+    "rosterLimit": 500,
+    "memberQuota": 1,
+    "syntheticSecondsRemaining": 45,
+    "parallelism": 50,
+    "renewed": 1000,
+    "saved": 1000,
+    "full": 1000,
+    "counts": [500,500],
+    "ms": 1251,
+    "extra": 429,
+    "afterClose": 403
+  },
+  "additionalBrowserChecks": [
+    {"case":"browser-expiry","statuses":[400,201],"sameAnswer":true,"chars":18,"retyped":false},
+    {"case":"browser-total","items":12,"limit":"2000","each1900":"blocked-before-post","retained":true,"each1700":201},
+    {"case":"browser-old-publish","savedN":2,"stale":409,"keyPreserved":true,"new":200},
+    {
+      "case": "browser-old-grades",
+      "restored": true,
+      "afterRefresh": true,
+      "csv": {"ok":true,"oldVersion":true,"rows":1,"has24":true,"hasOld":true},
+      "current": {"n":2,"count":0,"pending":0,"avg":null},
+      "previous": {"n":1,"count":1,"pending":0,"avg":24}
+    },
+    {"case":"browser-historical-coordinate","badPublication":400,"correctedFields":1,"score":5},
+    {"case":"browser-historical-chemical-symbol","score":0,"max":5},
+    {"case":"browser-excess-key","keyChars":201,"draftSaved":true,"publishDisabled":true,"limit":200},
+    {"case":"browser-settings","closed":403,"afterResubmitToggle":403,"reopened":201,"review":false}
+  ],
+  "concurrency": {"suite":"eval/form-concurrency.test.mjs","runs":5,"passedPerRun":[6,6,6,6,6]},
+  "fillCases": [
+    {"case":"mA/MA","status":201,"points":0},
+    {"case":"chemistry","status":201,"points":0},
+    {"case":"LaTeX exponent","status":201,"points":0},
+    {"case":"adjacent LaTeX fractions","status":201,"points":0},
+    {"case":"fraction with coefficient","status":201,"points":0},
+    {"case":"power of fraction","status":201,"points":0},
+    {"case":"legacy fraction control","status":201,"points":0},
+    {"case":"unit control","status":201,"points":0},
+    {"case":"unit conversion control","status":201,"points":1}
+  ],
+  "samples": [
+    {"case":"complete-schemas","forms":6,"accepted":6,"correct":24,"total":24,"fill":8,"typed":8,"blankAlerts":0},
+    {"case":"preset-math-quadratic","stamp":"2026-11-27","id":"q06","invalidPublish":400},
+    {
+      "case": "q04-chemical-equation",
+      "stamp": "2026-11-27",
+      "id": "q05",
+      "visibleBlanks": 2,
+      "controls": 2,
+      "warnings": [],
+      "given": {"status":201,"points":0},
+      "reference": {"status":201,"points":5},
+      "max": 5
+    },
+    {"case":"historical-rebuilt","forms":48,"accepted":48,"correct":260,"total":260,"fill":73,"typed":0,"blankAlerts":10}
+  ],
+  "quota": [
+    {
+      "case": "offline-generation-limit",
+      "length": 7,
+      "limit": 1,
+      "initial": 1,
+      "repairs": 0,
+      "usageCalls": 1,
+      "end": "error",
+      "reason": "llm_invalid_output"
+    },
+    {
+      "case": "offline-generation-limit",
+      "length": 8,
+      "limit": 1,
+      "initial": 0,
+      "repairs": 0,
+      "usageCalls": 0,
+      "end": "error",
+      "reason": "llm_config"
+    },
+    {"case":"environment-projection","name":"direct","rate":90,"limit":1,"max":4096},
+    {"case":"environment-projection","name":"compose-keys","rate":90,"limit":1,"max":4096}
+  ]
+}
