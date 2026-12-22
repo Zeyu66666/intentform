@@ -20,7 +20,6 @@ import {
   FIGURE_ALL_TEMPLATE_IDS,
   LIMITS,
   assertNever,
-  c05FigureSpecSchema,
   c06FigureSpecSchema,
   c07FigureSpecSchema,
   customFigureSpecSchema,
@@ -32,7 +31,6 @@ import {
   protectFigureAnswer,
   piecewisePlot,
   validateFigureSpec,
-  type C05FigureSpec,
   type C06FigureSpec,
   type C07FigureSpec,
   type CustomFigureSpec,
@@ -90,7 +88,7 @@ import {
   buildMockP08,
   buildMockP09,
 } from "./figure-mock-physics.ts";
-import { buildMockC01, buildMockC02, buildMockC03, buildMockC04 } from "./figure-mock-chemistry.ts";
+import { buildMockC01, buildMockC02, buildMockC03, buildMockC04, buildMockC05 } from "./figure-mock-chemistry.ts";
 
 /** 修复环最大轮次（不含首次请求，总计最多 1 + 2 = 3 次上游调用）。 */
 export const MAX_FIGURE_REPAIR_ROUNDS = 2;
@@ -607,34 +605,6 @@ function isM05ConicText(raw: string): boolean {
   if (/x\s*\^\s*2\s*=\s*[+-]?\s*\d*(?:\.\d+)?\s*y(?![\s*^])/iu.test(normalized)) return true;
   if (/抛物线/u.test(raw) && /焦点|准线|通径|p\s*=/iu.test(raw) && !/二次函数/u.test(raw)) return true;
   return false;
-}
-
-function buildMockC05(text: string): ReadyFigurePlanResult {
-  const isEvaporation = /蒸发|浓缩|结晶|蒸发皿/u.test(text) && !/分液|萃取/u.test(text);
-  if (isEvaporation) {
-    const soluteLabel = /食盐|氯化钠|\bNaCl\b/u.test(text) ? "NaCl(aq)" : "solution";
-    const spec: C05FigureSpec = c05FigureSpecSchema.parse({
-      templateId: "C05",
-      operation: "evaporation",
-      soluteLabel,
-      showGlassRod: true,
-      showBurner: true,
-    });
-
-    return readyMockFigure(spec, "蒸发皿蒸发浓缩结晶实验装置示意图，含玻璃棒搅拌与加热装置");
-  }
-
-  const isCCl4 = /四氯化碳|\bCCl4\b/u.test(text);
-  const upperLayerLabel = isCCl4 ? "H2O" : "organic";
-  const lowerLayerLabel = isCCl4 ? "CCl4" : "H2O";
-  const spec: C05FigureSpec = c05FigureSpecSchema.parse({
-    templateId: "C05",
-    operation: "separatory_funnel",
-    upperLayerLabel,
-    lowerLayerLabel,
-  });
-
-  return readyMockFigure(spec, "分液漏斗萃取分液装置示意图，标出上下两相液层");
 }
 
 function buildMockC06(text: string): ReadyFigurePlanResult {

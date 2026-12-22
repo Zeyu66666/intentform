@@ -7,6 +7,8 @@ import {
   type C02FigureSpec,
   type C03FigureSpec,
   type C04FigureSpec,
+  c05FigureSpecSchema,
+  type C05FigureSpec,
 } from "@intentform/schema";
 import type { ReadyFigurePlanResult } from "./figure-contract.ts";
 import { readyMockFigure, roundTo, clamp } from "./figure-mock-utils.ts";
@@ -125,4 +127,32 @@ export function buildMockC04(text: string): ReadyFigurePlanResult {
   });
 
   return readyMockFigure(spec, `${methodName}收集气体 ${gasLabel} 的实验装置示意图`);
+}
+
+export function buildMockC05(text: string): ReadyFigurePlanResult {
+  const isEvaporation = /蒸发|浓缩|结晶|蒸发皿/u.test(text) && !/分液|萃取/u.test(text);
+  if (isEvaporation) {
+    const soluteLabel = /食盐|氯化钠|\bNaCl\b/u.test(text) ? "NaCl(aq)" : "solution";
+    const spec: C05FigureSpec = c05FigureSpecSchema.parse({
+      templateId: "C05",
+      operation: "evaporation",
+      soluteLabel,
+      showGlassRod: true,
+      showBurner: true,
+    });
+
+    return readyMockFigure(spec, "蒸发皿蒸发浓缩结晶实验装置示意图，含玻璃棒搅拌与加热装置");
+  }
+
+  const isCCl4 = /四氯化碳|\bCCl4\b/u.test(text);
+  const upperLayerLabel = isCCl4 ? "H2O" : "organic";
+  const lowerLayerLabel = isCCl4 ? "CCl4" : "H2O";
+  const spec: C05FigureSpec = c05FigureSpecSchema.parse({
+    templateId: "C05",
+    operation: "separatory_funnel",
+    upperLayerLabel,
+    lowerLayerLabel,
+  });
+
+  return readyMockFigure(spec, "分液漏斗萃取分液装置示意图，标出上下两相液层");
 }
