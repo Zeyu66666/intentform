@@ -10,6 +10,7 @@ import {
   isFieldType,
   materialRequiresFigure,
   stemReferencesFigure,
+  scoreOf,
   type BlueprintDeviation,
   type BlueprintItemBindingConflict,
   type BlueprintItemSpec,
@@ -31,20 +32,6 @@ export interface BlueprintDiffSummary {
   readonly isExact: boolean;
   readonly deviation: BlueprintDeviation;
   readonly items: readonly BlueprintDiffItem[];
-}
-
-function scoreOfItem(item: FormItem): number {
-  switch (item.type) {
-    case "single":
-    case "multi":
-    case "fill":
-    case "number":
-    case "short":
-      return item.score ?? 0;
-    case "scale":
-    case "section":
-      return 0;
-  }
 }
 
 function signedDelta(delta: number): string {
@@ -225,7 +212,7 @@ export function summarizeBlueprintDiff(
   const actualScore =
     blueprint.kind === "survey"
       ? 0
-      : fields.reduce((sum, item) => sum + scoreOfItem(item), 0);
+      : fields.reduce((sum, item) => sum + scoreOf(item), 0);
 
   const deviation = compareWithBlueprint(blueprint, {
     items: fields,

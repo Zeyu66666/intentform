@@ -29,6 +29,7 @@ import {
   type FieldType,
   type FormKind,
 } from "./constants.ts";
+import { scoreOf } from "./scoring.ts";
 import type { FormItem } from "./types.ts";
 
 export interface BlueprintSection {
@@ -1202,7 +1203,7 @@ export function compareWithBlueprint(
           `题型是${FIELD_TYPE_LABELS[actual.item.type]}，规格要求${FIELD_TYPE_LABELS[spec.type]}`,
         );
       }
-      const actualScore = scoreOfItem(actual.item);
+      const actualScore = scoreOf(actual.item);
       if (actualScore !== spec.score) {
         reasons.push(`分值是 ${String(actualScore)}，规格要求 ${String(spec.score)}`);
       }
@@ -1247,21 +1248,6 @@ export function compareWithBlueprint(
     itemMismatches,
     isExact,
   };
-}
-
-/** 该题计入总分的分值（与 `server/src/grading.ts` 的 `maxScoreOf` 同口径：量表/分节不计分）。 */
-function scoreOfItem(item: FormItem): number {
-  switch (item.type) {
-    case "single":
-    case "multi":
-    case "fill":
-    case "number":
-    case "short":
-      return item.score ?? 0;
-    case "scale":
-    case "section":
-      return 0;
-  }
 }
 
 /** `knowledgePoint` 只有部分题型有；用窄属性读，避免为它写一套类型守卫。 */

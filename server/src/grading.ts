@@ -28,7 +28,9 @@ import {
   compareSingleAnswer,
   type FormItem,
   type FormSchema,
-  type ShortField,
+  isAutoGradedItem as isJudgeableItem,
+  totalItemScore,
+  type ScoredField,
 } from "@intentform/schema";
 
 /**
@@ -47,47 +49,16 @@ export type GradeResult =
     }
   | { readonly ok: false; readonly message: string };
 
-/**
- * 有分值的四种字段（`AUTO_GRADED_TYPES`）。用类型收窄而不是只看 `isAutoGradedType`
- * 的原因：`short` / `scale` / `section` 靠布尔守卫拿不到窄化。
- *
- * 注意 `short` **不在这里**：省赛 R-01 之后它有分值，但不自动判分。两个集合刻意分开。
- *
- * 省赛 R-04 起这个类型同时是「能判对错」的题：`judgeItem` 与逐题统计都只接受它，
- * 判分与看板因此不可能各用一套判定。
- */
-export type JudgeableItem = Extract<FormItem, { type: "single" | "multi" | "fill" | "number" }>;
-
-export function isJudgeableItem(item: FormItem): item is JudgeableItem {
-  return (
-    item.type === "single" ||
-    item.type === "multi" ||
-    item.type === "fill" ||
-    item.type === "number"
-  );
-}
-
-/** 结构上带 `score` 的题型：自动判分四种 + 简答（要人工批改）。核算满分用它。 */
-function hasScore(item: FormItem): item is JudgeableItem | ShortField {
-  return isJudgeableItem(item) || item.type === "short";
-}
+export type JudgeableItem = ScoredField;
+export { isJudgeableItem };
 
 /** 学生能作答的字段（CSV 的列、公开视图的键都取自这里）。 */
 export function answerableFieldIds(schema: FormSchema): readonly string[] {
   return schema.items.filter((item) => item.type !== "section").map((item) => item.id);
 }
 
-/**
- * 全卷满分：**含简答**。与 `rules.ts` 的 R6 同口径，否则 schema 校验通过的表
- * 会出现「totalScore 40 而判分满分 30」。
- */
 export function maxScoreOf(schema: FormSchema): number {
-  let total = 0;
-  for (const item of schema.items) {
-    if (!hasScore(item)) continue;
-    total += item.score ?? 0;
-  }
-  return total;
+  return totalItemScore(schema.items);
 }
 
 /** 满分里需要人工批改的部分：简答分值之和。 */

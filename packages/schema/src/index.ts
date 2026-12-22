@@ -25,6 +25,7 @@ export * from "./constants.ts";
 export * from "./types.ts";
 export * from "./errors.ts";
 export * from "./rules.ts";
+export * from "./scoring.ts";
 export * from "./latex.ts";
 export * from "./public-view.ts";
 export * from "./display.ts";
