@@ -11,7 +11,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  type BlueprintItemSpec,
   type Clarification,
   type ClarifyQuestion,
   type ClarifySlotId,
@@ -86,11 +85,11 @@ import {
   type PendingPreviewFiguresSnapshot,
 } from "./publish/SaveDraftPanel";
 import { readWebConfig } from "./config";
-import { selectPreviewFields, selectUnresolvedErrors, type FieldEntry } from "./stream/generate-machine";
+import { selectPreviewFields, selectUnresolvedErrors } from "./stream/generate-machine";
 import { createDemoStreamSource, DEMO_NOTICE } from "./stream/demo-source";
 import { createFetchStreamSource, selectStreamMode, type StreamSource } from "./stream/source";
 import { useGenerateStream } from "./stream/useGenerateStream";
-import { useCurrentRecord, withoutEntry, waitForDraftTasks } from "./useGenerationWorkspace";
+import { useCurrentRecord, withoutEntry, waitForDraftTasks, useGenerationTasks } from "./useGenerationWorkspace";
 
 /**
  * 澄清的四个状态（R-05）。
@@ -218,31 +217,14 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   const [practiceSource, setPracticeSource] = useState<(PracticeSource & { sourceTitle: string }) | null>(null);
   const [activeBlueprint, setActiveBlueprint] = useState<FormBlueprint | null>(null);
 
-  /** 组件存活标记、生成轮次与异步请求防串台序号。 */
-  const aliveRef = useRef(true);
-  const generationEpochRef = useRef(0);
-  const rewriteTokenRef = useRef<Map<string, number>>(new Map());
-  const pendingRewritePromisesRef = useRef<
-    Map<string, { readonly token: number; readonly promise: Promise<unknown> }>
-  >(new Map());
-  const baseFieldNodesRef = useRef<readonly FormItem[]>([]);
-  const latestItemsRef = useRef<Map<string, FormItem>>(new Map());
-  const latestItemSpecsByIdRef = useRef<ReadonlyMap<string, BlueprintItemSpec>>(new Map());
-  const activeBlueprintRef = useRef<FormBlueprint | null>(null);
-  const hasUnresolvedPositionGapRef = useRef(false);
-  const autoFigureAbortRef = useRef<AbortController | null>(null);
-  const autoFigureTriggeredEpochRef = useRef(-1);
-  const autoFigurePromiseRef = useRef<Promise<unknown> | null>(null);
-  const singleFigureTokenRef = useRef<Map<string, number>>(new Map());
-  const previewRequests = useRef(new Map<string, AbortController>());
-  const singleFigurePromisesRef = useRef<Set<Promise<unknown>>>(new Set());
-  /** P1-5 / P1-8：按题防串台序号、同步补齐在途锁与客户端取消控制器。 */
-  const regenerateTokenRef = useRef<Map<string, number>>(new Map());
-  const regenerateAbortMapRef = useRef<Map<string, AbortController>>(new Map());
-  const backfillInFlightRef = useRef(false);
-  const backfillAbortRef = useRef<AbortController | null>(null);
-  const backfilledItemsRef = useRef<readonly RegeneratedItemEntry[]>([]);
-  const baseEntriesRef = useRef<readonly FieldEntry[]>([]);
+  const tasks = useGenerationTasks();
+  const {
+    aliveRef, generationEpochRef, rewriteTokenRef, pendingRewritePromisesRef, baseFieldNodesRef,
+    latestItemsRef, latestItemSpecsByIdRef, activeBlueprintRef, hasUnresolvedPositionGapRef,
+    autoFigureAbortRef, autoFigureTriggeredEpochRef, autoFigurePromiseRef, singleFigureTokenRef,
+    previewRequests, singleFigurePromisesRef, regenerateTokenRef, regenerateAbortMapRef,
+    backfillInFlightRef, backfillAbortRef, backfilledItemsRef, baseEntriesRef, abortPending,
+  } = tasks;
 
   const getLatestFieldNodes = useCallback(
     (): readonly FormItem[] =>
@@ -294,22 +276,9 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       aliveRef.current = false;
       preparation.current?.abort();
       referenceTokenRef.current++;
-      autoFigureAbortRef.current?.abort();
-      autoFigureAbortRef.current = null;
-      autoFigurePromiseRef.current = null;
-      backfillAbortRef.current?.abort();
-      backfillAbortRef.current = null;
-      backfillInFlightRef.current = false;
-      for (const controller of regenerateAbortMapRef.current.values()) {
-        controller.abort();
-      }
-      regenerateAbortMapRef.current.clear();
-      pendingRewritePromisesRef.current.clear();
-      for (const request of previewRequests.current.values()) request.abort();
-      previewRequests.current.clear();
-      singleFigurePromisesRef.current.clear();
+      abortPending();
     };
-  }, []);
+  }, [abortPending]);
 
   // 唯一的 HTTP 出口（`credentials: "include"` + CSRF 头都在 `http.ts` 里）。
   const api = useMemo(() => createTeacherApi(createHttpClient()), []);
@@ -414,24 +383,11 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   /** P1-5：所有重置/重新规划/新生成路径共用同一个失效入口，彻底阻断迟到响应污染新会话。 */
   const invalidateWorkspaceState = useCallback((): void => {
     generationEpochRef.current += 1;
-    autoFigureAbortRef.current?.abort();
-    autoFigureAbortRef.current = null;
-    autoFigurePromiseRef.current = null;
+    abortPending();
     autoFigureTriggeredEpochRef.current = -1;
-    backfillAbortRef.current?.abort();
-    backfillAbortRef.current = null;
-    backfillInFlightRef.current = false;
-    for (const controller of regenerateAbortMapRef.current.values()) {
-      controller.abort();
-    }
-    regenerateAbortMapRef.current.clear();
     regenerateTokenRef.current.clear();
     rewriteTokenRef.current.clear();
-    pendingRewritePromisesRef.current.clear();
     singleFigureTokenRef.current.clear();
-    for (const request of previewRequests.current.values()) request.abort();
-    previewRequests.current.clear();
-    singleFigurePromisesRef.current.clear();
     backfilledItemsRef.current = [];
     setSaved(null);
     updateFieldEdits({});
@@ -442,7 +398,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
     setExplanationSync({});
     setExplanationBaselines({});
     updatePreviewFigures({});
-  }, [updateFieldEdits, updatePreviewFigures]);
+  }, [abortPending, updateFieldEdits, updatePreviewFigures]);
 
   /** P1-5 / P1-8：手动编辑、采纳答案或再次触发单题重生成时，取消并作废同一题的旧在途重生成请求。 */
   const cancelInFlightRegenerate = useCallback((itemId: string): void => {
