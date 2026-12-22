@@ -98,8 +98,8 @@ export const LLM_COST_MODE_LABELS: Readonly<Record<LlmCostMode, string>> = {
 export const LLM_GENERATION_CALL_LIMIT_MIN = 1;
 export const LLM_GENERATION_CALL_LIMIT_MAX = 100;
 
-/** 搜索端点只接受 http/https；空串表示「不配置搜索」。 */
-function isHttpUrl(value: string): boolean {
+/** 搜索端点与搜索结果只接受 HTTP(S) 网址。端点留空由设置层处理。 */
+export function isHttpUrl(value: string): boolean {
   try {
     const parsed = new URL(value);
     return parsed.protocol === "http:" || parsed.protocol === "https:";
