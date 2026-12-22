@@ -88,20 +88,21 @@ export async function persistPreviewFigures(options: {
   readonly isAlive?: () => boolean;
 }): Promise<PersistPreviewFiguresResult> {
   const { created, fields, previewFigures, api } = options;
+  const unchanged = (failedCount = 0, patchedOk = true): PersistPreviewFiguresResult => ({
+    saved: created,
+    notice: null,
+    syncedCandidates: {},
+    uploadedCount: 0,
+    failedCount,
+    patchedOk,
+    versionConflict: false,
+  });
   if (
     previewFigures === undefined ||
     api.uploadAsset === undefined ||
     api.patchForm === undefined
   ) {
-    return {
-      saved: created,
-      notice: null,
-      syncedCandidates: {},
-      uploadedCount: 0,
-      failedCount: 0,
-      patchedOk: true,
-      versionConflict: false,
-    };
+    return unchanged();
   }
 
   const fieldById = new Map(fields.filter((f) => f.type !== "section").map((f) => [f.id, f]));
@@ -116,17 +117,7 @@ export async function persistPreviewFigures(options: {
     if (!isFigureEntryMatchingField(entry, field, itemSpecsById.get(itemId))) continue;
     targets.push({ itemId, candidate: entry.candidate });
   }
-  if (targets.length === 0) {
-    return {
-      saved: created,
-      notice: null,
-      syncedCandidates: {},
-      uploadedCount: 0,
-      failedCount: 0,
-      patchedOk: true,
-      versionConflict: false,
-    };
-  }
+  if (targets.length === 0) return unchanged();
 
   const rasterizeFn = options.rasterize ?? rasterizeFigureToPng;
   const alive = options.isAlive ?? (() => true);
@@ -142,17 +133,7 @@ export async function persistPreviewFigures(options: {
   let failedCount = 0;
 
   for (const { itemId, candidate } of targets) {
-    if (!alive()) {
-      return {
-        saved: created,
-        notice: null,
-        syncedCandidates: {},
-        uploadedCount: 0,
-        failedCount,
-        patchedOk: false,
-        versionConflict: false,
-      };
-    }
+    if (!alive()) return unchanged(failedCount, false);
     const cachedAsset = options.uploadedAssets?.get(candidate);
     if (cachedAsset !== undefined) {
       uploaded.push({ itemId, assetId: cachedAsset.assetId, alt: cachedAsset.alt, candidate });
@@ -167,29 +148,9 @@ export async function persistPreviewFigures(options: {
         ...(candidate.annotations === undefined ? {} : { annotations: candidate.annotations }),
         filename: `figure-${candidate.templateId.toLowerCase()}.png`,
       });
-      if (!alive()) {
-        return {
-          saved: created,
-          notice: null,
-          syncedCandidates: {},
-          uploadedCount: 0,
-          failedCount,
-          patchedOk: false,
-          versionConflict: false,
-        };
-      }
+      if (!alive()) return unchanged(failedCount, false);
       const upload = await api.uploadAsset(formId, pngFile);
-      if (!alive()) {
-        return {
-          saved: created,
-          notice: null,
-          syncedCandidates: {},
-          uploadedCount: 0,
-          failedCount,
-          patchedOk: false,
-          versionConflict: false,
-        };
-      }
+      if (!alive()) return unchanged(failedCount, false);
       if (!upload.ok) {
         failedCount += 1;
         continue;
@@ -225,17 +186,7 @@ export async function persistPreviewFigures(options: {
   }));
 
   const patched = await api.patchForm(formId, { baseVersionId, ops });
-  if (!alive()) {
-    return {
-      saved: created,
-      notice: null,
-      syncedCandidates: {},
-      uploadedCount: 0,
-      failedCount,
-      patchedOk: false,
-      versionConflict: false,
-    };
-  }
+  if (!alive()) return unchanged(failedCount, false);
   if (!patched.ok) {
     const conflict = isVersionConflict(patched.failure);
     return {
@@ -501,17 +452,16 @@ export async function syncLateReadyPreviewFigures(options: {
   readonly isAlive?: () => boolean;
 }): Promise<SyncLateFiguresResult> {
   const { saved, fields, previewFigures, syncedCandidates, skipCandidates, api } = options;
-  if (previewFigures === undefined) {
-    return {
-      attempted: false,
-      saved,
-      syncedCandidates,
-      notice: null,
-      failed: false,
-      versionConflict: false,
-      failedItemIds: [],
-    };
-  }
+  const idle = (): SyncLateFiguresResult => ({
+    attempted: false,
+    saved,
+    syncedCandidates,
+    notice: null,
+    failed: false,
+    versionConflict: false,
+    failedItemIds: [],
+  });
+  if (previewFigures === undefined) return idle();
 
   const alive = options.isAlive ?? (() => true);
   const fieldById = new Map(fields.filter((f) => f.type !== "section").map((f) => [f.id, f]));
@@ -532,17 +482,7 @@ export async function syncLateReadyPreviewFigures(options: {
     targetIds.push(itemId);
   }
 
-  if (targetIds.length === 0) {
-    return {
-      attempted: false,
-      saved,
-      syncedCandidates,
-      notice: null,
-      failed: false,
-      versionConflict: false,
-      failedItemIds: [],
-    };
-  }
+  if (targetIds.length === 0) return idle();
 
   let effectiveSaved = saved;
   let effectiveFields = fields;
@@ -563,17 +503,7 @@ export async function syncLateReadyPreviewFigures(options: {
       };
     }
     const detail = await api.getForm(saved.form.id);
-    if (!alive()) {
-      return {
-        attempted: false,
-        saved,
-        syncedCandidates,
-        notice: null,
-        failed: false,
-        versionConflict: false,
-        failedItemIds: [],
-      };
-    }
+    if (!alive()) return idle();
     if (!detail.ok) {
       return {
         attempted: true,
