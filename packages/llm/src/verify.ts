@@ -10,11 +10,6 @@
 
 import {
   assertNever,
-  compareFillAnswer,
-  compareMultiAnswer,
-  compareNumberAnswer,
-  compareSingleAnswer,
-  readableChoiceReason,
   type AnswerDisputePayload,
   type ChoiceOption,
   type FormItem,
@@ -33,27 +28,13 @@ import {
   type DeltaSource,
   type SourceDelta,
 } from "./sources.ts";
-import {
-  checkSingleSelfConsistency,
-  checkMultiSelfConsistency,
-  checkFillSelfConsistency,
-  checkNumberSelfConsistency,
-} from "./verify-consistency.ts";
-import {
-  type ParsedSolverEntry,
-  parseSolverLine,
-  parseMultiCandidate,
-  parseFillCandidate,
-  parseNumberCandidate,
-} from "./verify-response.ts";
+import { type ParsedSolverEntry, parseSolverLine } from "./verify-response.ts";
 import {
   type AnsweredObjectiveItem,
-  type VerifyAgreeResult,
-  type VerifyUnsureResult,
   type VerifyDisagreeResult,
   type VerifyItemResult,
   summarizeVerifyResults,
-  numericUnitWarning,
+  evaluateObjectiveItem,
 } from "./verify-result.ts";
 
 export { MOCK_DISPUTED_LINE_ID };
@@ -311,136 +292,6 @@ export function toDisputePayload(result: VerifyDisagreeResult): AnswerDisputePay
       };
     default:
       return assertNever(result);
-  }
-}
-
-function appendConflictReason(base: string | undefined, note: string): string {
-  const message = note + "，请核对。";
-  return base?.trim() ? base.trim() + "\n" + message : message;
-}
-
-function evaluateObjectiveItem(
-  item: AnsweredObjectiveItem,
-  entry: ParsedSolverEntry | undefined,
-): VerifyItemResult {
-  // 原始推导仍用于核对，显示时只把可确认的选项编号转为卷面字母。
-  const reason = entry?.reason && (item.type === "single" || item.type === "multi")
-    ? readableChoiceReason(item.options, entry.reason) : entry?.reason;
-  const reasonPart = reason === undefined ? {} : { reason };
-  const unsure = (note?: string): VerifyUnsureResult => ({
-    id: item.id,
-    itemType: item.type,
-    verdict: "unsure",
-    ...(note === undefined ? reasonPart : { reason: appendConflictReason(reason, note) }),
-  });
-  const agree = (): VerifyAgreeResult => ({
-    id: item.id,
-    itemType: item.type,
-    verdict: "agree",
-    ...reasonPart,
-  });
-  if (entry === undefined || entry.verdict === "unsure") return unsure();
-
-  switch (item.type) {
-    case "single": {
-      if (typeof entry.answer !== "string") {
-        return unsure();
-      }
-      const rawCandidate = entry.answer.trim();
-      const optionIds = new Set(item.options.map((option) => option.id));
-      if (rawCandidate === "" || !optionIds.has(rawCandidate)) {
-        return unsure();
-      }
-      const consistency = checkSingleSelfConsistency(item.options, rawCandidate, entry.reason);
-      if (consistency.status === "conflict") {
-        return unsure(consistency.note);
-      }
-      const candidate = consistency.status === "corrected" ? consistency.corrected : rawCandidate;
-      if (compareSingleAnswer(item.answer, candidate)) {
-        return agree();
-      }
-      return {
-        id: item.id,
-        itemType: "single",
-        verdict: "disagree",
-        suggestedAnswer: candidate,
-        ...reasonPart,
-      };
-    }
-    case "multi": {
-      const optionIds = new Set(item.options.map((option) => option.id));
-      const rawCandidate = parseMultiCandidate(entry.answer, optionIds);
-      if (rawCandidate === undefined) {
-        return unsure();
-      }
-      const consistency = checkMultiSelfConsistency(item.options, rawCandidate, entry.reason);
-      if (consistency.status === "conflict") {
-        return unsure(consistency.note);
-      }
-      const candidate = consistency.status === "corrected" ? consistency.corrected : rawCandidate;
-      if (compareMultiAnswer(item.answer, candidate)) {
-        return agree();
-      }
-      return {
-        id: item.id,
-        itemType: "multi",
-        verdict: "disagree",
-        suggestedAnswer: candidate,
-        ...reasonPart,
-      };
-    }
-    case "fill": {
-      const rawCandidate = parseFillCandidate(entry.answer, item.answer.length);
-      if (rawCandidate === undefined) {
-        return unsure();
-      }
-      const consistency = checkFillSelfConsistency(rawCandidate, entry.reason);
-      if (consistency.status === "conflict") {
-        return unsure(consistency.note);
-      }
-      const candidate = consistency.status === "corrected" ? consistency.corrected : rawCandidate;
-      if (compareFillAnswer(item.answer, candidate, item.fillModes)) {
-        return agree();
-      }
-      return {
-        id: item.id,
-        itemType: "fill",
-        verdict: "disagree",
-        suggestedAnswer: candidate,
-        ...reasonPart,
-      };
-    }
-    case "number": {
-      const rawCandidate = parseNumberCandidate(entry.answer);
-      if (rawCandidate === undefined) {
-        return unsure();
-      }
-      const consistency = checkNumberSelfConsistency(
-        rawCandidate,
-        item.answer.tolerance,
-        entry.reason,
-        "verify",
-        item.title,
-      );
-      if (consistency.status === "conflict") {
-        return unsure(consistency.note);
-      }
-      const candidate = consistency.status === "corrected" ? consistency.corrected : rawCandidate;
-      if (compareNumberAnswer(item.answer, candidate)) {
-        return agree();
-      }
-      const warning = numericUnitWarning(entry.reason, item.title);
-      if (warning !== undefined) return unsure(warning);
-      return {
-        id: item.id,
-        itemType: "number",
-        verdict: "disagree",
-        suggestedAnswer: candidate,
-        ...reasonPart,
-      };
-    }
-    default:
-      return assertNever(item);
   }
 }
 
