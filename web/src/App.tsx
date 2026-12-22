@@ -34,13 +34,10 @@ import { createTeacherApi } from "./api/teacher";
 import { consumeRemedialHandoff, type PracticeSource } from "./dashboard/remediation";
 import { answerSignatureOfItem, isRewriteSnapshotEqual, rewriteSnapshotOfItem } from "./edit/answer-input";
 import {
-  buildPreviewFigureRequest,
   figureContentSignatureOf,
   findItemSpecById,
   hasUnresolvedPositionGapFromErrors,
-  mapPreviewFigureOutcome,
 } from "./figure/auto-preview";
-import { figureInputIssue } from "./figure/figure-input";
 import { BlueprintCard } from "./panels/BlueprintCard";
 import { resolveRetryAction, transitionBlueprintKind, type GenerationRetryRecord } from "./panels/blueprint-edit";
 import { ClarifyForm } from "./panels/ClarifyForm";
@@ -60,15 +57,15 @@ import {
 } from "./panels/item-recovery";
 import { TimelinePanel } from "./panels/TimelinePanel";
 import { extractDisputes } from "./panels/verify-dispute";
-import { SaveDraftPanel, type PendingPreviewFiguresSnapshot } from "./publish/SaveDraftPanel";
+import { SaveDraftPanel } from "./publish/SaveDraftPanel";
 import { readWebConfig } from "./config";
 import { selectPreviewFields, selectUnresolvedErrors } from "./stream/generate-machine";
 import { createDemoStreamSource, DEMO_NOTICE } from "./stream/demo-source";
 import { createFetchStreamSource, selectStreamMode, type StreamSource } from "./stream/source";
 import { useGenerateStream } from "./stream/useGenerateStream";
-import { withoutEntry, waitForDraftTasks, useGenerationWorkspace } from "./useGenerationWorkspace";
+import { withoutEntry, useGenerationWorkspace } from "./useGenerationWorkspace";
 import { useExplanationRewrite } from "./useExplanationRewrite";
-import { useAutomaticFigures } from "./usePreviewFigures";
+import { useAutomaticFigures, usePreviewFigures } from "./usePreviewFigures";
 
 /**
  * 澄清的四个状态（R-05）。
@@ -176,12 +173,12 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
     saved, setSaved, fieldEdits, fieldEditsRef, updateFieldEdits, backfilledItems, setBackfilledItems,
     backfillStatus, setBackfillStatus, regeneratingById, setRegeneratingById, resolvedDisputeIds,
     explanationSync, setExplanationSync, explanationBaselines, setExplanationBaselines, previewFigures,
-    previewFiguresRef, updatePreviewFigures, getLatestFieldNodes, invalidateWorkspaceState,
-    cancelInFlightRegenerate, markDisputeResolved, aliveRef, generationEpochRef, rewriteTokenRef,
-    pendingRewritePromisesRef, baseFieldNodesRef, latestItemsRef, latestItemSpecsByIdRef,
-    activeBlueprintRef, hasUnresolvedPositionGapRef, autoFigurePromiseRef, singleFigureTokenRef,
-    previewRequests, singleFigurePromisesRef, regenerateTokenRef, regenerateAbortMapRef,
-    backfillInFlightRef, backfillAbortRef, backfilledItemsRef, baseEntriesRef, abortPending,
+    updatePreviewFigures, getLatestFieldNodes, invalidateWorkspaceState, cancelInFlightRegenerate,
+    markDisputeResolved, aliveRef, generationEpochRef, rewriteTokenRef, pendingRewritePromisesRef,
+    baseFieldNodesRef, latestItemsRef, latestItemSpecsByIdRef, activeBlueprintRef,
+    hasUnresolvedPositionGapRef, singleFigureTokenRef, previewRequests, regenerateTokenRef,
+    regenerateAbortMapRef, backfillInFlightRef, backfillAbortRef, backfilledItemsRef, baseEntriesRef,
+    abortPending,
   } = workspace;
 
   /** 生成蓝图里的知识点，供预览里的「教学标注」下拉使用。 */
@@ -189,33 +186,6 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   /** P46 补救卷派生来源表单 id 与当前生成所使用的蓝图（N-13 对照用）。 */
   const [practiceSource, setPracticeSource] = useState<(PracticeSource & { sourceTitle: string }) | null>(null);
   const [activeBlueprint, setActiveBlueprint] = useState<FormBlueprint | null>(null);
-
-  const waitForPendingPreviewFigures = useCallback(async (): Promise<PendingPreviewFiguresSnapshot> => {
-    const pending: Promise<unknown>[] = [];
-    if (autoFigurePromiseRef.current !== null) {
-      pending.push(autoFigurePromiseRef.current);
-    }
-    for (const promise of singleFigurePromisesRef.current) {
-      pending.push(promise);
-    }
-    if (pending.length > 0) {
-      await waitForDraftTasks(pending, 15_000);
-    }
-    const figures = previewFiguresRef.current;
-    const pendingItemIds = Object.entries(figures)
-      .filter(([itemId, entry]) => {
-        if (entry.status !== "loading") return false;
-        if (entry.contentSignature === undefined) return true;
-        const current = latestItemsRef.current.get(itemId);
-        const currentSpec = latestItemSpecsByIdRef.current.get(itemId);
-        return (
-          current !== undefined &&
-          figureContentSignatureOf(current, currentSpec) === entry.contentSignature
-        );
-      })
-      .map(([itemId]) => itemId);
-    return { figures, pendingItemIds };
-  }, []);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -521,78 +491,8 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
     fieldNodes, activeBlueprint, hasUnresolvedPositionGap, itemSpecsById,
   });
 
-  const handleRegenerateFigure = useCallback(
-    (item: FormItem): void => {
-      const itemId = item.id;
-      const epoch = generationEpochRef.current;
-      const token = (singleFigureTokenRef.current.get(itemId) ?? 0) + 1;
-      previewRequests.current.get(itemId)?.abort();
-      previewRequests.current.delete(itemId);
-      singleFigureTokenRef.current.set(itemId, token);
-      const itemSpec = latestItemSpecsByIdRef.current.get(itemId);
-      const contentSignature = figureContentSignatureOf(item, itemSpec);
-
-      updatePreviewFigures((current) => ({
-        ...current,
-        [itemId]: { status: "loading", contentSignature },
-      }));
-
-      const issue = figureInputIssue(item.title, "options" in item ? item.options : undefined);
-      if (issue) {
-        updatePreviewFigures(current => ({ ...current, [itemId]: { status: "failed", message: issue, contentSignature } }));
-        return;
-      }
-      const controller = new AbortController();
-      previewRequests.current.set(itemId, controller);
-      const singlePromise = api
-        .previewFigure(buildPreviewFigureRequest(item, itemSpec), controller.signal)
-        .then((outcome) => {
-          if (
-            !aliveRef.current ||
-            generationEpochRef.current !== epoch ||
-            singleFigureTokenRef.current.get(itemId) !== token
-          ) {
-            return;
-          }
-          const currentItem = latestItemsRef.current.get(itemId);
-          if (
-            currentItem === undefined ||
-            figureContentSignatureOf(currentItem, latestItemSpecsByIdRef.current.get(itemId)) !==
-              contentSignature
-          ) {
-            return;
-          }
-          const mapped = mapPreviewFigureOutcome(outcome, currentItem.title, true, contentSignature);
-          updatePreviewFigures((current) => {
-            if (current[itemId]?.status === "removed") return current;
-            if (mapped === null) {
-              const next = { ...current };
-              delete next[itemId];
-              return next;
-            }
-            return { ...current, [itemId]: mapped };
-          });
-        })
-        .finally(() => {
-          if (previewRequests.current.get(itemId) === controller) previewRequests.current.delete(itemId);
-          singleFigurePromisesRef.current.delete(singlePromise);
-        });
-      singleFigurePromisesRef.current.add(singlePromise);
-      void singlePromise;
-    },
-    [api, updatePreviewFigures],
-  );
-
-  const handleRemoveFigure = useCallback(
-    (itemId: string): void => {
-      const token = (singleFigureTokenRef.current.get(itemId) ?? 0) + 1;
-      previewRequests.current.get(itemId)?.abort();
-      previewRequests.current.delete(itemId);
-      singleFigureTokenRef.current.set(itemId, token);
-      updatePreviewFigures((current) => ({ ...current, [itemId]: { status: "removed" } }));
-    },
-    [updatePreviewFigures],
-  );
+  const { handleRegenerateFigure, handleRemoveFigure, waitForPendingPreviewFigures } =
+    usePreviewFigures(workspace, api);
 
   const handleRegenerateItem = useCallback(
     (item: FormItem, instruction?: string): void => {
