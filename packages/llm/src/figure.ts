@@ -31,8 +31,6 @@ import {
   figureAnnotationSchema,
   figureLegendItemSchema,
   figureSpecSchema,
-  m06FigureSpecSchema,
-  m07FigureSpecSchema,
   m08FigureSpecSchema,
   p01FigureSpecSchema,
   p02FigureSpecSchema,
@@ -58,8 +56,6 @@ import {
   type FigureAnyTemplateId,
   type FigureLegendItem,
   type FigureSpec,
-  type M06FigureSpec,
-  type M07FigureSpec,
   type M08FigureSpec,
   type P01FigureSpec,
   type P02FigureSpec,
@@ -100,7 +96,14 @@ import {
   type ReadyFigurePlanResult,
 } from "./figure-contract.ts";
 import { readyMockFigure, roundTo, clamp, normalizeMathText } from "./figure-mock-utils.ts";
-import { buildMockM02, buildMockM04, buildMockM03, buildMockM05 } from "./figure-mock-math.ts";
+import {
+  buildMockM02,
+  buildMockM04,
+  buildMockM03,
+  buildMockM05,
+  buildMockM06,
+  buildMockM07,
+} from "./figure-mock-math.ts";
 
 /** 修复环最大轮次（不含首次请求，总计最多 1 + 2 = 3 次上游调用）。 */
 export const MAX_FIGURE_REPAIR_ROUNDS = 2;
@@ -617,108 +620,6 @@ function isM05ConicText(raw: string): boolean {
   if (/x\s*\^\s*2\s*=\s*[+-]?\s*\d*(?:\.\d+)?\s*y(?![\s*^])/iu.test(normalized)) return true;
   if (/抛物线/u.test(raw) && /焦点|准线|通径|p\s*=/iu.test(raw) && !/二次函数/u.test(raw)) return true;
   return false;
-}
-
-function buildMockM06(text: string): ReadyFigurePlanResult {
-  type AuxKind = "altitude" | "median" | "angle_bisector" | "perpendicular_bisector";
-  type VertexName = "A" | "B" | "C";
-
-  let auxKind: AuxKind = "altitude";
-  let auxKindLabel = "高线";
-  if (/垂直平分线|中垂线/u.test(text)) {
-    auxKind = "perpendicular_bisector";
-    auxKindLabel = "垂直平分线";
-  } else if (/角平分线|平分\s*∠/u.test(text)) {
-    auxKind = "angle_bisector";
-    auxKindLabel = "角平分线";
-  } else if (/中线/u.test(text)) {
-    auxKind = "median";
-    auxKindLabel = "中线";
-  }
-
-  let fromVertex: VertexName = "A";
-  let footLabel = "D";
-
-  const segmentMatch = /\b([ABC])([D-Z])(?:\s*(?:为|是|平分|⊥)|[^\w]{0,4}(?:高|中线|角平分线))/u.exec(text);
-  if (segmentMatch !== null) {
-    const v = segmentMatch[1];
-    const f = segmentMatch[2];
-    if (v === "A" || v === "B" || v === "C") fromVertex = v;
-    if (f !== undefined) footLabel = f;
-  } else {
-    const fromMatch = /过点?\s*([ABC])/u.exec(text);
-    if (fromMatch?.[1] === "A" || fromMatch?.[1] === "B" || fromMatch?.[1] === "C") {
-      fromVertex = fromMatch[1];
-    }
-    const footMatch = /垂足为?\s*([D-Z])/u.exec(text);
-    if (footMatch?.[1] !== undefined) {
-      footLabel = footMatch[1];
-    }
-  }
-
-  let vertices: { A: [number, number]; B: [number, number]; C: [number, number] } = {
-    A: [1, 5],
-    B: [-3, 0],
-    C: [4, 0],
-  };
-  let rightAngleAt: "A" | "B" | "C" | "foot" | undefined = auxKind === "altitude" ? "foot" : undefined;
-
-  if (/直角三角形|∠[ABC]\s*=\s*90|90\s*[°度]/u.test(text)) {
-    const rightMatch = /∠\s*([ABC])\s*=\s*90/u.exec(text);
-    const corner = rightMatch?.[1];
-    if (corner === "C") {
-      vertices = { A: [0, 4], B: [5, 0], C: [0, 0] };
-      rightAngleAt = "C";
-    } else if (corner === "A") {
-      vertices = { A: [0, 0], B: [5, 0], C: [0, 4] };
-      rightAngleAt = "A";
-    } else {
-      vertices = { A: [0, 4], B: [0, 0], C: [5, 0] };
-      rightAngleAt = "B";
-    }
-  }
-
-  const spec: M06FigureSpec = m06FigureSpecSchema.parse({
-    templateId: "M06",
-    vertices,
-    labels: { A: "A", B: "B", C: "C" },
-    auxiliaryLines: [
-      {
-        kind: auxKind,
-        fromVertex,
-        footLabel,
-        dashed: true,
-      },
-    ],
-    ...(rightAngleAt === undefined ? {} : { rightAngleAt }),
-  });
-
-  return readyMockFigure(spec, `三角形 ABC 及${auxKindLabel} ${fromVertex}${footLabel} 示意图`);
-}
-
-function buildMockM07(text: string): ReadyFigurePlanResult {
-  const radiusMatch = /半径\s*(?:为|是|=)?\s*(\d+(?:\.\d+)?)/u.exec(text);
-  const rawRadius = radiusMatch?.[1] === undefined ? 3 : Number(radiusMatch[1]);
-  const radius = clamp(Number.isFinite(rawRadius) && rawRadius > 0 ? roundTo(rawRadius, 1) : 3, 1, 8);
-
-  const showCentralAngle: [string, string] | undefined = /圆心角/u.test(text) ? ["A", "B"] : undefined;
-
-  const spec: M07FigureSpec = m07FigureSpecSchema.parse({
-    templateId: "M07",
-    radius,
-    centerLabel: "O",
-    points: [
-      { label: "A", angleDeg: 35 },
-      { label: "B", angleDeg: 155 },
-      { label: "P", angleDeg: -30 },
-    ],
-    chords: [["A", "B"]],
-    tangents: [{ atLabel: "P", length: 4, showRightAngle: true }],
-    showCenter: true,
-    ...(showCentralAngle === undefined ? {} : { showCentralAngle }),
-  });
-
-  return readyMockFigure(spec, `圆 O 及弦 AB、过切点 P 的切线示意图（半径 r=${String(radius)}）`);
 }
 
 function buildMockM08(text: string): ReadyFigurePlanResult {
