@@ -69,16 +69,16 @@ export async function handleUpdateFormSettings(ctx: RouteContext): Promise<void>
     return;
   }
 
-  const current = getFormSettings(ctx.db, form.id);
-  const currentControl = getCollectionControl(ctx.db, form.id);
   const nowIso = new Date().toISOString();
 
   const save = ctx.db.transaction((): void => {
+    const current = getFormSettings(ctx.db, form.id);
+    const currentControl = getCollectionControl(ctx.db, form.id);
     setFormSettings(
       ctx.db,
       form.id,
       {
-        showAnswersAfterSubmit: parsed.data.showAnswersAfterSubmit,
+        showAnswersAfterSubmit: parsed.data.showAnswersAfterSubmit ?? current.showAnswersAfterSubmit,
         // 未传 = 不改这一项：老客户端只发 showAnswers 时不会把 AI 开关顺手关掉。
         aiGradingEnabled: parsed.data.aiGradingEnabled ?? current.aiGradingEnabled,
       },
@@ -97,7 +97,7 @@ export async function handleUpdateFormSettings(ctx: RouteContext): Promise<void>
       nowIso,
     );
   });
-  save();
+  save.immediate();
 
   const stored = getFormSettings(ctx.db, form.id);
   const storedControl = getCollectionControl(ctx.db, form.id);

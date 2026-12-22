@@ -462,11 +462,10 @@ export interface PublishResponse {
 /**
  * `POST /api/forms/:id/settings` 的请求。
  *
- * 只接受**显式布尔值**，不接受 `undefined`/`null` 表示「不改」——这个接口只有
- * 一个开关，含糊的写入会让「我以为我关了」变成事故。
+ * 至少传一个实际更改项。原来的完整请求仍然有效，省略项沿用服务端当前值。
  */
 export const formSettingsRequestSchema = z.object({
-  showAnswersAfterSubmit: z.boolean(),
+  showAnswersAfterSubmit: z.boolean().optional(),
   /**
    * AI 辅助评分（2026-11-03）。**默认关闭**；只有教师显式打开，且只对简答题，
    * 才允许把该题原文发给模型。省略表示不改这一项，兼容老客户端。
@@ -478,7 +477,7 @@ export const formSettingsRequestSchema = z.object({
   closesAt: isoDateTimeNullableSchema.optional(),
   /** 轻量名单是否允许同一人重复提交（P47 N-10）；省略表示保持当前值。 */
   rosterAllowResubmit: z.boolean().optional(),
-});
+}).refine((value) => Object.values(value).some((v) => v !== undefined), "请指定要修改的设置");
 
 export type FormSettingsRequest = z.infer<typeof formSettingsRequestSchema>;
 

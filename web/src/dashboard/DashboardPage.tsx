@@ -21,6 +21,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   type CollectionStat,
+  type FormSettingsRequest,
   type FormSummary,
   type ItemStat,
   type RosterStatusSummary,
@@ -474,69 +475,31 @@ function SettingsRow({
     collectionClosed !== null &&
     rosterAllowResubmit !== null;
 
-  const save = (next: {
-    readonly showAnswersAfterSubmit: boolean;
-    readonly aiGradingEnabled: boolean;
-    readonly collectionClosed: boolean;
-    readonly closesAt: string | null;
-    readonly rosterAllowResubmit: boolean;
-  }): void => {
+  const save = (next: FormSettingsRequest): void => {
     if (busy || !settingsReady) return;
-    const prev = {
-      showAnswersAfterSubmit: enabled,
-      aiGradingEnabled: aiEnabled,
-      collectionClosed,
-      closesAt,
-      rosterAllowResubmit,
-    };
     setBusy(true);
     setMessage(null);
-    setEnabled(next.showAnswersAfterSubmit);
-    setAiEnabled(next.aiGradingEnabled);
-    setCollectionClosed(next.collectionClosed);
-    setClosesAt(next.closesAt);
-    setRosterAllowResubmit(next.rosterAllowResubmit);
     void api.updateSettings(formId, next).then((outcome) => {
       setBusy(false);
       if (outcome.ok) {
         setEnabled(outcome.data.showAnswersAfterSubmit);
         setAiEnabled(outcome.data.aiGradingEnabled);
-        setCollectionClosed(outcome.data.collectionClosed ?? next.collectionClosed);
+        setCollectionClosed(outcome.data.collectionClosed ?? collectionClosed);
         const resolvedClosesAt = outcome.data.closesAt ?? null;
         setClosesAt(resolvedClosesAt);
         setClosesAtDraft(toDatetimeLocalValue(resolvedClosesAt));
-        setRosterAllowResubmit(outcome.data.rosterAllowResubmit ?? next.rosterAllowResubmit);
+        setRosterAllowResubmit(outcome.data.rosterAllowResubmit ?? rosterAllowResubmit);
         return;
       }
-      // 失败时把开关拨回去：界面上的状态必须和服务端一致。
-      setEnabled(prev.showAnswersAfterSubmit);
-      setAiEnabled(prev.aiGradingEnabled);
-      setCollectionClosed(prev.collectionClosed);
-      setClosesAt(prev.closesAt);
-      setClosesAtDraft(toDatetimeLocalValue(prev.closesAt));
-      setRosterAllowResubmit(prev.rosterAllowResubmit);
+      setClosesAtDraft(toDatetimeLocalValue(closesAt));
       setMessage(describeFailure(outcome.failure, { notFound: "这份表单不存在" }));
     });
   };
 
-  const currentSnapshot = (): {
-    readonly showAnswersAfterSubmit: boolean;
-    readonly aiGradingEnabled: boolean;
-    readonly collectionClosed: boolean;
-    readonly closesAt: string | null;
-    readonly rosterAllowResubmit: boolean;
-  } => ({
-    showAnswersAfterSubmit: enabled === true,
-    aiGradingEnabled: aiEnabled === true,
-    collectionClosed: collectionClosed === true,
-    closesAt,
-    rosterAllowResubmit: rosterAllowResubmit === true,
-  });
-
   const handleSaveClosesAt = (): void => {
     if (busy || !settingsReady) return;
     if (closesAtDraft.trim() === "") {
-      save({ ...currentSnapshot(), closesAt: null });
+      save({ closesAt: null });
       return;
     }
     const iso = fromDatetimeLocalValue(closesAtDraft);
@@ -544,13 +507,13 @@ function SettingsRow({
       setMessage("截止时间格式无效");
       return;
     }
-    save({ ...currentSnapshot(), closesAt: iso });
+    save({ closesAt: iso });
   };
 
   const handleClearClosesAt = (): void => {
     if (busy || !settingsReady) return;
     setClosesAtDraft("");
-    save({ ...currentSnapshot(), closesAt: null });
+    save({ closesAt: null });
   };
 
   return (
@@ -574,7 +537,7 @@ function SettingsRow({
             checked={collectionClosed === true}
             disabled={!settingsReady || busy}
             onChange={(event) => {
-              save({ ...currentSnapshot(), collectionClosed: event.target.checked });
+              save({ collectionClosed: event.target.checked });
             }}
           />
           <span className="text-sm text-ink">停止收集</span>
@@ -591,7 +554,7 @@ function SettingsRow({
             checked={rosterAllowResubmit === true}
             disabled={!settingsReady || busy}
             onChange={(event) => {
-              save({ ...currentSnapshot(), rosterAllowResubmit: event.target.checked });
+              save({ rosterAllowResubmit: event.target.checked });
             }}
           />
           <span className="text-sm text-ink">允许名单成员重复提交（统计取最后一次）</span>
@@ -651,7 +614,7 @@ function SettingsRow({
                 checked={enabled === true}
                 disabled={!settingsReady || busy}
                 onChange={(event) => {
-                  save({ ...currentSnapshot(), showAnswersAfterSubmit: event.target.checked });
+                  save({ showAnswersAfterSubmit: event.target.checked });
                 }}
               />
               <span className="text-sm text-ink">提交后展示答案解析</span>
@@ -668,7 +631,7 @@ function SettingsRow({
                 checked={aiEnabled === true}
                 disabled={!settingsReady || busy}
                 onChange={(event) => {
-                  save({ ...currentSnapshot(), aiGradingEnabled: event.target.checked });
+                  save({ aiGradingEnabled: event.target.checked });
                 }}
               />
               <span className="text-sm text-ink">AI 辅助评分</span>

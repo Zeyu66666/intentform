@@ -63,6 +63,27 @@ async function setShowAnswers(
 }
 
 describe("表单展示设置", () => {
+  it("旧窗口只改重交策略，不得恢复收集、解析或已停用的 AI", async () => {
+    const { app, cookie, quiz } = await boot();
+    const save = (body: unknown) =>
+      call(app, "POST", `/api/forms/${quiz.formId}/settings`, { cookie, body });
+    await save({ showAnswersAfterSubmit: true, aiGradingEnabled: true });
+    await save({ showAnswersAfterSubmit: false, collectionClosed: true, aiGradingEnabled: false });
+    const res = await save({ rosterAllowResubmit: true });
+    expect(res.json).toMatchObject({
+      showAnswersAfterSubmit: false, collectionClosed: true,
+      aiGradingEnabled: false, rosterAllowResubmit: true,
+    });
+    expect((await submit(app, quiz, ANSWERS)).status).toBe(403);
+    await save({ collectionClosed: false });
+    const accepted = await submit(app, quiz, ANSWERS);
+    expect(accepted.status).toBe(201);
+    expect(accepted.json).not.toHaveProperty("review");
+    for (const invalid of [{}, { typo: true }, { showAnswersAfterSubmit: null }]) {
+      expect((await save(invalid)).status).toBe(400);
+    }
+  });
+
   it("默认关闭；开关往返读写一致，且不产生新版本", async () => {
     const { app, cookie, quiz } = await boot();
     const initial = await call<{ ok: true; showAnswersAfterSubmit: boolean }>(
