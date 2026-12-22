@@ -9,6 +9,10 @@ import {
   p05FigureSpecSchema,
   type P04FigureSpec,
   type P05FigureSpec,
+  p08FigureSpecSchema,
+  p09FigureSpecSchema,
+  type P08FigureSpec,
+  type P09FigureSpec,
 } from "@intentform/schema";
 import type { ReadyFigurePlanResult } from "./figure-contract.ts";
 import { readyMockFigure, roundTo, clamp } from "./figure-mock-utils.ts";
@@ -263,4 +267,119 @@ export function buildMockP05(text: string): ReadyFigurePlanResult {
     spec,
     `${lensName}成像光路示意图（焦距 f=${String(focalLength)}，物距 u=${String(objectDistance)}）`,
   );
+}
+
+export function buildMockP08(text: string): ReadyFigurePlanResult {
+  const hideFieldDirection =
+    /判断|求|确定|指出|哪[个一]方向|偏转方向|磁场方向[是为]|磁极[是为]|北极指向|南极指向/u.test(text);
+
+  if (/螺线管/u.test(text)) {
+    const polarity: "NS" | "SN" = /左\s*S|\bSN\b/u.test(text) ? "SN" : "NS";
+    const spec: P08FigureSpec = p08FigureSpecSchema.parse({
+      templateId: "P08",
+      source: "solenoid",
+      orientation: "horizontal",
+      polarity,
+      showCompass: true,
+      showFieldLines: true,
+      hideFieldDirection,
+    });
+
+    return readyMockFigure(
+      spec,
+      hideFieldDirection
+        ? "通电螺线管与周围小磁针分布示意图（磁感线方向已隐藏，供判断）"
+        : "通电螺线管磁场分布与小磁针指向示意图",
+    );
+  }
+
+  if (/直导线|通电导线|垂直纸面/u.test(text)) {
+    let currentDir: "up" | "down" | "into" | "out" = "up";
+    if (/向里|纸面内/u.test(text)) currentDir = "into";
+    else if (/向外|纸面外/u.test(text)) currentDir = "out";
+    else if (/向下/u.test(text)) currentDir = "down";
+
+    const spec: P08FigureSpec = p08FigureSpecSchema.parse({
+      templateId: "P08",
+      source: "straight_wire",
+      orientation: "vertical",
+      currentDir,
+      showCompass: /小磁针/u.test(text),
+      showFieldLines: true,
+      hideFieldDirection,
+    });
+
+    return readyMockFigure(
+      spec,
+      hideFieldDirection
+        ? "通电直导线周围磁场示意图（磁感线方向已隐藏，供判断）"
+        : "通电直导线周围环形磁感线分布示意图",
+    );
+  }
+
+  const orientation: "horizontal" | "vertical" = /竖直|垂直/u.test(text) ? "vertical" : "horizontal";
+  const polarity: "NS" | "SN" = /左\s*S|\bSN\b/u.test(text) ? "SN" : "NS";
+  const spec: P08FigureSpec = p08FigureSpecSchema.parse({
+    templateId: "P08",
+    source: "bar_magnet",
+    orientation,
+    polarity,
+    showCompass: true,
+    showFieldLines: true,
+    hideFieldDirection,
+  });
+
+  return readyMockFigure(
+    spec,
+    hideFieldDirection
+      ? "条形磁铁周围磁感线与小磁针示意图（磁场方向已隐藏，供判断）"
+      : "条形磁铁磁极与外部磁感线分布示意图",
+  );
+}
+
+export function buildMockP09(text: string): ReadyFigurePlanResult {
+  let objectState: "floating" | "suspended" | "sinking" | "submerged_tethered" = "floating";
+  let forces: ("G" | "F_buoy" | "N" | "T")[] = ["G", "F_buoy"];
+  let stateName = "漂浮";
+
+  if (/细线|细绳|系住|拉住|拴住/u.test(text)) {
+    objectState = "submerged_tethered";
+    forces = ["G", "F_buoy", "T"];
+    stateName = "细线系住浸没";
+  } else if (/沉底|杯底|容器底|下沉/u.test(text)) {
+    objectState = "sinking";
+    forces = ["G", "F_buoy", "N"];
+    stateName = "沉底";
+  } else if (/悬浮/u.test(text)) {
+    objectState = "suspended";
+    forces = ["G", "F_buoy"];
+    stateName = "悬浮";
+  }
+
+  const liquidLabel = /盐水/u.test(text)
+    ? "NaCl(aq)"
+    : /酒精/u.test(text)
+      ? "C2H5OH"
+      : /油/u.test(text)
+        ? "oil"
+        : "H2O";
+
+  const depthMarkers = /压强|深度|h1|h2/u.test(text)
+    ? [
+        { label: "h1", depthRatio: 0.3 },
+        { label: "h2", depthRatio: 0.75 },
+      ]
+    : [{ label: "h", depthRatio: 0.55 }];
+
+  const spec: P09FigureSpec = p09FigureSpecSchema.parse({
+    templateId: "P09",
+    liquidLabel,
+    liquidLevel: 0.72,
+    objectState,
+    objectLabel: "m",
+    forces,
+    depthMarkers,
+  });
+
+  return readyMockFigure(spec, `物体在液体中${stateName}时的浮力与液体压强示意图`);
 }
