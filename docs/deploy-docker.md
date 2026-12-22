@@ -40,7 +40,7 @@ docker compose logs -f app
 生产库不会自动创建演示账号。确认登录后执行 `unset INITIAL_TEACHER_PASSWORD` 和
 `docker compose up -d --force-recreate`，从容器配置移除初始密码。保留 `ADMIN_EMAIL`
 以指定模型设置管理员。库中已有教师时不会增删账号或修改密码、试卷和提交。
-不要在生产库执行 `pnpm seed`，它用于重建独立演示库。
+不要在生产库执行 `pnpm seed`。该命令只创建独立演示库，发现已有数据库或恢复日志即退出。
 
 Compose 传递提交、生成与建议限流、`LLM_GENERATION_CALL_LIMIT` 和 `LLM_MAX_TOKENS`。
 这些设置不限制每日总费用。每日硬额度请在模型供应商侧配置。

@@ -106,7 +106,7 @@ docs              证据、留痕、交付文档
 
 ### 10 分钟复现指南
 
-`pnpm seed` 会重建所指数据库。新开两个终端分别运行后端和前端，在后端终端先指定独立的演示库。
+`pnpm seed` 只创建新的演示库，已有数据库或恢复日志会保留。用过的演示库可以直接启动服务。需要全新演示数据时换一个未使用的文件名。在后端终端指定独立的演示库。
 
 ```powershell
 $env:DATABASE_PATH = "./data/intentform-demo.db"
@@ -117,7 +117,7 @@ $env:LLM_MODE = "replay"
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm seed                     # 仅在演示库运行，重建后打印账号与两个学生短链
+pnpm seed                     # 只在首次演示时运行，打印两个学生短链
 pnpm dev:server               # http://127.0.0.1:8787
 
 # 在第二个终端执行
@@ -128,7 +128,7 @@ pnpm dev:web                  # http://127.0.0.1:5173
 
 浏览器打开 **http://127.0.0.1:5173**。服务端不自动读 `.env`；不设 `APP_ORIGIN` 时按请求 Host 推断同源，此时 `127.0.0.1` 与 `localhost` 都能过。若按 `.env.example` 显式加载（`--env-file`），模板把 `APP_ORIGIN` 定为 `http://127.0.0.1:5173`，那时必须用 `127.0.0.1` 打开。
 
-演示账号由 `pnpm seed` 打印，默认：
+独立演示库使用以下公开账号。
 
 ```
 teacher@example.com / intentform-demo
@@ -346,7 +346,7 @@ AI 辅助评分（A-23）是**教师侧**的另一个数据出口：只有教师
 | `LLM_MODE` | `replay` | `live` / `record` / `replay` / `mock` |
 | `PORT` | `8787` | 服务端口 |
 | `APP_ORIGIN` | 空 | 允许的跨站写来源（CORS + CSRF）；空 = 按请求 Host 推断同源（生产同源部署留空）。`.env.example` 模板里预填 `http://127.0.0.1:5173`，显式加载模板时按该值校验 |
-| `DATABASE_PATH` | `./data/intentform.db` | SQLite 文件；`pnpm seed` 会重建 |
+| `DATABASE_PATH` | `./data/intentform.db` | SQLite 文件。`pnpm seed` 只创建新文件 |
 | `WEB_INDEX_HTML` | 空 | 指向 `web/dist/index.html` 时由后端同源托管前端与 `/assets/*`；留空时 `/f/:slug` 的 HTML 请求仍会探测 `web/dist/index.html`，其余 SPA 路由（`/`、`/dashboard` 等）需要显式配置 |
 
 **模型**

@@ -1,10 +1,8 @@
 /**
  * 演示数据（《计划 v2.0》I4 产出：演示教师 + 2 份表单 + 30 条提交）。
  *
- * 幂等的做法是**重建**：先删掉数据库文件再建。原因很实际——
- * `form_versions` 被触发器锁成追加式（`BEFORE DELETE ... RAISE(ABORT)`），
- * 用 `DELETE FROM` 清数据会被自己的约束挡住；而「删库重来」对演示数据是正确的语义：
- * 这个文件里没有用户数据，只有我们编的东西。
+ * 命令行只允许创建新文件。无法从环境标记或文件名判断库中是否已有真实答卷，
+ * 因此不删除或覆盖数据库及恢复日志。再次演示可沿用旧库或另选新路径。
  *
  * 所有内容都是虚构的：教师邮箱用 `example.com` 保留域，学生 IP 用
  * `192.0.2.0/24`（TEST-NET-1，RFC 5737 专供文档示例），没有真实人名。
@@ -13,7 +11,8 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, rmSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
+import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { hashSync } from "@node-rs/argon2";
 import { formSchema } from "@intentform/schema";
@@ -338,11 +337,16 @@ export function seedDemoData(db: Db, options: SeedOptions): SeedResult {
   return { teacherId, forms, submissions: inserted };
 }
 
-/** 删库重建：唯一可靠的「重跑一次结果一致」的做法（见文件头注释）。 */
-export function resetDatabaseFile(databasePath: string): void {
-  for (const suffix of ["", "-journal", "-wal", "-shm"]) {
-    const target = `${databasePath}${suffix}`;
-    if (existsSync(target)) rmSync(target);
+function reserveDemoDatabase(databasePath: string): boolean {
+  if (["-journal", "-wal", "-shm"].some(suffix => existsSync(databasePath + suffix))) return false;
+  mkdirSync(dirname(databasePath), { recursive: true });
+  try {
+    // 两个命令同时启动也只能有一个创建成功。不得按「先判断不存在，再覆盖」处理。
+    closeSync(openSync(databasePath, "wx", 0o600));
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw error;
   }
 }
 
@@ -353,19 +357,15 @@ function main(): void {
     process.exitCode = 1;
     return;
   }
-  if (process.env["NODE_ENV"] === "production" && existsSync(env.databasePath)) {
-    process.stderr.write("[seed] 拒绝重建已有生产库，请改用独立演示库\n");
+  if (!reserveDemoDatabase(env.databasePath)) {
+    process.stderr.write("[seed] 数据库或日志已存在，已保留原文件。请直接启动服务或将 DATABASE_PATH 指向新的演示库\n");
     process.exitCode = 1;
     return;
   }
-  resetDatabaseFile(env.databasePath);
   const db = openDatabase(env.databasePath);
   try {
     const result = seedDemoData(db, { argon2MemoryKib: env.argon2MemoryKib });
-    process.stdout.write(`[seed] 数据库已重建：${env.databasePath}\n`);
-    process.stdout.write(
-      `[seed] 演示教师：${DEMO_TEACHER_EMAIL} / ${DEMO_TEACHER_PASSWORD}\n`,
-    );
+    process.stdout.write("[seed] 已创建演示库，演示账号见 README.md\n");
     for (const form of result.forms) {
       process.stdout.write(`[seed] 表单 ${form.id}（${form.kind}）${form.title} → /f/${form.slug}\n`);
     }
