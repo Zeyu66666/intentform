@@ -36,7 +36,7 @@ import {
 } from "../edit/answer-input";
 import { figureContentSignatureOf, findItemSpecById, type PreviewFigureEntry } from "../figure/auto-preview";
 import type { ReadyFigureCandidate } from "../figure/figure-state";
-import { rasterizeFigureToPng, type RasterizeFigureInput } from "../figure/rasterize";
+import type { RasterizeFigureInput } from "../figure/rasterize";
 import { Link } from "../Link";
 import type { ExplanationSyncStatus } from "../panels/PreviewPanel";
 import { DASHBOARD_PATH, LOGIN_PATH, routeToPath } from "../router";
@@ -52,102 +52,9 @@ import {
   isSameDraftItemContent,
   isFigureEntryMatchingField,
 } from "./draft-snapshots";
-import {
-  type PersistPreviewFiguresResult,
-  type SyncLateFiguresResult,
-  pendingPreviewFigures,
-  type UploadedPreview,
-  attachUploadedFigures,
-  unchanged,
-} from "./draft-figures";
+import { type SyncLateFiguresResult, pendingPreviewFigures, persistPreviewFigures } from "./draft-figures";
 
 type DraftOutcome = ReturnType<typeof buildPublishDraft>;
-
-/**
- * 将保留的自动生成预览图依次光栅化 → 上传资产 → 合并一条 `patchForm(setImage)` + `saveFigureRecipe` 落盘。
- *
- * 纪律：
- * - 同题 ID 下内容签名（含题干、选项、题型、主考点及蓝图材料绑定）不匹配的旧预览图直接作废，绝不上传或关联；
- * - 若传入 `uploadedAssets` 缓存且已有该候选图对应的已上传资产，直接复用不重复上传；
- * - 遇到 `409 version_conflict` 明确标记 `versionConflict: true` 提示刷新版本，不静默丢弃。
- */
-export async function persistPreviewFigures(options: {
-  readonly created: CreateFormResponse;
-  readonly fields: readonly FormItem[];
-  readonly previewFigures: Readonly<Record<string, PreviewFigureEntry>> | undefined;
-  readonly blueprint?: FormBlueprint | null | undefined;
-  readonly hasUnresolvedPositionGap?: boolean | undefined;
-  readonly api: SaveDraftApi;
-  readonly uploadedAssets?: Map<ReadyFigureCandidate, UploadedFigureAsset>;
-  readonly rasterize?: (input: RasterizeFigureInput) => Promise<File>;
-  readonly isAlive?: () => boolean;
-}): Promise<PersistPreviewFiguresResult> {
-  const { created, previewFigures, api } = options;
-  if (
-    previewFigures === undefined ||
-    api.uploadAsset === undefined ||
-    api.patchForm === undefined
-  ) {
-    return unchanged(created);
-  }
-
-  const targets = pendingPreviewFigures(previewFigures, options);
-  if (targets.length === 0) return unchanged(created);
-
-  const rasterizeFn = options.rasterize ?? rasterizeFigureToPng;
-  const alive = options.isAlive ?? (() => true);
-  const formId = created.form.id;
-  const uploaded: UploadedPreview[] = [];
-  let failedCount = 0;
-
-  for (const { itemId, candidate } of targets) {
-    if (!alive()) return unchanged(created, failedCount, false);
-    const cachedAsset = options.uploadedAssets?.get(candidate);
-    if (cachedAsset !== undefined) {
-      uploaded.push({ itemId, assetId: cachedAsset.assetId, alt: cachedAsset.alt, candidate });
-      continue;
-    }
-    try {
-      const pngFile = await rasterizeFn({
-        svg: candidate.svg,
-        width: candidate.width,
-        height: candidate.height,
-        legend: candidate.legend,
-        ...(candidate.annotations === undefined ? {} : { annotations: candidate.annotations }),
-        filename: `figure-${candidate.templateId.toLowerCase()}.png`,
-      });
-      if (!alive()) return unchanged(created, failedCount, false);
-      const upload = await api.uploadAsset(formId, pngFile);
-      if (!alive()) return unchanged(created, failedCount, false);
-      if (!upload.ok) {
-        failedCount += 1;
-        continue;
-      }
-      const alt = candidate.alt.trim().slice(0, LIMITS.optionTextMax);
-      const asset: UploadedFigureAsset = { assetId: upload.data.assetId, alt };
-      options.uploadedAssets?.set(candidate, asset);
-      uploaded.push({ itemId, assetId: asset.assetId, alt: asset.alt, candidate });
-    } catch {
-      failedCount += 1;
-    }
-  }
-
-  if (uploaded.length === 0) {
-    return {
-      saved: created,
-      notice: `草稿已保存，但 ${String(failedCount)} 张配图上传失败（可在编辑页补图）`,
-      syncedCandidates: {},
-      uploadedCount: 0,
-      failedCount,
-      patchedOk: false,
-      versionConflict: false,
-    };
-  }
-
-  return attachUploadedFigures({
-    api, created, uploaded, failedCount, alive, patchForm: api.patchForm,
-  });
-}
 
 export type SaveDraftPhase =
   | "idle"
@@ -1317,3 +1224,5 @@ export function SaveDraftPanel({
 export type { SaveDraftApi, UploadedFigureAsset, DraftExplanationSnapshots } from "./draft-snapshots";
 
 export type { PersistPreviewFiguresResult, SyncLateFiguresResult } from "./draft-figures";
+
+export { persistPreviewFigures } from "./draft-figures";
