@@ -1,6 +1,14 @@
 import { useCallback, useRef, useState } from "react";
-import type { BlueprintItemSpec, FormBlueprint, FormItem, RegeneratedItemEntry } from "@intentform/schema";
+import type {
+  BlueprintItemSpec,
+  FormBlueprint,
+  FormItem,
+  RegeneratedItemEntry,
+  CreateFormResponse,
+} from "@intentform/schema";
 import type { FieldEntry } from "./stream/generate-machine";
+import type { PreviewFigureEntry } from "./figure/auto-preview";
+import type { BackfillStatus, ExplanationSyncStatus, ItemRegenerateStatus } from "./panels/PreviewPanel";
 
 type ItemRecord<T> = Readonly<Record<string, T>>;
 
@@ -87,3 +95,86 @@ export function useGenerationTasks() {
     backfillInFlightRef, backfillAbortRef, backfilledItemsRef, baseEntriesRef, abortPending,
   };
 }
+
+export function useGenerationWorkspace() {
+  // 保存结果留在当前工作区：`SaveDraftPanel` 只在 done 之后挂载，把结果只存在面板里，
+  // 下面任何一次重渲染（预览视角切换、时间线更新）都可能把刚拿到的编辑入口弄丢。
+  const [saved, setSaved] = useState<CreateFormResponse | null>(null);
+  /** 保存前就地改过的题：按字段 id 覆盖生成结果，保存时一起带走。 */
+  const [fieldEdits, fieldEditsRef, updateFieldEdits] = useCurrentRecord<FormItem>();
+  /** A2：缺题补齐返回的额外题目，按蓝图分节与题号合入预览。 */
+  const [backfilledItems, setBackfilledItems] = useState<readonly RegeneratedItemEntry[]>([]);
+  const [backfillStatus, setBackfillStatus] = useState<BackfillStatus>({ status: "idle" });
+  const [regeneratingById, setRegeneratingById] = useState<
+    Readonly<Record<string, ItemRegenerateStatus>>
+  >({});
+  /** 教师已处理（采纳 / 保留 / 手改）的争议题目 id。 */
+  const [resolvedDisputeIds, setResolvedDisputeIds] = useState<ReadonlySet<string>>(() => new Set());
+  /** #3 采纳模型答案后的单题解析异步重写状态。 */
+  const [explanationSync, setExplanationSync] = useState<Readonly<Record<string, ExplanationSyncStatus>>>({});
+  /** #3 持久化的每题「当前解析对应的答案签名基线」（收起编辑再展开不丢过期提示）。 */
+  const [explanationBaselines, setExplanationBaselines] = useState<Readonly<Record<string, string | null>>>({});
+  /** #5 生成完成后自动并行生成的预览配图状态。 */
+  const [previewFigures, previewFiguresRef, updatePreviewFigures] = useCurrentRecord<PreviewFigureEntry>();
+  const tasks = useGenerationTasks();
+  const {
+    generationEpochRef, rewriteTokenRef, baseFieldNodesRef, autoFigureTriggeredEpochRef,
+    singleFigureTokenRef, regenerateTokenRef, regenerateAbortMapRef, backfilledItemsRef, abortPending,
+  } = tasks;
+  const getLatestFieldNodes = useCallback(
+    (): readonly FormItem[] =>
+      baseFieldNodesRef.current.map((node) => fieldEditsRef.current[node.id] ?? node),
+    [],
+  );
+
+  /** P1-5：所有重置/重新规划/新生成路径共用同一个失效入口，彻底阻断迟到响应污染新会话。 */
+  const invalidateWorkspaceState = useCallback((): void => {
+    generationEpochRef.current += 1;
+    abortPending();
+    autoFigureTriggeredEpochRef.current = -1;
+    regenerateTokenRef.current.clear();
+    rewriteTokenRef.current.clear();
+    singleFigureTokenRef.current.clear();
+    backfilledItemsRef.current = [];
+    setSaved(null);
+    updateFieldEdits({});
+    setBackfilledItems([]);
+    setBackfillStatus({ status: "idle" });
+    setRegeneratingById({});
+    setResolvedDisputeIds(new Set());
+    setExplanationSync({});
+    setExplanationBaselines({});
+    updatePreviewFigures({});
+  }, [abortPending, updateFieldEdits, updatePreviewFigures]);
+
+  /** P1-5 / P1-8：手动编辑、采纳答案或再次触发单题重生成时，取消并作废同一题的旧在途重生成请求。 */
+  const cancelInFlightRegenerate = useCallback((itemId: string): void => {
+    regenerateTokenRef.current.set(itemId, (regenerateTokenRef.current.get(itemId) ?? 0) + 1);
+    const active = regenerateAbortMapRef.current.get(itemId);
+    if (active !== undefined) {
+      active.abort();
+      regenerateAbortMapRef.current.delete(itemId);
+    }
+    setRegeneratingById(current => withoutEntry(current, itemId));
+  }, []);
+
+  const markDisputeResolved = useCallback((id: string): void => {
+    setResolvedDisputeIds((current) => {
+      if (current.has(id)) return current;
+      const next = new Set(current);
+      next.add(id);
+      return next;
+    });
+  }, []);
+
+  return {
+    ...tasks,
+    saved, setSaved, fieldEdits, fieldEditsRef, updateFieldEdits, backfilledItems, setBackfilledItems,
+    backfillStatus, setBackfillStatus, regeneratingById, setRegeneratingById, resolvedDisputeIds,
+    explanationSync, setExplanationSync, explanationBaselines, setExplanationBaselines, previewFigures,
+    previewFiguresRef, updatePreviewFigures, getLatestFieldNodes, invalidateWorkspaceState,
+    cancelInFlightRegenerate, markDisputeResolved,
+  };
+}
+
+export type GenerationWorkspace = ReturnType<typeof useGenerationWorkspace>;
