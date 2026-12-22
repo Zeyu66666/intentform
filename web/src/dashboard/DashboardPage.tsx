@@ -19,7 +19,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type {
   CollectionStat,
-  FormSettingsRequest,
   FormSummary,
   ItemStat,
   RosterStatusSummary,
@@ -29,7 +28,7 @@ import type {
 import { describeFailure, isUnauthorized } from "../api/failures";
 import { type ApiFailure, createHttpClient } from "../api/http";
 import { createTeacherApi, type TeacherApi } from "../api/teacher";
-import { collectionStatusText, fromDatetimeLocalValue, toDatetimeLocalValue } from "./classroom";
+import { collectionStatusText } from "./classroom";
 import { csvFileName, csvHref } from "./csv";
 import { GradeForm } from "./GradeForm";
 import { DerivedFromCard, MasteryCard } from "./MasteryCard";
@@ -61,6 +60,7 @@ import { MathText } from "../render/Latex";
 import { LOGIN_PATH, editorAddItemPath, routeToPath } from "../router";
 import { navigate } from "../useRoute";
 import { PRIMARY_LINK, SECONDARY_LINK, SECONDARY_BUTTON, DANGER_BUTTON, SectionHeader } from "./DashboardParts";
+import { useFormSettings } from "./SettingsRow";
 
 const PAGE = "mx-auto w-full max-w-6xl px-2 py-4";
 
@@ -443,90 +443,10 @@ function SettingsRow({
   readonly kind: FormSummary["kind"];
   readonly api: TeacherApi;
 }): JSX.Element {
-  const [enabled, setEnabled] = useState<boolean | null>(null);
-  const [aiEnabled, setAiEnabled] = useState<boolean | null>(null);
-  const [collectionClosed, setCollectionClosed] = useState<boolean | null>(null);
-  const [closesAt, setClosesAt] = useState<string | null>(null);
-  const [closesAtDraft, setClosesAtDraft] = useState("");
-  const [rosterAllowResubmit, setRosterAllowResubmit] = useState<boolean | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    setEnabled(null);
-    setAiEnabled(null);
-    setCollectionClosed(null);
-    setClosesAt(null);
-    setClosesAtDraft("");
-    setRosterAllowResubmit(null);
-    setMessage(null);
-    void api.getSettings(formId).then((outcome) => {
-      if (cancelled) return;
-      if (outcome.ok) {
-        setEnabled(outcome.data.showAnswersAfterSubmit);
-        setAiEnabled(outcome.data.aiGradingEnabled);
-        setCollectionClosed(outcome.data.collectionClosed ?? false);
-        const resolvedClosesAt = outcome.data.closesAt ?? null;
-        setClosesAt(resolvedClosesAt);
-        setClosesAtDraft(toDatetimeLocalValue(resolvedClosesAt));
-        setRosterAllowResubmit(outcome.data.rosterAllowResubmit ?? false);
-        return;
-      }
-      setMessage(describeFailure(outcome.failure, { notFound: "读不到这份表单的设置" }));
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [api, formId]);
-
-  const settingsReady =
-    enabled !== null &&
-    aiEnabled !== null &&
-    collectionClosed !== null &&
-    rosterAllowResubmit !== null;
-
-  const save = (next: FormSettingsRequest): void => {
-    if (busy || !settingsReady) return;
-    setBusy(true);
-    setMessage(null);
-    void api.updateSettings(formId, next).then((outcome) => {
-      setBusy(false);
-      if (outcome.ok) {
-        setEnabled(outcome.data.showAnswersAfterSubmit);
-        setAiEnabled(outcome.data.aiGradingEnabled);
-        setCollectionClosed(outcome.data.collectionClosed ?? collectionClosed);
-        const resolvedClosesAt = outcome.data.closesAt ?? null;
-        setClosesAt(resolvedClosesAt);
-        setClosesAtDraft(toDatetimeLocalValue(resolvedClosesAt));
-        setRosterAllowResubmit(outcome.data.rosterAllowResubmit ?? rosterAllowResubmit);
-        return;
-      }
-      setClosesAtDraft(toDatetimeLocalValue(closesAt));
-      setMessage(describeFailure(outcome.failure, { notFound: "这份表单不存在" }));
-    });
-  };
-
-  const handleSaveClosesAt = (): void => {
-    if (busy || !settingsReady) return;
-    if (closesAtDraft.trim() === "") {
-      save({ closesAt: null });
-      return;
-    }
-    const iso = fromDatetimeLocalValue(closesAtDraft);
-    if (iso === null) {
-      setMessage("截止时间格式无效");
-      return;
-    }
-    save({ closesAt: iso });
-  };
-
-  const handleClearClosesAt = (): void => {
-    if (busy || !settingsReady) return;
-    setClosesAtDraft("");
-    save({ closesAt: null });
-  };
-
+  const {
+    enabled, aiEnabled, collectionClosed, rosterAllowResubmit, closesAt, closesAtDraft,
+    setClosesAtDraft, busy, message, setMessage, settingsReady, save, handleSaveClosesAt, handleClearClosesAt,
+  } = useFormSettings(formId, api);
   return (
     <section className="mt-3 rounded-md border border-line bg-surface">
       <SectionHeader
