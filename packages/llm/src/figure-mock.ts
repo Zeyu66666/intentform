@@ -1,6 +1,34 @@
-import { FIGURE_ALL_TEMPLATE_IDS, type FigureAnyTemplateId } from "@intentform/schema";
+import { FIGURE_ALL_TEMPLATE_IDS, type FigureAnyTemplateId, assertNever } from "@intentform/schema";
 import { MOTION_GRAPH_PATTERN } from "./plot-data.ts";
-import { detectCustomMockScenario } from "./figure-mock-custom.ts";
+import { detectCustomMockScenario, buildMockCustom } from "./figure-mock-custom.ts";
+import type { ReadyFigurePlanResult } from "./figure-contract.ts";
+import {
+  buildMockM02,
+  buildMockM04,
+  buildMockM03,
+  buildMockM05,
+  buildMockM06,
+  buildMockM07,
+  buildMockM08,
+} from "./figure-mock-math.ts";
+import {
+  buildMockP01,
+  buildMockP02,
+  buildMockP03,
+  buildMockP04,
+  buildMockP05,
+  buildMockP08,
+  buildMockP09,
+} from "./figure-mock-physics.ts";
+import {
+  buildMockC01,
+  buildMockC02,
+  buildMockC03,
+  buildMockC04,
+  buildMockC05,
+  buildMockC06,
+  buildMockC07,
+} from "./figure-mock-chemistry.ts";
 
 const EXPLICIT_TEMPLATE_ID_PATTERN =
   /(?<![A-Za-z0-9])(M0[1-8]|P0[1-9]|C0[1-7]|CUSTOM)(?![A-Za-z0-9])/iu;
@@ -102,4 +130,55 @@ export function detectMockTemplateId(primaryText: string): FigureAnyTemplateId |
   if (M06_PATTERN.test(primaryText)) return "M06";
 
   return null;
+}
+
+export function buildMockByTemplateId(templateId: Exclude<FigureAnyTemplateId, "M01" | "P06" | "P07">, fullText: string): ReadyFigurePlanResult {
+  switch (templateId) {
+    case "M02":
+      return buildMockM02(fullText);
+    case "M03":
+      return buildMockM03(fullText);
+    case "M04":
+      return buildMockM04(fullText);
+    case "M05":
+      return buildMockM05(fullText);
+    case "M06":
+      return buildMockM06(fullText);
+    case "M07":
+      return buildMockM07(fullText);
+    case "M08":
+      return buildMockM08(fullText);
+    case "P01":
+      return buildMockP01(fullText);
+    case "P02":
+      return buildMockP02(fullText);
+    case "P03":
+      return buildMockP03(fullText);
+    case "P04":
+      return buildMockP04(fullText);
+    case "P05":
+      return buildMockP05(fullText);
+    case "P08":
+      return buildMockP08(fullText);
+    case "P09":
+      return buildMockP09(fullText);
+    case "C01":
+      return buildMockC01(fullText);
+    case "C02":
+      return buildMockC02(fullText);
+    case "C03":
+      return buildMockC03(fullText);
+    case "C04":
+      return buildMockC04(fullText);
+    case "C05":
+      return buildMockC05(fullText);
+    case "C06":
+      return buildMockC06(fullText);
+    case "C07":
+      return buildMockC07(fullText);
+    case "CUSTOM":
+      return buildMockCustom(fullText);
+    default:
+      return assertNever(templateId);
+  }
 }
