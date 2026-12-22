@@ -20,7 +20,6 @@ import {
   FIGURE_ALL_TEMPLATE_IDS,
   LIMITS,
   assertNever,
-  customFigureSpecSchema,
   figureAnnotationSchema,
   figureLegendItemSchema,
   figureSpecSchema,
@@ -29,7 +28,6 @@ import {
   protectFigureAnswer,
   piecewisePlot,
   validateFigureSpec,
-  type CustomFigureSpec,
   type FigureAnnotation,
   type FigureAnyTemplateId,
   type FigureLegendItem,
@@ -65,7 +63,6 @@ import {
   DEFAULT_CLARIFY_HINTS,
   type ReadyFigurePlanResult,
 } from "./figure-contract.ts";
-import { readyMockFigure } from "./figure-mock-utils.ts";
 import {
   buildMockM02,
   buildMockM04,
@@ -104,6 +101,8 @@ import {
   buildPhysInclinePulleySpring,
   buildChemGasTrain,
   buildChemGalvanicCell,
+  buildChemElectrolysis,
+  buildChemPhCurve,
 } from "./figure-mock-custom.ts";
 
 /** 修复环最大轮次（不含首次请求，总计最多 1 + 2 = 3 次上游调用）。 */
@@ -697,80 +696,11 @@ function buildMockCustom(text: string): ReadyFigurePlanResult {
     case "chem_galvanic_cell":
       return buildChemGalvanicCell();
 
-    case "chem_electrolysis": {
-      const spec: CustomFigureSpec = customFigureSpecSchema.parse({
-        templateId: "CUSTOM",
-        subject: "chemistry",
-        title: "Electrolytic Cell",
-        coordinateSystem: "canvas",
-        primitives: [
-          { kind: "component", part: "beaker", x: 50, y: 20, scale: 1.5, label: "cell" },
-          { kind: "segment", from: [32, 28], to: [68, 28], dashed: true },
-          { kind: "rect", x: 38, y: 16, width: 3, height: 18, fill: "hatch", label: "E1" },
-          { kind: "rect", x: 59, y: 16, width: 3, height: 18, fill: "hatch", label: "E2" },
-          { kind: "component", part: "test_tube", x: 39.5, y: 34, rotateDeg: 180, scale: 0.75, label: "V1" },
-          { kind: "component", part: "test_tube", x: 60.5, y: 34, rotateDeg: 180, scale: 0.75, label: "V2" },
-          { kind: "component", part: "battery", x: 50, y: 50, scale: 1.0, label: "DC" },
-          {
-            kind: "polyline",
-            points: [
-              [44, 50],
-              [26, 50],
-              [26, 20],
-              [38, 20],
-            ],
-          },
-          {
-            kind: "polyline",
-            points: [
-              [56, 50],
-              [74, 50],
-              [74, 20],
-              [62, 20],
-            ],
-          },
-        ],
-      });
-      return readyMockFigure(spec, "直流电源驱动的电解池/电解水装置示意图（含电解槽、两根惰性电极与集气管）");
-    }
+    case "chem_electrolysis":
+      return buildChemElectrolysis();
 
-    case "chem_ph_curve": {
-      const spec: CustomFigureSpec = customFigureSpecSchema.parse({
-        templateId: "CUSTOM",
-        subject: "chemistry",
-        title: "pH Titration Curve",
-        coordinateSystem: "cartesian",
-        xMin: 0,
-        xMax: 40,
-        yMin: 0,
-        yMax: 14,
-        primitives: [
-          { kind: "rect", x: 0, y: 8.2, width: 40, height: 1.8, fill: "light", dashed: true, label: "PP" },
-          { kind: "rect", x: 0, y: 3.1, width: 40, height: 1.3, fill: "light", dashed: true, label: "MO" },
-          {
-            kind: "polyline",
-            points: [
-              [0, 1],
-              [10, 1.4],
-              [15, 1.8],
-              [18, 2.3],
-              [19.5, 3.0],
-              [20, 7.0],
-              [20.5, 11.0],
-              [22, 11.7],
-              [25, 12.1],
-              [30, 12.4],
-              [38, 12.6],
-            ],
-            label: "pH(V)",
-          },
-          { kind: "segment", from: [20, 0], to: [20, 7], dashed: true },
-          { kind: "segment", from: [0, 7], to: [20, 7], dashed: true },
-          { kind: "point", x: 20, y: 7, label: "P" },
-        ],
-      });
-      return readyMockFigure(spec, "强碱滴定强酸的 pH 滴定曲线与酚酞、甲基橙指示剂变色区间示意图");
-    }
+    case "chem_ph_curve":
+      return buildChemPhCurve();
 
     default:
       return assertNever(scenario);
