@@ -1,6 +1,12 @@
 import type { FieldType } from "./constants.ts";
 import type { FormItem } from "./types.ts";
-import { type QuotaType, knowledgePointOf, FIELD_TYPE_LABELS } from "./blueprint-fields.ts";
+import {
+  type QuotaType,
+  knowledgePointOf,
+  FIELD_TYPE_LABELS,
+  nonSectionTypes,
+  expectedTypesOfSection,
+} from "./blueprint-fields.ts";
 import { canonicalQuestionNumbers } from "./blueprint-slots.ts";
 import type { BlueprintItemSpec, FormBlueprint } from "./blueprint.ts";
 import { scoreOf } from "./scoring.ts";
@@ -82,12 +88,12 @@ export interface BlueprintSubject {
 }
 
 /** 成品里按 section 节点切出来的分组；第一个 section 之前的题目归入「（未分节）」。 */
-export interface ActualSection {
+interface ActualSection {
   readonly title: string;
   readonly items: readonly FormItem[];
 }
 
-export function groupBySection(items: readonly FormItem[]): readonly ActualSection[] {
+function groupBySection(items: readonly FormItem[]): readonly ActualSection[] {
   const groups: { title: string; items: FormItem[] }[] = [];
   for (const item of items) {
     if (item.type === "section") {
@@ -123,7 +129,7 @@ interface PositionedActualItem {
   readonly groupIndex: number;
 }
 
-export function collectPositionedItems(sections: readonly ActualSection[]): readonly PositionedActualItem[] {
+function collectPositionedItems(sections: readonly ActualSection[]): readonly PositionedActualItem[] {
   const actualItems: PositionedActualItem[] = [];
   sections.forEach((section, groupIndex) => {
     for (const item of section.items) actualItems.push({ item, groupIndex });
@@ -131,7 +137,7 @@ export function collectPositionedItems(sections: readonly ActualSection[]): read
   return actualItems;
 }
 
-export function evaluateItemSpecConflicts(
+function evaluateItemSpecConflicts(
   actual: PositionedActualItem,
   spec: BlueprintItemSpec,
 ): readonly BlueprintItemBindingConflict[] {
@@ -185,7 +191,7 @@ export function resolveBlueprintItemBindings(
   return bindings;
 }
 
-export function compareItemSpecs(
+function compareItemSpecs(
   blueprint: FormBlueprint,
   form: BlueprintSubject,
   sections: readonly ActualSection[],
@@ -248,4 +254,117 @@ export function compareItemSpecs(
     }
   }
   return itemMismatches;
+}
+
+/**
+ * 比较蓝图与成品。纯函数：服务端的 `thinking` 摘要与 eval 报告都用它，
+ * 两处口径不可能漂移。
+ */
+export function compareWithBlueprint(
+  blueprint: FormBlueprint,
+  form: BlueprintSubject,
+): BlueprintDeviation {
+  const items = form.items.filter((item) => item.type !== "section");
+
+  const actualMix = new Map<FieldType, number>();
+  for (const item of items) {
+    actualMix.set(item.type, (actualMix.get(item.type) ?? 0) + 1);
+  }
+  const typeMixDelta: Record<string, number> = {};
+  for (const type of nonSectionTypes) {
+    const delta = (actualMix.get(type) ?? 0) - (blueprint.typeMix[type] ?? 0);
+    if (delta !== 0) typeMixDelta[type] = delta;
+  }
+
+  // 两边都按 **id** 比：蓝图的知识点自带 id，题目里的 `knowledgePoint` 用的也是它。
+  // 名字只给人看，不参与对账（"顶点坐标" 与 "顶点" 是同一个考点，比名字必错）。
+  const actualPoints = new Set<string>();
+  for (const item of items) {
+    const id = knowledgePointOf(item);
+    if (id !== undefined) actualPoints.add(id);
+  }
+  const plannedPoints = new Set(blueprint.knowledgePoints.map((point) => point.id));
+  const missingKnowledgePoints = [...plannedPoints].filter((point) => !actualPoints.has(point));
+  const extraKnowledgePoints = [...actualPoints].filter((point) => !plannedPoints.has(point));
+
+  const actualQuotas = new Map<string, number>();
+  for (const item of items) {
+    const id = knowledgePointOf(item);
+    if (id === undefined) continue;
+    const key = `${id}\u0000${item.type}`;
+    actualQuotas.set(key, (actualQuotas.get(key) ?? 0) + 1);
+  }
+  const quotaMismatches: BlueprintQuotaMismatch[] = [];
+  for (const quota of blueprint.quotas ?? []) {
+    const actual = actualQuotas.get(`${quota.knowledgePoint}\u0000${quota.type}`) ?? 0;
+    if (actual !== quota.count) {
+      quotaMismatches.push({
+        knowledgePoint: quota.knowledgePoint,
+        type: quota.type,
+        planned: quota.count,
+        actual,
+      });
+    }
+  }
+
+  // 分节题量按位置对账：模型即使把章节标题改写了，顺序与每节题量仍应兑现蓝图。
+  const sections = groupBySection(form.items);
+  const sectionMismatches: BlueprintSectionMismatch[] = [];
+  blueprint.sections.forEach((planned, index) => {
+    const actual = sections[index];
+    const actualCount = actual?.items.length ?? 0;
+    if (actualCount === planned.count) return;
+    sectionMismatches.push({
+      title: planned.title,
+      planned: planned.count,
+      actual: actualCount,
+      ...(actual === undefined ? {} : { actualTitle: actual.title }),
+    });
+  });
+
+  // 标题写了题型的（单选题/填空题/解答题），节内不允许混入其它题型。
+  // 2026-11-05 的真实缺陷：一道解析几何填空题落进了「四、解答题」。
+  const sectionTypeMismatches: BlueprintSectionTypeMismatch[] = [];
+  for (const section of sections) {
+    const expected = expectedTypesOfSection(section.title);
+    if (expected === undefined) continue;
+    for (const item of section.items) {
+      if (expected.includes(item.type)) continue;
+      sectionTypeMismatches.push({
+        section: section.title,
+        itemId: item.id,
+        type: item.type,
+        expected,
+      });
+    }
+  }
+
+  const countDelta = items.length - blueprint.totalCount;
+  const scoreDelta = form.totalScore - blueprint.totalScore;
+
+  const itemMismatches = compareItemSpecs(blueprint, form, sections);
+
+  const isExact =
+    countDelta === 0 &&
+    scoreDelta === 0 &&
+    Object.keys(typeMixDelta).length === 0 &&
+    missingKnowledgePoints.length === 0 &&
+    extraKnowledgePoints.length === 0 &&
+    quotaMismatches.length === 0 &&
+    sectionMismatches.length === 0 &&
+    sectionTypeMismatches.length === 0 &&
+    itemMismatches.length === 0;
+
+  return {
+    countDelta,
+    scoreDelta,
+    typeMixDelta,
+    missingKnowledgePoints,
+    extraKnowledgePoints,
+    quotaMismatches,
+    sectionMismatches,
+    sectionTypeMismatches,
+    itemMismatches,
+    isExact,
+  };
 }
