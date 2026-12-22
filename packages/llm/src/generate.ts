@@ -65,7 +65,7 @@ import { batchBudget, groupBudgetBatches, usesBatchBudget } from "./generation-b
 import { optimizeBatches } from "./cost-batches.ts";
 import { batchPolicy, isFinaleProofOnly, requiresFullReasoning } from "./generation-policy.ts";
 import { normalizeTokenUsage, summarizeUsage } from "./usage.ts";
-import { isStrictSubset, normalizeCodes, validateLine, type GeneratedNode } from "./validate-line.ts";
+import { isStrictSubset, normalizeCodes, validateLine } from "./validate-line.ts";
 import {
   createDefaultVerifier,
   stripAnswersForVerify,
@@ -74,6 +74,13 @@ import {
   type VerifyFormResult,
 } from "./verify.ts";
 import { reconcileGeneratedItemConsistency } from "./generate-consistency.ts";
+import {
+  type AcceptedField,
+  type LineOutcome,
+  fieldErrorEvent,
+  checkBatchSpecCompliance,
+  validateGeneratedLine,
+} from "./generate-lines.ts";
 
 /** 生成结果的占位版本 id：I2 没有数据库，但契约要求非空字符串。 */
 export function placeholderVersionId(requirement: string, model: string): string {
@@ -145,16 +152,6 @@ export function resolveSource(config: LlmRuntimeConfig, clock: Clock = Date.now)
       return createMockSource({ clock, chunkDelayMs: 0 });
   }
 }
-
-interface AcceptedField {
-  readonly index: number;
-  readonly node: GeneratedNode;
-}
-
-/** 一行校验后的归类结果。 */
-type LineOutcome =
-  | { readonly kind: "accepted"; readonly field: AcceptedField }
-  | { readonly kind: "rejected"; readonly failure: FailedLine };
 
 export interface GenerationSummary {
   readonly fields: number;
@@ -244,7 +241,7 @@ export async function* generateForm(
         },
       };
     }
-    const outcome = validateLine(raw, { seenIds, kind, compactExplanation: promptMajor(effectiveVersion) >= 14, compactTitle: promptMajor(effectiveVersion) >= 16 });
+    const outcome = validateGeneratedLine(raw, seenIds, kind, effectiveVersion);
     if (outcome.ok) {
       // live / record / replay / mock 四模式执行完全一致的自洽规则，杜绝 record 与 replay 结果分叉（#3）。
       const reconciled = reconcileGeneratedItemConsistency(outcome.node, kind, effectiveVersion);
@@ -319,31 +316,6 @@ export async function* generateForm(
   let parallelAllEntries: readonly PlannedBatchItem[] = [];
   let parallelEntryBySlot = new Map<number, PlannedBatchItem>();
 
-  const checkBatchSpecCompliance = (
-    node: GeneratedNode,
-    spec: BlueprintItemSpec,
-  ): { readonly codes: readonly ErrorCode[]; readonly details: readonly string[] } => {
-    const codes: ErrorCode[] = [];
-    const details: string[] = [];
-    if (node.type !== spec.type) {
-      codes.push("E_SCHEMA_SHAPE");
-      details.push(`题型应为 ${spec.type}，实际返回 ${node.type}`);
-    }
-    if (node.type !== "section" && node.type !== "scale") {
-      if (node.score !== spec.score) {
-        codes.push("E_SCORE_SUM");
-        details.push(`分值应为 ${String(spec.score)}，实际返回 ${String(node.score ?? 0)}`);
-      }
-      if (node.knowledgePoint !== spec.knowledgePoint) {
-        codes.push("E_KP_UNKNOWN");
-        details.push(
-          `主考点 knowledgePoint 应为 "${spec.knowledgePoint}"，实际返回 "${node.knowledgePoint ?? "(空)"}"`,
-        );
-      }
-    }
-    return { codes: normalizeCodes(codes), details };
-  };
-
   try {
     if (parallelPlan !== null) {
       if (callLimit!==undefined && parallelPlan.batches.length>callLimit) {
@@ -402,7 +374,7 @@ export async function* generateForm(
             },
           };
         }
-        const outcome = validateLine(raw, { seenIds, kind, compactExplanation: promptMajor(effectiveVersion) >= 14, compactTitle: promptMajor(effectiveVersion) >= 16 });
+        const outcome = validateGeneratedLine(raw, seenIds, kind, effectiveVersion);
         if (!outcome.ok) {
           return {
             kind: "rejected",
@@ -809,7 +781,7 @@ export async function* generateForm(
           const replacement = fields.length < LIMITS.fieldsMax ? candidates.get(failure.id) : undefined;
           candidates.delete(failure.id);
           const replacementOutcome =
-            replacement === undefined ? undefined : validateLine(replacement, { seenIds, kind, compactExplanation: promptMajor(effectiveVersion) >= 14, compactTitle: promptMajor(effectiveVersion) >= 16 });
+            replacement === undefined ? undefined : validateGeneratedLine(replacement, seenIds, kind, effectiveVersion);
           const replacementReconciled =
             replacementOutcome !== undefined && replacementOutcome.ok
               ? reconcileGeneratedItemConsistency(replacementOutcome.node, kind, effectiveVersion)
@@ -1117,16 +1089,6 @@ export async function* generateForm(
       ms: totalMs,
     };
   }
-}
-
-function fieldErrorEvent(failure: FailedLine): SseEventBody {
-  return {
-    type: "field_error",
-    index: failure.index,
-    id: failure.id,
-    codes: [...failure.codes],
-    raw: failure.raw.slice(0, LIMITS.rawLineMax),
-  };
 }
 
 /** 上游没给 usage 时的粗略估算：中文约 2 字符/token。只用于看板，不参与计费。 */
