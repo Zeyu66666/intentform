@@ -17,6 +17,7 @@ import {
   createFormRequestSchema,
   demoTitleForDisplay,
   formForDisplay,
+  fillPublicationProblem,
   formSchema,
   isFormKind,
   patchFormPayloadOf,
@@ -405,6 +406,12 @@ function publishSnapshot(ctx: RouteContext, form: FormRow, input: PublishRequest
       "bad_request",
       `表单未通过发布校验：${describeFormErrors(checked.errors)}`,
     );
+    return;
+  }
+
+  const fillProblem = fillPublicationProblem(checked.data);
+  if (fillProblem !== null) {
+    sendApiError(ctx.res, "bad_request", fillProblem);
     return;
   }
 

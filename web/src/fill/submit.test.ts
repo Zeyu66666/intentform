@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   COLLECTION_CLOSED_MESSAGE,
   DUPLICATE_SUBMISSION_MESSAGE,
+  LIMITS,
   VERSION_CONFLICT_MESSAGE,
   type PublicRosterView,
 } from "@intentform/schema";
@@ -16,10 +17,36 @@ import {
   formatSuccess,
   mapSubmitOutcome,
   resolveRosterSelection,
+  submissionCapacity,
   splitBlanks,
   toWireAnswers,
 } from "./submit";
 import { quizView, surveyView } from "./__fixtures__/public-form";
+
+describe("整卷提交容量", () => {
+  const base = { slug: "abc", formVersionId: "v123", submitToken: "nonce.signature", rosterSubmitCode: "码" };
+  const many = (length: number) => ({
+    ...base,
+    answers: Object.fromEntries(Array.from({ length: 12 }, (_, i) => ["q" + i, "甲".repeat(length)])),
+  });
+  it("每题未到字数上限时仍能识别整卷超限，精简后允许提交", () => {
+    const full = many(1900);
+    const capacity = submissionCapacity(full);
+    expect(capacity.over).toBe(true);
+    expect(capacity.message).toContain("超过");
+    expect(full.answers["q0"]).toHaveLength(1900);
+    expect(submissionCapacity(many(1700)).over).toBe(false);
+  });
+  it("计入完整元数据、UTF-8 与 JSON 转义，边界恰好可交", () => {
+    const value = '字😀"\\\n';
+    const capacity = submissionCapacity({ ...base, answers: { q: value } });
+    const padded = value + "x".repeat(capacity.remaining);
+    const exact = { ...base, answers: { q: padded } };
+    expect(new TextEncoder().encode(JSON.stringify(exact)).length).toBe(LIMITS.submissionMaxBytes);
+    expect(submissionCapacity(exact)).toMatchObject({ over: false, remaining: 0 });
+    expect(submissionCapacity({ ...base, answers: { q: padded + "x" } })).toMatchObject({ over: true, remaining: -1 });
+  });
+});
 
 describe("splitBlanks", () => {
   it("按全角「／」切，一个元素 = 一个空", () => {

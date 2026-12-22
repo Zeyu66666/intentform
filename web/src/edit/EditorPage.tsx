@@ -21,6 +21,7 @@ import type { ReactNode } from "react";
 
 import {
   LIMITS,
+  fillPublicationProblem,
   reviewQuizItems, makeReviewTasks, storedReviewBindings,
   type FigureRecipeRecord,
   type FormDetailResponse,
@@ -233,7 +234,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
     ? "请先修正下方问题，再发布"
     : plan.hasChanges
       ? "先保存当前改动，再发布"
-      : null;
+      : fillPublicationProblem(preview);
 
   const unsaved = !plan.ok || plan.hasChanges;
   const handleReload = (): void => {

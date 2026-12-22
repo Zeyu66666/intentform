@@ -69,11 +69,43 @@ function checkChoices(item: Choice, report: Report): void {
   }
 }
 
+function visibleBlanks(title: string): number {
+  return title.match(/[_＿]{2,}|\\(?:underline|boxed)\{\s*(?:\\(?:quad|qquad|,)\s*)*\}/gu)?.length ?? 0;
+}
+
+/** 仅阻止新发布。已保存的草稿、历史答卷和已有快照仍可读取。 */
+export function fillPublicationProblem(schema: FormSchema): string | null {
+  if (schema.meta.kind !== "quiz") return null;
+  let number = 0;
+  for (const item of schema.items) {
+    if (item.type === "section") continue;
+    number++;
+    if (item.type !== "fill" || !item.answer) continue;
+    const prefix = "第 " + number + " 题";
+    const count = visibleBlanks(item.title);
+    if (count && count !== item.answer.length) {
+      return prefix + "有 " + count + " 个空、" + item.answer.length +
+        " 项答案。请让每空只对应一项答案，不同写法不要拆成多空。";
+    }
+    for (const [index, part] of item.answer.entries()) {
+      const label = prefix + "第 " + (index + 1) + " 空";
+      if (!part.trim()) return label + "缺少答案。";
+      if (part.length > LIMITS.fillInputMax) {
+        return label + "的答案超过学生输入上限 " + LIMITS.fillInputMax + " 字，请缩短答案。";
+      }
+      if (item.answer.length > 1 && /[\r\n]/u.test(part)) {
+        return label + "只能输入一行，请移除换行。";
+      }
+    }
+  }
+  return null;
+}
+
 function checkFill(item: Fill, report: Report, material:string): void {
   if (!item.answer) return;
-  const blanks = item.title.match(/[_＿]{2,}|\\(?:underline|boxed)\{\s*(?:\\(?:quad|qquad|,)\s*)*\}/gu);
-  if (blanks && blanks.length !== item.answer.length) {
-    report("blankCount", "题干可见 " + blanks.length + " 个空，答案有 " + item.answer.length + " 项", "每空用一个 ____，答案逐空按顺序对应");
+  const blanks = visibleBlanks(item.title);
+  if (blanks && blanks !== item.answer.length) {
+    report("blankCount", "题干可见 " + blanks + " 个空，答案有 " + item.answer.length + " 项", "每空用一个 ____，答案逐空按顺序对应");
   }
   const examples = [...item.title.matchAll(/(?:格式(?:示例|如)|示例|例如|比如)[：:「“（(\s]*([^」”）)，。；;]{1,50})/gu)];
   if (examples.some((m) => item.answer?.some((a) => compact(a) !== "" && compact(a) === compact(m[1] ?? "")))) {
