@@ -28,7 +28,6 @@ import {
   type FormKind,
 } from "./constants.ts";
 import { scoreOf } from "./scoring.ts";
-import type { FormItem } from "./types.ts";
 import {
   QUOTA_TYPES,
   type QuotaType,
@@ -44,8 +43,9 @@ import {
   type BlueprintDeviation,
   type BlueprintItemMismatch,
   type BlueprintSubject,
-  type ActualSection,
   groupBySection,
+  collectPositionedItems,
+  evaluateItemSpecConflicts,
 } from "./blueprint-compare.ts";
 
 export interface BlueprintSection {
@@ -654,87 +654,6 @@ export function summarizeBlueprint(blueprint: FormBlueprint): string {
   return `${String(blueprint.totalCount)} 题 / ${mix}${score} / ${points}`;
 }
 
-export type BlueprintItemBindingConflict = "position" | "section" | "type" | "knowledgePoint";
-
-export interface BlueprintItemBinding {
-  readonly spec: BlueprintItemSpec;
-  readonly matched: boolean;
-  readonly conflicts: readonly BlueprintItemBindingConflict[];
-}
-
-export interface ResolveBlueprintItemBindingsOptions {
-  readonly slotIndices?: readonly number[] | undefined;
-  /** 存在未修复的逐行错误（不含 E_ANSWER_DISPUTED 答案争议）时，全卷题位均视为不可靠。 */
-  readonly hasUnresolvedPositionGap?: boolean | undefined;
-}
-
-interface PositionedActualItem {
-  readonly item: FormItem;
-  readonly groupIndex: number;
-}
-
-function collectPositionedItems(sections: readonly ActualSection[]): readonly PositionedActualItem[] {
-  const actualItems: PositionedActualItem[] = [];
-  sections.forEach((section, groupIndex) => {
-    for (const item of section.items) actualItems.push({ item, groupIndex });
-  });
-  return actualItems;
-}
-
-function evaluateItemSpecConflicts(
-  actual: PositionedActualItem,
-  spec: BlueprintItemSpec,
-): readonly BlueprintItemBindingConflict[] {
-  const conflicts: BlueprintItemBindingConflict[] = [];
-  if (actual.groupIndex !== spec.section - 1) conflicts.push("section");
-  if (actual.item.type !== spec.type) conflicts.push("type");
-  if (knowledgePointOf(actual.item) !== spec.knowledgePoint) conflicts.push("knowledgePoint");
-  return conflicts;
-}
-
-/**
- * 将成品非分节题按题号绑定回逐题蓝图规格，并判定题位可靠性及分节、题型、主考点是否一致。
- * 当存在未修复的逐行缺口、分节数/总题数不一致或任一分节题量漂移时，全卷题位均不可信（fail-closed），
- * 所有题目一律记入 `position` 冲突并停止继承材料。
- * 分值差异仅记入分数对账，不阻断同题号同考点的材料继承；其余任一错配则视为未绑定。
- */
-export function resolveBlueprintItemBindings(
-  items: readonly FormItem[],
-  blueprint?: FormBlueprint | null,
-  options?: ResolveBlueprintItemBindingsOptions,
-): ReadonlyMap<string, BlueprintItemBinding> {
-  const bindings = new Map<string, BlueprintItemBinding>();
-  if (blueprint?.items === undefined || blueprint.items.length === 0) return bindings;
-  const sections = groupBySection(items);
-  const actualItems = collectPositionedItems(sections);
-  const specByNumber = new Map<number, BlueprintItemSpec>();
-  for (const spec of blueprint.items) {
-    specByNumber.set(spec.number, spec);
-  }
-  const hasGlobalPositionGap =
-    options?.hasUnresolvedPositionGap === true ||
-    sections.length !== blueprint.sections.length ||
-    actualItems.length !== blueprint.totalCount ||
-    blueprint.sections.some(
-      (planned, groupIndex) => (sections[groupIndex]?.items.length ?? 0) !== planned.count,
-    );
-
-  const numbers = canonicalQuestionNumbers(blueprint, items, options?.slotIndices);
-  actualItems.forEach((actual, index) => {
-    const spec = specByNumber.get(numbers?.get(actual.item.id) ?? index + 1);
-    if (spec === undefined) return;
-    const conflicts: BlueprintItemBindingConflict[] = [];
-    if (hasGlobalPositionGap) conflicts.push("position");
-    conflicts.push(...evaluateItemSpecConflicts(actual, spec));
-    bindings.set(actual.item.id, {
-      spec,
-      matched: conflicts.length === 0,
-      conflicts,
-    });
-  });
-  return bindings;
-}
-
 /**
  * 比较蓝图与成品。纯函数：服务端的 `thinking` 摘要与 eval 报告都用它，
  * 两处口径不可能漂移。
@@ -927,4 +846,11 @@ export type {
   BlueprintDeviation,
   BlueprintItemMismatch,
   BlueprintSubject,
+} from "./blueprint-compare.ts";
+
+export {
+  type BlueprintItemBindingConflict,
+  type BlueprintItemBinding,
+  type ResolveBlueprintItemBindingsOptions,
+  resolveBlueprintItemBindings,
 } from "./blueprint-compare.ts";
