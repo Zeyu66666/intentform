@@ -58,12 +58,10 @@ import {
   sanitizeReasoningForExtraction,
 } from "./verify-reasoning.ts";
 import {
-  NEGATED_OPTION_BEFORE,
-  NEGATED_OPTION_AFTER,
-  resolveOptionLetter,
   extractExplicitSingleOptionRef,
   extractExclusiveSingleOptionRef,
   printedLetters,
+  extractExplicitMultiOptionRefs,
 } from "./verify-options.ts";
 
 export { MOCK_DISPUTED_LINE_ID };
@@ -522,125 +520,6 @@ function parsePureNumericText(text: string): ParsedNumericText | undefined {
   if (!Number.isFinite(value)) return undefined;
   const unit = normalizeUnit(match[2] ?? match[3]);
   return unit === undefined ? { raw: match[1], value } : { raw: match[1], value, unit };
-}
-
-type MultiOptionExtractionResult =
-  | { readonly kind: "none" }
-  | { readonly kind: "resolved"; readonly ids: readonly string[]; readonly allAligned: boolean }
-  | {
-      readonly kind: "ambiguous";
-      readonly byIds: readonly string[];
-      readonly byPositions: readonly string[];
-    };
-
-/**
- * 从推导文本末尾提取显式多选选项集合（至少 2 个选项，如“故选 AC”“答案为 A、C”）。
- * 遇到内部 ID 与显示字母错位时返回 `ambiguous`，绝不盲改。
- */
-function extractExplicitMultiOptionRefs(
-  text: string,
-  options: readonly ChoiceOption[],
-): MultiOptionExtractionResult {
-  const cleaned = sanitizeReasoningForExtraction(text);
-  if (cleaned === "") return { kind: "none" };
-
-  const tail = tailSentenceOf(cleaned);
-  const patterns: readonly RegExp[] = [
-    /(?:应当选择|应该选择|应选择|应当选|应该选|应选|当选|故选|只选|仅选|只能选|只应选|最终选|选定|正确答案为|正确答案是|标准答案为|标准答案是|最终答案为|最终答案是|答案为|答案是|答案[:：]|正确选项(?:为|是|[:：]))\s*(?:选项)?\s*([A-Ha-h](?:\s*[、,，与和及]\s*[A-Ha-h]|[A-Ha-h])+)(?:\s*(?:项|选项|两项|三项|四项))?(?=\s*(?:$|[。，,；;！!）)\]]|[（(][^（）()]{1,24}[）)]))/giu,
-    /(?:^|[，,。；;：:\s])(?:故|因此|所以|综上|由此|从而|显然)?\s*(?:选|选择)\s*(?:选项)?\s*([A-Ha-h](?:\s*[、,，与和及]\s*[A-Ha-h]|[A-Ha-h])+)(?:\s*(?:项|选项|两项|三项|四项))?(?=\s*(?:$|[。，,；;！!）)\]]|[（(][^（）()]{1,24}[）)]))/giu,
-    /(?:(?:只有|仅有|唯独)\s*(?:选项)?\s*([A-Ha-h](?:\s*[、,，与和及]\s*[A-Ha-h]|[A-Ha-h])+)(?:\s*(?:项|选项|两项|三项|四项))?\s*(?:为正确选项|是正确选项|为正确答案|是正确答案|正确|符合题意|成立)|(?:^|[，,。；;：:\s])(?:(?:故|因此|所以|综上|由此|从而)\s*)?(?:仅\s*(?:选项)?\s*([A-Ha-h](?:\s*[、,，与和及]\s*[A-Ha-h]|[A-Ha-h])+)(?:\s*(?:项|选项|两项|三项|四项))?\s*(?:为正确选项|是正确选项|为正确答案|是正确答案|正确|符合题意|成立)|(?:选项)?\s*([A-Ha-h](?:\s*[、,，与和及]\s*[A-Ha-h]|[A-Ha-h])+)(?:\s*(?:项|选项|两项|三项|四项))?\s*(?:为正确选项|是正确选项|为正确答案|是正确答案)))(?=\s*(?:$|[。，,；;！!）)\]]|[（(][^（）()]{1,24}[）)]))/giu,
-  ];
-
-  let lastGroup: string | undefined;
-  let lastEnd = -1;
-  for (const pattern of patterns) {
-    pattern.lastIndex = 0;
-    let match = pattern.exec(tail);
-    while (match !== null) {
-      const group = match[1] ?? match[2] ?? match[3];
-      const matchEnd = match.index + match[0].length;
-      const before = tail.slice(Math.max(0, match.index - 6), match.index + 1);
-      const after = tail.slice(matchEnd, matchEnd + 32);
-      if (
-        group !== undefined &&
-        !NEGATED_OPTION_BEFORE.test(before) &&
-        !NEGATED_OPTION_AFTER.test(after) &&
-        !NEGATED_TRAILING_NOTE.test(after) &&
-        matchEnd >= lastEnd
-      ) {
-        lastGroup = group;
-        lastEnd = matchEnd;
-      }
-      match = pattern.exec(tail);
-    }
-  }
-  if (lastGroup === undefined) return { kind: "none" };
-
-  const letters = lastGroup.match(/[A-Ha-h]/gu) ?? [];
-  const byIds: string[] = [];
-  const byPositions: string[] = [];
-  const seenId = new Set<string>();
-  const seenPos = new Set<string>();
-  let hasAmbiguous = false;
-  let allAligned = true;
-
-  for (const letter of letters) {
-    const resolved = resolveOptionLetter(letter, options);
-    switch (resolved.kind) {
-      case "none":
-        return { kind: "none" };
-      case "resolved":
-        if (!seenId.has(resolved.id)) {
-          seenId.add(resolved.id);
-          byIds.push(resolved.id);
-        }
-        if (!seenPos.has(resolved.id)) {
-          seenPos.add(resolved.id);
-          byPositions.push(resolved.id);
-        }
-        break;
-      case "ambiguous":
-        hasAmbiguous = true;
-        allAligned = false;
-        if (!seenId.has(resolved.byId)) {
-          seenId.add(resolved.byId);
-          byIds.push(resolved.byId);
-        }
-        if (!seenPos.has(resolved.byPosition)) {
-          seenPos.add(resolved.byPosition);
-          byPositions.push(resolved.byPosition);
-        }
-        break;
-      case "position_only":
-      case "id_only":
-        allAligned = false;
-        if (!seenId.has(resolved.id)) {
-          seenId.add(resolved.id);
-          byIds.push(resolved.id);
-        }
-        if (!seenPos.has(resolved.id)) {
-          seenPos.add(resolved.id);
-          byPositions.push(resolved.id);
-        }
-        break;
-      default:
-        return assertNever(resolved);
-    }
-  }
-  if (byIds.length < 2 && byPositions.length < 2) return { kind: "none" };
-  if (hasAmbiguous) {
-    return { kind: "ambiguous", byIds, byPositions };
-  }
-  return { kind: "resolved", ids: byIds, allAligned };
-}
-
-export function extractExplicitMultiOptions(
-  text: string,
-  optionIds: ReadonlySet<string>,
-): readonly string[] | undefined {
-  const options: ChoiceOption[] = [...optionIds].map((id) => ({ id, text: "" }));
-  const result = extractExplicitMultiOptionRefs(text, options);
-  return result.kind === "resolved" ? result.ids : undefined;
 }
 
 interface ExtractedNumber {
@@ -1630,3 +1509,5 @@ export { stripVerificationTail } from "./verify-reasoning.ts";
 export { stripHypotheticalClauses } from "./verify-reasoning.ts";
 
 export { extractExplicitSingleOption } from "./verify-options.ts";
+
+export { extractExplicitMultiOptions } from "./verify-options.ts";
