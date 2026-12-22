@@ -29,9 +29,23 @@ export interface VerifySummaryCounts {
   readonly unsure: number;
 }
 
-/** 填空题文本归一化：去首尾空白并转小写，不做模糊匹配。 */
+/** 仅供普通文本比较使用。单位、化学式和数学记号不能直接转小写。 */
 export function normalizeFillText(value: string): string {
   return value.trim().toLowerCase();
+}
+
+// 文本、单位和公式共用默认模式。数字、公式记号、单位缩写、元素符号都区分大小写。
+// 保留旧版单独 x/X 的输入习惯和普通英文单词、句子的大小写兼容。
+function mayFoldEnglish(value: string, candidate: string): boolean {
+  if (/^[xX]$/u.test(value)) return true;
+  if (!/^[A-Za-z]+(?:[ '\u2019-][A-Za-z]+)*[.!?]?$/u.test(value)) return false;
+  if (value.length <= 2) return false;
+  // mPa、NaCl、MPa 等大小写组合不能作为英文单词互换。
+  if (/[a-z][A-Z]|[A-Z]{2}[a-z]/u.test(value + " " + candidate)) return false;
+  if (value.includes(" ")) return true;
+  // 连写的单字母元素（如 KOH、HClO 中的片段）或普通全大写英文不能混用。
+  const elements = /^[BCFHIKNOPSUVWY]+$/u;
+  return !elements.test(value) && !elements.test(candidate);
 }
 
 const LITERAL_LBRACE = "\uE000";
@@ -110,7 +124,7 @@ function hasTopLevelChar(expr: string, chars: string, fromIndex = 0): boolean {
 
 function isSimpleAtomicToken(expr: string): boolean {
   if (expr === "") return false;
-  if (/^(?:\d+(?:\.\d+)?|[a-z]|pi|infty)$/u.test(expr)) return true;
+  if (/^(?:\d+(?:\.\d+)?|[a-zA-Z]|pi|infty)$/u.test(expr)) return true;
   if (expr.startsWith("sqrt(") && expr.endsWith(")")) {
     const group = readBalancedParens(expr, 4);
     return group !== null && group.nextIndex === expr.length;
@@ -231,7 +245,7 @@ function expandUnicodeRadicals(text: string): string {
         }
       }
       const rest = current.slice(cursor);
-      const token = /^(?:\d+(?:\.\d+)?|pi|infty|[a-z])/u.exec(rest);
+      const token = /^(?:\d+(?:\.\d+)?|pi|infty|[a-zA-Z])/u.exec(rest);
       if (token !== null) {
         const rendered = fnName === "root3" ? `root(3,${token[0]})` : `sqrt(${token[0]})`;
         out += current.slice(searchFrom, idx) + rendered;
@@ -285,7 +299,12 @@ function expandLatexFractions(text: string): string {
         const denNeedsParens = !isSimpleAtomicToken(denClean);
         const numPart = numNeedsParens ? `(${numClean})` : numClean;
         const denPart = denNeedsParens ? `(${denClean})` : denClean;
-        out += current.slice(searchFrom, idx) + `${numPart}/${denPart}`;
+        // 分式本身是一个整体。系数、相邻分式、除数及上下标会改变无括号除法的结合顺序。
+        const before = current.slice(0, idx).trimEnd();
+        const after = current.slice(den.nextIndex).trimStart();
+        const grouped = /[A-Za-z0-9.)}\]/^_]$/u.test(before) || /^[A-Za-z0-9.(\\^_]/u.test(after);
+        const fraction = numPart + "/" + denPart;
+        out += current.slice(searchFrom, idx) + (grouped ? "(" + fraction + ")" : fraction);
         searchFrom = den.nextIndex;
         changed = true;
       }
@@ -302,7 +321,7 @@ function expandLatexFractions(text: string): string {
  * `(-\\infty, 1]` / `(-∞,1]` 等纯记法差异，避免答案核对误报争议或判分误杀等价手输。
  */
 export function canonicalizeFillMath(value: string): string {
-  let s = value.trim().toLowerCase();
+  let s = value.trim();
   if (s === "") return "";
 
   s = s
@@ -360,8 +379,8 @@ export function canonicalizeFillMath(value: string): string {
   s = expandLatexFractions(s);
 
   s = s
-    .replace(/\^\{([a-z0-9]+)\}/gu, "^$1")
-    .replace(/_\{([a-z0-9]+)\}/gu, "_$1")
+    .replace(/\^\{([A-Za-z0-9]+)\}(?![A-Za-z0-9.])/gu, "^$1")
+    .replace(/_\{([A-Za-z0-9]+)\}(?![A-Za-z0-9.])/gu, "_$1")
     .replace(/\^\{([^{}]+)\}/gu, "^($1)")
     .replace(/_\{([^{}]+)\}/gu, "_($1)");
 
@@ -435,7 +454,8 @@ export function compareFillAnswer(
     if (wanted === undefined || wanted.trim() === "") return false;
     const mode = modes?.[index] ?? "text";
     if (mode !== "text") return compareExplicitFill(wanted, entry, mode);
-    if (normalizeFillText(entry) === normalizeFillText(wanted)) return true;
+    if (entry.trim() === wanted.trim()) return true;
+    if (normalizeFillText(entry) === normalizeFillText(wanted) && mayFoldEnglish(wanted.trim(), entry.trim())) return true;
     const mathEntry = canonicalizeFillMath(entry);
     const mathWanted = canonicalizeFillMath(wanted);
     return mathEntry !== "" && mathEntry === mathWanted;
