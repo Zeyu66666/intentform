@@ -37,13 +37,6 @@ import {
   expectedTypesOfSection,
   knowledgePointOf,
 } from "./blueprint-fields.ts";
-import {
-  type ItemFigureEligibility,
-  MATERIAL_EXPLICIT_NO_FIGURE_PATTERN,
-  materialRequiresFigure,
-  assessTextFigureEligibility,
-  assessBlueprintFigureEligibility,
-} from "./blueprint-figures.ts";
 
 export interface BlueprintSection {
   readonly title: string;
@@ -1000,112 +993,6 @@ export function compareWithBlueprint(
   };
 }
 
-/**
- * 评估单道题目是否适合自动配图（#5）。
- *
- * 优先级：
- * 1. 分节与量表永不配图。
- * 2. 若 `blueprint.figurePlan` 显式关闭了该题所属考点，直接返回不可配图。
- * 3. 若题干本身命中显式配图词，或逐题规格材料要求明确需要配图，判定可配图。
- * 4. 若题干命中几何/函数图像/理化实验，判定可配图；纯代数负向特征判定不可配图
- *    （除非教师在蓝图中对该原本非推荐考点显式强制开启）。
- * 5. 若题干语义中性，但所属考点在蓝图中已启用自动配图，则继承考点建议。
- */
-export function assessItemFigureEligibility(
-  item: FormItem,
-  blueprint?: FormBlueprint,
-  itemSpec?: BlueprintItemSpec,
-): ItemFigureEligibility {
-  if (item.type === "section" || item.type === "scale") {
-    return { eligible: false, reason: "非学科题目无需自动配图" };
-  }
-  if (blueprint?.kind === "survey") {
-    return { eligible: false, reason: "问卷题目无需自动配图" };
-  }
-
-  const kpId = knowledgePointOf(item);
-  const kpEntry =
-    blueprint !== undefined && kpId !== undefined
-      ? assessBlueprintFigureEligibility(blueprint).items.find(
-          (entry) => entry.knowledgePoint === kpId,
-        )
-      : undefined;
-  const explicitPlan =
-    kpId !== undefined
-      ? blueprint?.figurePlan?.find((entry) => entry.knowledgePoint === kpId)
-      : undefined;
-
-  if (explicitPlan !== undefined && !explicitPlan.enabled) {
-    return {
-      eligible: false,
-      reason: "这个考点已关闭自动配图",
-    };
-  }
-
-  if (MATERIAL_EXPLICIT_NO_FIGURE_PATTERN.test(itemSpec?.material ?? "") ||
-      MATERIAL_EXPLICIT_NO_FIGURE_PATTERN.test(item.title)) {
-    return { eligible: false, reason: "本题明确要求不配图" };
-  }
-  const stemResult = assessTextFigureEligibility(item.title);
-  // 1) 显式作图/看图/图像指令最优先（前提：蓝图未显式关闭该考点）
-  if (stemResult.explicitCue === true) {
-    const templateHint = stemResult.templateHint ?? kpEntry?.templateHint;
-    return {
-      eligible: true,
-      ...(templateHint === undefined ? {} : { templateHint }),
-      reason: stemResult.reason,
-    };
-  }
-
-  // 1.5) 蓝图逐题规格材料要求明确需要配图（前提：蓝图未显式关闭该考点）
-  if (materialRequiresFigure(itemSpec?.material)) {
-    const materialResult = assessTextFigureEligibility(itemSpec?.material ?? "");
-    const templateHint =
-      materialResult.templateHint ?? stemResult.templateHint ?? kpEntry?.templateHint;
-    return {
-      eligible: true,
-      ...(templateHint === undefined ? {} : { templateHint }),
-      reason: "这道题的材料要求中指定了配图",
-    };
-  }
-
-  // 2) 若教师显式把原本非推荐的考点勾选开启，则尊重教师意图
-  if (explicitPlan !== undefined && explicitPlan.enabled && kpEntry?.recommended === false) {
-    const templateHint = explicitPlan.templateHint ?? kpEntry.templateHint;
-    return {
-      eligible: true,
-      ...(templateHint === undefined ? {} : { templateHint }),
-      reason: "这个考点已开启自动配图",
-    };
-  }
-
-  // 3) 无显式作图指令时，先按题干任务意图排除纯求值、集合运算与代数计算
-  if (stemResult.negativeReason !== undefined) {
-    return { eligible: false, reason: stemResult.negativeReason };
-  }
-
-  // 4) 再匹配强几何/物理/化学图形场景
-  if (stemResult.eligible) {
-    const templateHint = stemResult.templateHint ?? kpEntry?.templateHint;
-    return {
-      eligible: true,
-      ...(templateHint === undefined ? {} : { templateHint }),
-      reason: stemResult.reason,
-    };
-  }
-
-  // 5) 题干偏中性时，参考蓝图考点是否启用自动配图
-  if (kpEntry !== undefined && kpEntry.enabled) {
-    return {
-      eligible: true,
-      ...(kpEntry.templateHint === undefined ? {} : { templateHint: kpEntry.templateHint }),
-      reason: kpEntry.reason,
-    };
-  }
-
-  return { eligible: false, reason: stemResult.reason };
-}
-
 export { QUOTA_TYPES, type QuotaType, FIELD_TYPE_LABELS, expectedTypesOfSection } from "./blueprint-fields.ts";
 
 export { defaultItemSpecs } from "./blueprint-allocation.ts";
@@ -1119,3 +1006,5 @@ export {
 } from "./blueprint-figures.ts";
 
 export { assessBlueprintFigureEligibility } from "./blueprint-figures.ts";
+
+export { assessItemFigureEligibility } from "./blueprint-figures.ts";

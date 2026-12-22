@@ -6,7 +6,9 @@
 
 /* --------------------------- 蓝图与单题可配图判定（#5） --------------------------- */
 
-import type { BlueprintFigurePlanItem, FormBlueprint } from "./blueprint.ts";
+import type { BlueprintFigurePlanItem, FormBlueprint, BlueprintItemSpec } from "./blueprint.ts";
+import type { FormItem } from "./types.ts";
+import { knowledgePointOf } from "./blueprint-fields.ts";
 
 /* --------------------------- 蓝图与单题可配图判定（#5） --------------------------- */
 
@@ -39,18 +41,18 @@ export interface ItemFigureEligibility {
   readonly reason: string;
 }
 
-export interface FigureRule {
+interface FigureRule {
   readonly pattern: RegExp;
   readonly templateHint?: string;
   readonly reason: string;
 }
 
 /** 题干明确要求配图、作图或看图的强正向信号（优先级高于负向代数排除）。 */
-export const EXPLICIT_FIGURE_CUE_PATTERN =
+const EXPLICIT_FIGURE_CUE_PATTERN =
   /如图所示|如图|见图|下图|右图|左图|图中|示意图|几何图|电路图|光路图|装置图|实验图|受力分析|受力图|函数图[像象]|图[像象]|草图|画出|绘制|作图|平面直角坐标系/u;
 
 /** 蓝图材料要求明确表明禁止或不需要配图的词（区分“纯文字”与明确“不要画电路图/不需要图表”等拒图指令）。 */
-export const MATERIAL_EXPLICIT_NO_FIGURE_PATTERN =
+const MATERIAL_EXPLICIT_NO_FIGURE_PATTERN =
   /(?:无|无需|不用|不|不要|不需要)(?:额外|任何)?(?:配图|画图|作图|附图|附带图形|图形|图示|图表|图像)|(?:无需|不用|不|不要|不需要)(?:绘制|画出|画|附带|附)[\u4e00-\u9fa5A-Za-z0-9]{0,8}图[表像象形]?|无图/u;
 /** 蓝图材料要求需要绘制或展示图形的词。 */
 const MATERIAL_FIGURE_PATTERN =
@@ -77,7 +79,7 @@ export function stemReferencesFigure(stem: string): boolean {
  * 强学科视觉/几何/图像/实验正向规则（按专有度排序，规避关键字碰撞）。
  * 不匹配纯代数计算（复数、二项式、集合、数列、纯分段求值等）。
  */
-export const POSITIVE_FIGURE_RULES: readonly FigureRule[] = [
+const POSITIVE_FIGURE_RULES: readonly FigureRule[] = [
   {
     pattern:
       /立体几何|三棱锥|四棱锥|正棱锥|棱锥|三棱柱|四棱柱|正棱柱|棱柱|正方体|长方体|四面体|圆锥(?!曲线)|圆柱|外接球|内切球|空间几何体|异面直线|二面角|线面角|线面垂直|面面垂直|线面平行|三视图/u,
@@ -253,7 +255,7 @@ function matchPositiveFigureRule(text: string): FigureRule | undefined {
   return undefined;
 }
 
-export function assessTextFigureEligibility(text: string): TextAssessment {
+function assessTextFigureEligibility(text: string): TextAssessment {
   const normalized = text.trim();
   if (normalized.length === 0) {
     return { eligible: false, reason: "内容为空，无需自动配图" };
@@ -343,4 +345,110 @@ export function assessBlueprintFigureEligibility(
   const eligibleCount = items.filter((item) => item.recommended).length;
   const enabledCount = items.filter((item) => item.enabled).length;
   return { items, eligibleCount, enabledCount };
+}
+
+/**
+ * 评估单道题目是否适合自动配图（#5）。
+ *
+ * 优先级：
+ * 1. 分节与量表永不配图。
+ * 2. 若 `blueprint.figurePlan` 显式关闭了该题所属考点，直接返回不可配图。
+ * 3. 若题干本身命中显式配图词，或逐题规格材料要求明确需要配图，判定可配图。
+ * 4. 若题干命中几何/函数图像/理化实验，判定可配图；纯代数负向特征判定不可配图
+ *    （除非教师在蓝图中对该原本非推荐考点显式强制开启）。
+ * 5. 若题干语义中性，但所属考点在蓝图中已启用自动配图，则继承考点建议。
+ */
+export function assessItemFigureEligibility(
+  item: FormItem,
+  blueprint?: FormBlueprint,
+  itemSpec?: BlueprintItemSpec,
+): ItemFigureEligibility {
+  if (item.type === "section" || item.type === "scale") {
+    return { eligible: false, reason: "非学科题目无需自动配图" };
+  }
+  if (blueprint?.kind === "survey") {
+    return { eligible: false, reason: "问卷题目无需自动配图" };
+  }
+
+  const kpId = knowledgePointOf(item);
+  const kpEntry =
+    blueprint !== undefined && kpId !== undefined
+      ? assessBlueprintFigureEligibility(blueprint).items.find(
+          (entry) => entry.knowledgePoint === kpId,
+        )
+      : undefined;
+  const explicitPlan =
+    kpId !== undefined
+      ? blueprint?.figurePlan?.find((entry) => entry.knowledgePoint === kpId)
+      : undefined;
+
+  if (explicitPlan !== undefined && !explicitPlan.enabled) {
+    return {
+      eligible: false,
+      reason: "这个考点已关闭自动配图",
+    };
+  }
+
+  if (MATERIAL_EXPLICIT_NO_FIGURE_PATTERN.test(itemSpec?.material ?? "") ||
+      MATERIAL_EXPLICIT_NO_FIGURE_PATTERN.test(item.title)) {
+    return { eligible: false, reason: "本题明确要求不配图" };
+  }
+  const stemResult = assessTextFigureEligibility(item.title);
+  // 1) 显式作图/看图/图像指令最优先（前提：蓝图未显式关闭该考点）
+  if (stemResult.explicitCue === true) {
+    const templateHint = stemResult.templateHint ?? kpEntry?.templateHint;
+    return {
+      eligible: true,
+      ...(templateHint === undefined ? {} : { templateHint }),
+      reason: stemResult.reason,
+    };
+  }
+
+  // 1.5) 蓝图逐题规格材料要求明确需要配图（前提：蓝图未显式关闭该考点）
+  if (materialRequiresFigure(itemSpec?.material)) {
+    const materialResult = assessTextFigureEligibility(itemSpec?.material ?? "");
+    const templateHint =
+      materialResult.templateHint ?? stemResult.templateHint ?? kpEntry?.templateHint;
+    return {
+      eligible: true,
+      ...(templateHint === undefined ? {} : { templateHint }),
+      reason: "这道题的材料要求中指定了配图",
+    };
+  }
+
+  // 2) 若教师显式把原本非推荐的考点勾选开启，则尊重教师意图
+  if (explicitPlan !== undefined && explicitPlan.enabled && kpEntry?.recommended === false) {
+    const templateHint = explicitPlan.templateHint ?? kpEntry.templateHint;
+    return {
+      eligible: true,
+      ...(templateHint === undefined ? {} : { templateHint }),
+      reason: "这个考点已开启自动配图",
+    };
+  }
+
+  // 3) 无显式作图指令时，先按题干任务意图排除纯求值、集合运算与代数计算
+  if (stemResult.negativeReason !== undefined) {
+    return { eligible: false, reason: stemResult.negativeReason };
+  }
+
+  // 4) 再匹配强几何/物理/化学图形场景
+  if (stemResult.eligible) {
+    const templateHint = stemResult.templateHint ?? kpEntry?.templateHint;
+    return {
+      eligible: true,
+      ...(templateHint === undefined ? {} : { templateHint }),
+      reason: stemResult.reason,
+    };
+  }
+
+  // 5) 题干偏中性时，参考蓝图考点是否启用自动配图
+  if (kpEntry !== undefined && kpEntry.enabled) {
+    return {
+      eligible: true,
+      ...(kpEntry.templateHint === undefined ? {} : { templateHint: kpEntry.templateHint }),
+      reason: kpEntry.reason,
+    };
+  }
+
+  return { eligible: false, reason: stemResult.reason };
 }
