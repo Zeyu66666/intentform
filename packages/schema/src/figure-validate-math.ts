@@ -3,7 +3,7 @@ import type { FigureValidationError } from "./figure-validation.ts";
 import type { FigureSpec } from "./figure.ts";
 
 export function validateMathFigure(
-  spec: Readonly<Extract<FigureSpec, { templateId: "M01" | "M02" }>>,
+  spec: Readonly<Extract<FigureSpec, { templateId: "M01" | "M02" | "M03" | "M04" | "M05" }>>,
   errors: FigureValidationError[],
 ): void {
   switch (spec.templateId) {
@@ -122,6 +122,106 @@ export function validateMathFigure(
             repair: "调整各分段定义域端点，使相邻区间不重叠（prev.xEnd <= cur.xStart）",
           });
         }
+      }
+      break;
+    }
+
+    case "M03": {
+      if (spec.xMin >= spec.xMax) {
+        errors.push({
+          code: "E_FIG_X_RANGE",
+          path: "xMax",
+          message: `横轴范围 [${String(spec.xMin)}, ${String(spec.xMax)}] 无效，需满足 xMin < xMax`,
+          repair: "调整 xMin 与 xMax，使 xMax 严格大于 xMin",
+        });
+      }
+
+      if (spec.yMin !== undefined && spec.yMax !== undefined && spec.yMin >= spec.yMax) {
+        errors.push({
+          code: "E_FIG_Y_RANGE",
+          path: "yMax",
+          message: `纵轴范围 [${String(spec.yMin)}, ${String(spec.yMax)}] 无效，需满足 yMin < yMax`,
+          repair: "调整 yMin 与 yMax，使 yMax 严格大于 yMin，或省略以自动计算",
+        });
+      }
+
+      for (let index = 0; index < spec.curves.length; index += 1) {
+        const curve = spec.curves[index];
+        if (curve === undefined) continue;
+
+        if (Math.abs(curve.base - 1) < 0.05) {
+          errors.push({
+            code: "E_FIG_EXPONENT_LOG_BASE",
+            path: `curves[${String(index)}].base`,
+            message: `底数 base=${String(curve.base)} 过接近 1（|base - 1| < 0.05），无法构成有效指数/对数函数`,
+            repair: "将底数调整为满足 base > 0 且 |base - 1| >= 0.05（例如 2、0.5 或 e≈2.718）",
+          });
+        }
+
+        const shiftX = curve.shiftX ?? 0;
+        if (curve.kind === "log" && spec.xMax <= shiftX + 0.05) {
+          errors.push({
+            code: "E_FIG_EXPONENT_LOG_BASE",
+            path: `curves[${String(index)}].shiftX`,
+            message: `对数函数定义域要求 x > ${String(shiftX)}，但当前视口上限 xMax=${String(spec.xMax)} 不在定义域内`,
+            repair: "增大 xMax 或减小 shiftX，使 xMax > shiftX + 0.05",
+          });
+        }
+
+        if (curve.scale !== undefined && Math.abs(curve.scale) < 0.05) {
+          errors.push({
+            code: "E_FIG_EXPONENT_LOG_BASE",
+            path: `curves[${String(index)}].scale`,
+            message: `缩放系数 scale=${String(curve.scale)} 过接近 0（|scale| < 0.05），曲线退化为常数线`,
+            repair: "省略 scale 或将其设为绝对值不小于 0.05 的非零实数",
+          });
+        }
+      }
+      break;
+    }
+
+    case "M04": {
+      if (spec.xMax - spec.xMin < 1) {
+        errors.push({
+          code: "E_FIG_X_RANGE",
+          path: "xMax",
+          message: `横轴范围 [${String(spec.xMin)}, ${String(spec.xMax)}] 无效，需满足 xMax - xMin >= 1`,
+          repair: "调整 xMin 与 xMax，使 xMax - xMin 至少为 1",
+        });
+      }
+
+      for (let index = 0; index < spec.waves.length; index += 1) {
+        const wave = spec.waves[index];
+        if (wave === undefined) continue;
+        if (Math.abs(wave.amplitude) < 0.1) {
+          errors.push({
+            code: "E_FIG_TRIG_INVALID",
+            path: `waves[${String(index)}].amplitude`,
+            message: `三角函数振幅 amplitude=${String(wave.amplitude)} 过小（|amplitude| < 0.1），图像退化为水平线`,
+            repair: "将 amplitude 调整为绝对值不小于 0.1 的非零实数",
+          });
+        }
+      }
+      break;
+    }
+
+    case "M05": {
+      if (spec.conicType === "parabola") {
+        if (spec.p === undefined || spec.p <= 0) {
+          errors.push({
+            code: "E_FIG_CONIC_PARAMS",
+            path: "p",
+            message: "抛物线模板必须提供正焦准距参数 p",
+            repair: "补充区间 [0.5, 8] 内的焦准距参数 p",
+          });
+        }
+      } else if (spec.b === undefined || spec.b <= 0) {
+        errors.push({
+          code: "E_FIG_CONIC_PARAMS",
+          path: "b",
+          message: `${spec.conicType === "ellipse" ? "椭圆" : "双曲线"}模板必须提供正半轴参数 b`,
+          repair: "补充区间 [0.5, 10] 内的半轴参数 b",
+        });
       }
       break;
     }
