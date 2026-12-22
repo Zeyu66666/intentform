@@ -19,7 +19,6 @@ import {
   type FormKind,
   type Objective,
   type PlanSearchStatus,
-  type RewriteExplanationResponse,
   assertNever,
   composeRequirement,
   REGENERATE_ITEMS_MAX_MISSING,
@@ -29,18 +28,11 @@ import { createClarifyApi } from "./api/clarify";
 import { createPlanApi } from "./api/plan";
 import { createReferenceApi } from "./api/reference";
 import { describeFailure } from "./api/failures";
-import { createHttpClient, type ApiResult } from "./api/http";
+import { createHttpClient } from "./api/http";
 import { readRuntimeMode } from "./api/runtime";
 import { createTeacherApi } from "./api/teacher";
 import { consumeRemedialHandoff, type PracticeSource } from "./dashboard/remediation";
-import {
-  answerSignatureOfItem,
-  isRewriteSnapshotEqual,
-  resolveDisputeRewriteDecision,
-  resolveManualRewriteDecision,
-  rewriteSnapshotOfItem,
-  withExplanationApplied,
-} from "./edit/answer-input";
+import { answerSignatureOfItem, isRewriteSnapshotEqual, rewriteSnapshotOfItem } from "./edit/answer-input";
 import {
   buildPreviewFigureRequest,
   figureContentSignatureOf,
@@ -70,18 +62,15 @@ import {
   mergeBackfilledEntries,
 } from "./panels/item-recovery";
 import { TimelinePanel } from "./panels/TimelinePanel";
-import { applySuggestedAnswer, disputeAction, extractDisputes, type DisputeNotice } from "./panels/verify-dispute";
-import {
-  SaveDraftPanel,
-  type PendingExplanationsSnapshot,
-  type PendingPreviewFiguresSnapshot,
-} from "./publish/SaveDraftPanel";
+import { extractDisputes } from "./panels/verify-dispute";
+import { SaveDraftPanel, type PendingPreviewFiguresSnapshot } from "./publish/SaveDraftPanel";
 import { readWebConfig } from "./config";
 import { selectPreviewFields, selectUnresolvedErrors } from "./stream/generate-machine";
 import { createDemoStreamSource, DEMO_NOTICE } from "./stream/demo-source";
 import { createFetchStreamSource, selectStreamMode, type StreamSource } from "./stream/source";
 import { useGenerateStream } from "./stream/useGenerateStream";
 import { withoutEntry, waitForDraftTasks, useGenerationWorkspace } from "./useGenerationWorkspace";
+import { useExplanationRewrite } from "./useExplanationRewrite";
 
 /**
  * 澄清的四个状态（R-05）。
@@ -203,17 +192,6 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   /** P46 补救卷派生来源表单 id 与当前生成所使用的蓝图（N-13 对照用）。 */
   const [practiceSource, setPracticeSource] = useState<(PracticeSource & { sourceTitle: string }) | null>(null);
   const [activeBlueprint, setActiveBlueprint] = useState<FormBlueprint | null>(null);
-
-  const waitForPendingExplanationRewrites = useCallback(async (): Promise<PendingExplanationsSnapshot> => {
-    const pendingEntries = [...pendingRewritePromisesRef.current.values()];
-    if (pendingEntries.length > 0) {
-      await waitForDraftTasks(pendingEntries.map(entry => entry.promise), 10_000);
-    }
-    return {
-      fields: getLatestFieldNodes(),
-      pendingItemIds: [...pendingRewritePromisesRef.current.keys()],
-    };
-  }, [getLatestFieldNodes]);
 
   const waitForPendingPreviewFigures = useCallback(async (): Promise<PendingPreviewFiguresSnapshot> => {
     const pending: Promise<unknown>[] = [];
@@ -537,102 +515,9 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
     () => extractDisputes(editedFields, errors, resolvedDisputeIds),
     [editedFields, errors, resolvedDisputeIds],
   );
-  // undefined 表示手动重写。采纳争议答案时即使理由为空，也沿用争议裁决。
-  const rewrite = useCallback(
-    (item: FormItem, verifyReason?: string): Promise<ApiResult<RewriteExplanationResponse>> => {
-      const itemId = item.id;
-      const requestSnapshot = rewriteSnapshotOfItem(item);
-      const token = (rewriteTokenRef.current.get(itemId) ?? 0) + 1;
-      rewriteTokenRef.current.set(itemId, token);
-      const epoch = generationEpochRef.current;
-      setExplanationSync(current => ({ ...current, [itemId]: { status: "loading" } }));
-
-      const trackedPromise = api
-        .rewriteExplanation({ item, ...(verifyReason ? { verifyReason } : {}) })
-        .then(outcome => {
-          if (
-            !aliveRef.current ||
-            generationEpochRef.current !== epoch ||
-            rewriteTokenRef.current.get(itemId) !== token
-          ) return outcome;
-
-          const currentItem = latestItemsRef.current.get(itemId);
-          const decision = verifyReason !== undefined
-            ? resolveDisputeRewriteDecision({ requestSnapshot, currentItem, outcome, verifyReason })
-            : resolveManualRewriteDecision({
-                requestSnapshot,
-                currentSnapshot: currentItem === undefined
-                  ? { ...requestSnapshot, stem: "__missing__" }
-                  : rewriteSnapshotOfItem(currentItem),
-                outcome,
-              });
-          switch (decision.kind) {
-            case "discard":
-              setExplanationSync(current => withoutEntry(current, itemId));
-              break;
-            case "apply":
-            case "fallback": {
-              let appliedItem: FormItem | null = null;
-              updateFieldEdits(current => {
-                const target = current[itemId] ?? (verifyReason === undefined ? currentItem ?? item : item);
-                if (!isRewriteSnapshotEqual(requestSnapshot, rewriteSnapshotOfItem(target))) return current;
-                const applied = withExplanationApplied(target, decision.explanation);
-                appliedItem = applied;
-                latestItemsRef.current.set(itemId, applied);
-                return { ...current, [itemId]: applied };
-              });
-              if (appliedItem !== null) {
-                const sig = answerSignatureOfItem(appliedItem);
-                setExplanationBaselines(current => ({ ...current, [itemId]: sig }));
-              }
-              setExplanationSync(current => decision.kind === "apply"
-                ? withoutEntry(current, itemId)
-                : { ...current, [itemId]: { status: "fallback", message: decision.message } });
-              break;
-            }
-            case "error":
-              setExplanationSync(current => ({
-                ...current, [itemId]: { status: "error", message: decision.message },
-              }));
-              break;
-            default:
-              return assertNever(decision);
-          }
-          return outcome;
-        })
-        .finally(() => {
-          if (pendingRewritePromisesRef.current.get(itemId)?.token === token) {
-            pendingRewritePromisesRef.current.delete(itemId);
-          }
-        });
-      pendingRewritePromisesRef.current.set(itemId, { token, promise: trackedPromise });
-      return trackedPromise;
-    },
-    [api, updateFieldEdits, setExplanationBaselines, setExplanationSync],
-  );
-
-  const handleAcceptDispute = useCallback(
-    (notice: DisputeNotice): void => {
-      const itemId = notice.item.id;
-      const action = disputeAction(notice.item, notice.payload);
-      if (action.kind === "editFirst") return;
-      cancelInFlightRegenerate(itemId);
-      const updated = applySuggestedAnswer(notice.item, notice.payload);
-      latestItemsRef.current.set(itemId, updated);
-      updateFieldEdits((current) => ({ ...current, [itemId]: updated }));
-      markDisputeResolved(itemId);
-      if (action.kind === "allowRational") return;
-
-      void rewrite(updated, (notice.payload.reason ?? "").trim());
-    },
-    [cancelInFlightRegenerate, markDisputeResolved, updateFieldEdits, rewrite],
-  );
-  const handleKeepDispute = useCallback(
-    (id: string): void => {
-      markDisputeResolved(id);
-    },
-    [markDisputeResolved],
-  );
+  const {
+    handleManualRewriteExplanation, handleAcceptDispute, waitForPendingExplanationRewrites,
+  } = useExplanationRewrite(workspace, api);
 
   // #5 流式生成进入 done 或缺题补齐恢复完整（P1-4）且为判分卷时，自动筛选可配图题并行生成预览 SVG。
   useEffect(() => {
@@ -802,14 +687,6 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       updatePreviewFigures((current) => ({ ...current, [itemId]: { status: "removed" } }));
     },
     [updatePreviewFigures],
-  );
-
-  const handleManualRewriteExplanation = useCallback(
-    (item: FormItem): Promise<ApiResult<RewriteExplanationResponse>> => {
-      cancelInFlightRegenerate(item.id);
-      return rewrite(item);
-    },
-    [cancelInFlightRegenerate, rewrite],
   );
 
   const handleRegenerateItem = useCallback(
@@ -1337,7 +1214,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
             objectives={objectives}
             disputes={disputes}
             onAcceptDispute={handleAcceptDispute}
-            onKeepDispute={handleKeepDispute}
+            onKeepDispute={markDisputeResolved}
             explanationSync={explanationSync}
             explanationBaselines={effectiveExplanationBaselines}
             onExplanationBaselineChange={(itemId, baselineSig) => {
