@@ -301,6 +301,8 @@ export interface ApiErrorBody {
   readonly ok: false;
   readonly error: ApiErrorCode;
   readonly message: string;
+  /** 仅原签名有效、同卷且未消费的过期提交，客户端可原样重试一次。 */
+  readonly renewedSubmitToken?: string;
 }
 
 export function isApiErrorBody(value: unknown): value is ApiErrorBody {

@@ -26,6 +26,7 @@ import {
   LIMITS,
   submitRequestSchema,
   VERSION_CONFLICT_MESSAGE,
+  type ApiErrorBody,
   type RosterEntry,
   type SubmitResponse,
 } from "@intentform/schema";
@@ -36,6 +37,7 @@ import {
   hasRosterSubmission,
   insertSubmissionIdentity,
   listRosterEntries,
+  wasSubmitTokenUsed,
 } from "./db/classroom.ts";
 import { findPublishedFormBySlug, findVersion, getFormSettings } from "./db/forms.ts";
 import { insertSubmission } from "./db/submissions.ts";
@@ -115,7 +117,16 @@ export async function handleSubmit(ctx: RouteContext): Promise<void> {
       nowMs,
     );
     if (!verdict.ok) {
-      sendApiError(ctx.res, "bad_request", "提交令牌无效或已过期，请刷新页面后重试");
+      if (verdict.reason === "invalid") {
+        sendApiError(ctx.res, "bad_request", "提交凭据无效，请保留作答并联系老师");
+      } else if (wasSubmitTokenUsed(ctx.db, verdict.tokenId)) {
+        sendApiError(ctx.res, "duplicate_submission", DUPLICATE_SUBMISSION_MESSAGE);
+      } else {
+        sendJson(ctx.res, 400, {
+          ok: false, error: "bad_request", message: "提交凭据已续期，请保留作答并重试",
+          renewedSubmitToken: verdict.renewed,
+        } satisfies ApiErrorBody);
+      }
       return;
     }
     verifiedToken = { tokenId: verdict.tokenId, expiresAtSec: verdict.expiresAtSec };
@@ -163,7 +174,6 @@ export async function handleSubmit(ctx: RouteContext): Promise<void> {
 
   const submissionId = newId("s");
   const createdAt = new Date(nowMs).toISOString();
-  const nowSec = Math.floor(nowMs / 1000);
   const ipHash = hashIp(ctx.env.sessionSecret, clientIp(ctx.req));
 
   const persist = ctx.db.transaction((): void => {
@@ -172,7 +182,6 @@ export async function handleSubmit(ctx: RouteContext): Promise<void> {
         tokenId: verifiedToken.tokenId,
         formId: form.id,
         expiresAtSec: verifiedToken.expiresAtSec,
-        nowSec,
         usedAt: createdAt,
       });
       if (!consumed) {

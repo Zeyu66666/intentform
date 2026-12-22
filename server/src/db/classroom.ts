@@ -27,7 +27,6 @@ export interface ConsumeSubmitTokenInput {
   readonly tokenId: string;
   readonly formId: string;
   readonly expiresAtSec: number;
-  readonly nowSec: number;
   readonly usedAt: string;
 }
 
@@ -232,12 +231,12 @@ export function hasRosterSubmission(
   return row !== undefined;
 }
 
-/**
- * 原子消费一次性提交令牌：先按 `nowSec` 清理过期记录，再 `INSERT OR IGNORE`。
- * 返回 `true` 表示本次为首次消费，`false` 表示已被使用（重放/双击）。
- */
+export function wasSubmitTokenUsed(db: Db, tokenId: string): boolean {
+  return db.prepare("SELECT 1 FROM used_submit_tokens WHERE token_id = ?").get(tokenId) !== undefined;
+}
+
+/** 续期复用同一个随机 ID。消费记录随提交保留，不能在签名过期时清除，否则可重复计分。 */
 export function consumeSubmitToken(db: Db, input: ConsumeSubmitTokenInput): boolean {
-  db.prepare("DELETE FROM used_submit_tokens WHERE expires_at < ?").run(input.nowSec);
   const result = db
     .prepare(
       `INSERT OR IGNORE INTO used_submit_tokens (token_id, form_id, expires_at, used_at)

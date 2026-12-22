@@ -36,7 +36,8 @@ export function issueSubmitToken(
 
 export type VerifySubmitTokenResult =
   | { readonly ok: true; readonly tokenId: string; readonly expiresAtSec: number }
-  | { readonly ok: false; readonly reason: "invalid" | "expired" };
+  | { readonly ok: false; readonly reason: "invalid" }
+  | { readonly ok: false; readonly reason: "expired"; readonly tokenId: string; readonly renewed: string };
 
 export function verifySubmitToken(
   token: string,
@@ -73,7 +74,13 @@ export function verifySubmitToken(
 
   const nowSec = Math.floor(nowMs / 1000);
   if (nowSec > expSec) {
-    return { ok: false, reason: "expired" };
+    // 只为签名已验证的同一尝试换发，有效期和首次签发一致。新旧签名共享防重记录。
+    const nextExp = nowSec + DEFAULT_SUBMIT_TOKEN_TTL_SECONDS;
+    const signature = signPayload(slug, nonceHex, nextExp, secret);
+    return {
+      ok: false, reason: "expired", tokenId: nonceHex,
+      renewed: `${nonceHex}.${String(nextExp)}.${signature}`,
+    };
   }
 
   return {

@@ -26,6 +26,7 @@ export const NETWORK_MESSAGE = "网络异常，请检查连接后重试" as cons
 export const BAD_RESPONSE_MESSAGE = "未收到有效结果，请稍后重试" as const;
 
 export interface ApiFailure {
+  readonly renewedSubmitToken?: string;
   /** HTTP 状态码；`null` 表示请求根本没到达服务端。 */
   readonly status: number | null;
   /** 契约错误码；响应体不是 `ApiErrorBody` 时为 `null`。 */
@@ -73,7 +74,11 @@ async function readJson(response: Response): Promise<unknown> {
 
 function failureFromStatus(status: number, payload: unknown): ApiFailure {
   if (isApiErrorBody(payload)) {
-    return { status, code: payload.error, message: readableMessage(payload.message) };
+    return {
+      status, code: payload.error, message: readableMessage(payload.message),
+      ...(status === 400 && payload.error === "bad_request" && typeof payload.renewedSubmitToken === "string"
+        ? { renewedSubmitToken: payload.renewedSubmitToken } : {}),
+    };
   }
   return { status, code: null, message: "操作失败，请稍后重试" };
 }
