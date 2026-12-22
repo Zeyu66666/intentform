@@ -54,9 +54,9 @@ import {
 import {
   NEGATED_TRAILING_NOTE,
   FINAL_ANSWER_NUM_PREFIX,
-  stripVerificationTail,
   tailSentenceOf,
   DISQUALIFYING_DECLARATION_PREFIX,
+  sanitizeReasoningForExtraction,
 } from "./verify-reasoning.ts";
 
 export { MOCK_DISPUTED_LINE_ID };
@@ -494,112 +494,6 @@ const NEGATED_OPTION_AFTER = /^\s*(?:错误|不对|不符|不正确|排除|舍�
 /** Tier 2：推导结果声明前缀（用于 verify 冲突拦截，避免误改 generate）。 */
 const DERIVED_RESULT_NUM_PREFIX =
   "(?:计算可得|计算得|算得|求得|解得|可得|结果为|结果是|应为|值为|值是)";
-
-const HYPOTHETICAL_OPENER =
-  /^(?:(?:不妨|可以先|先|试着|试|可以|姑且|暂且|这里|现|若|如)?\s*(?:假设|假定|假如|倘若|要是|如果|若|设想|试取|试设|试测|猜测|猜想|误以为|误认为|错认为|有人认为|有人以为)|(?:不妨|可以先|先|试着|试|姑且|暂且)\s*(?:设|令|取|认为|当成|当作|把|选|填|定))/u;
-const LET_OPENER = /^设/u;
-const CONSEQUENCE_OPENER = /^(?:则|那么|就有|代入后|代入得|代入)/u;
-const MAIN_CONCLUSION_OPENER = /^(?:所以|因此|故|综上|由此|从而|最终)/u;
-const CONTRADICTION_MARKER = /(?:矛盾|不成立|错误|错了|不对|不符|不正确|排除|舍去|≠|\\neq)/u;
-const CLAUSE_REFUTATION =
-  /^(?:(?:代入后|代入得|代入原式|代入|带回原式|带回|代回去|代回|显然|但是|但|然而|可是|其实|实际上|这|该结论|此结论)?\s*(?:显然)?\s*(?:矛盾|不成立|不符|与题意不符|与条件不符|与已知不符|无解|舍去|排除|不可能|不对|错误|错了|不正确|不合题意)|.*(?:≠|\\neq))/u;
-const FINAL_DECLARATION_START = new RegExp(
-  `^(?:(?:故|因此|所以|综上|由此|从而)\\s*)?(?:${FINAL_ANSWER_NUM_PREFIX})`,
-  "u",
-);
-
-/**
- * 清洗假设、条件、疑问与反证分句（如「若答案为 4，则 2×4≠4，所以 x=2。」、「不妨假设答案为 4。代入后不成立，所以 x=2。」、
- * 「若 A 正确，则 1+1=1，矛盾。故 B 为正确选项。」），严禁从反证或假设分句中误抽选项或数值结论。
- */
-export function stripHypotheticalClauses(text: string): string {
-  const trimmed = text.trim();
-  if (trimmed === "") return "";
-
-  const rawSentences = trimmed.match(/[^。！？!\n；;?]+[。！？!\n；;?]*/gu) ?? [];
-  const keptSentences: string[] = [];
-
-  for (const rawSentence of rawSentences) {
-    const sentenceTrimmed = rawSentence.trim();
-    if (sentenceTrimmed === "") continue;
-    // 疑问句绝不当作最终结论句
-    if (/[？?]\s*$/u.test(sentenceTrimmed)) continue;
-
-    const body = sentenceTrimmed.replace(/[。！!\n；;]+$/u, "").trim();
-    if (body === "") continue;
-
-    const clauses = body
-      .split(/[，,]+/u)
-      .map((part) => part.trim())
-      .filter((part) => part !== "");
-
-    // 若本句首个分句就是对前句的无主语反驳（如「代入后不成立，所以 x=2」），回溯剔除上一句非显式最终结论的铺垫句
-    const firstClause = clauses[0];
-    if (
-      firstClause !== undefined &&
-      CLAUSE_REFUTATION.test(firstClause) &&
-      keptSentences.length > 0
-    ) {
-      const prev = keptSentences.at(-1) ?? "";
-      if (!FINAL_DECLARATION_START.test(prev)) {
-        keptSentences.pop();
-      }
-    }
-
-    const keptClauses: string[] = [];
-    let inHypothetical = false;
-    let afterLet = false;
-
-    for (const clause of clauses) {
-      if (HYPOTHETICAL_OPENER.test(clause)) {
-        inHypothetical = true;
-        afterLet = false;
-        continue;
-      }
-      if (LET_OPENER.test(clause)) {
-        afterLet = true;
-        continue;
-      }
-      if (inHypothetical) {
-        if (MAIN_CONCLUSION_OPENER.test(clause) && !CONTRADICTION_MARKER.test(clause)) {
-          inHypothetical = false;
-          afterLet = false;
-          keptClauses.push(clause);
-          continue;
-        }
-        continue;
-      }
-      if (afterLet && (CONSEQUENCE_OPENER.test(clause) || CONTRADICTION_MARKER.test(clause))) {
-        inHypothetical = true;
-        afterLet = false;
-        continue;
-      }
-      afterLet = false;
-      if (CONTRADICTION_MARKER.test(clause)) {
-        // 无主语反驳分句（如「试测得答案为 4，带回原式不符，最终所以 x=2」）同时作废紧邻的上一分句
-        if (CLAUSE_REFUTATION.test(clause) && keptClauses.length > 0) {
-          const prevClause = keptClauses.at(-1) ?? "";
-          if (!FINAL_DECLARATION_START.test(prevClause)) {
-            keptClauses.pop();
-          }
-        }
-        continue;
-      }
-      keptClauses.push(clause);
-    }
-
-    if (keptClauses.length > 0) {
-      keptSentences.push(keptClauses.join("，"));
-    }
-  }
-
-  return keptSentences.join("。");
-}
-
-/** 统一前置清洗：先截断验算尾部，再剔除反证与假设条件分句。 */
-function sanitizeReasoningForExtraction(text: string): string {
-  return stripHypotheticalClauses(stripVerificationTail(text));
-}
 
 interface ParsedNumericText {
   readonly raw: string;
@@ -1893,3 +1787,5 @@ export function createDefaultVerifier(
 export { type StemExpectedUnitResult, extractStemExpectedUnit } from "./verify-units.ts";
 
 export { stripVerificationTail } from "./verify-reasoning.ts";
+
+export { stripHypotheticalClauses } from "./verify-reasoning.ts";
