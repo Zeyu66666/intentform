@@ -15,17 +15,7 @@
  *    为 `{ ok: true, status: "clarify", ... }`，不抛 500。
  */
 
-import {
-  CUSTOM_COMPONENT_PARTS,
-  LIMITS,
-  assertNever,
-  figureLegendItemSchema,
-  figureSpecSchema,
-  protectFigureAnswer,
-  validateFigureSpec,
-  type FigureAnnotation,
-  type FigureLegendItem,
-} from "@intentform/schema";
+import { CUSTOM_COMPONENT_PARTS, assertNever, protectFigureAnswer } from "@intentform/schema";
 import type { LlmRuntimeConfig } from "./config.ts";
 import { LlmError } from "./errors.ts";
 import { asRecord, readArray, readString, tryParseJson } from "./json.ts";
@@ -51,16 +41,14 @@ import {
 } from "./figure-contract.ts";
 import { mockFigurePlan } from "./figure-mock.ts";
 import {
-  MAX_FIGURE_LEGEND_ITEMS,
-  MAX_FIGURE_ANNOTATIONS,
   MAX_CLARIFY_HINTS,
   MAX_CLARIFY_HINT_CHARS,
   MAX_MESSAGE_CHARS,
-  figureAnnotationsSchema,
   type FigureModelPayload,
   type FigurePayloadIssue,
   type ParseFigurePayloadResult,
   extractJsonSlice,
+  parseReadyPayload,
 } from "./figure-payload.ts";
 
 /** 修复环最大轮次（不含首次请求，总计最多 1 + 2 = 3 次上游调用）。 */
@@ -266,108 +254,7 @@ export function parseFigureModelPayload(rawText: string): ParseFigurePayloadResu
   }
 
   const status = readString(record, "status")?.trim();
-  if (status === "ready") {
-    const issues: FigurePayloadIssue[] = [];
-
-    const specResult = figureSpecSchema.safeParse(record["spec"]);
-    if (!specResult.success) {
-      for (const issue of specResult.error.issues) {
-        issues.push({
-          code: "E_FIG_SCHEMA",
-          path: ["spec", ...issue.path.map((segment) => String(segment))].join("."),
-          message: issue.message,
-          repair: "按受支持模板（M01–M08、P01–P09、C01–C07 或 CUSTOM）的字段类型与数值区间修正 spec",
-        });
-      }
-    } else {
-      const semantic = validateFigureSpec(specResult.data);
-      if (!semantic.ok) {
-        for (const error of semantic.errors) {
-          issues.push({
-            code: error.code,
-            path: `spec.${error.path}`,
-            message: error.message,
-            repair: error.repair,
-          });
-        }
-      }
-    }
-
-    const rawAlt = readString(record, "alt")?.trim() ?? "";
-    if (rawAlt === "" || rawAlt.length > LIMITS.optionTextMax) {
-      issues.push({
-        code: "E_FIG_ALT_INVALID",
-        path: "alt",
-        message: `alt 需为 1–${String(LIMITS.optionTextMax)} 字的非空字符串`,
-        repair: "提供简明准确的中文无障碍配图描述 alt",
-      });
-    }
-
-    const legendItems: FigureLegendItem[] = [];
-    const rawLegend = record["legend"];
-    if (rawLegend !== undefined) {
-      const arr = readArray(record, "legend");
-      if (arr === undefined) {
-        issues.push({
-          code: "E_FIG_LEGEND_INVALID",
-          path: "legend",
-          message: "legend 必须是数组",
-          repair: '将 legend 改为数组，每项形如 {"symbol":"G","text":"重力"}',
-        });
-      } else if (arr.length > MAX_FIGURE_LEGEND_ITEMS) {
-        issues.push({
-          code: "E_FIG_LEGEND_INVALID",
-          path: "legend",
-          message: `legend 最多 ${String(MAX_FIGURE_LEGEND_ITEMS)} 条`,
-          repair: `精简 legend 至不超过 ${String(MAX_FIGURE_LEGEND_ITEMS)} 条`,
-        });
-      } else {
-        for (let index = 0; index < arr.length; index += 1) {
-          const itemParsed = figureLegendItemSchema.safeParse(arr[index]);
-          if (!itemParsed.success) {
-            const first = itemParsed.error.issues[0];
-            issues.push({
-              code: "E_FIG_LEGEND_INVALID",
-              path: `legend[${String(index)}]`,
-              message: first?.message ?? "图例项格式不合法",
-              repair: '每条图例必须包含非空 symbol（<=24 字）和 text（<=80 字）',
-            });
-          } else {
-            legendItems.push(itemParsed.data);
-          }
-        }
-      }
-    }
-
-    let parsedAnnotations: readonly FigureAnnotation[] | undefined;
-    const annotationsResult = figureAnnotationsSchema.safeParse(record["annotations"]);
-    if (!annotationsResult.success) {
-      for (const issue of annotationsResult.error.issues) {
-        issues.push({
-          code: "E_FIG_ANNOTATION_INVALID",
-          path: ["annotations", ...issue.path.map((segment) => String(segment))].join("."),
-          message: issue.message,
-          repair: `annotations 须为不超过 ${String(MAX_FIGURE_ANNOTATIONS)} 条的数组，每项包含 x/y∈[0.02,0.98] 与 1–24 字短标注 text，可选 anchor 与 boxed`,
-        });
-      }
-    } else if (annotationsResult.data !== undefined && annotationsResult.data.length > 0) {
-      parsedAnnotations = annotationsResult.data;
-    }
-
-    if (issues.length > 0 || !specResult.success) {
-      return { ok: false, issues };
-    }
-    return {
-      ok: true,
-      payload: {
-        status: "ready",
-        spec: specResult.data,
-        alt: rawAlt,
-        legend: legendItems,
-        ...(parsedAnnotations === undefined ? {} : { annotations: parsedAnnotations }),
-      },
-    };
-  }
+  if (status === "ready") return parseReadyPayload(record);
 
   if (status === "clarify") {
     const issues: FigurePayloadIssue[] = [];
