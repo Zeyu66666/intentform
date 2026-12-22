@@ -15,7 +15,6 @@
  */
 
 import { z } from "zod";
-import { canonicalQuestionNumbers } from "./blueprint-slots.ts";
 import {
   AUTO_GRADED_TYPES,
   DIFFICULTY_LABELS,
@@ -27,7 +26,6 @@ import {
   type FieldType,
   type FormKind,
 } from "./constants.ts";
-import { scoreOf } from "./scoring.ts";
 import {
   QUOTA_TYPES,
   type QuotaType,
@@ -41,11 +39,9 @@ import {
   type BlueprintSectionMismatch,
   type BlueprintSectionTypeMismatch,
   type BlueprintDeviation,
-  type BlueprintItemMismatch,
   type BlueprintSubject,
   groupBySection,
-  collectPositionedItems,
-  evaluateItemSpecConflicts,
+  compareItemSpecs,
 } from "./blueprint-compare.ts";
 
 export interface BlueprintSection {
@@ -740,63 +736,7 @@ export function compareWithBlueprint(
   const countDelta = items.length - blueprint.totalCount;
   const scoreDelta = form.totalScore - blueprint.totalScore;
 
-  // 逐题规格：按题号对成品里的题目（含所在分节）逐项核分。没有逐题规格时这一项为空，
-  // 旧蓝图与旧回放的对照结果与改动前逐字段相同。
-  const itemMismatches: BlueprintItemMismatch[] = [];
-  const specItems = [...(blueprint.items ?? [])].sort((left, right) => left.number - right.number);
-  if (specItems.length > 0) {
-    const actualItems = collectPositionedItems(sections);
-    const numbers = canonicalQuestionNumbers(blueprint, form.items, form.slotIndices);
-    const byNumber = new Map(actualItems.map((actual, i) => [numbers?.get(actual.item.id) ?? i + 1, actual]));
-    const pointNames = new Map(
-      blueprint.knowledgePoints.map((point) => [point.id, point.name] as const),
-    );
-    for (const spec of specItems) {
-      const actual = byNumber.get(spec.number);
-      if (actual === undefined) {
-        itemMismatches.push({
-          number: spec.number,
-          itemId: "",
-          missing: true,
-          reasons: ["这一题没有生成出来"],
-        });
-        continue;
-      }
-      const reasons: string[] = [];
-      const conflicts = evaluateItemSpecConflicts(actual, spec);
-      if (conflicts.includes("section")) {
-        const actualTitle = sections[actual.groupIndex]?.title ?? "（未分节）";
-        const plannedTitle = blueprint.sections[spec.section - 1]?.title;
-        reasons.push(
-          `分节是「${actualTitle}」，规格要求第 ${String(spec.section)} 节${plannedTitle === undefined ? "" : `「${plannedTitle}」`}`,
-        );
-      }
-      if (conflicts.includes("type")) {
-        reasons.push(
-          `题型是${FIELD_TYPE_LABELS[actual.item.type]}，规格要求${FIELD_TYPE_LABELS[spec.type]}`,
-        );
-      }
-      const actualScore = scoreOf(actual.item);
-      if (actualScore !== spec.score) {
-        reasons.push(`分值是 ${String(actualScore)}，规格要求 ${String(spec.score)}`);
-      }
-      if (conflicts.includes("knowledgePoint")) {
-        const actualPoint = knowledgePointOf(actual.item);
-        const actualName =
-          actualPoint === undefined ? "未填" : (pointNames.get(actualPoint) ?? actualPoint);
-        const plannedName = pointNames.get(spec.knowledgePoint) ?? spec.knowledgePoint;
-        reasons.push(`主考点是${actualName}，规格要求${plannedName}`);
-      }
-      if (reasons.length > 0) {
-        itemMismatches.push({
-          number: spec.number,
-          itemId: actual.item.id,
-          missing: false,
-          reasons,
-        });
-      }
-    }
-  }
+  const itemMismatches = compareItemSpecs(blueprint, form, sections);
 
   const isExact =
     countDelta === 0 &&
