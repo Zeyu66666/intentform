@@ -31,7 +31,6 @@ import {
   figureAnnotationSchema,
   figureLegendItemSchema,
   figureSpecSchema,
-  m08FigureSpecSchema,
   p01FigureSpecSchema,
   p02FigureSpecSchema,
   p03FigureSpecSchema,
@@ -56,7 +55,6 @@ import {
   type FigureAnyTemplateId,
   type FigureLegendItem,
   type FigureSpec,
-  type M08FigureSpec,
   type P01FigureSpec,
   type P02FigureSpec,
   type P03FigureSpec,
@@ -103,6 +101,7 @@ import {
   buildMockM05,
   buildMockM06,
   buildMockM07,
+  buildMockM08,
 } from "./figure-mock-math.ts";
 
 /** 修复环最大轮次（不含首次请求，总计最多 1 + 2 = 3 次上游调用）。 */
@@ -620,65 +619,6 @@ function isM05ConicText(raw: string): boolean {
   if (/x\s*\^\s*2\s*=\s*[+-]?\s*\d*(?:\.\d+)?\s*y(?![\s*^])/iu.test(normalized)) return true;
   if (/抛物线/u.test(raw) && /焦点|准线|通径|p\s*=/iu.test(raw) && !/二次函数/u.test(raw)) return true;
   return false;
-}
-
-function buildMockM08(text: string): ReadyFigurePlanResult {
-  if (/三棱锥|四面体/u.test(text)) {
-    const spec: M08FigureSpec = m08FigureSpecSchema.parse({
-      templateId: "M08",
-      solidType: "triangular_pyramid",
-      dimensions: { width: 4, depth: 3.5, height: 4.5 },
-      viewAzimuthDeg: 30,
-      viewElevationDeg: 25,
-      vertexLabels: ["P", "A", "B", "C"],
-      showHiddenDashed: true,
-    });
-
-    return readyMockFigure(spec, "三棱锥 P-ABC 立体几何线框示意图");
-  }
-
-  if (/四棱锥|金字塔/u.test(text)) {
-    const spec: M08FigureSpec = m08FigureSpecSchema.parse({
-      templateId: "M08",
-      solidType: "square_pyramid",
-      dimensions: { width: 4, depth: 4, height: 4.5 },
-      viewAzimuthDeg: 30,
-      viewElevationDeg: 25,
-      vertexLabels: ["P", "A", "B", "C", "D"],
-      auxSegments: [{ from: "A", to: "C", dashed: true }],
-      showHiddenDashed: true,
-    });
-
-    return readyMockFigure(spec, "四棱锥 P-ABCD 立体几何线框示意图");
-  }
-
-  if (/棱柱/u.test(text)) {
-    const spec: M08FigureSpec = m08FigureSpecSchema.parse({
-      templateId: "M08",
-      solidType: "prism",
-      dimensions: { width: 4, depth: 3.5, height: 4.5 },
-      viewAzimuthDeg: 30,
-      viewElevationDeg: 25,
-      vertexLabels: ["A", "B", "C", "A1", "B1", "C1"],
-      showHiddenDashed: true,
-    });
-
-    return readyMockFigure(spec, "三棱柱 ABC-A1B1C1 立体几何线框示意图");
-  }
-
-  const isCube = /正方体|立方体/u.test(text);
-  const spec: M08FigureSpec = m08FigureSpecSchema.parse({
-    templateId: "M08",
-    solidType: "cuboid",
-    dimensions: isCube ? { width: 4, depth: 4, height: 4 } : { width: 5, depth: 3.5, height: 4 },
-    viewAzimuthDeg: 30,
-    viewElevationDeg: 25,
-    vertexLabels: ["A", "B", "C", "D", "A1", "B1", "C1", "D1"],
-    auxSegments: [{ from: "A", to: "C1", dashed: true }],
-    showHiddenDashed: true,
-  });
-
-  return readyMockFigure(spec, `${isCube ? "正方体" : "长方体"} ABCD-A1B1C1D1 立体几何线框示意图`);
 }
 
 function buildMockP01(text: string): ReadyFigurePlanResult {

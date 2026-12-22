@@ -11,6 +11,8 @@ import {
   m07FigureSpecSchema,
   type M06FigureSpec,
   type M07FigureSpec,
+  m08FigureSpecSchema,
+  type M08FigureSpec,
 } from "@intentform/schema";
 import type { ReadyFigurePlanResult } from "./figure-contract.ts";
 import { readyMockFigure, roundTo, clamp, normalizeMathText, parseLeadingCoeff } from "./figure-mock-utils.ts";
@@ -421,4 +423,63 @@ export function buildMockM07(text: string): ReadyFigurePlanResult {
   });
 
   return readyMockFigure(spec, `圆 O 及弦 AB、过切点 P 的切线示意图（半径 r=${String(radius)}）`);
+}
+
+export function buildMockM08(text: string): ReadyFigurePlanResult {
+  if (/三棱锥|四面体/u.test(text)) {
+    const spec: M08FigureSpec = m08FigureSpecSchema.parse({
+      templateId: "M08",
+      solidType: "triangular_pyramid",
+      dimensions: { width: 4, depth: 3.5, height: 4.5 },
+      viewAzimuthDeg: 30,
+      viewElevationDeg: 25,
+      vertexLabels: ["P", "A", "B", "C"],
+      showHiddenDashed: true,
+    });
+
+    return readyMockFigure(spec, "三棱锥 P-ABC 立体几何线框示意图");
+  }
+
+  if (/四棱锥|金字塔/u.test(text)) {
+    const spec: M08FigureSpec = m08FigureSpecSchema.parse({
+      templateId: "M08",
+      solidType: "square_pyramid",
+      dimensions: { width: 4, depth: 4, height: 4.5 },
+      viewAzimuthDeg: 30,
+      viewElevationDeg: 25,
+      vertexLabels: ["P", "A", "B", "C", "D"],
+      auxSegments: [{ from: "A", to: "C", dashed: true }],
+      showHiddenDashed: true,
+    });
+
+    return readyMockFigure(spec, "四棱锥 P-ABCD 立体几何线框示意图");
+  }
+
+  if (/棱柱/u.test(text)) {
+    const spec: M08FigureSpec = m08FigureSpecSchema.parse({
+      templateId: "M08",
+      solidType: "prism",
+      dimensions: { width: 4, depth: 3.5, height: 4.5 },
+      viewAzimuthDeg: 30,
+      viewElevationDeg: 25,
+      vertexLabels: ["A", "B", "C", "A1", "B1", "C1"],
+      showHiddenDashed: true,
+    });
+
+    return readyMockFigure(spec, "三棱柱 ABC-A1B1C1 立体几何线框示意图");
+  }
+
+  const isCube = /正方体|立方体/u.test(text);
+  const spec: M08FigureSpec = m08FigureSpecSchema.parse({
+    templateId: "M08",
+    solidType: "cuboid",
+    dimensions: isCube ? { width: 4, depth: 4, height: 4 } : { width: 5, depth: 3.5, height: 4 },
+    viewAzimuthDeg: 30,
+    viewElevationDeg: 25,
+    vertexLabels: ["A", "B", "C", "D", "A1", "B1", "C1", "D1"],
+    auxSegments: [{ from: "A", to: "C1", dashed: true }],
+    showHiddenDashed: true,
+  });
+
+  return readyMockFigure(spec, `${isCube ? "正方体" : "长方体"} ABCD-A1B1C1D1 立体几何线框示意图`);
 }
