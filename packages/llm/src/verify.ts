@@ -9,7 +9,6 @@
  */
 
 import {
-  VERIFY_VERDICTS,
   assertNever,
   compareFillAnswer,
   compareMultiAnswer,
@@ -17,15 +16,9 @@ import {
   compareSingleAnswer,
   readableChoiceReason,
   type AnswerDisputePayload,
-  type AutoGradedType,
   type ChoiceOption,
-  type FillField,
   type FormItem,
-  type MultiField,
-  type NumberField,
-  type SingleField,
   type VerifySummaryCounts,
-  type VerifyVerdict,
 } from "@intentform/schema";
 import type { LlmRuntimeConfig } from "./config.ts";
 import { LineSplitter } from "./line-splitter.ts";
@@ -40,8 +33,6 @@ import {
   type DeltaSource,
   type SourceDelta,
 } from "./sources.ts";
-import { extractStemExpectedUnit } from "./verify-units.ts";
-import { formatExtractedNumber, extractNumericConclusion } from "./verify-numbers.ts";
 import {
   checkSingleSelfConsistency,
   checkMultiSelfConsistency,
@@ -55,6 +46,15 @@ import {
   parseFillCandidate,
   parseNumberCandidate,
 } from "./verify-response.ts";
+import {
+  type AnsweredObjectiveItem,
+  type VerifyAgreeResult,
+  type VerifyUnsureResult,
+  type VerifyDisagreeResult,
+  type VerifyItemResult,
+  summarizeVerifyResults,
+  numericUnitWarning,
+} from "./verify-result.ts";
 
 export { MOCK_DISPUTED_LINE_ID };
 
@@ -95,67 +95,6 @@ export type BlindVerifyItem =
   | BlindMultiItem
   | BlindFillItem
   | BlindNumberItem;
-
-type AnsweredSingleItem = SingleField & { readonly answer: string };
-type AnsweredMultiItem = MultiField & { readonly answer: readonly string[] };
-type AnsweredFillItem = FillField & { readonly answer: readonly string[] };
-type AnsweredNumberItem = NumberField & {
-  readonly answer: { readonly value: number; readonly tolerance: number };
-};
-type AnsweredObjectiveItem =
-  | AnsweredSingleItem
-  | AnsweredMultiItem
-  | AnsweredFillItem
-  | AnsweredNumberItem;
-
-export interface VerifyAgreeResult {
-  readonly id: string;
-  readonly itemType: AutoGradedType;
-  readonly verdict: "agree";
-  readonly reason?: string;
-}
-
-export interface VerifyUnsureResult {
-  readonly id: string;
-  readonly itemType: AutoGradedType;
-  readonly verdict: "unsure";
-  readonly reason?: string;
-}
-
-export type VerifyDisagreeResult =
-  | {
-      readonly id: string;
-      readonly itemType: "single";
-      readonly verdict: "disagree";
-      readonly suggestedAnswer: string;
-      readonly reason?: string;
-    }
-  | {
-      readonly id: string;
-      readonly itemType: "multi";
-      readonly verdict: "disagree";
-      readonly suggestedAnswer: readonly string[];
-      readonly reason?: string;
-    }
-  | {
-      readonly id: string;
-      readonly itemType: "fill";
-      readonly verdict: "disagree";
-      readonly suggestedAnswer: readonly string[];
-      readonly reason?: string;
-    }
-  | {
-      readonly id: string;
-      readonly itemType: "number";
-      readonly verdict: "disagree";
-      readonly suggestedAnswer: number;
-      readonly reason?: string;
-    };
-
-export type VerifyItemResult =
-  | VerifyAgreeResult
-  | VerifyDisagreeResult
-  | VerifyUnsureResult;
 
 export interface VerifyFormResult {
   readonly results: readonly VerifyItemResult[];
@@ -505,32 +444,6 @@ function evaluateObjectiveItem(
   }
 }
 
-function summarizeVerifyResults(results: readonly VerifyItemResult[]): VerifySummaryCounts {
-  const counts: Record<VerifyVerdict, number> = {
-    agree: 0,
-    disagree: 0,
-    unsure: 0,
-  };
-  for (const result of results) {
-    switch (result.verdict) {
-      case "agree":
-      case "disagree":
-      case "unsure":
-        counts[result.verdict] += 1;
-        break;
-      default:
-        assertNever(result);
-    }
-  }
-  const total = VERIFY_VERDICTS.reduce((sum, verdict) => sum + counts[verdict], 0);
-  return {
-    total,
-    agree: counts.agree,
-    disagree: counts.disagree,
-    unsure: counts.unsure,
-  };
-}
-
 function mockSolverLineFor(item: AnsweredObjectiveItem): string {
   if (item.id === MOCK_DISPUTED_LINE_ID && item.type === "single" &&
       item.title === "每袋有 3 个球，4 袋共有多少个球？" && item.options.length === 2 &&
@@ -686,18 +599,9 @@ export {
   checkNumberSelfConsistency,
 } from "./verify-consistency.ts";
 
-/** 数值不同且推导的单位或限定无法确认时，只提示教师核对。 */
-function numericUnitWarning(reason: string | undefined, title: string): string | undefined {
-  if (reason === undefined) return undefined;
-  const extracted = extractNumericConclusion(reason);
-  const expectedUnit = extractStemExpectedUnit(title);
-  if (
-    (extracted.kind === "explicit" || extracted.kind === "derived" || extracted.kind === "bare") &&
-    (extracted.num.unverifiedAnnotation === true ||
-      (extracted.num.unit !== undefined &&
-        (expectedUnit.kind !== "unit" || expectedUnit.unit !== extracted.num.unit)))
-  ) {
-    return `无法确认理由中的单位/限定（${formatExtractedNumber(extracted.num)}）与题干作答单位相容`;
-  }
-  return undefined;
-}
+export type {
+  VerifyAgreeResult,
+  VerifyUnsureResult,
+  VerifyDisagreeResult,
+  VerifyItemResult,
+} from "./verify-result.ts";
