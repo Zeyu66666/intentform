@@ -3,6 +3,8 @@ import { expect, it, vi } from "vitest";
 import { buildMessages, resolveLlmRuntimeConfig } from "@intentform/llm";
 import { parseSseEvent } from "@intentform/schema";
 import { signSession, SESSION_COOKIE } from "../server/src/auth.ts";
+import { createTestEnv, seedTeacher } from "../server/src/testing/harness.ts";
+import { openDatabase } from "../server/src/db/index.ts";
 import { createGenerateHandler, GENERATE_PATH } from "../server/src/generate-route.ts";
 import { blueprint, items, questions, request } from "./live-v18.mjs";
 
@@ -35,7 +37,10 @@ async function offline(run) {
     return new Response(reply.map(choice=>"data: "+JSON.stringify({choices:[choice]})+"\n\n").join("")+"data: [DONE]\n\n",
       {headers:{"content-type":"text/event-stream"}});
   });
-  const handler=createGenerateHandler({config,heartbeatMs:0,sessionSecret:key});
+  const env=createTestEnv({SESSION_SECRET:key});
+  const db=openDatabase(env.databasePath);
+  const ids={a:seedTeacher(db).id,b:seedTeacher(db,"second@example.org").id};
+  const handler=createGenerateHandler({config,heartbeatMs:0,paidAccess:{env,db}});
   const server=createServer((req,res)=>{
     if(req.url===GENERATE_PATH) void handler.handle(req,res);
     else res.writeHead(404).end();
@@ -47,8 +52,15 @@ async function offline(run) {
       calls.length=0;
       answers=nodes;
       const res=await local(url,{method:"POST",redirect:"error",
-        headers:{"content-type":"application/json",...(teacher ? {cookie:cookie(teacher)} : {})},
+        headers:{"content-type":"application/json",origin:env.appOrigin,"x-intentform-csrf":"1",
+          ...(teacher ? {cookie:cookie(ids[teacher])} : {})},
         body:JSON.stringify({kind:"quiz",blueprint,requirement:request.requirement+extra,verifyAnswers:false})});
+      if(!teacher) {
+        expect(res.status).toBe(401);
+        expect((await res.json()).error).toBe("unauthorized");
+        expect(calls).toHaveLength(0);
+        return;
+      }
       expect(res.status).toBe(200);
       const events=frames(await res.text());
       expect(events.at(-1)?.type).toBe("done");
@@ -61,10 +73,11 @@ async function offline(run) {
   } finally {
     vi.unstubAllGlobals();
     await new Promise(resolve=>{server.close(resolve);server.closeAllConnections();});
+    db.close();
   }
 }
 
-it("同一教师 HTTP 四轮的 12 批逐题轮换，不串批，另一位教师和匿名请求从头开始",async()=>{
+it("同一教师四轮的 12 批逐题轮换，不串批，另一教师从头开始，匿名不能调用",async()=>{
   await offline(async generate=>{
     const slots=questions.map(()=>new Set());
     for(const v of [0,1,2,3]) {
@@ -84,11 +97,10 @@ it("同一教师 HTTP 四轮的 12 批逐题轮换，不串批，另一位教师
       }
     }
     expect(slots.map(s=>s.size)).toEqual(Array(8).fill(4));
-    for(const teacher of ["b",undefined,undefined]) {
-      const {batches,notes}=await generate(teacher);
-      expect(notes).not.toContain("与上一份同考点");
-      expect(batches.flatMap(b=>cues(b.system))).toEqual(cues(buildMessages(request.requirement,"generate.v22",blueprint,0)[0].content));
-    }
+    await generate(undefined);
+    const {batches,notes}=await generate("b");
+    expect(notes).not.toContain("与上一份同考点");
+    expect(batches.flatMap(b=>cues(b.system))).toEqual(cues(buildMessages(request.requirement,"generate.v22",blueprint,0)[0].content));
   });
 });
 

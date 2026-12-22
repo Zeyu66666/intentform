@@ -286,6 +286,8 @@ node --experimental-strip-types eval/run-figure.mjs --mode mock      # 36 题全
 
 ## HTTP API
 
+在 `live` 和 `record` 下，规划（含联网参考）和生成均要求有效的教师会话、允许的 Origin 和 `x-intentform-csrf: 1`。未授权的请求在访问上游和发送事件流之前被拒绝。评测脚本使用临时库中的独立教师登录。
+
 服务端路由一览（详细契约见 `packages/schema/src/api.ts`）：
 
 | 方法 | 路径 | 说明 |

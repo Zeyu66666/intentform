@@ -15,7 +15,7 @@
  * 「邮箱不存在」与「密码错」对外是同一件事：同一句话术、同一个 401、**同量级的
  * 耗时**（不存在的邮箱也会陪跑一次 argon2 校验，见 `dummyPasswordHash`）。
  *
- * 不做开放注册：教师只有 seed 建出来的那个。
+ * 不做开放注册。生产首位教师由空库初始化创建。
  */
 
 import { createHmac, createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -131,7 +131,7 @@ function dummyPasswordHash(memoryKib: number): string {
  * 当前请求的教师；未登录返回 undefined。
  * 不写响应——调用方自己决定回 401 还是按匿名处理（`/f/:slug` 就允许匿名）。
  */
-export function currentTeacher(ctx: RouteContext): TeacherRow | undefined {
+export function currentTeacher(ctx: Pick<RouteContext, "req" | "db" | "env">): TeacherRow | undefined {
   const raw = parseCookies(ctx.req.headers.cookie).get(SESSION_COOKIE);
   if (raw === undefined || raw === "") return undefined;
   const teacherId = verifySession(raw, ctx.env.sessionSecret, Math.floor(Date.now() / 1000));
@@ -140,7 +140,7 @@ export function currentTeacher(ctx: RouteContext): TeacherRow | undefined {
 }
 
 /** 教师端路由的统一前置：没登录就写 401 并返回 undefined。 */
-export function requireTeacher(ctx: RouteContext): TeacherRow | undefined {
+export function requireTeacher(ctx: Pick<RouteContext, "req" | "res" | "db" | "env">): TeacherRow | undefined {
   const teacher = currentTeacher(ctx);
   if (teacher === undefined) {
     sendApiError(ctx.res, "unauthorized", "请先登录");

@@ -71,7 +71,7 @@ export const ROUTES: readonly RouteDef[] = [
   { method: "POST", pattern: "/api/auth/logout", handler: handleLogout },
   { method: "GET", pattern: "/api/auth/me", handler: handleMe },
 
-  // 省赛 R-05：意图澄清。匿名可用（生成页本来就匿名），不写库、不调模型；
+  // 省赛 R-05：意图澄清。匿名可用，不写库、不调模型；
   // 与生成共用同一条每分钟配额，被人刷时先被 429 挡住。
   {
     method: "POST",

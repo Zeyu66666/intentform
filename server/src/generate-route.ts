@@ -15,12 +15,16 @@
  */
 
 import { createPaperHistory } from "./paper-history.ts";
+import { requireTeacher } from "./auth.ts";
+import { checkCsrf } from "./csrf.ts";
+import { sendApiError, type RouteContext } from "./http.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import {
   SseEventWriter,
   generateForm,
   promptMajor,
+  requiresUpstreamCredentials,
   resolveLlmRuntimeConfig,
   silentLogger,
   writeGeneration,
@@ -48,7 +52,8 @@ export const MAX_REQUEST_BYTES = 256 * 1024;
 export const GENERATE_PATH = "/api/generate";
 
 export interface GenerateRouteOptions {
-  readonly sessionSecret?: string;
+  /** 付费模式必须接入真实教师库和同源检查，未提供时拒绝生成。 */
+  readonly paidAccess?: Pick<RouteContext, "db" | "env">;
   readonly env?: NodeJS.ProcessEnv;
   readonly llmMode?: LlmMode;
   readonly config?: LlmRuntimeConfig;
@@ -264,7 +269,8 @@ export interface GenerateHandler {
 }
 
 export function createGenerateHandler(options: GenerateRouteOptions = {}): GenerateHandler {
-  const history = options.sessionSecret ? createPaperHistory(options.sessionSecret) : undefined;
+  const access = options.paidAccess;
+  const history = access && createPaperHistory(access.env.sessionSecret);
   const logger = options.logger ?? silentLogger;
   const env = options.env ?? process.env;
   const initialConfig =
@@ -302,6 +308,19 @@ export function createGenerateHandler(options: GenerateRouteOptions = {}): Gener
 
     if (res.writableEnded || res.destroyed) return;
     const config = options.getConfig?.() ?? initialConfig;
+    // 在读完正文后按本次真正使用的配置鉴权，拒绝时不写 SSE，也不改变轮换记录。
+    if (requiresUpstreamCredentials(config.mode)) {
+      if (!access) {
+        sendApiError(res, "unauthorized", "请先登录");
+        return;
+      }
+      const csrf = checkCsrf(req, access.env);
+      if (!csrf.ok) {
+        sendApiError(res, "forbidden", csrf.message);
+        return;
+      }
+      if (!requireTeacher({ ...access, req, res })) return;
+    }
     const { blueprint, composedRequirement, kind } = parsed.request;
     const variation = config.mode === "live" && promptMajor(config.promptVersion) >= 14 &&
       (kind ?? blueprint?.kind ?? inferFormKind(composedRequirement)) === "quiz"

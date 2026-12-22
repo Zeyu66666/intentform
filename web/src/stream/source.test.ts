@@ -53,7 +53,8 @@ describe("createFetchStreamSource", () => {
     expect(calls[0]?.url).toBe("/api/generate");
     expect(calls[0]?.init?.method).toBe("POST");
     expect(calls[0]?.init?.body).toBe(JSON.stringify({ requirement: "出一道题" }));
-    expect(calls[0]?.init?.headers).toMatchObject({ Accept: "text/event-stream" });
+    expect(calls[0]?.init?.headers).toMatchObject({ Accept: "text/event-stream", "x-intentform-csrf": "1" });
+    expect(calls[0]?.init?.credentials).toBe("same-origin");
     // 前端零 Key：请求头里不允许出现 Authorization。
     expect(JSON.stringify(calls[0]?.init?.headers)).not.toContain("Authorization");
   });

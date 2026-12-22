@@ -143,12 +143,6 @@ export function startServer(env: NodeJS.ProcessEnv = process.env): ReturnType<ty
     });
   };
   const serverEnv: ServerEnv = readServerEnv(env);
-  const generateRoute = createGenerateHandler({
-    sessionSecret: serverEnv.sessionSecret,
-    config: llmConfig,
-    getConfig: () => llmRuntime.config,
-    logger: log,
-  });
 
   // I4 持久层：数据库打开即完成幂等迁移，句柄跟着这条连接活。
   const production = isProductionEnvironment(serverEnv.rawEnv);
@@ -162,6 +156,12 @@ export function startServer(env: NodeJS.ProcessEnv = process.env): ReturnType<ty
   // 限流器在 `main.ts` 建、同时交给 API 应用和 `/api/generate`：两条写路径共用
   // 同一份内存计数，否则「生成限流」和「提交限流」会各自从 0 开始，也就没有全局视图。
   const limiter = createRateLimiter();
+  const generateRoute = createGenerateHandler({
+    paidAccess: { db, env: serverEnv },
+    config: llmConfig,
+    getConfig: () => llmRuntime.config,
+    logger: log,
+  });
   const llmDeps = {
     get config() {
       return llmRuntime.config;
@@ -233,7 +233,7 @@ export function startServer(env: NodeJS.ProcessEnv = process.env): ReturnType<ty
     }
 
     if (pathname === GENERATE_PATH) {
-      // 生成是唯一一条会花真金白银的写路径（LLM 调用），限额在进 SSE 之前判：
+      // 生成的限额在进 SSE 之前判：
       // 超限时回一个普通 429 JSON，客户端拿到的不是半截事件流。
       const limited = limiter.hit(
         rateLimitKey("generate", serverEnv.sessionSecret, clientIp(req)),
