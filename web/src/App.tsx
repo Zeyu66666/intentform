@@ -537,6 +537,80 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
     () => extractDisputes(editedFields, errors, resolvedDisputeIds),
     [editedFields, errors, resolvedDisputeIds],
   );
+  // undefined 表示手动重写。采纳争议答案时即使理由为空，也沿用争议裁决。
+  const rewrite = useCallback(
+    (item: FormItem, verifyReason?: string): Promise<ApiResult<RewriteExplanationResponse>> => {
+      const itemId = item.id;
+      const requestSnapshot = rewriteSnapshotOfItem(item);
+      const token = (rewriteTokenRef.current.get(itemId) ?? 0) + 1;
+      rewriteTokenRef.current.set(itemId, token);
+      const epoch = generationEpochRef.current;
+      setExplanationSync(current => ({ ...current, [itemId]: { status: "loading" } }));
+
+      const trackedPromise = api
+        .rewriteExplanation({ item, ...(verifyReason ? { verifyReason } : {}) })
+        .then(outcome => {
+          if (
+            !aliveRef.current ||
+            generationEpochRef.current !== epoch ||
+            rewriteTokenRef.current.get(itemId) !== token
+          ) return outcome;
+
+          const currentItem = latestItemsRef.current.get(itemId);
+          const decision = verifyReason !== undefined
+            ? resolveDisputeRewriteDecision({ requestSnapshot, currentItem, outcome, verifyReason })
+            : resolveManualRewriteDecision({
+                requestSnapshot,
+                currentSnapshot: currentItem === undefined
+                  ? { ...requestSnapshot, stem: "__missing__" }
+                  : rewriteSnapshotOfItem(currentItem),
+                outcome,
+              });
+          switch (decision.kind) {
+            case "discard":
+              setExplanationSync(current => withoutEntry(current, itemId));
+              break;
+            case "apply":
+            case "fallback": {
+              let appliedItem: FormItem | null = null;
+              updateFieldEdits(current => {
+                const target = current[itemId] ?? (verifyReason === undefined ? currentItem ?? item : item);
+                if (!isRewriteSnapshotEqual(requestSnapshot, rewriteSnapshotOfItem(target))) return current;
+                const applied = withExplanationApplied(target, decision.explanation);
+                appliedItem = applied;
+                latestItemsRef.current.set(itemId, applied);
+                return { ...current, [itemId]: applied };
+              });
+              if (appliedItem !== null) {
+                const sig = answerSignatureOfItem(appliedItem);
+                setExplanationBaselines(current => ({ ...current, [itemId]: sig }));
+              }
+              setExplanationSync(current => decision.kind === "apply"
+                ? withoutEntry(current, itemId)
+                : { ...current, [itemId]: { status: "fallback", message: decision.message } });
+              break;
+            }
+            case "error":
+              setExplanationSync(current => ({
+                ...current, [itemId]: { status: "error", message: decision.message },
+              }));
+              break;
+            default:
+              return assertNever(decision);
+          }
+          return outcome;
+        })
+        .finally(() => {
+          if (pendingRewritePromisesRef.current.get(itemId)?.token === token) {
+            pendingRewritePromisesRef.current.delete(itemId);
+          }
+        });
+      pendingRewritePromisesRef.current.set(itemId, { token, promise: trackedPromise });
+      return trackedPromise;
+    },
+    [api, updateFieldEdits, setExplanationBaselines, setExplanationSync],
+  );
+
   const handleAcceptDispute = useCallback(
     (notice: DisputeNotice): void => {
       const itemId = notice.item.id;
@@ -549,106 +623,9 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       markDisputeResolved(itemId);
       if (action.kind === "allowRational") return;
 
-      // 异步按新答案重写解析；记录发起时的完整快照，无论成功或回退 verifyReason 都校验快照未被改写。
-      const requestSnapshot = rewriteSnapshotOfItem(updated);
-      const token = (rewriteTokenRef.current.get(itemId) ?? 0) + 1;
-      rewriteTokenRef.current.set(itemId, token);
-      const epoch = generationEpochRef.current;
-      const trimmedReason = (notice.payload.reason ?? "").trim();
-
-      setExplanationSync((current) => ({ ...current, [itemId]: { status: "loading" } }));
-
-      const rewritePromise = api
-        .rewriteExplanation({
-          item: updated,
-          ...(trimmedReason === "" ? {} : { verifyReason: trimmedReason }),
-        })
-        .then((outcome) => {
-          if (
-            !aliveRef.current ||
-            generationEpochRef.current !== epoch ||
-            rewriteTokenRef.current.get(itemId) !== token
-          ) {
-            return;
-          }
-
-          const decision = resolveDisputeRewriteDecision({
-            requestSnapshot,
-            currentItem: latestItemsRef.current.get(itemId),
-            outcome,
-            verifyReason: trimmedReason,
-          });
-
-          switch (decision.kind) {
-            case "discard":
-              setExplanationSync(current => withoutEntry(current, itemId));
-              return;
-            case "apply": {
-              let appliedItem: FormItem | null = null;
-              updateFieldEdits((current) => {
-                const target = current[itemId] ?? updated;
-                if (!isRewriteSnapshotEqual(requestSnapshot, rewriteSnapshotOfItem(target))) {
-                  return current;
-                }
-                const applied = withExplanationApplied(target, decision.explanation);
-                appliedItem = applied;
-                latestItemsRef.current.set(itemId, applied);
-                return { ...current, [itemId]: applied };
-              });
-              if (appliedItem !== null) {
-                const sig = answerSignatureOfItem(appliedItem);
-                setExplanationBaselines((current) => ({ ...current, [itemId]: sig }));
-              }
-              setExplanationSync(current => withoutEntry(current, itemId));
-              return;
-            }
-            case "fallback": {
-              let appliedItem: FormItem | null = null;
-              updateFieldEdits((current) => {
-                const target = current[itemId] ?? updated;
-                if (!isRewriteSnapshotEqual(requestSnapshot, rewriteSnapshotOfItem(target))) {
-                  return current;
-                }
-                const applied = withExplanationApplied(target, decision.explanation);
-                appliedItem = applied;
-                latestItemsRef.current.set(itemId, applied);
-                return { ...current, [itemId]: applied };
-              });
-              if (appliedItem !== null) {
-                const sig = answerSignatureOfItem(appliedItem);
-                setExplanationBaselines((current) => ({ ...current, [itemId]: sig }));
-              }
-              setExplanationSync((current) => ({
-                ...current,
-                [itemId]: {
-                  status: "fallback",
-                  message: decision.message,
-                },
-              }));
-              return;
-            }
-            case "error":
-              setExplanationSync((current) => ({
-                ...current,
-                [itemId]: {
-                  status: "error",
-                  message: decision.message,
-                },
-              }));
-              return;
-            default:
-              return assertNever(decision);
-          }
-        })
-        .finally(() => {
-          if (pendingRewritePromisesRef.current.get(itemId)?.token === token) {
-            pendingRewritePromisesRef.current.delete(itemId);
-          }
-        });
-      pendingRewritePromisesRef.current.set(itemId, { token, promise: rewritePromise });
-      void rewritePromise;
+      void rewrite(updated, (notice.payload.reason ?? "").trim());
     },
-    [api, cancelInFlightRegenerate, markDisputeResolved, updateFieldEdits],
+    [cancelInFlightRegenerate, markDisputeResolved, updateFieldEdits, rewrite],
   );
   const handleKeepDispute = useCallback(
     (id: string): void => {
@@ -829,80 +806,12 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
 
   const handleManualRewriteExplanation = useCallback(
     (item: FormItem): Promise<ApiResult<RewriteExplanationResponse>> => {
-      const itemId = item.id;
-      cancelInFlightRegenerate(itemId);
-      const requestSnapshot = rewriteSnapshotOfItem(item);
-      const token = (rewriteTokenRef.current.get(itemId) ?? 0) + 1;
-      rewriteTokenRef.current.set(itemId, token);
-      const epoch = generationEpochRef.current;
-
-      setExplanationSync((current) => ({ ...current, [itemId]: { status: "loading" } }));
-
-      const trackedPromise = api
-        .rewriteExplanation({ item })
-        .then((outcome) => {
-          if (
-            !aliveRef.current ||
-            generationEpochRef.current !== epoch ||
-            rewriteTokenRef.current.get(itemId) !== token
-          ) {
-            return outcome;
-          }
-
-          const currentItem = latestItemsRef.current.get(itemId);
-          const decision = resolveManualRewriteDecision({
-            requestSnapshot,
-            currentSnapshot:
-              currentItem === undefined
-                ? { ...requestSnapshot, stem: "__missing__" }
-                : rewriteSnapshotOfItem(currentItem),
-            outcome,
-          });
-
-          switch (decision.kind) {
-            case "discard":
-              setExplanationSync(current => withoutEntry(current, itemId));
-              return outcome;
-            case "error":
-              setExplanationSync((current) => ({
-                ...current,
-                [itemId]: { status: "error", message: decision.message },
-              }));
-              return outcome;
-            case "apply": {
-              let appliedItem: FormItem | null = null;
-              updateFieldEdits((current) => {
-                const target = current[itemId] ?? latestItemsRef.current.get(itemId) ?? item;
-                if (!isRewriteSnapshotEqual(requestSnapshot, rewriteSnapshotOfItem(target))) {
-                  return current;
-                }
-                const applied = withExplanationApplied(target, decision.explanation);
-                appliedItem = applied;
-                latestItemsRef.current.set(itemId, applied);
-                return { ...current, [itemId]: applied };
-              });
-              if (appliedItem !== null) {
-                const sig = answerSignatureOfItem(appliedItem);
-                setExplanationBaselines((current) => ({ ...current, [itemId]: sig }));
-              }
-              setExplanationSync(current => withoutEntry(current, itemId));
-              return outcome;
-            }
-            default:
-              return assertNever(decision);
-          }
-        })
-        .finally(() => {
-          if (pendingRewritePromisesRef.current.get(itemId)?.token === token) {
-            pendingRewritePromisesRef.current.delete(itemId);
-          }
-        });
-
-      pendingRewritePromisesRef.current.set(itemId, { token, promise: trackedPromise });
-      return trackedPromise;
+      cancelInFlightRegenerate(item.id);
+      return rewrite(item);
     },
-    [api, cancelInFlightRegenerate, updateFieldEdits],
+    [cancelInFlightRegenerate, rewrite],
   );
+
   const handleRegenerateItem = useCallback(
     (item: FormItem, instruction?: string): void => {
       if (item.type === "section" || mode === "fixture") return;
