@@ -11,41 +11,18 @@
  */
 
 import {
-  formSchema,
   supplementItemRequestSchema,
   VERSION_CONFLICT_MESSAGE,
-  type FormSchema,
   type SupplementItemResponse,
 } from "@intentform/schema";
 import { supplementItem } from "@intentform/llm";
 
-import { findVersion } from "./db/forms.ts";
+import { readBaseSchema } from "./version-schema.ts";
 import { requireOwnedForm } from "./forms-route.ts";
 import { newId } from "./ids.ts";
 import { describeZodError, readJsonBody, sendApiError, sendJson, type RouteContext } from "./http.ts";
 
 const BODY_MAX_BYTES = 32 * 1024;
-
-function readSchema(ctx: RouteContext, formId: string, versionId: string): FormSchema | undefined {
-  const version = findVersion(ctx.db, formId, versionId);
-  if (version === undefined) {
-    sendApiError(ctx.res, "not_found", "基准版本不存在");
-    return undefined;
-  }
-  let raw: unknown;
-  try {
-    raw = JSON.parse(version.schema_json);
-  } catch {
-    sendApiError(ctx.res, "internal", "版本快照损坏");
-    return undefined;
-  }
-  const parsed = formSchema.safeParse(raw);
-  if (!parsed.success) {
-    sendApiError(ctx.res, "internal", "版本快照损坏");
-    return undefined;
-  }
-  return parsed.data as FormSchema;
-}
 
 export async function handleSupplementItem(ctx: RouteContext): Promise<void> {
   if (ctx.llm === undefined) {
@@ -67,7 +44,7 @@ export async function handleSupplementItem(ctx: RouteContext): Promise<void> {
     sendApiError(ctx.res, "version_conflict", VERSION_CONFLICT_MESSAGE);
     return;
   }
-  const schema = readSchema(ctx, form.id, parsed.data.baseVersionId);
+  const schema = readBaseSchema(ctx, form.id, parsed.data.baseVersionId);
   if (schema === undefined) return;
 
   if (!schema.meta.objectives.some((objective) => objective.id === parsed.data.knowledgePoint)) {

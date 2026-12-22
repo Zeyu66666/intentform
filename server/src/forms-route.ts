@@ -32,7 +32,6 @@ import {
   type DeleteFormResponse,
   type FormDetailResponse,
   type FormKind,
-  type FormSchema,
   type FormStatus,
   type FormSummary,
   type FormVersionSource,
@@ -41,13 +40,13 @@ import {
   type PatchFormRequest,
   type PatchFormResponse,
   type PublishRequest,
-  type PatchIssue,
   type PatchOp,
   type PublishResponse,
   type RedoDraftResponse,
   type SchemaError,
   type UndoDraftResponse,
 } from "@intentform/schema";
+import { patchIssues, readVersionSchema } from "./version-schema.ts";
 import { requireTeacher } from "./auth.ts";
 import { findFormOwnedAssetIds } from "./db/assets.ts";
 import {
@@ -319,30 +318,15 @@ export async function handleGetForm(ctx: RouteContext): Promise<void> {
   const versionId = requestedVersionId === null || requestedVersionId === ""
     ? form.draft_version_id
     : requestedVersionId;
-  const version = findVersion(ctx.db, form.id, versionId);
-  if (version === undefined) {
-    sendApiError(ctx.res, "not_found", "该版本不存在，或不属于这份表单");
-    return;
-  }
-  let raw: unknown;
-  try {
-    raw = JSON.parse(version.schema_json);
-  } catch {
-    sendApiError(ctx.res, "internal", "版本快照损坏");
-    return;
-  }
-  // 从库里读出来的东西也过一遍 zod：表被手改过时这里是 500 而不是把脏数据发给前端。
-  const schema = formSchema.safeParse(raw);
-  if (!schema.success) {
-    sendApiError(ctx.res, "internal", "版本快照损坏");
-    return;
-  }
+  const snapshot = readVersionSchema(ctx, form.id, versionId, "该版本不存在，或不属于这份表单");
+  if (!snapshot) return;
+  const { version, schema } = snapshot;
   const response: FormDetailResponse = {
     ok: true,
     form: toFormSummary(ctx, form, findFormDerivation(ctx.db, form.id)),
     version: toVersionSummary(version),
     // 教师看自己的卷子带答案，这是设计的：只有 /f/:slug 才走 publicView。
-    schema: formForDisplay(schema.data),
+    schema: formForDisplay(schema),
     redoAvailable: redoDepth(ctx.db, form.id) > 0,
   };
   sendJson(ctx.res, 200, response);
@@ -478,35 +462,6 @@ function resolveSlug(ctx: RouteContext, form: FormRow): string | undefined {
 /* ------------------------- 受限修改（省赛 R-03 / I7） ----------------------- */
 
 /**
- * 读某个版本行的 Schema。损坏时已写响应并返回 undefined——与详情接口同口径，
- * 表被手改过时这里是 500，而不是把脏数据当"当前草稿"继续算差异。
- */
-function readVersionSchema(
-  ctx: RouteContext,
-  formId: string,
-  versionId: string,
-): { version: FormVersionRow; schema: FormSchema } | undefined {
-  const version = findVersion(ctx.db, formId, versionId);
-  if (version === undefined) {
-    sendApiError(ctx.res, "not_found", "版本不存在");
-    return undefined;
-  }
-  let raw: unknown;
-  try {
-    raw = JSON.parse(version.schema_json);
-  } catch {
-    sendApiError(ctx.res, "internal", "版本快照损坏");
-    return undefined;
-  }
-  const schema = formSchema.safeParse(raw);
-  if (!schema.success) {
-    sendApiError(ctx.res, "internal", "版本快照损坏");
-    return undefined;
-  }
-  return { version, schema: schema.data as FormSchema };
-}
-
-/**
  * `PATCH /api/forms/:id` —— 受限修改。
  *
  * 三处要点：
@@ -626,20 +581,6 @@ function patchDraft(ctx: RouteContext, form: FormRow, input: PatchFormRequest): 
     issues: patchIssues(applied.schema),
   };
   return response;
-}
-
-/**
- * 新草稿的门禁提示：草稿允许半成品，但不能让使用者对「现在能不能发布」毫无所知。
- * 与发布用的是同一个 `validateForm`，所以提示和真正发布时的拒绝原因不会两套说法。
- */
-function patchIssues(schema: FormSchema): readonly PatchIssue[] {
-  const checked = validateForm(schema);
-  if (checked.ok) return [];
-  return checked.errors.map((error) => ({
-    code: error.code,
-    path: error.path,
-    message: error.message,
-  }));
 }
 
 /**

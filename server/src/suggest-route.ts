@@ -15,53 +15,21 @@
 import {
   applyPatch,
   formForDisplay,
-  formSchema,
   ITEM_SCOPE_PATCH_OPS_SET,
   suggestPatchRequestSchema,
-  validateForm,
   VERSION_CONFLICT_MESSAGE,
-  type FormSchema,
-  type PatchIssue,
   type SuggestPatchResponse,
   type SuggestScope,
 } from "@intentform/schema";
 import { suggestPatch } from "@intentform/llm";
 import { requireTeacher } from "./auth.ts";
-import { findForm, findVersion } from "./db/forms.ts";
+import { patchIssues, readBaseSchema } from "./version-schema.ts";
+import { findForm } from "./db/forms.ts";
 import { describeZodError, readJsonBody, sendApiError, sendJson, type RouteContext } from "./http.ts";
 
 /** 指令最多 4000 字，32KiB 的体上限足够，也挡住无脑大包。 */
 const SUGGEST_BODY_MAX_BYTES = 32 * 1024;
 const TOO_LARGE_MESSAGE = "修改要求过长";
-
-/** 把"建议套用后的表单"跑一遍发布门禁，回成界面能直接显示的提示。 */
-function issuesOf(schema: FormSchema): readonly PatchIssue[] {
-  const checked = validateForm(schema);
-  if (checked.ok) return [];
-  return checked.errors.map((error) => ({ code: error.code, path: error.path, message: error.message }));
-}
-
-/** 读基准版本的 schema；坏快照回 500（数据坏了，不是请求的问题）。 */
-function readSchema(ctx: RouteContext, formId: string, versionId: string): FormSchema | undefined {
-  const version = findVersion(ctx.db, formId, versionId);
-  if (version === undefined) {
-    sendApiError(ctx.res, "not_found", "基准版本不存在");
-    return undefined;
-  }
-  let raw: unknown;
-  try {
-    raw = JSON.parse(version.schema_json);
-  } catch {
-    sendApiError(ctx.res, "internal", "版本快照损坏");
-    return undefined;
-  }
-  const parsed = formSchema.safeParse(raw);
-  if (!parsed.success) {
-    sendApiError(ctx.res, "internal", "版本快照损坏");
-    return undefined;
-  }
-  return parsed.data;
-}
 
 export async function handleSuggestPatch(ctx: RouteContext): Promise<void> {
   const teacher = requireTeacher(ctx);
@@ -88,7 +56,7 @@ export async function handleSuggestPatch(ctx: RouteContext): Promise<void> {
     sendApiError(ctx.res, "version_conflict", VERSION_CONFLICT_MESSAGE);
     return;
   }
-  const schema = readSchema(ctx, form.id, parsed.data.baseVersionId);
+  const schema = readBaseSchema(ctx, form.id, parsed.data.baseVersionId);
   if (schema === undefined) return;
 
   // 单题作用域的第一道闸：目标题必须在**这一版**里存在。不存在时给 422 而不是
@@ -154,7 +122,7 @@ export async function handleSuggestPatch(ctx: RouteContext): Promise<void> {
     changes: result.changes,
     scope,
     // 建议为空时也要回 issues：使用者点开面板就能看到「这份草稿现在还不能发布」。
-    issues: applied.ok ? issuesOf(applied.schema) : [],
+    issues: applied.ok ? patchIssues(applied.schema) : [],
     source,
     promptVersion: result.promptVersion,
   };

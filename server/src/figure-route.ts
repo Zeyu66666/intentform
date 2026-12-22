@@ -24,7 +24,6 @@ import {
   figureRecipeUpsertRequestSchema,
   figureRenderRequestSchema,
   figureTemplateMetaOf,
-  formSchema,
   previewFigureRequestSchema,
   protectFigureAnswer,
   plotMismatch,
@@ -36,7 +35,6 @@ import {
   type FigureLegendItem,
   type FigureSpec,
   type FormItem,
-  type FormSchema,
   type ListFigureRecipesResponse,
   type SaveFigureRecipeResponse,
 } from "@intentform/schema";
@@ -54,7 +52,7 @@ import {
   listFigureRecipesByForm,
   upsertFigureRecipe,
 } from "./db/figure-recipes.ts";
-import { findVersion } from "./db/forms.ts";
+import { readBaseSchema } from "./version-schema.ts";
 import {
   createDefaultFigureExecutor,
   isFigureBusyError,
@@ -81,31 +79,6 @@ export interface FigureRouteDeps {
 }
 
 const defaultFigureExecutor: FigureExecutor = createDefaultFigureExecutor();
-
-function readDraftSchema(
-  ctx: RouteContext,
-  formId: string,
-  versionId: string,
-): FormSchema | undefined {
-  const version = findVersion(ctx.db, formId, versionId);
-  if (version === undefined) {
-    sendApiError(ctx.res, "not_found", "基准版本不存在");
-    return undefined;
-  }
-  let raw: unknown;
-  try {
-    raw = JSON.parse(version.schema_json);
-  } catch {
-    sendApiError(ctx.res, "internal", "版本快照损坏");
-    return undefined;
-  }
-  const parsed = formSchema.safeParse(raw);
-  if (!parsed.success) {
-    sendApiError(ctx.res, "internal", "版本快照损坏");
-    return undefined;
-  }
-  return parsed.data as FormSchema;
-}
 
 /** 仅提取题干与选择题选项文本，结构上杜绝 `answer` / `explanation` 流入模型。 */
 function buildSafePromptInput(
@@ -301,7 +274,7 @@ export function createFigureHandler(deps: FigureRouteDeps = {}): RouteHandler {
       return;
     }
 
-    const schema = readDraftSchema(ctx, form.id, parsed.data.baseVersionId);
+    const schema = readBaseSchema(ctx, form.id, parsed.data.baseVersionId);
     if (schema === undefined) return;
 
     const item = schema.items.find((entry) => entry.id === parsed.data.itemId);
@@ -446,7 +419,7 @@ export function createFigureRenderHandler(
       return;
     }
 
-    const schema = readDraftSchema(ctx, form.id, parsed.data.baseVersionId);
+    const schema = readBaseSchema(ctx, form.id, parsed.data.baseVersionId);
     if (schema === undefined) return;
 
     const item = schema.items.find((entry) => entry.id === parsed.data.itemId);
