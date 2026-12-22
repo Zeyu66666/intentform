@@ -1,17 +1,8 @@
 /**
  * @intentform/server 入口。
  *
- * I0 交付零第三方依赖的探活端点；I2 在同一个 node:http 上外加 `POST /api/generate`
- * （SSE 流式生成）。用 node:http 而不是 Hono：这条链路的全部难点在「分帧 + 背压 +
- * 断开取消」，框架只会把它藏起来。证明三件事：
- *   1. monorepo 三个包能互相 import（paths / workspace link 生效）；
- *   2. LLM 模式解析在启动期就失败快速（配置错不拖到第一次生成）；
- *   3. `pnpm typecheck` 在没有任何运行时依赖时也能通过。
- *
- * I4 的落库/鉴权/提交/看板都挂在这一层上（见 `app.ts` 的路由表）。原计划写的是
- * 「I4 用 Hono 替换这一层」，实际不换：拒掉框架是本作品的对冲手段之一，
- * 路由表 + 三个横切点（CORS 预检、跨站写保护、错误兜底）手写一共几十行，
- * 换来的是评审能把整条 HTTP 链路一次读完。
+ * 启动时校验环境、初始化数据库并接入 node:http。生成请求由流式处理器负责，
+ * 其他业务路由见 `app.ts`。生产模式下可同源托管前端构建产物。
  */
 
 import { existsSync, readFileSync, statSync } from "node:fs";

@@ -1,9 +1,6 @@
 /**
  * @intentform/llm — 上游模型适配层。
  *
- * I0 只固化模式枚举与解析入口（评委复现的关键开关），I2 补 Provider、
- * LineSplitter、record/replay/mock 的落盘与回放。
- *
  * 设计取舍：模式解析不读 process.env 的具体键名而接收一个普通对象，
  * 这样单测可以在不污染环境变量的前提下覆盖全部非法输入。
  */

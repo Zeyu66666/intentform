@@ -333,7 +333,7 @@ export function toNdjsonLine(event: SseEvent): string {
 
 /**
  * 序列化成一帧 SSE（`event:` + `data:` + 空行）。
- * 服务端用 Hono 的 `streamSSE` 时不需要它；无框架的服务端、或测试里手写响应时会用。
+ * 生成流写入器和测试共用同一套序列化。
  */
 export function toSseFrame(event: SseEvent): string {
   return `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
