@@ -60,7 +60,7 @@ import { MathText } from "../render/Latex";
 import { LOGIN_PATH, editorAddItemPath, routeToPath } from "../router";
 import { navigate } from "../useRoute";
 import { PRIMARY_LINK, SECONDARY_LINK, SECONDARY_BUTTON, DANGER_BUTTON, SectionHeader } from "./DashboardParts";
-import { useFormSettings } from "./SettingsRow";
+import { useFormSettings, SettingsToggle } from "./SettingsRow";
 
 const PAGE = "mx-auto w-full max-w-6xl px-2 py-4";
 
@@ -460,39 +460,23 @@ function SettingsRow({
         }
       />
       <div className="grid gap-2 p-3 md:grid-cols-2">
-        <label className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-sm border border-line p-2 transition-colors hover:bg-bg">
-          <input
-            type="checkbox"
-            data-testid="dash-collection-closed"
-            className="size-4 shrink-0 accent-accent"
-            checked={collectionClosed === true}
-            disabled={!settingsReady || busy}
-            onChange={(event) => {
-              save({ collectionClosed: event.target.checked });
-            }}
-          />
-          <span className="text-sm text-ink">停止收集</span>
-          <span className="ml-auto text-xs text-muted">
-            {collectionClosed === null ? "（读取中…）" : collectionClosed ? "（已停止）" : "（正常收集）"}
-          </span>
-        </label>
+        <SettingsToggle
+          testId="dash-collection-closed"
+          label="停止收集"
+          value={collectionClosed}
+          disabled={!settingsReady || busy}
+          onChange={value => save({ collectionClosed: value })}
+          onLabel="（已停止）"
+          offLabel="（正常收集）"
+        />
 
-        <label className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-sm border border-line p-2 transition-colors hover:bg-bg">
-          <input
-            type="checkbox"
-            data-testid="dash-roster-resubmit"
-            className="size-4 shrink-0 accent-accent"
-            checked={rosterAllowResubmit === true}
-            disabled={!settingsReady || busy}
-            onChange={(event) => {
-              save({ rosterAllowResubmit: event.target.checked });
-            }}
-          />
-          <span className="text-sm text-ink">允许名单成员重复提交（统计取最后一次）</span>
-          <span className="ml-auto text-xs text-muted">
-            {rosterAllowResubmit === null ? "（读取中…）" : rosterAllowResubmit ? "（已开启）" : "（默认关闭）"}
-          </span>
-        </label>
+        <SettingsToggle
+          testId="dash-roster-resubmit"
+          label="允许名单成员重复提交（统计取最后一次）"
+          value={rosterAllowResubmit}
+          disabled={!settingsReady || busy}
+          onChange={value => save({ rosterAllowResubmit: value })}
+        />
 
         <div className="flex flex-wrap items-center gap-2 rounded-sm border border-line p-2 md:col-span-2">
           <label htmlFor="dash-closes-at" className="text-sm text-ink">
@@ -537,39 +521,21 @@ function SettingsRow({
             <SectionHeader title="展示与批改" />
           </div>
           <div className="grid gap-2 p-3 md:grid-cols-2">
-            <label className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-sm border border-line p-2 transition-colors hover:bg-bg">
-              <input
-                type="checkbox"
-                data-testid="dash-show-answers"
-                className="size-4 shrink-0 accent-accent"
-                checked={enabled === true}
-                disabled={!settingsReady || busy}
-                onChange={(event) => {
-                  save({ showAnswersAfterSubmit: event.target.checked });
-                }}
-              />
-              <span className="text-sm text-ink">提交后展示答案解析</span>
-              <span className="ml-auto text-xs text-muted">
-                {enabled === null ? "（读取中…）" : enabled ? "（已开启）" : "（默认关闭）"}
-              </span>
-            </label>
+            <SettingsToggle
+              testId="dash-show-answers"
+              label="提交后展示答案解析"
+              value={enabled}
+              disabled={!settingsReady || busy}
+              onChange={value => save({ showAnswersAfterSubmit: value })}
+            />
 
-            <label className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-sm border border-line p-2 transition-colors hover:bg-bg">
-              <input
-                type="checkbox"
-                data-testid="dash-ai-grading"
-                className="size-4 shrink-0 accent-accent"
-                checked={aiEnabled === true}
-                disabled={!settingsReady || busy}
-                onChange={(event) => {
-                  save({ aiGradingEnabled: event.target.checked });
-                }}
-              />
-              <span className="text-sm text-ink">AI 辅助评分</span>
-              <span className="ml-auto text-xs text-muted">
-                {aiEnabled === null ? "（读取中…）" : aiEnabled ? "（已开启）" : "（默认关闭）"}
-              </span>
-            </label>
+            <SettingsToggle
+              testId="dash-ai-grading"
+              label="AI 辅助评分"
+              value={aiEnabled}
+              disabled={!settingsReady || busy}
+              onChange={value => save({ aiGradingEnabled: value })}
+            />
           </div>
         </>
       ) : null}

@@ -98,3 +98,32 @@ export function useFormSettings(formId: string, api: TeacherApi) {
     setClosesAtDraft, busy, message, setMessage, settingsReady, save, handleSaveClosesAt, handleClearClosesAt,
   };
 }
+
+export function SettingsToggle({
+  testId, label, value, disabled, onChange, onLabel = "（已开启）", offLabel = "（默认关闭）",
+}: {
+  readonly testId: string;
+  readonly label: string;
+  readonly value: boolean | null;
+  readonly disabled: boolean;
+  readonly onChange: (value: boolean) => void;
+  readonly onLabel?: string;
+  readonly offLabel?: string;
+}): JSX.Element {
+  return (
+    <label className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-sm border border-line p-2 transition-colors hover:bg-bg">
+      <input
+        type="checkbox"
+        data-testid={testId}
+        className="size-4 shrink-0 accent-accent"
+        checked={value === true}
+        disabled={disabled}
+        onChange={event => onChange(event.target.checked)}
+      />
+      <span className="text-sm text-ink">{label}</span>
+      <span className="ml-auto text-xs text-muted">
+        {value === null ? "（读取中…）" : value ? onLabel : offLabel}
+      </span>
+    </label>
+  );
+}
