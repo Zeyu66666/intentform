@@ -28,13 +28,8 @@ import {
 import { isVersionConflict } from "../api/failures";
 import type { ApiFailure } from "../api/http";
 import { FORM_KIND_LABELS } from "../dashboard/model";
-import {
-  answerSignatureOfItem,
-  isRewriteSnapshotEqual,
-  rewriteSnapshotOfItem,
-  type RewriteItemSnapshot,
-} from "../edit/answer-input";
-import { figureContentSignatureOf, type PreviewFigureEntry } from "../figure/auto-preview";
+import { rewriteSnapshotOfItem } from "../edit/answer-input";
+import type { PreviewFigureEntry } from "../figure/auto-preview";
 import type { ReadyFigureCandidate } from "../figure/figure-state";
 import type { RasterizeFigureInput } from "../figure/rasterize";
 import { Link } from "../Link";
@@ -52,6 +47,11 @@ import {
   isSameDraftItemContent,
 } from "./draft-snapshots";
 import { pendingPreviewFigures, persistPreviewFigures, syncLateReadyPreviewFigures } from "./draft-figures";
+import {
+  type SyncLateExplanationsResult,
+  type ExplanationTarget,
+  matchesSavedExplanation,
+} from "./draft-explanations";
 
 type DraftOutcome = ReturnType<typeof buildPublishDraft>;
 
@@ -231,17 +231,6 @@ export async function saveDraftWithFigures(options: {
   };
 }
 
-export interface SyncLateExplanationsResult {
-  readonly attempted: boolean;
-  readonly saved: CreateFormResponse;
-  readonly syncedExplanations: Readonly<Record<string, string>>;
-  readonly resolvedItemIds: readonly string[];
-  readonly failedItemIds: readonly string[];
-  readonly notice: string | null;
-  readonly failed: boolean;
-  readonly versionConflict: boolean;
-}
-
 /**
  * 解析重写超过等待超时才返回时的自动补写（#3）：
  * 使用最新 `saved.version.id` 乐观锁执行 `patchForm(setExplanation)`，遇到 `409 version_conflict`
@@ -271,26 +260,20 @@ export async function syncLateUpdatedExplanations(options: {
     api,
   } = options;
   const alive = options.isAlive ?? (() => true);
-  if (pendingItemIds.length === 0 || api.patchForm === undefined) {
-    return {
-      attempted: false,
-      saved,
-      syncedExplanations,
-      resolvedItemIds: [],
-      failedItemIds: [],
-      notice: null,
-      failed: false,
-      versionConflict: false,
-    };
-  }
+  const idle = (current = saved): SyncLateExplanationsResult => ({
+    attempted: false,
+    saved: current,
+    syncedExplanations,
+    resolvedItemIds: [],
+    failedItemIds: [],
+    notice: null,
+    failed: false,
+    versionConflict: false,
+  });
+  if (pendingItemIds.length === 0 || api.patchForm === undefined) return idle();
 
   const fieldById = new Map(fields.map((f) => [f.id, f]));
-  const targets: {
-    readonly itemId: string;
-    readonly field: FormItem;
-    readonly explanation: string;
-    readonly baseline: RewriteItemSnapshot | undefined;
-  }[] = [];
+  const targets: ExplanationTarget[] = [];
   const invalidatedLocalIds: string[] = [];
 
   for (const itemId of pendingItemIds) {
@@ -335,68 +318,34 @@ export async function syncLateUpdatedExplanations(options: {
   const skippedRemoteIds: string[] = [];
 
   if (options.refreshBeforeSync === true) {
-    if (api.getForm === undefined) {
-      return {
-        attempted: true,
-        saved,
-        syncedExplanations,
-        resolvedItemIds: invalidatedLocalIds,
-        failedItemIds: targets.map((t) => t.itemId),
-        notice: "无法读取最新草稿，请到编辑页核对最新解析",
-        failed: true,
-        versionConflict: true,
-      };
-    }
+    const refreshFailed = (notice: string): SyncLateExplanationsResult => ({
+      attempted: true,
+      saved,
+      syncedExplanations,
+      resolvedItemIds: invalidatedLocalIds,
+      failedItemIds: targets.map(t => t.itemId),
+      notice,
+      failed: true,
+      versionConflict: true,
+    });
+    if (api.getForm === undefined) return refreshFailed("无法读取最新草稿，请到编辑页核对最新解析");
     const detail = await api.getForm(saved.form.id);
-    if (!alive()) {
-      return {
-        attempted: false,
-        saved,
-        syncedExplanations,
-        resolvedItemIds: [],
-        failedItemIds: [],
-        notice: null,
-        failed: false,
-        versionConflict: false,
-      };
-    }
-    if (!detail.ok) {
-      return {
-        attempted: true,
-        saved,
-        syncedExplanations,
-        resolvedItemIds: invalidatedLocalIds,
-        failedItemIds: targets.map((t) => t.itemId),
-        notice: "未能打开最新草稿，请稍后重试或去编辑页核对解析",
-        failed: true,
-        versionConflict: true,
-      };
-    }
+    if (!alive()) return idle();
+    if (!detail.ok) return refreshFailed("未能打开最新草稿，请稍后重试或去编辑页核对解析");
     effectiveSaved = {
       ok: true,
       form: detail.data.form,
       version: detail.data.version,
     };
     const remoteById = new Map(detail.data.schema.items.map((f) => [f.id, f]));
-    const nextTargets: typeof targets = [];
+    const nextTargets: ExplanationTarget[] = [];
     for (const target of targets) {
       const remoteField = remoteById.get(target.itemId);
       if (remoteField === undefined) {
         skippedRemoteIds.push(target.itemId);
         continue;
       }
-      const expectedPersistedExp =
-        target.baseline?.explanation ?? (syncedExplanations[target.itemId] ?? "");
-      const remoteExp = itemExplanationOf(remoteField);
-      // 刷新版本后必须同时核对题干、选项、答案及持久化解析与建稿原快照完全一致，
-      // 只要另一窗口的教师已改写该题解析（即使题干与答案相同），也必须保留远端内容并跳过 AI 覆盖。
-      const remoteStillMatchesOriginal =
-        target.baseline !== undefined
-          ? isRewriteSnapshotEqual(target.baseline, rewriteSnapshotOfItem(remoteField))
-          : remoteExp === expectedPersistedExp &&
-            answerSignatureOfItem(remoteField) === answerSignatureOfItem(target.field) &&
-            figureContentSignatureOf(remoteField) === figureContentSignatureOf(target.field);
-      if (!remoteStillMatchesOriginal) {
+      if (!matchesSavedExplanation(target, remoteField, syncedExplanations)) {
         skippedRemoteIds.push(target.itemId);
         continue;
       }
@@ -427,18 +376,7 @@ export async function syncLateUpdatedExplanations(options: {
     baseVersionId: effectiveSaved.version.id,
     ops,
   });
-  if (!alive()) {
-    return {
-      attempted: false,
-      saved: effectiveSaved,
-      syncedExplanations,
-      resolvedItemIds: [],
-      failedItemIds: [],
-      notice: null,
-      failed: false,
-      versionConflict: false,
-    };
-  }
+  if (!alive()) return idle(effectiveSaved);
   if (!patched.ok) {
     const conflict = isVersionConflict(patched.failure);
     return {
@@ -1076,3 +1014,5 @@ export type { PersistPreviewFiguresResult, SyncLateFiguresResult } from "./draft
 export { persistPreviewFigures } from "./draft-figures";
 
 export { syncLateReadyPreviewFigures } from "./draft-figures";
+
+export type { SyncLateExplanationsResult } from "./draft-explanations";
