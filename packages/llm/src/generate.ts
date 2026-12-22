@@ -436,8 +436,10 @@ export async function* generateForm(
     : basePlan;
   const parallelPlan = budgeted && basePlan && optimized
     ? groupBudgetBatches(basePlan, optimized, deps.config) : optimized;
-  const callLimit=parallelPlan ? deps.config.generationCallLimit : undefined;
-  const outOfBudget=()=>callLimit!==undefined && usageCalls.length>=callLimit;
+  // 每次付费生成共享一个计数。发起请求前占位，上游不回 usage 也会消耗一次。
+  const paid = source.label === "live" || source.label === "record";
+  const callLimit = paid ? deps.config.generationCallLimit : undefined;
+  const outOfBudget = () => callLimit !== undefined && usageCalls.length >= callLimit;
   const parallelBatchFailures: { readonly batchIndex: number; readonly error: unknown }[] = [];
   let parallelAllEntries: readonly PlannedBatchItem[] = [];
   let parallelEntryBySlot = new Map<number, PlannedBatchItem>();
@@ -905,9 +907,9 @@ export async function* generateForm(
         try {
           options.signal?.throwIfAborted();
           const slotIndex=usageCalls.length;
-          if (source.label==="live") usageCalls.push(undefined);
+          if (paid) usageCalls.push(undefined);
           replacements = await repair({
-            ...(source.label==="live" ? {onUsage:(usage:TokenUsage)=>{ usageCalls[slotIndex]=usage; }} : {}),
+            ...(paid ? {onUsage:(usage:TokenUsage)=>{ usageCalls[slotIndex]=usage; }} : {}),
             requirement, round, lines: pending,
             ...(options.signal === undefined ? {} : { signal: options.signal }),
           });
@@ -991,6 +993,12 @@ export async function* generateForm(
 
     // 恢复原始槽位顺序：修复环补回的题必须回到失败前的原位，绝不追加到卷尾导致同考点题目互换规格。
     fields.sort((left, right) => left.index - right.index);
+
+    if (parallelPlan === null && failures.length > 0 && outOfBudget()) {
+      const kept = fields.filter(field => field.node.type !== "section").length;
+      throw new LlmError("llm_invalid_output",
+        `已达到本次出题请求上限，仍有 ${failures.length} 行未通过校验，已保留 ${kept} 道题。`);
+    }
 
     // B1 完整性门禁（P1-1）：并发拆批在公共修复环结束后，必须核对所有预分配槽位全部落位；
     // 仍有缺失槽位或批次失败时绝不发 done，而是明确报错并保留已流出的全部题目供一键补齐。
@@ -1207,7 +1215,7 @@ export async function* generateForm(
       stats: {fields:fields.length,errors:failures.length,repairs,ms:totalMs},
     };
   } catch (error) {
-    if (source.label==="live" && usageCalls.length && !options.signal?.aborted) yield usageEvent(clock()-startedAt);
+    if (paid && usageCalls.length && !options.signal?.aborted) yield usageEvent(clock()-startedAt);
     if (options.signal?.aborted === true && !(error instanceof LlmError)) {
       yield toErrorEventBody(new LlmError("llm_cancelled", "生成已被取消"));
       return;

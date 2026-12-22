@@ -21,7 +21,7 @@ describe("filterModelOptions", () => {
   });
 });
 
-describe("分批出题请求上限输入（P113）", () => {
+describe("单次生成的出题请求上限输入（P113）", () => {
   it("未设上限显示为空，已设显示十进制整数", () => {
     expect(formatGenerationCallLimit()).toBe("");
     expect(formatGenerationCallLimit(undefined)).toBe("");

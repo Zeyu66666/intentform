@@ -385,12 +385,13 @@ AI 辅助评分（A-23）是**教师侧**的另一个数据出口：只有教师
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `INITIAL_TEACHER_PASSWORD` | 空 | 仅生产空库首次启动需与 `ADMIN_EMAIL` 一起设置，使用后撤下 |
+| `LLM_GENERATION_CALL_LIMIT` | 不限 | `live`、`record` 下单次生成的出题请求上限为 1–100 次，整卷与分批均含自动补题、重试和结构修复。规划、审题、上游参数兼容重发、手动发起的另一次任务分别计费 |
 | `REQUIREMENT_MAX_CHARS` | `4000` | 需求文本上限（模板占位；实际上限由 `LIMITS.requirementMaxChars` 固定） |
 | `SUBMISSION_MAX_KB` | `64` | 单次提交体积上限（模板占位；实际上限由 `LIMITS.submissionMaxBytes` 固定） |
 | `FIELDS_MAX` | `100` | 单表字段数上限（模板占位；实际上限由 `LIMITS.fieldsMax` 固定） |
 | `EVAL_REPORT_DIR` | `./eval/reports` | 模板占位：当前 `pnpm eval` 按 `--out` 写报告，默认目录是 `eval/runs/`，该变量尚未被代码读取 |
 
-模板占位的完整清单：`LLM_REASONING_MODEL`、`DAILY_TOKEN_BUDGET`、`REQUIREMENT_MAX_CHARS`、`SUBMISSION_MAX_KB`、`FIELDS_MAX`、`EVAL_REPORT_DIR`——这六项当前都不会被服务端读取。上限类变量（需求 4000 字符 / 提交 64 KiB / 字段 100）的真实来源是 `packages/schema` 的 `LIMITS` 常量，改环境变量不生效；要改上限必须改常量并同步模板。每日 token 预算尚未实现强制（`usage_daily` 只有定义、没有调用方，不存在因预算超限返回 429 的代码路径）。
+服务端不读取 `LLM_REASONING_MODEL`、`DAILY_TOKEN_BUDGET`、`REQUIREMENT_MAX_CHARS`、`SUBMISSION_MAX_KB`、`FIELDS_MAX`、`EVAL_REPORT_DIR`。输入上限由 `packages/schema` 的 `LIMITS` 固定。系统未实施每日 token 或金额硬上限，部署时请在模型供应商处另设消费额度。
 
 ## 安全设计
 

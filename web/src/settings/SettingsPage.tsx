@@ -565,7 +565,7 @@ export function SettingsPage({
         </label>
 
         <label className="flex flex-col gap-1 text-sm text-ink">
-          分批出题请求上限
+          单次生成的出题请求上限
           <input
             data-testid="llm-generation-call-limit"
             className={INPUT}
@@ -580,7 +580,7 @@ export function SettingsPage({
             }}
           />
           <span className="text-xs text-muted">
-            每卷 1–100 次，含补题和结构修复。留空不限。规划、审题及上游参数兼容重发另计。
+            1–100 次，留空不限。整卷和分批都计入自动补题与结构修复。规划、审题、参数兼容重发和手动再发起的任务另计。
           </span>
         </label>
 

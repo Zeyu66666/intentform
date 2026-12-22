@@ -42,7 +42,7 @@ export interface LlmSettingsInput {
   readonly reasoningEffort?: LlmReasoningEffort;
   /** 出题成本档位；省略 = 保持当前值（首次默认 standard）。 */
   readonly costMode?: LlmCostMode;
-  /** 分批出题请求上限（含补题，不含规划、审题）；省略 = 保持当前值，null = 取消上限（不限）。 */
+  /** 单次生成的出题请求上限（含自动补题和结构修复，不含规划、审题）；省略 = 保持当前值，null = 取消上限（不限）。 */
   readonly generationCallLimit?: number | null;
   /** 省略 = 保持原 Key；空串 = 清空。 */
   readonly apiKey?: string;
@@ -59,7 +59,7 @@ export interface LlmPublicSettings {
   readonly reasoningEffort: LlmReasoningEffort;
   /** 出题成本档位；可选以兼容旧调用方，缺省按 standard 处理。 */
   readonly costMode?: LlmCostMode;
-  /** 分批出题请求上限（含补题，不含规划、审题）；省略 = 不限。 */
+  /** 单次生成的出题请求上限（含自动补题和结构修复，不含规划、审题）；省略 = 不限。 */
   readonly generationCallLimit?: number;
   readonly hasApiKey: boolean;
   readonly searchBaseUrl: string;

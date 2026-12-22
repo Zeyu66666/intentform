@@ -94,7 +94,7 @@ export const LLM_COST_MODE_LABELS: Readonly<Record<LlmCostMode, string>> = {
   full: "完整",
 };
 
-/** 分批出题请求上限（含补题，不含规划、审题）的合法范围；未设表示不限。 */
+/** 单次生成的出题请求上限（含自动补题和结构修复，不含规划、审题）的合法范围；未设表示不限。 */
 export const LLM_GENERATION_CALL_LIMIT_MIN = 1;
 export const LLM_GENERATION_CALL_LIMIT_MAX = 100;
 
@@ -121,7 +121,7 @@ export const llmSettingsRequestSchema = z.object({
   /** 出题成本档位；省略 = 保持当前值（首次默认 standard）。 */
   costMode: z.enum(LLM_COST_MODES).optional(),
   /**
-   * 分批出题请求上限（含补题，不含规划、审题）。
+   * 单次生成的出题请求上限（含自动补题和结构修复，不含规划、审题）。
    * 省略 = 保持当前值；null = 取消上限（不限）；设置时必须为 1..100 的整数。
    */
   generationCallLimit: z
@@ -156,7 +156,7 @@ export interface LlmSettingsResponse {
   readonly reasoningEffort: LlmReasoningEffort;
   /** 出题成本档位；旧服务端可能省略，缺省按 standard 处理。 */
   readonly costMode?: LlmCostMode;
-  /** 分批出题请求上限（含补题，不含规划、审题）；省略 = 不限。 */
+  /** 单次生成的出题请求上限（含自动补题和结构修复，不含规划、审题）；省略 = 不限。 */
   readonly generationCallLimit?: number;
   /** 只回「有没有 Key」，绝不回 Key 本身。 */
   readonly hasApiKey: boolean;

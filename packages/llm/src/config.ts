@@ -155,7 +155,7 @@ export interface LlmRuntimeConfig {
   readonly reasoningEffort: LlmReasoningEffort;
   /** 出题成本档位；可选以兼容旧配置对象，缺省按 standard 处理。 */
   readonly costMode?: LlmCostMode;
-  /** 分批出题请求上限（含补题，不含规划、审题）；未设 = 不限。 */
+  /** 单次生成的出题请求上限（含自动补题和结构修复，不含规划、审题）；未设 = 不限。 */
   readonly generationCallLimit?: number;
   readonly seed: number | null;
   readonly promptVersion: string;

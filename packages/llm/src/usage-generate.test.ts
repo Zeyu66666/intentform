@@ -276,6 +276,57 @@ describe("generateForm · usage 并行与重试", () => {
     expect("cachedTokens" in usage).toBe(false);
   });
 });
+describe("单流出题的首轮和结构修复共用上限", () => {
+  async function run(label: DeltaSource["label"], limit: number, report = true) {
+    const broken = { id: "q02", type: "fill", title: "计算 2+2", bloom: "apply", knowledgePoint: "kp_usage" };
+    const calls: number[] = [];
+    const source: DeltaSource = {
+      label,
+      async *stream() {
+        calls.push(0);
+        yield { kind: "content", delta: singleLine(1) + "\n" + JSON.stringify(broken) + "\n", tMs: 1 };
+        if (report) yield { kind: "usage", usage: { promptTokens: 20, completionTokens: 30 }, tMs: 2 };
+      },
+    };
+    const events = await collectBodies({
+      config: { ...LIVE_CONFIG, mode: label, generationCallLimit: limit }, source,
+      repair: async req => {
+        calls.push(req.round);
+        if (report) req.onUsage?.({ promptTokens: 4, completionTokens: 5 });
+        return [JSON.stringify({ ...broken, score: 5, ...(req.round === 2 ? { answer: ["4"] } : {}) })];
+      },
+    }, { requirement: "数学测验", kind: "quiz" });
+    return { events, calls };
+  }
+
+  for (const mode of ["live", "record"] as const) {
+    it.each([1, 2])(`${mode} 上限 %i 次时保留题目、报告用量且不把残卷标为成功`, async limit => {
+      const { events, calls } = await run(mode, limit);
+      expect(calls).toEqual([0, 1].slice(0, limit));
+      expect(events.filter(e => e.type === "field")).toMatchObject([{ node: { id: "q01" } }]);
+      expect(findUsage(events)).toMatchObject({ calls: limit, reportedCalls: limit });
+      expect(events.at(-1)).toMatchObject({ type: "error", code: "llm_invalid_output", message: expect.stringContaining("上限") });
+      expect(events.some(e => e.type === "done")).toBe(false);
+    });
+    it(`${mode} 无用量回执也计入请求上限`, async () => {
+      const { events, calls } = await run(mode, 2, false);
+      expect(calls).toEqual([0, 1]);
+      expect(findUsage(events)).toMatchObject({ calls: 2, reportedCalls: 0, estimated: true });
+    });
+    it(`${mode} 恰好用完 3 次修完两处错误仍成功`, async () => {
+      const { events, calls } = await run(mode, 3);
+      expect(calls).toEqual([0, 1, 2]);
+      expect(findUsage(events)).toMatchObject({ calls: 3, promptTokens: 28, completionTokens: 40 });
+      expect(events.at(-1)).toMatchObject({ type: "done", stats: { fields: 2, errors: 0 } });
+    });
+  }
+  it.each(["mock", "replay"] as const)("%s 不受付费上限影响", async mode => {
+    const { events, calls } = await run(mode, 1);
+    expect(calls).toEqual([0, 1, 2]);
+    expect(events.at(-1)?.type).toBe("done");
+  });
+});
+
 describe("分批预算在发出请求前生效",()=>{
   async function simulate(limit:number,broken:boolean){
     const inputs:StreamInput[]=[];
