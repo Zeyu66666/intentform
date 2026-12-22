@@ -23,6 +23,7 @@ import {
 import { customFigureSpecSchema } from "./figure-custom.ts";
 import { refractionAngle } from "./figure-validate-physics.ts";
 import { validateCustomFigureSpec } from "./figure-validate-custom.ts";
+import { validateParticleContainer } from "./figure-validate-chemistry.ts";
 
 /* ----------------------------------- 图例条目与图内标注 ----------------------------------- */
 
@@ -642,40 +643,6 @@ export type C05FigureSpec = z.infer<typeof c05FigureSpecSchema>;
 export type C06FigureSpec = z.infer<typeof c06FigureSpecSchema>;
 export type C07FigureSpec = z.infer<typeof c07FigureSpecSchema>;
 export type FigureSpec = z.infer<typeof figureSpecSchema>;
-
-/** 校验 C07 单个容器中的粒子物种（去重 + 单箱总数上限 24）。 */
-function validateParticleContainer(
-  items: readonly ParticleSpecies[],
-  fieldName: "species" | "afterSpecies",
-  errors: FigureValidationError[],
-): void {
-  const seenSymbols = new Set<string>();
-  let totalCount = 0;
-
-  for (let index = 0; index < items.length; index += 1) {
-    const item = items[index];
-    if (item === undefined) continue;
-
-    totalCount += item.count;
-    if (repeatedFigureLabel(seenSymbols, item.symbol)) {
-      errors.push({
-        code: "E_FIG_PARTICLE_DUPLICATE",
-        path: `${fieldName}[${String(index)}].symbol`,
-        message: `容器 ${fieldName} 中粒子符号 "${item.symbol}" 重复`,
-        repair: "将相同粒子的数量合并到同一条目，确保同一容器内粒子 symbol 唯一",
-      });
-    }
-  }
-
-  if (totalCount > 24) {
-    errors.push({
-      code: "E_FIG_PARTICLE_COUNT",
-      path: fieldName,
-      message: `容器 ${fieldName} 内粒子总数 ${String(totalCount)} 超过单箱上限 24`,
-      repair: "按比例缩减各粒子 count，使单个容器内粒子总数不超过 24",
-    });
-  }
-}
 
 /**
  * 校验配图模板参数的学科自洽性（纯函数）。
