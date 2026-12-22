@@ -69,6 +69,9 @@ COMPOSE_DISABLE_ENV_FILE=true docker compose up -d
 
 ## 数据与备份
 
+前端生产构建默认不生成源码映射。本地调试可执行 `pnpm --filter @intentform/web build --sourcemap`。
+完成调试后执行 `pnpm build:web`，用默认构建重新生成交付目录。
+
 唯一需要持久化的是 `intentform-data` volume 里的 SQLite 库：
 
 ```bash

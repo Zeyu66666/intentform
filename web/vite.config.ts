@@ -55,7 +55,8 @@ export default defineConfig({
   },
   build: {
     outDir: "dist",
-    sourcemap: true,
+    // 生产包不附源码映射。排查问题时可用构建命令的 --sourcemap 开关。
+    sourcemap: false,
     target: "es2022",
     // Keep tiny KaTeX woff2 fonts as external static files rather than data: URIs
     // so production pages strictly satisfy `font-src 'self'` CSP with 0 violations.
