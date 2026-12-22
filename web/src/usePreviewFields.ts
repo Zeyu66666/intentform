@@ -1,7 +1,11 @@
 import { useMemo } from "react";
 import type { FormBlueprint, FormItem } from "@intentform/schema";
-import { answerSignatureOfItem } from "./edit/answer-input";
-import { findItemSpecById, hasUnresolvedPositionGapFromErrors } from "./figure/auto-preview";
+import { answerSignatureOfItem, isRewriteSnapshotEqual, rewriteSnapshotOfItem } from "./edit/answer-input";
+import {
+  findItemSpecById,
+  hasUnresolvedPositionGapFromErrors,
+  figureContentSignatureOf,
+} from "./figure/auto-preview";
 import {
   analyzeMissingBlueprint,
   filterResolvedFieldErrors,
@@ -9,7 +13,7 @@ import {
 } from "./panels/item-recovery";
 import { extractDisputes } from "./panels/verify-dispute";
 import { selectPreviewFields, type GenerateState, selectUnresolvedErrors } from "./stream/generate-machine";
-import type { GenerationWorkspace } from "./useGenerationWorkspace";
+import type { GenerationWorkspace, useItemInvalidation } from "./useGenerationWorkspace";
 
 export function usePreviewFields(
   workspace: GenerationWorkspace,
@@ -94,5 +98,45 @@ export function usePreviewFields(
   return {
     editedFields, fieldNodes, errors, hasUnresolvedPositionGap, missingAnalysis, missingNumbers,
     recoveredComplete, itemSpecsById, effectiveExplanationBaselines, disputes,
+  };
+}
+
+export function useFieldChange(
+  workspace: GenerationWorkspace,
+  { invalidateExplanation, invalidateFigure }: ReturnType<typeof useItemInvalidation>,
+) {
+  const {
+    fieldEditsRef, updateFieldEdits, cancelInFlightRegenerate, markDisputeResolved, baseFieldNodesRef,
+    latestItemsRef, latestItemSpecsByIdRef, activeBlueprintRef, hasUnresolvedPositionGapRef,
+  } = workspace;
+
+  return (item: FormItem): void => {
+    cancelInFlightRegenerate(item.id);
+    const previous = latestItemsRef.current.get(item.id);
+    const previousSpec = latestItemSpecsByIdRef.current.get(item.id);
+    latestItemsRef.current.set(item.id, item);
+    const nextNodes = baseFieldNodesRef.current.map((node) =>
+      node.id === item.id ? item : (fieldEditsRef.current[node.id] ?? node),
+    );
+    const nextSpecsById = findItemSpecById(nextNodes, activeBlueprintRef.current, {
+      hasUnresolvedPositionGap: hasUnresolvedPositionGapRef.current,
+    });
+    latestItemSpecsByIdRef.current = nextSpecsById;
+    const nextSpec = nextSpecsById.get(item.id);
+    if (
+      previous === undefined ||
+      !isRewriteSnapshotEqual(rewriteSnapshotOfItem(previous), rewriteSnapshotOfItem(item))
+    ) {
+      invalidateExplanation(item.id);
+    }
+    if (
+      previous !== undefined &&
+      figureContentSignatureOf(previous, previousSpec) !==
+        figureContentSignatureOf(item, nextSpec)
+    ) {
+      invalidateFigure(item.id);
+    }
+    updateFieldEdits((current) => ({ ...current, [item.id]: item }));
+    markDisputeResolved(item.id);
   };
 }

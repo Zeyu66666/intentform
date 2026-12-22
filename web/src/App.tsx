@@ -30,8 +30,6 @@ import { createHttpClient } from "./api/http";
 import { readRuntimeMode } from "./api/runtime";
 import { createTeacherApi } from "./api/teacher";
 import { consumeRemedialHandoff, type PracticeSource } from "./dashboard/remediation";
-import { isRewriteSnapshotEqual, rewriteSnapshotOfItem } from "./edit/answer-input";
-import { figureContentSignatureOf, findItemSpecById } from "./figure/auto-preview";
 import { BlueprintCard } from "./panels/BlueprintCard";
 import { resolveRetryAction, transitionBlueprintKind, type GenerationRetryRecord } from "./panels/blueprint-edit";
 import { ClarifyForm } from "./panels/ClarifyForm";
@@ -54,7 +52,7 @@ import { useGenerationWorkspace, useItemInvalidation } from "./useGenerationWork
 import { useExplanationRewrite } from "./useExplanationRewrite";
 import { useAutomaticFigures, usePreviewFigures } from "./usePreviewFigures";
 import { useRegenerateItem, useBackfillMissing } from "./useItemRecovery";
-import { usePreviewFields } from "./usePreviewFields";
+import { usePreviewFields, useFieldChange } from "./usePreviewFields";
 
 /**
  * 澄清的四个状态（R-05）。
@@ -159,10 +157,8 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
 
   const workspace = useGenerationWorkspace();
   const {
-    saved, setSaved, fieldEditsRef, updateFieldEdits, backfillStatus, regeneratingById, explanationSync,
-    setExplanationBaselines, previewFigures, invalidateWorkspaceState, cancelInFlightRegenerate,
-    markDisputeResolved, aliveRef, baseFieldNodesRef, latestItemsRef, latestItemSpecsByIdRef,
-    activeBlueprintRef, hasUnresolvedPositionGapRef, abortPending,
+    saved, setSaved, backfillStatus, regeneratingById, explanationSync, setExplanationBaselines,
+    previewFigures, invalidateWorkspaceState, markDisputeResolved, aliveRef, abortPending,
   } = workspace;
 
   /** 生成蓝图里的知识点，供预览里的「教学标注」下拉使用。 */
@@ -415,6 +411,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
     usePreviewFigures(workspace, api);
 
   const { invalidateExplanation, invalidateFigure } = useItemInvalidation(workspace);
+  const handleFieldChange = useFieldChange(workspace, { invalidateExplanation, invalidateFigure });
   const recovery = { api, kind, mode, lastGenerationRef, requirement };
   const handleRegenerateItem = useRegenerateItem(workspace, recovery, { invalidateExplanation, invalidateFigure });
 
@@ -754,35 +751,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
             previewFigures={previewFigures}
             onRegenerateFigure={handleRegenerateFigure}
             onRemoveFigure={handleRemoveFigure}
-            onFieldChange={(item) => {
-              cancelInFlightRegenerate(item.id);
-              const previous = latestItemsRef.current.get(item.id);
-              const previousSpec = latestItemSpecsByIdRef.current.get(item.id);
-              latestItemsRef.current.set(item.id, item);
-              const nextNodes = baseFieldNodesRef.current.map((node) =>
-                node.id === item.id ? item : (fieldEditsRef.current[node.id] ?? node),
-              );
-              const nextSpecsById = findItemSpecById(nextNodes, activeBlueprintRef.current, {
-                hasUnresolvedPositionGap: hasUnresolvedPositionGapRef.current,
-              });
-              latestItemSpecsByIdRef.current = nextSpecsById;
-              const nextSpec = nextSpecsById.get(item.id);
-              if (
-                previous === undefined ||
-                !isRewriteSnapshotEqual(rewriteSnapshotOfItem(previous), rewriteSnapshotOfItem(item))
-              ) {
-                invalidateExplanation(item.id);
-              }
-              if (
-                previous !== undefined &&
-                figureContentSignatureOf(previous, previousSpec) !==
-                  figureContentSignatureOf(item, nextSpec)
-              ) {
-                invalidateFigure(item.id);
-              }
-              updateFieldEdits((current) => ({ ...current, [item.id]: item }));
-              markDisputeResolved(item.id);
-            }}
+            onFieldChange={handleFieldChange}
             mode={previewMode}
             status={state.status}
             onModeChange={setPreviewMode}
