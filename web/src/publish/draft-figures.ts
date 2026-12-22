@@ -57,12 +57,12 @@ export function pendingPreviewFigures(
   });
 }
 
-export interface UploadedPreview extends UploadedFigureAsset {
+interface UploadedPreview extends UploadedFigureAsset {
   readonly itemId: string;
   readonly candidate: ReadyFigureCandidate;
 }
 
-export async function attachUploadedFigures({
+async function attachUploadedFigures({
   api, created, uploaded, failedCount, alive, patchForm,
 }: {
   readonly api: SaveDraftApi;
@@ -145,7 +145,7 @@ export async function attachUploadedFigures({
 }
 
 
-export const unchanged = (created: CreateFormResponse, failedCount = 0, patchedOk = true): PersistPreviewFiguresResult => ({
+const unchanged = (created: CreateFormResponse, failedCount = 0, patchedOk = true): PersistPreviewFiguresResult => ({
   saved: created,
   notice: null,
   syncedCandidates: {},
@@ -239,4 +239,137 @@ export async function persistPreviewFigures(options: {
   return attachUploadedFigures({
     api, created, uploaded, failedCount, alive, patchForm: api.patchForm,
   });
+}
+
+/**
+ * 超时后或晚到就绪的自动配图补写：
+ * - 严格按题干/选项内容签名核对，不匹配当前题干的旧候选直接跳过；
+ * - 支持 `refreshBeforeSync: true`（在 `409 version_conflict` 后先 `getForm` 刷新到最新版本、核对目标题目未变，再复用已上传资产关联 `setImage`）。
+ */
+export async function syncLateReadyPreviewFigures(options: {
+  readonly saved: CreateFormResponse;
+  readonly fields: readonly FormItem[];
+  readonly previewFigures: Readonly<Record<string, PreviewFigureEntry>> | undefined;
+  readonly blueprint?: FormBlueprint | null | undefined;
+  readonly hasUnresolvedPositionGap?: boolean | undefined;
+  readonly syncedCandidates: Readonly<Record<string, ReadyFigureCandidate>>;
+  readonly skipCandidates?: ReadonlyMap<string, ReadyFigureCandidate>;
+  readonly uploadedAssets?: Map<ReadyFigureCandidate, UploadedFigureAsset>;
+  readonly refreshBeforeSync?: boolean;
+  readonly api: SaveDraftApi;
+  readonly rasterize?: (input: RasterizeFigureInput) => Promise<File>;
+  readonly isAlive?: () => boolean;
+}): Promise<SyncLateFiguresResult> {
+  const { saved, fields, previewFigures, syncedCandidates, api } = options;
+  const idle = (): SyncLateFiguresResult => ({
+    attempted: false,
+    saved,
+    syncedCandidates,
+    notice: null,
+    failed: false,
+    versionConflict: false,
+    failedItemIds: [],
+  });
+  if (previewFigures === undefined) return idle();
+
+  const alive = options.isAlive ?? (() => true);
+  const pending = pendingPreviewFigures(previewFigures, options);
+  const unsynced = Object.fromEntries(pending.map(({ itemId, entry }) => [itemId, entry]));
+  const targetIds = pending.map(({ itemId }) => itemId);
+  if (targetIds.length === 0) return idle();
+
+  let effectiveSaved = saved;
+  let effectiveFields = fields;
+  let verifiedUnsynced: Record<string, PreviewFigureEntry> = unsynced;
+  let verifiedTargetIds: string[] = targetIds;
+  let skippedRemoteMismatch = 0;
+
+  if (options.refreshBeforeSync === true) {
+    if (api.getForm === undefined) {
+      return {
+        attempted: true,
+        saved,
+        syncedCandidates,
+        notice: "无法读取最新草稿，请到编辑页核对后补图",
+        failed: true,
+        versionConflict: true,
+        failedItemIds: targetIds,
+      };
+    }
+    const detail = await api.getForm(saved.form.id);
+    if (!alive()) return idle();
+    if (!detail.ok) {
+      return {
+        attempted: true,
+        saved,
+        syncedCandidates,
+        notice: "未能打开最新草稿，请稍后重试或去编辑页检查",
+        failed: true,
+        versionConflict: true,
+        failedItemIds: targetIds,
+      };
+    }
+    effectiveSaved = {
+      ok: true,
+      form: detail.data.form,
+      version: detail.data.version,
+    };
+    effectiveFields = detail.data.schema.items;
+    const valid = pendingPreviewFigures(unsynced, { fields: effectiveFields, blueprint: options.blueprint });
+    verifiedUnsynced = Object.fromEntries(valid.map(({ itemId, entry }) => [itemId, entry]));
+    verifiedTargetIds = valid.map(({ itemId }) => itemId);
+    skippedRemoteMismatch = targetIds.length - valid.length;
+
+    if (verifiedTargetIds.length === 0) {
+      return {
+        attempted: true,
+        saved: effectiveSaved,
+        syncedCandidates,
+        notice: `已打开第 ${String(effectiveSaved.version.n)} 版草稿。另有 ${String(skippedRemoteMismatch)} 道题已修改或删除，未添加原配图`,
+        failed: false,
+        versionConflict: false,
+        failedItemIds: [],
+      };
+    }
+  }
+
+  const persisted = await persistPreviewFigures({
+    created: effectiveSaved,
+    fields: effectiveFields,
+    previewFigures: verifiedUnsynced,
+    blueprint: options.blueprint,
+    hasUnresolvedPositionGap:
+      options.refreshBeforeSync === true ? undefined : options.hasUnresolvedPositionGap,
+    api,
+    ...(options.uploadedAssets === undefined ? {} : { uploadedAssets: options.uploadedAssets }),
+    ...(options.rasterize === undefined ? {} : { rasterize: options.rasterize }),
+    isAlive: alive,
+  });
+
+  const mergedSynced: Record<string, ReadyFigureCandidate> = {
+    ...syncedCandidates,
+    ...persisted.syncedCandidates,
+  };
+  const failedItemIds = verifiedTargetIds.filter((id) => persisted.syncedCandidates[id] === undefined);
+
+  const stillLoadingCount = Object.values(previewFigures).filter(
+    (entry) => entry.status === "loading",
+  ).length;
+  let notice = persisted.notice;
+  if (skippedRemoteMismatch > 0 && notice !== null) {
+    notice = `${notice}；另有 ${String(skippedRemoteMismatch)} 道题已修改或删除，未添加原配图`;
+  }
+  if (stillLoadingCount > 0 && notice !== null) {
+    notice = `${notice}；另有 ${String(stillLoadingCount)} 张配图正在生成，完成后会自动保存到草稿`;
+  }
+
+  return {
+    attempted: true,
+    saved: persisted.saved,
+    syncedCandidates: mergedSynced,
+    notice,
+    failed: !persisted.patchedOk || persisted.failedCount > 0,
+    versionConflict: persisted.versionConflict,
+    failedItemIds,
+  };
 }
