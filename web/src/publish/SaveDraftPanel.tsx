@@ -16,7 +16,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  FIGURE_ENGINE_VERSION,
   LIMITS,
   type CreateFormRequest,
   type CreateFormResponse,
@@ -57,6 +56,9 @@ import {
   type PersistPreviewFiguresResult,
   type SyncLateFiguresResult,
   pendingPreviewFigures,
+  type UploadedPreview,
+  attachUploadedFigures,
+  unchanged,
 } from "./draft-figures";
 
 type DraftOutcome = ReturnType<typeof buildPublishDraft>;
@@ -81,41 +83,25 @@ export async function persistPreviewFigures(options: {
   readonly isAlive?: () => boolean;
 }): Promise<PersistPreviewFiguresResult> {
   const { created, previewFigures, api } = options;
-  const unchanged = (failedCount = 0, patchedOk = true): PersistPreviewFiguresResult => ({
-    saved: created,
-    notice: null,
-    syncedCandidates: {},
-    uploadedCount: 0,
-    failedCount,
-    patchedOk,
-    versionConflict: false,
-  });
   if (
     previewFigures === undefined ||
     api.uploadAsset === undefined ||
     api.patchForm === undefined
   ) {
-    return unchanged();
+    return unchanged(created);
   }
 
   const targets = pendingPreviewFigures(previewFigures, options);
-  if (targets.length === 0) return unchanged();
+  if (targets.length === 0) return unchanged(created);
 
   const rasterizeFn = options.rasterize ?? rasterizeFigureToPng;
   const alive = options.isAlive ?? (() => true);
   const formId = created.form.id;
-  const baseVersionId = created.version.id;
-
-  const uploaded: {
-    readonly itemId: string;
-    readonly assetId: string;
-    readonly alt: string;
-    readonly candidate: ReadyFigureCandidate;
-  }[] = [];
+  const uploaded: UploadedPreview[] = [];
   let failedCount = 0;
 
   for (const { itemId, candidate } of targets) {
-    if (!alive()) return unchanged(failedCount, false);
+    if (!alive()) return unchanged(created, failedCount, false);
     const cachedAsset = options.uploadedAssets?.get(candidate);
     if (cachedAsset !== undefined) {
       uploaded.push({ itemId, assetId: cachedAsset.assetId, alt: cachedAsset.alt, candidate });
@@ -130,9 +116,9 @@ export async function persistPreviewFigures(options: {
         ...(candidate.annotations === undefined ? {} : { annotations: candidate.annotations }),
         filename: `figure-${candidate.templateId.toLowerCase()}.png`,
       });
-      if (!alive()) return unchanged(failedCount, false);
+      if (!alive()) return unchanged(created, failedCount, false);
       const upload = await api.uploadAsset(formId, pngFile);
-      if (!alive()) return unchanged(failedCount, false);
+      if (!alive()) return unchanged(created, failedCount, false);
       if (!upload.ok) {
         failedCount += 1;
         continue;
@@ -158,74 +144,9 @@ export async function persistPreviewFigures(options: {
     };
   }
 
-  const ops: PatchOp[] = uploaded.map((item) => ({
-    op: "setImage",
-    itemId: item.itemId,
-    image: {
-      assetId: item.assetId,
-      ...(item.alt === "" ? {} : { alt: item.alt }),
-    },
-  }));
-
-  const patched = await api.patchForm(formId, { baseVersionId, ops });
-  if (!alive()) return unchanged(failedCount, false);
-  if (!patched.ok) {
-    const conflict = isVersionConflict(patched.failure);
-    return {
-      saved: created,
-      notice: conflict
-        ? "草稿已在别处修改。点击「更新草稿并补充内容」后，只给未修改的题目补上配图。"
-        : "草稿已保存，但配图还没加到题目中。请重试或到编辑页补图。",
-      syncedCandidates: {},
-      uploadedCount: 0,
-      failedCount: failedCount + uploaded.length,
-      patchedOk: false,
-      versionConflict: conflict,
-    };
-  }
-
-  if (api.saveFigureRecipe !== undefined) {
-    const saveRecipe = api.saveFigureRecipe;
-    await Promise.allSettled(
-      uploaded.map((item) =>
-        saveRecipe(formId, item.itemId, {
-          assetId: item.assetId,
-          templateVersion: item.candidate.engineVersion ?? FIGURE_ENGINE_VERSION,
-          spec: item.candidate.spec,
-          alt: item.alt,
-          legend: [...item.candidate.legend],
-          ...(item.candidate.annotations === undefined
-            ? {}
-            : { annotations: [...item.candidate.annotations] }),
-        }),
-      ),
-    );
-  }
-
-  const syncedCandidates: Record<string, ReadyFigureCandidate> = {};
-  for (const item of uploaded) {
-    syncedCandidates[item.itemId] = item.candidate;
-  }
-
-  const finalSaved: CreateFormResponse = {
-    ok: true,
-    form: patched.data.form,
-    version: patched.data.version,
-  };
-  const notice =
-    failedCount > 0
-      ? `已保存 ${String(uploaded.length)} 张配图，另有 ${String(failedCount)} 张上传失败（可点击重试或在编辑页补图）`
-      : `已保存 ${String(uploaded.length)} 张配图`;
-
-  return {
-    saved: finalSaved,
-    notice,
-    syncedCandidates,
-    uploadedCount: uploaded.length,
-    failedCount,
-    patchedOk: true,
-    versionConflict: false,
-  };
+  return attachUploadedFigures({
+    api, created, uploaded, failedCount, alive, patchForm: api.patchForm,
+  });
 }
 
 export type SaveDraftPhase =
