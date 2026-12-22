@@ -11,16 +11,13 @@
  *   2. **400 原样显示服务端的 `message`**。那句话是 `E_ANSWER_MISSING@items[3]` 这种
  *      定位信息，前端改写一遍就等于把"哪道题错了"删掉（见 `publish-flow.ts`）。
  *
- * 组件只管"什么时候调谁"，纯决策全在 `build-draft.ts` / `publish-flow.ts` 里（那是被测的）。
+ * 面板负责交互和待同步任务的调度。建稿、图片上传和解析补写分别独立测试。
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-
 import {
   FIGURE_ENGINE_VERSION,
-  plotMismatch,
   LIMITS,
-  type BlueprintItemSpec,
   type CreateFormRequest,
   type CreateFormResponse,
   type FormBlueprint,
@@ -29,10 +26,8 @@ import {
   type Objective,
   type PatchOp,
 } from "@intentform/schema";
-
 import { isVersionConflict } from "../api/failures";
 import type { ApiFailure } from "../api/http";
-import type { TeacherApi } from "../api/teacher";
 import { FORM_KIND_LABELS } from "../dashboard/model";
 import {
   answerSignatureOfItem,
@@ -40,11 +35,7 @@ import {
   rewriteSnapshotOfItem,
   type RewriteItemSnapshot,
 } from "../edit/answer-input";
-import {
-  figureContentSignatureOf,
-  findItemSpecById,
-  type PreviewFigureEntry,
-} from "../figure/auto-preview";
+import { figureContentSignatureOf, findItemSpecById, type PreviewFigureEntry } from "../figure/auto-preview";
 import type { ReadyFigureCandidate } from "../figure/figure-state";
 import { rasterizeFigureToPng, type RasterizeFigureInput } from "../figure/rasterize";
 import { Link } from "../Link";
@@ -52,22 +43,18 @@ import type { ExplanationSyncStatus } from "../panels/PreviewPanel";
 import { DASHBOARD_PATH, LOGIN_PATH, routeToPath } from "../router";
 import type { PracticeSource } from "../dashboard/remediation";
 import { buildPublishDraft, studentTitle } from "./build-draft";
+import { describeDraftFailure, describePublishFailure, type PublishFailureView } from "./publish-flow";
+import {
+  type SaveDraftApi,
+  type UploadedFigureAsset,
+  itemExplanationOf,
+  type DraftExplanationSnapshots,
+  snapshotDraft,
+  isSameDraftItemContent,
+  isFigureEntryMatchingField,
+} from "./draft-snapshots";
 
 type DraftOutcome = ReturnType<typeof buildPublishDraft>;
-import {
-  describeDraftFailure,
-  describePublishFailure,
-  type PublishFailureView,
-} from "./publish-flow";
-
-export type SaveDraftApi = Pick<TeacherApi, "createForm"> &
-  Partial<Pick<TeacherApi, "uploadAsset" | "patchForm" | "saveFigureRecipe" | "getForm">>;
-
-/** 已上传至草稿的配图资产缓存，用于 `409 version_conflict` 刷新版本重试时复用，避免重复上传。 */
-export interface UploadedFigureAsset {
-  readonly assetId: string;
-  readonly alt: string;
-}
 
 export interface PersistPreviewFiguresResult {
   readonly saved: CreateFormResponse;
@@ -79,56 +66,6 @@ export interface PersistPreviewFiguresResult {
   readonly patchedOk: boolean;
   /** `patchForm` 是否因 `409 version_conflict` 失败，需要刷新草稿版本再核对关联。 */
   readonly versionConflict: boolean;
-}
-
-function itemExplanationOf(item: FormItem): string | undefined {
-  if (item.type === "section" || item.type === "scale") return undefined;
-  return item.explanation ?? "";
-}
-
-function snapshotExplanations(fields: readonly FormItem[]): Readonly<Record<string, string>> {
-  const result: Record<string, string> = {};
-  for (const field of fields) {
-    const exp = itemExplanationOf(field);
-    if (exp !== undefined) {
-      result[field.id] = exp;
-    }
-  }
-  return result;
-}
-
-export type DraftExplanationSnapshots = Readonly<Record<string, RewriteItemSnapshot>>;
-
-function snapshotDraftItems(fields: readonly FormItem[]): DraftExplanationSnapshots {
-  const result: Record<string, RewriteItemSnapshot> = {};
-  for (const field of fields) {
-    if (itemExplanationOf(field) !== undefined) {
-      result[field.id] = rewriteSnapshotOfItem(field);
-    }
-  }
-  return result;
-}
-
-function isSameDraftItemContent(
-  baseline: RewriteItemSnapshot,
-  current: RewriteItemSnapshot,
-): boolean {
-  return (
-    baseline.itemId === current.itemId &&
-    baseline.stem === current.stem &&
-    baseline.optionsSignature === current.optionsSignature &&
-    baseline.answerSignature === current.answerSignature
-  );
-}
-
-function isFigureEntryMatchingField(
-  entry: PreviewFigureEntry,
-  field: FormItem,
-  itemSpec?: BlueprintItemSpec,
-): boolean {
-  if (entry.status !== "ready" || plotMismatch(field.title,entry.candidate.spec)) return false;
-  if (entry.contentSignature === undefined) return true;
-  return entry.contentSignature === figureContentSignatureOf(field, itemSpec);
 }
 
 /**
@@ -450,8 +387,7 @@ export async function saveDraftWithFigures(options: {
     throw new Error("saveDraftWithFigures 需要提供 request 或 buildDraft");
   }
 
-  const syncedExplanations = snapshotExplanations(effectiveFields);
-  const syncedItemSnapshots = snapshotDraftItems(effectiveFields);
+  const { syncedExplanations, syncedItemSnapshots } = snapshotDraft(effectiveFields);
 
   const initialFigures = options.getLatestPreviewFigures();
   const hasLoadingInitially =
@@ -1577,3 +1513,5 @@ export function SaveDraftPanel({
     </div>
   );
 }
+
+export type { SaveDraftApi, UploadedFigureAsset, DraftExplanationSnapshots } from "./draft-snapshots";
