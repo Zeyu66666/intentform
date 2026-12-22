@@ -20,8 +20,6 @@ import {
   FIGURE_ALL_TEMPLATE_IDS,
   LIMITS,
   assertNever,
-  c06FigureSpecSchema,
-  c07FigureSpecSchema,
   customFigureSpecSchema,
   figureAnnotationSchema,
   figureLegendItemSchema,
@@ -31,8 +29,6 @@ import {
   protectFigureAnswer,
   piecewisePlot,
   validateFigureSpec,
-  type C06FigureSpec,
-  type C07FigureSpec,
   type CustomFigureSpec,
   type FigureAnnotation,
   type FigureAnyTemplateId,
@@ -88,7 +84,15 @@ import {
   buildMockP08,
   buildMockP09,
 } from "./figure-mock-physics.ts";
-import { buildMockC01, buildMockC02, buildMockC03, buildMockC04, buildMockC05 } from "./figure-mock-chemistry.ts";
+import {
+  buildMockC01,
+  buildMockC02,
+  buildMockC03,
+  buildMockC04,
+  buildMockC05,
+  buildMockC06,
+  buildMockC07,
+} from "./figure-mock-chemistry.ts";
 
 /** 修复环最大轮次（不含首次请求，总计最多 1 + 2 = 3 次上游调用）。 */
 export const MAX_FIGURE_REPAIR_ROUNDS = 2;
@@ -605,118 +609,6 @@ function isM05ConicText(raw: string): boolean {
   if (/x\s*\^\s*2\s*=\s*[+-]?\s*\d*(?:\.\d+)?\s*y(?![\s*^])/iu.test(normalized)) return true;
   if (/抛物线/u.test(raw) && /焦点|准线|通径|p\s*=/iu.test(raw) && !/二次函数/u.test(raw)) return true;
   return false;
-}
-
-function buildMockC06(text: string): ReadyFigurePlanResult {
-  type MoleculeKind = C06FigureSpec["molecule"];
-  let molecule: MoleculeKind = "ethanol";
-  let moleculeCn = "乙醇";
-  let formulaLabel = "CH3CH2OH";
-  let highlightGroup: string | undefined = "-OH";
-  let customCarbons: number | undefined;
-  let customFunctionalGroup: "none" | "oh" | "cho" | "cooh" | undefined;
-
-  if (/乙酸乙酯|\bCH3COOC2H5\b/u.test(text)) {
-    molecule = "ethyl_acetate";
-    moleculeCn = "乙酸乙酯";
-    formulaLabel = "CH3COOC2H5";
-    highlightGroup = "-COO-";
-  } else if (/乙酸|醋酸|\bCH3COOH\b/u.test(text)) {
-    molecule = "acetic_acid";
-    moleculeCn = "乙酸";
-    formulaLabel = "CH3COOH";
-    highlightGroup = "-COOH";
-  } else if (/乙醛|\bCH3CHO\b/u.test(text)) {
-    molecule = "acetaldehyde";
-    moleculeCn = "乙醛";
-    formulaLabel = "CH3CHO";
-    highlightGroup = "-CHO";
-  } else if (/乙醇|酒精|\bC2H5OH\b|\bCH3CH2OH\b/u.test(text)) {
-    molecule = "ethanol";
-    moleculeCn = "乙醇";
-    formulaLabel = "CH3CH2OH";
-    highlightGroup = "-OH";
-  } else if (/乙烯|\bC2H4\b/u.test(text)) {
-    molecule = "ethene";
-    moleculeCn = "乙烯";
-    formulaLabel = "C2H4";
-    highlightGroup = "C=C";
-  } else if (/乙炔|\bC2H2\b/u.test(text)) {
-    molecule = "ethyne";
-    moleculeCn = "乙炔";
-    formulaLabel = "C2H2";
-    highlightGroup = "C≡C";
-  } else if (/乙烷|\bC2H6\b/u.test(text)) {
-    molecule = "ethane";
-    moleculeCn = "乙烷";
-    formulaLabel = "C2H6";
-    highlightGroup = undefined;
-  } else if (/甲烷|\bCH4\b/u.test(text)) {
-    molecule = "methane";
-    moleculeCn = "甲烷";
-    formulaLabel = "CH4";
-    highlightGroup = undefined;
-  } else if (/苯环|苯分子|\bC6H6\b|苯/u.test(text)) {
-    molecule = "benzene";
-    moleculeCn = "苯";
-    formulaLabel = "C6H6";
-    highlightGroup = undefined;
-  } else if (/碳链|自定义|丙醇|丁醇/u.test(text)) {
-    molecule = "custom_chain";
-    moleculeCn = "直链有机物";
-    customCarbons = /丁/u.test(text) ? 4 : 3;
-    customFunctionalGroup = /酸/u.test(text) ? "cooh" : /醛/u.test(text) ? "cho" : "oh";
-    formulaLabel = customCarbons === 4 ? "C4H9OH" : "C3H7OH";
-    highlightGroup = customFunctionalGroup === "cooh" ? "-COOH" : customFunctionalGroup === "cho" ? "-CHO" : "-OH";
-  }
-
-  const spec: C06FigureSpec = c06FigureSpecSchema.parse({
-    templateId: "C06",
-    molecule,
-    showHydrogens: true,
-    formulaLabel,
-    ...(highlightGroup === undefined ? {} : { highlightGroup }),
-    ...(customCarbons === undefined ? {} : { customCarbons }),
-    ...(customFunctionalGroup === undefined ? {} : { customFunctionalGroup }),
-  });
-
-  return readyMockFigure(spec, `${moleculeCn}（${formulaLabel}）有机分子结构式示意图`);
-}
-
-function buildMockC07(text: string): ReadyFigurePlanResult {
-  const isReaction = /反应前后|反应前|反应后|中和反应|置换反应|复分解/u.test(text);
-  if (isReaction) {
-    const spec: C07FigureSpec = c07FigureSpecSchema.parse({
-      templateId: "C07",
-      mode: "reaction",
-      species: [
-        { symbol: "H", charge: "+", count: 3, style: "circle_filled" },
-        { symbol: "Cl", charge: "-", count: 3, style: "circle_open" },
-        { symbol: "Na", charge: "+", count: 3, style: "triangle" },
-        { symbol: "OH", charge: "-", count: 3, style: "square" },
-      ],
-      afterSpecies: [
-        { symbol: "Na", charge: "+", count: 3, style: "triangle" },
-        { symbol: "Cl", charge: "-", count: 3, style: "circle_open" },
-        { symbol: "H2O", count: 3, style: "circle_filled" },
-      ],
-      containerLabel: "HCl + NaOH",
-    });
-
-    return readyMockFigure(spec, "酸碱中和反应前后溶液中离子与水分子微观变化示意图");
-  }
-
-  const spec: C07FigureSpec = c07FigureSpecSchema.parse({
-    templateId: "C07",
-    mode: "solution",
-    species: [
-      { symbol: "Na", charge: "+", count: 4, style: "circle_filled" },
-      { symbol: "Cl", charge: "-", count: 4, style: "circle_open" },
-    ],
-    containerLabel: "NaCl(aq)",
-  });
-
-  return readyMockFigure(spec, "氯化钠水溶液中钠离子与氯离子微观分布示意图");
 }
 
 type CustomMockScenario =
