@@ -63,7 +63,7 @@ import { selectPreviewFields, selectUnresolvedErrors } from "./stream/generate-m
 import { createDemoStreamSource, DEMO_NOTICE } from "./stream/demo-source";
 import { createFetchStreamSource, selectStreamMode, type StreamSource } from "./stream/source";
 import { useGenerateStream } from "./stream/useGenerateStream";
-import { withoutEntry, useGenerationWorkspace } from "./useGenerationWorkspace";
+import { withoutEntry, useGenerationWorkspace, useItemInvalidation } from "./useGenerationWorkspace";
 import { useExplanationRewrite } from "./useExplanationRewrite";
 import { useAutomaticFigures, usePreviewFigures } from "./usePreviewFigures";
 
@@ -172,13 +172,11 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   const {
     saved, setSaved, fieldEdits, fieldEditsRef, updateFieldEdits, backfilledItems, setBackfilledItems,
     backfillStatus, setBackfillStatus, regeneratingById, setRegeneratingById, resolvedDisputeIds,
-    explanationSync, setExplanationSync, explanationBaselines, setExplanationBaselines, previewFigures,
-    updatePreviewFigures, getLatestFieldNodes, invalidateWorkspaceState, cancelInFlightRegenerate,
-    markDisputeResolved, aliveRef, generationEpochRef, rewriteTokenRef, pendingRewritePromisesRef,
-    baseFieldNodesRef, latestItemsRef, latestItemSpecsByIdRef, activeBlueprintRef,
-    hasUnresolvedPositionGapRef, singleFigureTokenRef, previewRequests, regenerateTokenRef,
-    regenerateAbortMapRef, backfillInFlightRef, backfillAbortRef, backfilledItemsRef, baseEntriesRef,
-    abortPending,
+    explanationSync, explanationBaselines, setExplanationBaselines, previewFigures, getLatestFieldNodes,
+    invalidateWorkspaceState, cancelInFlightRegenerate, markDisputeResolved, aliveRef,
+    generationEpochRef, baseFieldNodesRef, latestItemsRef, latestItemSpecsByIdRef, activeBlueprintRef,
+    hasUnresolvedPositionGapRef, regenerateTokenRef, regenerateAbortMapRef, backfillInFlightRef,
+    backfillAbortRef, backfilledItemsRef, baseEntriesRef, abortPending,
   } = workspace;
 
   /** 生成蓝图里的知识点，供预览里的「教学标注」下拉使用。 */
@@ -494,6 +492,7 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
   const { handleRegenerateFigure, handleRemoveFigure, waitForPendingPreviewFigures } =
     usePreviewFigures(workspace, api);
 
+  const { invalidateExplanation, invalidateFigure } = useItemInvalidation(workspace);
   const handleRegenerateItem = useCallback(
     (item: FormItem, instruction?: string): void => {
       if (item.type === "section" || mode === "fixture") return;
@@ -565,19 +564,12 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
             return;
           }
 
-          rewriteTokenRef.current.set(itemId, (rewriteTokenRef.current.get(itemId) ?? 0) + 1);
-          pendingRewritePromisesRef.current.delete(itemId);
-          setExplanationSync(current => withoutEntry(current, itemId));
+          invalidateExplanation(itemId);
           setExplanationBaselines((current) => ({
             ...current,
             [itemId]: answerSignatureOfItem(regenerated),
           }));
-          previewRequests.current.get(itemId)?.abort();
-          singleFigureTokenRef.current.set(
-            itemId,
-            (singleFigureTokenRef.current.get(itemId) ?? 0) + 1,
-          );
-          updatePreviewFigures(current => withoutEntry(current, itemId));
+          invalidateFigure(itemId);
 
           latestItemsRef.current.set(itemId, regenerated);
           updateFieldEdits((current) => ({ ...current, [itemId]: regenerated }));
@@ -598,7 +590,8 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
       mode,
       requirement,
       updateFieldEdits,
-      updatePreviewFigures,
+      invalidateExplanation,
+      invalidateFigure,
     ],
   );
 
@@ -1046,24 +1039,14 @@ export function App({ runtimeMode: propRuntimeMode }: AppProps = {}): JSX.Elemen
                 previous === undefined ||
                 !isRewriteSnapshotEqual(rewriteSnapshotOfItem(previous), rewriteSnapshotOfItem(item))
               ) {
-                rewriteTokenRef.current.set(
-                  item.id,
-                  (rewriteTokenRef.current.get(item.id) ?? 0) + 1,
-                );
-                pendingRewritePromisesRef.current.delete(item.id);
-                setExplanationSync(current => withoutEntry(current, item.id));
+                invalidateExplanation(item.id);
               }
               if (
                 previous !== undefined &&
                 figureContentSignatureOf(previous, previousSpec) !==
                   figureContentSignatureOf(item, nextSpec)
               ) {
-                previewRequests.current.get(item.id)?.abort();
-                singleFigureTokenRef.current.set(
-                  item.id,
-                  (singleFigureTokenRef.current.get(item.id) ?? 0) + 1,
-                );
-                updatePreviewFigures(current => withoutEntry(current, item.id));
+                invalidateFigure(item.id);
               }
               updateFieldEdits((current) => ({ ...current, [item.id]: item }));
               markDisputeResolved(item.id);

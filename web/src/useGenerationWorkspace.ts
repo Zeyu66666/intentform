@@ -13,7 +13,7 @@ import type { BackfillStatus, ExplanationSyncStatus, ItemRegenerateStatus } from
 type ItemRecord<T> = Readonly<Record<string, T>>;
 
 /** 使用同一份值触发渲染和同步读取。异步回写在下一次渲染前就能拿到最新编辑。 */
-export function useCurrentRecord<T>() {
+function useCurrentRecord<T>() {
   const [values, setValues] = useState<ItemRecord<T>>({});
   const ref = useRef(values);
   const update = useCallback((updater: ItemRecord<T> | ((current: ItemRecord<T>) => ItemRecord<T>)): void => {
@@ -43,7 +43,7 @@ export function waitForDraftTasks(tasks: readonly Promise<unknown>[], timeoutMs:
   });
 }
 
-export function useGenerationTasks() {
+function useGenerationTasks() {
   /** 组件存活标记、生成轮次与异步请求防串台序号。 */
   const aliveRef = useRef(true);
   const generationEpochRef = useRef(0);
@@ -62,7 +62,7 @@ export function useGenerationTasks() {
   const singleFigureTokenRef = useRef<Map<string, number>>(new Map());
   const previewRequests = useRef(new Map<string, AbortController>());
   const singleFigurePromisesRef = useRef<Set<Promise<unknown>>>(new Set());
-  /** P1-5 / P1-8：按题防串台序号、同步补齐在途锁与客户端取消控制器。 */
+  /** 按题防串台序号、同步补齐在途锁与客户端取消控制器。 */
   const regenerateTokenRef = useRef<Map<string, number>>(new Map());
   const regenerateAbortMapRef = useRef<Map<string, AbortController>>(new Map());
   const backfillInFlightRef = useRef(false);
@@ -97,12 +97,11 @@ export function useGenerationTasks() {
 }
 
 export function useGenerationWorkspace() {
-  // 保存结果留在当前工作区：`SaveDraftPanel` 只在 done 之后挂载，把结果只存在面板里，
-  // 下面任何一次重渲染（预览视角切换、时间线更新）都可能把刚拿到的编辑入口弄丢。
+  // 草稿入口跟随当前试卷，在预览模式切换和面板重新挂载时保留。
   const [saved, setSaved] = useState<CreateFormResponse | null>(null);
   /** 保存前就地改过的题：按字段 id 覆盖生成结果，保存时一起带走。 */
   const [fieldEdits, fieldEditsRef, updateFieldEdits] = useCurrentRecord<FormItem>();
-  /** A2：缺题补齐返回的额外题目，按蓝图分节与题号合入预览。 */
+  /** 缺题补齐返回的额外题目，按蓝图分节与题号合入预览。 */
   const [backfilledItems, setBackfilledItems] = useState<readonly RegeneratedItemEntry[]>([]);
   const [backfillStatus, setBackfillStatus] = useState<BackfillStatus>({ status: "idle" });
   const [regeneratingById, setRegeneratingById] = useState<
@@ -110,11 +109,11 @@ export function useGenerationWorkspace() {
   >({});
   /** 教师已处理（采纳 / 保留 / 手改）的争议题目 id。 */
   const [resolvedDisputeIds, setResolvedDisputeIds] = useState<ReadonlySet<string>>(() => new Set());
-  /** #3 采纳模型答案后的单题解析异步重写状态。 */
+  /** 采纳模型答案后的单题解析异步重写状态。 */
   const [explanationSync, setExplanationSync] = useState<Readonly<Record<string, ExplanationSyncStatus>>>({});
-  /** #3 持久化的每题「当前解析对应的答案签名基线」（收起编辑再展开不丢过期提示）。 */
+  /** 持久化的每题「当前解析对应的答案签名基线」（收起编辑再展开不丢过期提示）。 */
   const [explanationBaselines, setExplanationBaselines] = useState<Readonly<Record<string, string | null>>>({});
-  /** #5 生成完成后自动并行生成的预览配图状态。 */
+  /** 生成完成后自动并行生成的预览配图状态。 */
   const [previewFigures, previewFiguresRef, updatePreviewFigures] = useCurrentRecord<PreviewFigureEntry>();
   const tasks = useGenerationTasks();
   const {
@@ -127,7 +126,7 @@ export function useGenerationWorkspace() {
     [],
   );
 
-  /** P1-5：所有重置/重新规划/新生成路径共用同一个失效入口，彻底阻断迟到响应污染新会话。 */
+  /** 所有重置/重新规划/新生成路径共用同一个失效入口，彻底阻断迟到响应污染新会话。 */
   const invalidateWorkspaceState = useCallback((): void => {
     generationEpochRef.current += 1;
     abortPending();
@@ -147,7 +146,7 @@ export function useGenerationWorkspace() {
     updatePreviewFigures({});
   }, [abortPending, updateFieldEdits, updatePreviewFigures]);
 
-  /** P1-5 / P1-8：手动编辑、采纳答案或再次触发单题重生成时，取消并作废同一题的旧在途重生成请求。 */
+  /** 手动编辑、采纳答案或再次触发单题重生成时，取消并作废同一题的旧在途重生成请求。 */
   const cancelInFlightRegenerate = useCallback((itemId: string): void => {
     regenerateTokenRef.current.set(itemId, (regenerateTokenRef.current.get(itemId) ?? 0) + 1);
     const active = regenerateAbortMapRef.current.get(itemId);
@@ -178,3 +177,24 @@ export function useGenerationWorkspace() {
 }
 
 export type GenerationWorkspace = ReturnType<typeof useGenerationWorkspace>;
+
+export function useItemInvalidation(workspace: GenerationWorkspace) {
+  const {
+    setExplanationSync, updatePreviewFigures, rewriteTokenRef, pendingRewritePromisesRef,
+    singleFigureTokenRef, previewRequests,
+  } = workspace;
+
+  const invalidateExplanation = useCallback((itemId: string) => {
+    rewriteTokenRef.current.set(itemId, (rewriteTokenRef.current.get(itemId) ?? 0) + 1);
+    pendingRewritePromisesRef.current.delete(itemId);
+    setExplanationSync(current => withoutEntry(current, itemId));
+  }, [rewriteTokenRef, pendingRewritePromisesRef, setExplanationSync]);
+
+  const invalidateFigure = useCallback((itemId: string) => {
+    previewRequests.current.get(itemId)?.abort();
+    singleFigureTokenRef.current.set(itemId, (singleFigureTokenRef.current.get(itemId) ?? 0) + 1);
+    updatePreviewFigures(current => withoutEntry(current, itemId));
+  }, [previewRequests, singleFigureTokenRef, updatePreviewFigures]);
+
+  return { invalidateExplanation, invalidateFigure };
+}
