@@ -64,7 +64,7 @@ import { runPublishGate } from "./publish-gate.ts";
 import { batchBudget, groupBudgetBatches, usesBatchBudget } from "./generation-budget.ts";
 import { optimizeBatches } from "./cost-batches.ts";
 import { batchPolicy, isFinaleProofOnly, requiresFullReasoning } from "./generation-policy.ts";
-import { normalizeTokenUsage, summarizeUsage } from "./usage.ts";
+import { normalizeTokenUsage } from "./usage.ts";
 import { isStrictSubset, normalizeCodes, validateLine } from "./validate-line.ts";
 import {
   createDefaultVerifier,
@@ -82,6 +82,7 @@ import {
   validateGeneratedLine,
   acceptGeneratedLine,
 } from "./generate-lines.ts";
+import { createGenerationUsage } from "./generate-usage.ts";
 
 /** 生成结果的占位版本 id：I2 没有数据库，但契约要求非空字符串。 */
 export function placeholderVersionId(requirement: string, model: string): string {
@@ -224,7 +225,7 @@ export async function* generateForm(
   const failures: FailedLine[] = [];
   const seenIds = new Set<string>();
   const splitter = new LineSplitter();
-  const usageCalls: (TokenUsage | undefined)[] = [];
+  const usage = createGenerationUsage(source.label, deps.config.generationCallLimit);
   let slot = 0;
   let repairs = 0;
 
@@ -270,10 +271,7 @@ export async function* generateForm(
     : basePlan;
   const parallelPlan = budgeted && basePlan && optimized
     ? groupBudgetBatches(basePlan, optimized, deps.config) : optimized;
-  // 每次付费生成共享一个计数。发起请求前占位，上游不回 usage 也会消耗一次。
-  const paid = source.label === "live" || source.label === "record";
-  const callLimit = paid ? deps.config.generationCallLimit : undefined;
-  const outOfBudget = () => callLimit !== undefined && usageCalls.length >= callLimit;
+  const { paid, callLimit, outOfBudget } = usage;
   const parallelBatchFailures: { readonly batchIndex: number; readonly error: unknown }[] = [];
   let parallelAllEntries: readonly PlannedBatchItem[] = [];
   let parallelEntryBySlot = new Map<number, PlannedBatchItem>();
@@ -407,8 +405,7 @@ export async function* generateForm(
 
           let attemptError: unknown;
           let attemptUsage: TokenUsage | undefined;
-          const usageSlot = usageCalls.length;
-          usageCalls.push(undefined);
+          const reportUsage = usage.reserve();
           try {
             for await (const delta of source.stream({
               ...streamInput,
@@ -435,7 +432,7 @@ export async function* generateForm(
           } catch (error) {
             attemptError = error;
           }
-          usageCalls[usageSlot] = attemptUsage;
+          reportUsage(attemptUsage);
 
           if (attemptError !== undefined) {
             if (
@@ -555,8 +552,7 @@ export async function* generateForm(
       }
     } else {
       let callUsage: TokenUsage | undefined;
-      const usageSlot = usageCalls.length;
-      usageCalls.push(undefined);
+      const reportUsage = usage.reserve();
       try {
         // 短卷只有在逐题规格齐全且全批安全时调整，未绑定题号不点名压缩。
         const bp = options.blueprint;
@@ -625,7 +621,7 @@ export async function* generateForm(
           }
         }
       } finally {
-        usageCalls[usageSlot] = callUsage;
+        reportUsage(callUsage);
       }
     }
 
@@ -649,10 +645,9 @@ export async function* generateForm(
         let replacements: readonly string[];
         try {
           options.signal?.throwIfAborted();
-          const slotIndex=usageCalls.length;
-          if (paid) usageCalls.push(undefined);
+          const onUsage = paid ? usage.reserve() : undefined;
           replacements = await repair({
-            ...(paid ? {onUsage:(usage:TokenUsage)=>{ usageCalls[slotIndex]=usage; }} : {}),
+            ...(onUsage ? { onUsage } : {}),
             requirement, round, lines: pending,
             ...(options.signal === undefined ? {} : { signal: options.signal }),
           });
@@ -867,12 +862,11 @@ export async function* generateForm(
     if (options.verifyAnswers === true && kind === "quiz") {
       yield { type: "phase", phase: "verify", ts: clock() };
       const items = fields.map((field) => field.node);
-      const verifySlot=usageCalls.length;
       const verifier =
         deps.verify ??
         createDefaultVerifier(deps.config, {
           clock: wallClock,
-          ...(source.label==="live" ? {onUsage:(usage:TokenUsage|undefined)=>{usageCalls[verifySlot]=usage;}} : {}),
+          ...(source.label === "live" ? { onUsage: usage.verificationReporter() } : {}),
           logger,
         });
 
@@ -950,7 +944,7 @@ export async function* generateForm(
       }
     }
     const totalMs = clock() - startedAt;
-    yield usageEvent(totalMs);
+    yield usage.event(requirement, fields, totalMs);
     yield { type: "phase", phase: "done", ts: clock() };
     yield {
       type: "done",
@@ -958,7 +952,7 @@ export async function* generateForm(
       stats: {fields:fields.length,errors:failures.length,repairs,ms:totalMs},
     };
   } catch (error) {
-    if (paid && usageCalls.length && !options.signal?.aborted) yield usageEvent(clock()-startedAt);
+    if (paid && usage.hasCalls() && !options.signal?.aborted) yield usage.event(requirement, fields, clock() - startedAt);
     if (options.signal?.aborted === true && !(error instanceof LlmError)) {
       yield toErrorEventBody(new LlmError("llm_cancelled", "生成已被取消"));
       return;
@@ -966,31 +960,6 @@ export async function* generateForm(
     logger("warn", "generation failed", error instanceof Error ? error.message : String(error));
     yield toErrorEventBody(error);
   }
-
-  function usageEvent(totalMs:number):SseEventBody {
-    const usageSummary = summarizeUsage(usageCalls);
-    const estimated = usageSummary.reportedCalls === 0;
-    const fallbackUsage = estimated ? estimateUsage(requirement, fields) : undefined;
-    return {
-      type: "usage",
-      promptTokens: fallbackUsage?.promptTokens ?? usageSummary.promptTokens,
-      completionTokens: fallbackUsage?.completionTokens ?? usageSummary.completionTokens,
-      ...(usageSummary.reasoningTokens === undefined
-        ? {}
-        : { reasoningTokens: usageSummary.reasoningTokens }),
-      ...(usageSummary.cachedTokens === undefined ? {} : { cachedTokens: usageSummary.cachedTokens }),
-      calls: usageSummary.calls,
-      reportedCalls: usageSummary.reportedCalls,
-      estimated,
-      ms: totalMs,
-    };
-  }
-}
-
-/** 上游没给 usage 时的粗略估算：中文约 2 字符/token。只用于看板，不参与计费。 */
-function estimateUsage(requirement: string, fields: readonly AcceptedField[]): TokenUsage {
-  const completion = Math.ceil(JSON.stringify(fields.map((field) => field.node)).length / 2);
-  return { promptTokens: Math.ceil(requirement.length / 2) + 240, completionTokens: completion };
 }
 
 function defaultRepairFor(config: LlmRuntimeConfig): RepairHook {
