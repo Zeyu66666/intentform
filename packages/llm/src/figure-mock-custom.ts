@@ -1,4 +1,4 @@
-import { customFigureSpecSchema, type CustomFigureSpec } from "@intentform/schema";
+import { customFigureSpecSchema, type CustomFigureSpec, assertNever } from "@intentform/schema";
 import type { ReadyFigurePlanResult } from "./figure-contract.ts";
 import { readyMockFigure, roundTo, normalizeMathText } from "./figure-mock-utils.ts";
 
@@ -419,4 +419,112 @@ export function buildChemPhCurve(): ReadyFigurePlanResult {
     ],
   });
   return readyMockFigure(spec, "强碱滴定强酸的 pH 滴定曲线与酚酞、甲基橙指示剂变色区间示意图");
+}
+
+// 受约束长尾组合图 CUSTOM（单模板无法完整表达的复合场景）
+const CUSTOM_MATH_RECIPROCAL_RECT_PATTERN =
+  /反比例.*(?:矩形|长方形|面积|三角形)|(?:矩形|长方形|面积|三角形).*反比例/u;
+const CUSTOM_MATH_CYCLIC_QUAD_PATTERN = /圆内接四边形|内接四边形/u;
+const CUSTOM_MATH_PARABOLA_LINE_PATTERN =
+  /(?:抛物线|二次函数).*(?:直线|一次函数).*(?:交点|围成|面积|相交)|(?:直线|一次函数).*(?:抛物线|二次函数).*(?:交点|围成|面积|相交)/u;
+const CUSTOM_MATH_RIGHT_TRAPEZOID_PATTERN = /直角梯形.*动点|动点.*直角梯形|梯形.*动点/u;
+
+const CUSTOM_PHYS_MIRROR_LENS_PATTERN =
+  /平面镜.*(?:凸透镜|凹透镜)|(?:凸透镜|凹透镜).*平面镜|多级光学|透镜组/u;
+const CUSTOM_PHYS_PRISM_LENS_PATTERN =
+  /三棱镜.*(?:凹透镜|凸透镜|透镜)|(?:凹透镜|凸透镜|透镜).*三棱镜/u;
+const CUSTOM_PHYS_WHEATSTONE_PATTERN = /惠斯通|电桥/u;
+const CUSTOM_PHYS_INCLINE_PULLEY_SPRING_PATTERN =
+  /斜面.*(?:滑轮.*弹簧|弹簧.*滑轮)|(?:滑轮.*弹簧|弹簧.*滑轮).*斜面|斜面.*(?:定滑轮|滑轮).*(?:连接体|悬挂|弹簧)/u;
+
+const CUSTOM_CHEM_GAS_TRAIN_PATTERN =
+  /(?:制取|制备|制气|发生装置).*(?:洗气|除杂|干燥|尾气)|(?:洗气|除杂).*(?:干燥|收集|尾气)|干燥.*尾气/u;
+const CUSTOM_CHEM_GALVANIC_CELL_PATTERN = /原电池|盐桥|双液电池|锌铜电池/u;
+const CUSTOM_CHEM_ELECTROLYSIS_PATTERN = /电解水|电解池|电解槽|电解装置/u;
+const CUSTOM_CHEM_PH_CURVE_PATTERN =
+  /pH.*(?:滴定曲线|指示剂|突跃|变色)|滴定曲线.*(?:pH|指示剂|变色)/iu;
+
+type CustomMockScenario =
+  | "math_reciprocal_rect"
+  | "math_cyclic_quad"
+  | "math_parabola_line"
+  | "math_right_trapezoid"
+  | "phys_mirror_lens"
+  | "phys_prism_lens"
+  | "phys_wheatstone"
+  | "phys_incline_pulley_spring"
+  | "chem_gas_train"
+  | "chem_galvanic_cell"
+  | "chem_electrolysis"
+  | "chem_ph_curve";
+
+export function detectCustomMockScenario(text: string): CustomMockScenario | null {
+  if (CUSTOM_CHEM_GAS_TRAIN_PATTERN.test(text)) return "chem_gas_train";
+  if (CUSTOM_CHEM_GALVANIC_CELL_PATTERN.test(text)) return "chem_galvanic_cell";
+  if (CUSTOM_CHEM_ELECTROLYSIS_PATTERN.test(text)) return "chem_electrolysis";
+  if (CUSTOM_CHEM_PH_CURVE_PATTERN.test(text)) return "chem_ph_curve";
+
+  if (CUSTOM_PHYS_WHEATSTONE_PATTERN.test(text)) return "phys_wheatstone";
+  if (CUSTOM_PHYS_INCLINE_PULLEY_SPRING_PATTERN.test(text)) return "phys_incline_pulley_spring";
+  if (CUSTOM_PHYS_MIRROR_LENS_PATTERN.test(text)) return "phys_mirror_lens";
+  if (CUSTOM_PHYS_PRISM_LENS_PATTERN.test(text)) return "phys_prism_lens";
+
+  if (CUSTOM_MATH_RECIPROCAL_RECT_PATTERN.test(text)) return "math_reciprocal_rect";
+  if (CUSTOM_MATH_CYCLIC_QUAD_PATTERN.test(text)) return "math_cyclic_quad";
+  if (CUSTOM_MATH_PARABOLA_LINE_PATTERN.test(text)) return "math_parabola_line";
+  if (CUSTOM_MATH_RIGHT_TRAPEZOID_PATTERN.test(text)) return "math_right_trapezoid";
+
+  return null;
+}
+
+export function buildMockCustom(text: string): ReadyFigurePlanResult {
+  const detected = detectCustomMockScenario(text);
+  const scenario: CustomMockScenario =
+    detected ??
+    (/电|光|透镜|滑轮|弹簧|斜面|物理/u.test(text)
+      ? "phys_incline_pulley_spring"
+      : /化学|烧杯|滴定|电池|电解|气体|洗气/u.test(text)
+        ? "chem_gas_train"
+        : "math_parabola_line");
+
+  switch (scenario) {
+    case "math_reciprocal_rect":
+      return buildMathReciprocalRect(text);
+
+    case "math_cyclic_quad":
+      return buildMathCyclicQuad();
+
+    case "math_parabola_line":
+      return buildMathParabolaLine();
+
+    case "math_right_trapezoid":
+      return buildMathRightTrapezoid();
+
+    case "phys_mirror_lens":
+      return buildPhysMirrorLens();
+
+    case "phys_prism_lens":
+      return buildPhysPrismLens();
+
+    case "phys_wheatstone":
+      return buildPhysWheatstone();
+
+    case "phys_incline_pulley_spring":
+      return buildPhysInclinePulleySpring();
+
+    case "chem_gas_train":
+      return buildChemGasTrain();
+
+    case "chem_galvanic_cell":
+      return buildChemGalvanicCell();
+
+    case "chem_electrolysis":
+      return buildChemElectrolysis();
+
+    case "chem_ph_curve":
+      return buildChemPhCurve();
+
+    default:
+      return assertNever(scenario);
+  }
 }
