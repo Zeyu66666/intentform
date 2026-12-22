@@ -42,13 +42,13 @@ import {
   type DeltaSource,
   type SourceDelta,
 } from "./sources.ts";
-import { unitsConflict, extractStemExpectedUnit } from "./verify-units.ts";
-import { parsePureNumericText, formatExtractedNumber, extractNumericConclusion } from "./verify-numbers.ts";
+import { extractStemExpectedUnit } from "./verify-units.ts";
+import { formatExtractedNumber, extractNumericConclusion } from "./verify-numbers.ts";
 import {
-  type SelfConsistencyMode,
-  type SelfConsistencyOutcome,
   checkSingleSelfConsistency,
   checkMultiSelfConsistency,
+  checkFillSelfConsistency,
+  checkNumberSelfConsistency,
 } from "./verify-consistency.ts";
 
 export { MOCK_DISPUTED_LINE_ID };
@@ -471,132 +471,6 @@ function parseNumberCandidate(rawAnswer: unknown): number | undefined {
   return undefined;
 }
 
-/** 检查单空数值填空题的推导文本与候选答案是否自洽（保留并校验单位等价性）。 */
-export function checkFillSelfConsistency(
-  candidate: readonly string[],
-  text: string | undefined,
-  mode: SelfConsistencyMode = "verify",
-): SelfConsistencyOutcome<readonly string[]> {
-  if (text === undefined || text.trim() === "" || candidate.length !== 1) {
-    return { status: "consistent" };
-  }
-  const first = candidate[0];
-  if (first === undefined) return { status: "consistent" };
-  const candidateNum = parsePureNumericText(first);
-  if (candidateNum === undefined) return { status: "consistent" };
-
-  const numeric = extractNumericConclusion(text);
-  if (numeric.kind === "none") return { status: "consistent" };
-  if (numeric.kind === "ambiguous") {
-    if (mode === "generate") return { status: "consistent" };
-    return {
-      status: "conflict",
-      note: `推导中出现多个冲突数值结论（${numeric.values.join("/")}）`,
-    };
-  }
-  if (mode === "generate" && numeric.kind !== "explicit") {
-    return { status: "consistent" };
-  }
-
-  const finalNum = numeric.num;
-  if (unitsConflict(finalNum.unit, candidateNum.unit)) {
-    return {
-      status: "conflict",
-      note: `推导结论为 ${formatExtractedNumber(finalNum)}，与候选填空答案 ${first} 单位冲突`,
-    };
-  }
-  if (Math.abs(finalNum.value - candidateNum.value) > 1e-6) {
-    if (numeric.kind === "explicit" && candidateNum.unit === undefined && finalNum.unit === undefined) {
-      return {
-        status: "corrected",
-        corrected: [finalNum.raw],
-        note: `推导明确结论为 ${finalNum.raw}，与原填空答案 ${first} 冲突`,
-      };
-    }
-    return {
-      status: "conflict",
-      note: `推导结论为 ${formatExtractedNumber(finalNum)}，与原填空答案 ${first} 冲突`,
-    };
-  }
-  return { status: "consistent" };
-}
-
-/** 检查数值题的推导文本与候选答案是否自洽（先校验单位与题干要求相容，再比较数值）。 */
-export function checkNumberSelfConsistency(
-  candidate: number,
-  tolerance: number,
-  text: string | undefined,
-  mode: SelfConsistencyMode = "verify",
-  stemTitle?: string,
-): SelfConsistencyOutcome<number> {
-  if (text === undefined || text.trim() === "") return { status: "consistent" };
-
-  const numeric = extractNumericConclusion(text);
-  if (numeric.kind === "none") return { status: "consistent" };
-  if (numeric.kind === "ambiguous") {
-    if (mode === "generate") return { status: "consistent" };
-    return {
-      status: "conflict",
-      note: `推导中出现多个冲突数值结论（${numeric.values.join("/")}）`,
-    };
-  }
-  if (mode === "generate" && numeric.kind !== "explicit") {
-    return { status: "consistent" };
-  }
-
-  const finalNum = numeric.num;
-  const stemUnit = extractStemExpectedUnit(stemTitle);
-
-  // 1) 先确认推导结论单位与题干要求单位是否相容（即使数字恰好相同，例如厘米题里「最终答案为 2 米」配答案 2 也必须拦截）
-  if (
-    finalNum.unit !== undefined &&
-    stemUnit.kind === "unit" &&
-    unitsConflict(finalNum.unit, stemUnit.unit)
-  ) {
-    return {
-      status: "conflict",
-      note: `推导结论单位（${finalNum.unit}）与题干要求单位（${stemUnit.unit}）不一致`,
-    };
-  }
-  if (finalNum.unit !== undefined && stemUnit.kind === "ambiguous" && mode === "verify") {
-    return {
-      status: "conflict",
-      note: `题干存在多个计量单位（${stemUnit.units.join("/")}）且无法确认目标作答单位与结论（${formatExtractedNumber(finalNum)}）一致`,
-    };
-  }
-
-  const eps = Math.max(1e-6, tolerance);
-  if (Math.abs(finalNum.value - candidate) > eps) {
-    // 2) 当题干带有单位上下文（明确作答单位或含计量单位）时，若解析仅给出无单位裸数字（或带冲突/未确认单位与括注），
-    //    无法确认解析数字是否已按题干目标单位换算，绝不自动改写标准答案，统一返回 conflict 交由修复环/降级 unsure。
-    const stemHasUnitConstraint = stemUnit.kind !== "none";
-    if (
-      numeric.kind === "explicit" &&
-      finalNum.unverifiedAnnotation !== true &&
-      finalNum.unit === undefined &&
-      !stemHasUnitConstraint
-    ) {
-      return {
-        status: "corrected",
-        corrected: finalNum.value,
-        note: `推导明确结论为 ${formatExtractedNumber(finalNum)}，与原数值答案 ${String(candidate)} 冲突`,
-      };
-    }
-    return {
-      status: "conflict",
-      note:
-        finalNum.unverifiedAnnotation === true
-          ? `推导结论含未确认括注（${formatExtractedNumber(finalNum)}），无法确认与数值答案 ${String(candidate)} 等价`
-          : finalNum.unit !== undefined
-            ? `推导结论带单位（${formatExtractedNumber(finalNum)}），无法确认与数值答案 ${String(candidate)} 的单位换算关系`
-            : stemHasUnitConstraint
-              ? `题干涉及计量单位，但推导结论（${formatExtractedNumber(finalNum)}）未明确单位且与原数值答案 ${String(candidate)} 冲突`
-              : `推导结论为 ${formatExtractedNumber(finalNum)}，与原数值答案 ${String(candidate)} 冲突`,
-    };
-  }
-  return { status: "consistent" };
-}
-
 function appendConflictReason(base: string | undefined, note: string): string {
   const message = note + "，请核对。";
   return base?.trim() ? base.trim() + "\n" + message : message;
@@ -938,3 +812,5 @@ export { extractExplicitFinalNumber } from "./verify-numbers.ts";
 export type { SelfConsistencyMode, SelfConsistencyOutcome } from "./verify-consistency.ts";
 
 export { checkSingleSelfConsistency, checkMultiSelfConsistency } from "./verify-consistency.ts";
+
+export { checkFillSelfConsistency, checkNumberSelfConsistency } from "./verify-consistency.ts";
