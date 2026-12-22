@@ -29,6 +29,7 @@ export * from "./scoring.ts";
 export * from "./latex.ts";
 export * from "./public-view.ts";
 export * from "./display.ts";
+export * from "./docx-text.ts";
 export * from "./choice.ts";
 export * from "./sse-events.ts";
 export * from "./presets.ts";

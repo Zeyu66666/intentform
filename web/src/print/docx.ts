@@ -16,7 +16,7 @@
  */
 
 import katex from "katex";
-import { FIELD_TYPE_LABELS, normalizeMathBlanks, type FormSchema } from "@intentform/schema";
+import { decodeDocxEntities, FIELD_TYPE_LABELS, normalizeMathBlanks, type FormSchema } from "@intentform/schema";
 
 import { splitMath } from "../render/katex";
 import { printHeaderText, type PrintRow } from "./sheet";
@@ -157,27 +157,12 @@ interface MutableElement {
   readonly children: XmlChild[];
 }
 
-function decodeEntities(text: string): string {
-  return text.replace(/&(#x[0-9a-f]+|#[0-9]+|amp|lt|gt|quot|apos);/giu, (match, body: string) => {
-    const lower = body.toLowerCase();
-    if (lower === "amp") return "&";
-    if (lower === "lt") return "<";
-    if (lower === "gt") return ">";
-    if (lower === "quot") return '"';
-    if (lower === "apos") return "'";
-    const code = lower.startsWith("#x")
-      ? Number.parseInt(lower.slice(2), 16)
-      : Number.parseInt(lower.slice(1), 10);
-    return Number.isFinite(code) ? String.fromCodePoint(code) : match;
-  });
-}
-
 function parseAttributes(source: string): Record<string, string> {
   const attrs: Record<string, string> = {};
   const pattern = /([A-Za-z_:][-A-Za-z0-9_:.]*)\s*=\s*"([^"]*)"/gu;
   let match = pattern.exec(source);
   while (match !== null) {
-    attrs[match[1] ?? ""] = decodeEntities(match[2] ?? "");
+    attrs[match[1] ?? ""] = decodeDocxEntities(match[2] ?? "");
     match = pattern.exec(source);
   }
   return attrs;
@@ -207,7 +192,7 @@ function parseXml(xml: string): XmlElement {
       stack[stack.length - 1]?.children.push(element);
       if (!selfClosing) stack.push(element);
     } else {
-      stack[stack.length - 1]?.children.push(decodeEntities(token));
+      stack[stack.length - 1]?.children.push(decodeDocxEntities(token));
     }
     match = tokenPattern.exec(xml);
   }
