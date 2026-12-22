@@ -181,3 +181,72 @@ export function buildPhysPrismLens(): ReadyFigurePlanResult {
   });
   return readyMockFigure(spec, "三棱镜与凹透镜联用的折射及发散复合光路示意图");
 }
+
+
+export function buildPhysWheatstone(): ReadyFigurePlanResult {
+  const spec: CustomFigureSpec = customFigureSpecSchema.parse({
+    templateId: "CUSTOM",
+    subject: "physics",
+    title: "Wheatstone Bridge",
+    coordinateSystem: "canvas",
+    primitives: [
+      { kind: "segment", from: [26, 34], to: [50, 50] },
+      { kind: "segment", from: [50, 50], to: [74, 34] },
+      { kind: "segment", from: [26, 34], to: [50, 18] },
+      { kind: "segment", from: [50, 18], to: [74, 34] },
+      { kind: "segment", from: [50, 50], to: [50, 18] },
+      {
+        kind: "polyline",
+        points: [
+          [26, 34],
+          [14, 34],
+          [14, 8],
+          [86, 8],
+          [86, 34],
+          [74, 34],
+        ],
+      },
+      { kind: "component", part: "resistor", x: 38, y: 42, rotateDeg: 34, scale: 0.85, label: "R1" },
+      { kind: "component", part: "resistor", x: 62, y: 42, rotateDeg: -34, scale: 0.85, label: "R2" },
+      { kind: "component", part: "resistor", x: 38, y: 26, rotateDeg: -34, scale: 0.85, label: "R3" },
+      { kind: "component", part: "resistor", x: 62, y: 26, rotateDeg: 34, scale: 0.85, label: "Rx" },
+      { kind: "component", part: "ammeter", x: 50, y: 34, scale: 0.85, label: "G" },
+      { kind: "component", part: "battery", x: 40, y: 8, scale: 0.9, label: "E" },
+      { kind: "component", part: "switch", x: 64, y: 8, scale: 0.9, label: "S" },
+      { kind: "point", x: 26, y: 34, label: "A" },
+      { kind: "point", x: 50, y: 50, label: "B" },
+      { kind: "point", x: 74, y: 34, label: "C" },
+      { kind: "point", x: 50, y: 18, label: "D" },
+    ],
+  });
+  return readyMockFigure(spec, "惠斯通电桥测量待测电阻 Rx 的四臂桥式电路示意图");
+}
+
+export function buildPhysInclinePulleySpring(): ReadyFigurePlanResult {
+  const spec: CustomFigureSpec = customFigureSpecSchema.parse({
+    templateId: "CUSTOM",
+    subject: "physics",
+    title: "Incline + Pulley + Spring",
+    coordinateSystem: "canvas",
+    primitives: [
+      {
+        kind: "polyline",
+        points: [
+          [14, 12],
+          [64, 12],
+          [64, 42],
+        ],
+        closed: true,
+        fill: "hatch",
+      },
+      { kind: "angle_mark", vertex: [14, 12], arm1: [64, 12], arm2: [64, 42], label: "θ" },
+      { kind: "component", part: "spring", x: 30, y: 24, rotateDeg: 31, scale: 0.95, label: "k" },
+      { kind: "rect", x: 40, y: 28, width: 10, height: 7, rotateDeg: 31, fill: "light", label: "m1" },
+      { kind: "component", part: "pulley", x: 66, y: 44, scale: 0.95, label: "O" },
+      { kind: "segment", from: [49, 34], to: [64, 44], emphasize: true },
+      { kind: "segment", from: [70, 44], to: [70, 26], emphasize: true },
+      { kind: "rect", x: 66, y: 18, width: 8, height: 8, fill: "light", label: "m2" },
+    ],
+  });
+  return readyMockFigure(spec, "斜面物块 m1 经轻质弹簧与顶端定滑轮连接悬挂重物 m2 的复合力学装置示意图");
+}
