@@ -21,7 +21,6 @@ import {
   summarizeBlueprint,
   type BlueprintItemSpec,
   type FormBlueprint,
-  type ErrorCode,
   type FormKind,
   type SseEventBody,
 } from "@intentform/schema";
@@ -65,7 +64,7 @@ import { batchBudget, groupBudgetBatches, usesBatchBudget } from "./generation-b
 import { optimizeBatches } from "./cost-batches.ts";
 import { batchPolicy, isFinaleProofOnly, requiresFullReasoning } from "./generation-policy.ts";
 import { normalizeTokenUsage } from "./usage.ts";
-import { isStrictSubset, normalizeCodes, validateLine } from "./validate-line.ts";
+import { normalizeCodes, validateLine } from "./validate-line.ts";
 import {
   createDefaultVerifier,
   stripAnswersForVerify,
@@ -73,16 +72,9 @@ import {
   type AnswerVerifier,
   type VerifyFormResult,
 } from "./verify.ts";
-import { reconcileGeneratedItemConsistency } from "./generate-consistency.ts";
-import {
-  type AcceptedField,
-  type LineOutcome,
-  fieldErrorEvent,
-  checkBatchSpecCompliance,
-  validateGeneratedLine,
-  acceptGeneratedLine,
-} from "./generate-lines.ts";
+import { type AcceptedField, type LineOutcome, fieldErrorEvent, acceptGeneratedLine } from "./generate-lines.ts";
 import { createGenerationUsage } from "./generate-usage.ts";
+import { repairGeneration } from "./generate-repair.ts";
 
 /** 生成结果的占位版本 id：I2 没有数据库，但契约要求非空字符串。 */
 export function placeholderVersionId(requirement: string, model: string): string {
@@ -639,94 +631,10 @@ export async function* generateForm(
         ...(budgeted && parallelPlan && failures.length <= 2
           ? { maxTokens: Math.min(deps.config.maxTokens, 4096), reasoningEffort: "low" as const } : {}),
       });
-      let pending = failures.slice();
-      for (const round of [1, 2] as const) {
-        if (pending.length === 0 || outOfBudget()) break;
-        let replacements: readonly string[];
-        try {
-          options.signal?.throwIfAborted();
-          const onUsage = paid ? usage.reserve() : undefined;
-          replacements = await repair({
-            ...(onUsage ? { onUsage } : {}),
-            requirement, round, lines: pending,
-            ...(options.signal === undefined ? {} : { signal: options.signal }),
-          });
-          options.signal?.throwIfAborted();
-        } catch (error) {
-          if (options.signal?.aborted || (error instanceof LlmError && error.code === "llm_cancelled")) {
-            throw new LlmError("llm_cancelled", "生成已被取消");
-          }
-          logger("warn", "repair hook failed", error instanceof Error ? error.message : String(error));
-          break;
-        }
-        if (replacements.length === 0) break;
-
-        // 只重试本轮错误集合严格收缩的行。按原槽位记账，不用重复或空 id 删除其他行。
-        const retry: FailedLine[] = [];
-        const candidates = new Map<string, string>();
-        for (const line of replacements) {
-          const { id } = validateLine(line);
-          if (id && !candidates.has(id)) candidates.set(id, line);
-        }
-        for (const failure of pending) {
-          const replacement = fields.length < LIMITS.fieldsMax ? candidates.get(failure.id) : undefined;
-          candidates.delete(failure.id);
-          const replacementOutcome =
-            replacement === undefined ? undefined : validateGeneratedLine(replacement, seenIds, kind, effectiveVersion);
-          const replacementReconciled =
-            replacementOutcome !== undefined && replacementOutcome.ok
-              ? reconcileGeneratedItemConsistency(replacementOutcome.node, kind, effectiveVersion)
-              : undefined;
-          const parallelTarget = parallelEntryBySlot.get(failure.index);
-          const replacementSpecCompliance =
-            parallelTarget !== undefined &&
-            replacementOutcome !== undefined &&
-            replacementOutcome.ok &&
-            replacementReconciled !== undefined &&
-            replacementReconciled.status !== "conflict"
-              ? checkBatchSpecCompliance(replacementReconciled.node, parallelTarget.spec)
-              : undefined;
-          const afterCodes: readonly ErrorCode[] =
-            replacementOutcome === undefined
-              ? failure.codes
-              : !replacementOutcome.ok
-                ? replacementOutcome.codes
-                : replacementReconciled?.status === "conflict"
-                  ? normalizeCodes(["E_ANSWER_NOT_IN_OPTIONS"])
-                  : replacementSpecCompliance !== undefined && replacementSpecCompliance.codes.length > 0
-                    ? replacementSpecCompliance.codes
-                    : [];
-          const reduced = isStrictSubset(afterCodes, failure.codes);
-          const fixed = reduced && afterCodes.length === 0;
-          const slotIndex = failures.indexOf(failure);
-          if (fixed && replacementOutcome?.ok && replacementReconciled && replacementReconciled.status !== "conflict") {
-            seenIds.add(replacementOutcome.id);
-            const field: AcceptedField = { index: failure.index, node: replacementReconciled.node };
-            fields.push(field);
-            repairs += 1;
-            failures.splice(slotIndex, 1);
-            yield { type: "field", index: field.index, node: field.node, tMs: clock() - startedAt };
-          } else if (reduced && replacement && replacementOutcome) {
-            const partial: FailedLine = {
-              ...failure, codes: normalizeCodes(afterCodes), raw: replacement.slice(0, LIMITS.rawLineMax),
-              detail: !replacementOutcome.ok ? replacementOutcome.detail
-                : replacementReconciled?.status === "conflict" ? replacementReconciled.note
-                : (replacementSpecCompliance?.details ?? []).join("；"),
-            };
-            failures[slotIndex] = partial;
-            retry.push(partial);
-          }
-          yield {
-            type: "repair",
-            id: failure.id === "" ? `line_${String(failure.index)}` : failure.id,
-            round,
-            codesBefore: [...failure.codes],
-            codesAfter: [...normalizeCodes(afterCodes)],
-            status: fixed ? "fixed" : "failed",
-          };
-        }
-        pending = retry;
-      }
+      repairs = yield* repairGeneration({
+        repair, usage, lineContext, failures, parallelEntryBySlot, effectiveVersion,
+        requirement, signal: options.signal, clock, startedAt,
+      });
     }
 
     // 恢复原始槽位顺序：修复环补回的题必须回到失败前的原位，绝不追加到卷尾导致同考点题目互换规格。
