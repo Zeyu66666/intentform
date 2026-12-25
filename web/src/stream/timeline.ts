@@ -17,6 +17,7 @@ import type { ErrorCode, PhaseName } from "@intentform/schema";
 import { QUESTION_ISSUE } from "../feedback";
 
 import type {
+  UsageEntry,
   DoneStats,
   FieldErrorEntry,
   GenerateState,
@@ -68,12 +69,7 @@ export interface TimelineRepairItem {
   readonly text: string;
 }
 
-export interface TimelineUsageItem {
-  readonly seq: number;
-  readonly promptTokens: number;
-  readonly completionTokens: number;
-  readonly ms: number;
-}
+export type TimelineUsageItem = UsageEntry;
 
 export interface TimelineStage {
   /** React key：`${phase}#${occurrence}`。 */
@@ -265,12 +261,7 @@ export function buildTimeline(state: GenerateState): Timeline {
   }
 
   for (const entry of state.usages) {
-    at(entry.seq).usages.push({
-      seq: entry.seq,
-      promptTokens: entry.promptTokens,
-      completionTokens: entry.completionTokens,
-      ms: entry.ms,
-    });
+    at(entry.seq).usages.push(entry);
   }
 
   const stats = state.terminal?.kind === "done" ? state.terminal.stats : null;

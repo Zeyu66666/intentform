@@ -72,6 +72,16 @@ describe("POST /api/forms", () => {
 });
 
 describe("GET /api/forms 与详情", () => {
+  it("显式读取另一份卷的版本保留详情接口的 404 文案", async () => {
+    const { app, cookie } = await boot();
+    const first = await createForm(app, cookie);
+    const second = await createForm(app, cookie);
+    const path = "/api/forms/" + first.form.id + "?versionId=" + second.version.id;
+    const result = await call(app, "GET", path, { cookie });
+    expect(result.status).toBe(404);
+    expect(result.json).toMatchObject({ error: "not_found", message: "该版本不存在，或不属于这份表单" });
+  });
+
   it("旧演示模板在列表、详情和改动建议中使用相同正文，保留教师同名卷与原始版本", async () => {
     const { app, cookie } = await boot();
     const title = "模拟表单：旧需求";

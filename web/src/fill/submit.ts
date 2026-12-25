@@ -14,6 +14,7 @@
 import {
   COLLECTION_CLOSED_MESSAGE,
   DUPLICATE_SUBMISSION_MESSAGE,
+  LIMITS,
   VERSION_CONFLICT_MESSAGE,
   ROSTER_SUBMIT_CODE_MAX_CHARS,
   type AnswerValue,
@@ -112,6 +113,27 @@ export function buildSubmitRequest(
     answers: toWireAnswers(view.form.items, answers),
     ...(view.submitToken === undefined ? {} : { submitToken: view.submitToken }),
     ...(rosterSubmitCode === undefined ? {} : { rosterSubmitCode }),
+  };
+}
+
+/** 与 HTTP 客户端完全相同的 JSON 序列化，包含题号、令牌、提交码及转义字符。 */
+export function submissionCapacity(request: SubmitRequest): {
+  readonly over: boolean;
+  readonly remaining: number;
+  readonly message: string | null;
+} {
+  const bytes = new TextEncoder().encode(JSON.stringify(request)).byteLength;
+  const remaining = LIMITS.submissionMaxBytes - bytes;
+  const limit = LIMITS.submissionMaxBytes / 1024;
+  if (remaining < 0) {
+    return {
+      over: true, remaining,
+      message: `整卷超过 ${limit} KiB 上限 ${-remaining} 字节。作答仍在本页，请精简后提交。`,
+    };
+  }
+  return {
+    over: false, remaining,
+    message: remaining < LIMITS.submissionMaxBytes / 10 ? `整卷还可填写 ${remaining} 字节，常用汉字约占 3 字节。` : null,
   };
 }
 

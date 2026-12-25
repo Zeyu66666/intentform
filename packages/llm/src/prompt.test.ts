@@ -306,3 +306,13 @@ it("v11 整卷和单题明确最简形式与单位限制，v10 仍可对照", ()
     }
   }
 });
+
+it("v12 在整卷、分批和换题检查关键条件，v11 保持历史行为",()=>{
+  for (const scope of ["paper","items"] as const) {
+    const prompt=buildSystemPrompt("generate.v12",scope);
+    for (const text of ["删条件检验","等价短解","边长反算角度","两根位置","闭合路径","排除另一模型"]) {
+      expect(prompt).toContain(text);
+      expect(buildSystemPrompt("generate.v11",scope)).not.toContain(text);
+    }
+  }
+});

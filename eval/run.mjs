@@ -248,7 +248,7 @@ async function runClarify(baseUrl, requirement, appOrigin, timeoutMs) {
   }
 }
 
-async function runOne(baseUrl, row, args, appOrigin) {
+async function runOne(baseUrl, row, args, appOrigin, headers) {
   const startedAt = Date.now();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), args.timeoutMs);
@@ -263,7 +263,7 @@ async function runOne(baseUrl, row, args, appOrigin) {
     try {
       const planned = await fetch(`${baseUrl}/api/plan`, {
         method: "POST",
-        headers: { "content-type": "application/json", origin: appOrigin, "x-intentform-csrf": "1" },
+        headers,
         body: JSON.stringify({ requirement: row.requirement }),
         signal: AbortSignal.timeout(args.timeoutMs),
       });
@@ -282,7 +282,7 @@ async function runOne(baseUrl, row, args, appOrigin) {
     };
     const response = await fetch(`${baseUrl}/api/generate`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers,
       body: JSON.stringify(generateBody),
       signal: controller.signal,
     });
@@ -504,6 +504,11 @@ async function main() {
   const databasePath = join(tmpdir(), `intentform-eval-${randomUUID()}.db`);
   const appOrigin = "http://127.0.0.1:5173";
   const env = {
+    // 每次只在独立评测库创建临时教师，走生产的同源登录和授权路径。
+    NODE_ENV: "production",
+    ADMIN_EMAIL: "eval@example.org",
+    INITIAL_TEACHER_PASSWORD: randomUUID(),
+    COOKIE_SECURE: "false",
     PORT: String(port),
     APP_ORIGIN: appOrigin,
     DATABASE_PATH: databasePath,
@@ -527,8 +532,15 @@ async function main() {
     }
     process.stdout.write(`[eval] ${runId}  模式=${args.mode}  需求=${String(rows.length)} 条  →  ${outDir}\n`);
 
+    const headers = { "content-type": "application/json", origin: appOrigin, "x-intentform-csrf": "1" };
+    const login = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST", headers, redirect: "error",
+      body: JSON.stringify({email: env.ADMIN_EMAIL, password: env.INITIAL_TEACHER_PASSWORD}),
+    });
+    const cookie = login.headers.get("set-cookie")?.split(";")[0];
+    if (!login.ok || !cookie) throw new Error("临时评测教师登录失败");
     for (const [index, row] of rows.entries()) {
-      const record = await runOne(baseUrl, row, args, appOrigin);
+      const record = await runOne(baseUrl, row, args, appOrigin, {...headers, cookie});
       records.push(record);
       const flags = [];
       if (record.failure !== null) flags.push(`传输失败 ${record.failure}`);

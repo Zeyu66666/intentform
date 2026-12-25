@@ -27,7 +27,6 @@ export interface ConsumeSubmitTokenInput {
   readonly tokenId: string;
   readonly formId: string;
   readonly expiresAtSec: number;
-  readonly nowSec: number;
   readonly usedAt: string;
 }
 
@@ -90,6 +89,10 @@ export function setCollectionControl(
   );
 }
 
+export function hasRoster(db: Db, formId: string): boolean {
+  return db.prepare("SELECT 1 FROM form_roster_entries WHERE form_id = ? LIMIT 1").get(formId) !== undefined;
+}
+
 /** 按教师导入顺序读取表单的轻量名单。 */
 export function listRosterEntries(db: Db, formId: string): readonly RosterEntry[] {
   return db
@@ -114,8 +117,8 @@ export function replaceRosterEntries(
   formId: string,
   labels: readonly string[],
   nowIso: string,
-): readonly RosterEntry[] {
-  const run = db.transaction((): readonly RosterEntry[] => {
+): readonly RosterEntry[] | undefined {
+  const run = db.transaction((): readonly RosterEntry[] | undefined => {
     const existing = db
       .prepare<[string], { id: string; normalized_label: string }>(
         "SELECT id, normalized_label FROM form_roster_entries WHERE form_id = ?",
@@ -138,6 +141,16 @@ export function replaceRosterEntries(
       nextRows.push({ id, label: cleaned, normalized });
     }
 
+    // 已交成员的 ID 是成绩归属依据。删除再按姓名重建会把重交算作两个人，
+    // 自动合并同名新生也不安全。拒绝整次破坏性替换，顺序调整仍复用 ID。
+    const submitted = db.prepare<[string], { normalized_label: string }>(
+      `SELECT r.normalized_label FROM form_roster_entries r
+        WHERE r.form_id = ? AND EXISTS (
+          SELECT 1 FROM submission_identities s
+           WHERE s.form_id = r.form_id AND s.roster_entry_id = r.id
+        )`,
+    ).all(formId);
+    if (submitted.some(row => !seenNorm.has(row.normalized_label))) return undefined;
     db.prepare("DELETE FROM form_roster_entries WHERE form_id = ?").run(formId);
 
     const insertStmt = db.prepare(
@@ -151,7 +164,7 @@ export function replaceRosterEntries(
 
     return nextRows.map((entry) => ({ id: entry.id, label: entry.label }));
   });
-  return run();
+  return run.immediate();
 }
 
 export function findRosterEntryById(
@@ -232,12 +245,12 @@ export function hasRosterSubmission(
   return row !== undefined;
 }
 
-/**
- * 原子消费一次性提交令牌：先按 `nowSec` 清理过期记录，再 `INSERT OR IGNORE`。
- * 返回 `true` 表示本次为首次消费，`false` 表示已被使用（重放/双击）。
- */
+export function wasSubmitTokenUsed(db: Db, tokenId: string): boolean {
+  return db.prepare("SELECT 1 FROM used_submit_tokens WHERE token_id = ?").get(tokenId) !== undefined;
+}
+
+/** 续期复用同一个随机 ID。消费记录随提交保留，不能在签名过期时清除，否则可重复计分。 */
 export function consumeSubmitToken(db: Db, input: ConsumeSubmitTokenInput): boolean {
-  db.prepare("DELETE FROM used_submit_tokens WHERE expires_at < ?").run(input.nowSec);
   const result = db
     .prepare(
       `INSERT OR IGNORE INTO used_submit_tokens (token_id, form_id, expires_at, used_at)

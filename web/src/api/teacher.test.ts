@@ -34,6 +34,21 @@ function apiFor(response: Response, captured: Captured[]) {
   return createTeacherApi(createHttpClient({ fetchImpl: recordingFetch(response, captured) }));
 }
 
+it("独立审题只发这次选择的题目，携带防伪头和可取消信号",async()=>{
+  const captured: Captured[]=[];
+  const api=apiFor(jsonResponse({rows:[],mode:"model",calls:0,promptVersion:"test"}),captured);
+  const controller=new AbortController();
+  const body={mode:"model",kind:"quiz",tasks:[{number:5,item:{
+    id:"q_5",type:"short",title:"给出反例",required:true,maxLength:200}}]} as const;
+  const result=await api.independentReview(body,controller.signal);
+  expect(result.ok).toBe(true);
+  expect(captured).toHaveLength(1);
+  expect(captured[0]).toMatchObject({url:"/api/items/review",init:{
+    method:"POST",credentials:"include",headers:{[CSRF_HEADER]:CSRF_HEADER_VALUE}}});
+  expect(captured[0]?.init.body).toBe(JSON.stringify(body));
+  expect(captured[0]?.init.signal).toBe(controller.signal);
+});
+
 const PATCH_OK = {
   ok: true,
   form: {

@@ -17,6 +17,7 @@ import {
   createFormRequestSchema,
   demoTitleForDisplay,
   formForDisplay,
+  fillPublicationProblem,
   formSchema,
   isFormKind,
   patchFormPayloadOf,
@@ -31,20 +32,21 @@ import {
   type DeleteFormResponse,
   type FormDetailResponse,
   type FormKind,
-  type FormSchema,
   type FormStatus,
   type FormSummary,
   type FormVersionSource,
   type FormVersionSummary,
   type ListFormsResponse,
+  type PatchFormRequest,
   type PatchFormResponse,
-  type PatchIssue,
+  type PublishRequest,
   type PatchOp,
   type PublishResponse,
   type RedoDraftResponse,
   type SchemaError,
   type UndoDraftResponse,
 } from "@intentform/schema";
+import { patchIssues, readVersionSchema } from "./version-schema.ts";
 import { requireTeacher } from "./auth.ts";
 import { findFormOwnedAssetIds } from "./db/assets.ts";
 import {
@@ -316,33 +318,32 @@ export async function handleGetForm(ctx: RouteContext): Promise<void> {
   const versionId = requestedVersionId === null || requestedVersionId === ""
     ? form.draft_version_id
     : requestedVersionId;
-  const version = findVersion(ctx.db, form.id, versionId);
-  if (version === undefined) {
-    sendApiError(ctx.res, "not_found", "该版本不存在，或不属于这份表单");
-    return;
-  }
-  let raw: unknown;
-  try {
-    raw = JSON.parse(version.schema_json);
-  } catch {
-    sendApiError(ctx.res, "internal", "版本快照损坏");
-    return;
-  }
-  // 从库里读出来的东西也过一遍 zod：表被手改过时这里是 500 而不是把脏数据发给前端。
-  const schema = formSchema.safeParse(raw);
-  if (!schema.success) {
-    sendApiError(ctx.res, "internal", "版本快照损坏");
-    return;
-  }
+  const snapshot = readVersionSchema(ctx, form.id, versionId, "该版本不存在，或不属于这份表单");
+  if (!snapshot) return;
+  const { version, schema } = snapshot;
   const response: FormDetailResponse = {
     ok: true,
     form: toFormSummary(ctx, form, findFormDerivation(ctx.db, form.id)),
     version: toVersionSummary(version),
     // 教师看自己的卷子带答案，这是设计的：只有 /f/:slug 才走 publicView。
-    schema: formForDisplay(schema.data),
+    schema: formForDisplay(schema),
     redoAvailable: redoDepth(ctx.db, form.id) > 0,
   };
   sendJson(ctx.res, 200, response);
+}
+
+/** 正文到齐后才取写锁。重新检查归属与版本，成功响应只能在事务提交后发送。 */
+function commitFormMutation<T>(
+  ctx: RouteContext,
+  formId: string,
+  apply: (form: FormRow) => T | undefined,
+): void {
+  const response = ctx.db.transaction(() => {
+    const current = requireOwnedForm(ctx, formId);
+    if (current === undefined) return;
+    return apply(current);
+  }).immediate();
+  if (response !== undefined) sendJson(ctx.res, 200, response);
 }
 
 export async function handlePublishForm(ctx: RouteContext): Promise<void> {
@@ -351,8 +352,7 @@ export async function handlePublishForm(ctx: RouteContext): Promise<void> {
     sendApiError(ctx.res, "not_found", "表单不存在");
     return;
   }
-  const form = requireOwnedForm(ctx, formId);
-  if (form === undefined) return;
+  if (requireOwnedForm(ctx, formId) === undefined) return;
   const body = await readJsonBody(ctx, FORM_BODY_MAX_BYTES, "发布请求体过大");
   if (!body.ok) return;
   const parsed = publishRequestSchema.safeParse(body.value);
@@ -360,9 +360,17 @@ export async function handlePublishForm(ctx: RouteContext): Promise<void> {
     sendApiError(ctx.res, "bad_request", describeZodError(parsed.error));
     return;
   }
-  const version = findVersion(ctx.db, form.id, parsed.data.versionId);
+  commitFormMutation(ctx, formId, (current) => publishSnapshot(ctx, current, parsed.data));
+}
+
+function publishSnapshot(ctx: RouteContext, form: FormRow, input: PublishRequest): PublishResponse | undefined {
+  const version = findVersion(ctx.db, form.id, input.versionId);
   if (version === undefined) {
     sendApiError(ctx.res, "bad_request", "该版本不属于这份表单");
+    return;
+  }
+  if ((input.expectedDraftVersionId ?? input.versionId) !== form.draft_version_id) {
+    sendApiError(ctx.res, "version_conflict", VERSION_CONFLICT_MESSAGE);
     return;
   }
   let schemaJson: unknown;
@@ -382,6 +390,12 @@ export async function handlePublishForm(ctx: RouteContext): Promise<void> {
       "bad_request",
       `表单未通过发布校验：${describeFormErrors(checked.errors)}`,
     );
+    return;
+  }
+
+  const fillProblem = fillPublicationProblem(checked.data);
+  if (fillProblem !== null) {
+    sendApiError(ctx.res, "bad_request", fillProblem);
     return;
   }
 
@@ -405,17 +419,18 @@ export async function handlePublishForm(ctx: RouteContext): Promise<void> {
     sendApiError(ctx.res, "version_conflict", VERSION_CONFLICT_MESSAGE);
     return;
   }
-  // 发布不改版本行，但草稿指针要跟上：老师发布完再打开编辑器，看到的就是刚发的这版。
-  if (form.draft_version_id !== version.id) {
-    setDraftVersion(ctx.db, form.id, version.id, now);
+  // 发布历史版本也只更新发布指针，不回退当前草稿或破坏重做链。
+  const stored = findForm(ctx.db, form.teacher_id, form.id);
+  if (!stored?.slug || stored.published_version_id !== version.id) {
+    throw new Error("发布后读回失败");
   }
   const response: PublishResponse = {
     ok: true,
-    slug,
+    slug: stored.slug,
     versionId: version.id,
     publishedAt: now,
   };
-  sendJson(ctx.res, 200, response);
+  return response;
 }
 
 /**
@@ -447,35 +462,6 @@ function resolveSlug(ctx: RouteContext, form: FormRow): string | undefined {
 /* ------------------------- 受限修改（省赛 R-03 / I7） ----------------------- */
 
 /**
- * 读某个版本行的 Schema。损坏时已写响应并返回 undefined——与详情接口同口径，
- * 表被手改过时这里是 500，而不是把脏数据当"当前草稿"继续算差异。
- */
-function readVersionSchema(
-  ctx: RouteContext,
-  formId: string,
-  versionId: string,
-): { version: FormVersionRow; schema: FormSchema } | undefined {
-  const version = findVersion(ctx.db, formId, versionId);
-  if (version === undefined) {
-    sendApiError(ctx.res, "not_found", "版本不存在");
-    return undefined;
-  }
-  let raw: unknown;
-  try {
-    raw = JSON.parse(version.schema_json);
-  } catch {
-    sendApiError(ctx.res, "internal", "版本快照损坏");
-    return undefined;
-  }
-  const schema = formSchema.safeParse(raw);
-  if (!schema.success) {
-    sendApiError(ctx.res, "internal", "版本快照损坏");
-    return undefined;
-  }
-  return { version, schema: schema.data as FormSchema };
-}
-
-/**
  * `PATCH /api/forms/:id` —— 受限修改。
  *
  * 三处要点：
@@ -491,8 +477,7 @@ export async function handlePatchForm(ctx: RouteContext): Promise<void> {
     sendApiError(ctx.res, "not_found", "表单不存在");
     return;
   }
-  const form = requireOwnedForm(ctx, formId);
-  if (form === undefined) return;
+  if (requireOwnedForm(ctx, formId) === undefined) return;
   const body = await readJsonBody(ctx, FORM_BODY_MAX_BYTES, "修改请求体过大");
   if (!body.ok) return;
   const parsed = patchFormRequestSchema.safeParse(body.value);
@@ -500,12 +485,16 @@ export async function handlePatchForm(ctx: RouteContext): Promise<void> {
     sendApiError(ctx.res, "bad_request", describeZodError(parsed.error));
     return;
   }
-  if (parsed.data.baseVersionId !== form.draft_version_id) {
+  commitFormMutation(ctx, formId, (current) => patchDraft(ctx, current, parsed.data));
+}
+
+function patchDraft(ctx: RouteContext, form: FormRow, input: PatchFormRequest): PatchFormResponse | undefined {
+  if (input.baseVersionId !== form.draft_version_id) {
     // 与旧版提交 409 同一条文案：两处都是"你手上那版不是当前的"，刷新能解决。
     sendApiError(ctx.res, "version_conflict", VERSION_CONFLICT_MESSAGE);
     return;
   }
-  const base = readVersionSchema(ctx, form.id, parsed.data.baseVersionId);
+  const base = readVersionSchema(ctx, form.id, input.baseVersionId);
   if (base === undefined) return;
 
   // 两种请求形状在这里归一：受限 op 直接过 applyPatch；RFC 6902 先翻译回受限 op。
@@ -513,7 +502,7 @@ export async function handlePatchForm(ctx: RouteContext): Promise<void> {
   // 以编辑页实际显示的正文为新草稿起点。修改或删除旧演示说明后也不让旧标题复现。
   // 只在有实际改动时追加版本，历史版本及发布内容保持不变。
   const editable = formForDisplay(base.schema);
-  const payload = patchFormPayloadOf(parsed.data);
+  const payload = patchFormPayloadOf(input);
   let ops: readonly PatchOp[];
   if (payload.kind === "json-patch") {
     const translated = translateJsonPatch(editable, payload.ops);
@@ -551,8 +540,7 @@ export async function handlePatchForm(ctx: RouteContext): Promise<void> {
       changes: [],
       issues: patchIssues(base.schema),
     };
-    sendJson(ctx.res, 200, response);
-    return;
+    return response;
   }
 
   const now = new Date().toISOString();
@@ -571,7 +559,7 @@ export async function handlePatchForm(ctx: RouteContext): Promise<void> {
   // 新改动绕过的旧版本重新拨回来，历史看起来像分叉。
   clearRedo(ctx.db, form.id);
   setDraftVersion(ctx.db, form.id, appended.id, now);
-  const nextTitle = parsed.data.title ?? demoTitleForDisplay(form.title, base.schema);
+  const nextTitle = input.title ?? demoTitleForDisplay(form.title, base.schema);
   if (nextTitle !== form.title) {
     updateFormTitle(ctx.db, {
       teacherId: form.teacher_id,
@@ -582,8 +570,7 @@ export async function handlePatchForm(ctx: RouteContext): Promise<void> {
   }
   const refreshed = findForm(ctx.db, form.teacher_id, form.id);
   if (refreshed === undefined) {
-    sendApiError(ctx.res, "internal", "表单写入后读回失败");
-    return;
+    throw new Error("表单写入后读回失败");
   }
   const response: PatchFormResponse = {
     ok: true,
@@ -593,21 +580,7 @@ export async function handlePatchForm(ctx: RouteContext): Promise<void> {
     changes: applied.changes,
     issues: patchIssues(applied.schema),
   };
-  sendJson(ctx.res, 200, response);
-}
-
-/**
- * 新草稿的门禁提示：草稿允许半成品，但不能让使用者对「现在能不能发布」毫无所知。
- * 与发布用的是同一个 `validateForm`，所以提示和真正发布时的拒绝原因不会两套说法。
- */
-function patchIssues(schema: FormSchema): readonly PatchIssue[] {
-  const checked = validateForm(schema);
-  if (checked.ok) return [];
-  return checked.errors.map((error) => ({
-    code: error.code,
-    path: error.path,
-    message: error.message,
-  }));
+  return response;
 }
 
 /**
@@ -624,8 +597,7 @@ export async function handleUndoDraft(ctx: RouteContext): Promise<void> {
     sendApiError(ctx.res, "not_found", "表单不存在");
     return;
   }
-  const form = requireOwnedForm(ctx, formId);
-  if (form === undefined) return;
+  if (requireOwnedForm(ctx, formId) === undefined) return;
   const body = await readJsonBody(ctx, FORM_BODY_MAX_BYTES, "撤销请求体过大");
   if (!body.ok) return;
   const parsed = undoDraftRequestSchema.safeParse(body.value);
@@ -633,11 +605,15 @@ export async function handleUndoDraft(ctx: RouteContext): Promise<void> {
     sendApiError(ctx.res, "bad_request", describeZodError(parsed.error));
     return;
   }
-  if (parsed.data.fromVersionId !== form.draft_version_id) {
+  commitFormMutation(ctx, formId, (current) => undoDraft(ctx, current, parsed.data.fromVersionId));
+}
+
+function undoDraft(ctx: RouteContext, form: FormRow, fromVersionId: string): UndoDraftResponse | undefined {
+  if (fromVersionId !== form.draft_version_id) {
     sendApiError(ctx.res, "version_conflict", VERSION_CONFLICT_MESSAGE);
     return;
   }
-  const current = readVersionSchema(ctx, form.id, parsed.data.fromVersionId);
+  const current = readVersionSchema(ctx, form.id, fromVersionId);
   if (current === undefined) return;
 
   const derivedFrom = findFormDerivation(ctx.db, form.id);
@@ -651,21 +627,18 @@ export async function handleUndoDraft(ctx: RouteContext): Promise<void> {
       undone: false,
       redoAvailable: redoDepth(ctx.db, form.id) > 0,
     };
-    sendJson(ctx.res, 200, response);
-    return;
+    return response;
   }
   const parent = readVersionSchema(ctx, form.id, parentId);
   if (parent === undefined) return;
 
   const now = new Date().toISOString();
-  // 先压栈再拨指针：万一两步之间失败，栈里多一条旧版本比少一条安全——
-  // 重做时会核对 parentId，对不上就当作空栈，不会把别的分支拨回来。
+  // 压栈和指针移动同成同败。
   pushRedo(ctx.db, form.id, current.version.id);
   setDraftVersion(ctx.db, form.id, parent.version.id, now);
   const refreshed = findForm(ctx.db, form.teacher_id, form.id);
   if (refreshed === undefined) {
-    sendApiError(ctx.res, "internal", "表单写入后读回失败");
-    return;
+    throw new Error("表单写入后读回失败");
   }
   const response: UndoDraftResponse = {
     ok: true,
@@ -675,7 +648,7 @@ export async function handleUndoDraft(ctx: RouteContext): Promise<void> {
     undone: true,
     redoAvailable: redoDepth(ctx.db, form.id) > 0,
   };
-  sendJson(ctx.res, 200, response);
+  return response;
 }
 
 /**
@@ -691,8 +664,7 @@ export async function handleRedoDraft(ctx: RouteContext): Promise<void> {
     sendApiError(ctx.res, "not_found", "表单不存在");
     return;
   }
-  const form = requireOwnedForm(ctx, formId);
-  if (form === undefined) return;
+  if (requireOwnedForm(ctx, formId) === undefined) return;
   const body = await readJsonBody(ctx, FORM_BODY_MAX_BYTES, "重做请求体过大");
   if (!body.ok) return;
   const parsed = redoDraftRequestSchema.safeParse(body.value);
@@ -700,11 +672,15 @@ export async function handleRedoDraft(ctx: RouteContext): Promise<void> {
     sendApiError(ctx.res, "bad_request", describeZodError(parsed.error));
     return;
   }
-  if (parsed.data.fromVersionId !== form.draft_version_id) {
+  commitFormMutation(ctx, formId, (current) => redoDraft(ctx, current, parsed.data.fromVersionId));
+}
+
+function redoDraft(ctx: RouteContext, form: FormRow, fromVersionId: string): RedoDraftResponse | undefined {
+  if (fromVersionId !== form.draft_version_id) {
     sendApiError(ctx.res, "version_conflict", VERSION_CONFLICT_MESSAGE);
     return;
   }
-  const current = readVersionSchema(ctx, form.id, parsed.data.fromVersionId);
+  const current = readVersionSchema(ctx, form.id, fromVersionId);
   if (current === undefined) return;
 
   const derivedFrom = findFormDerivation(ctx.db, form.id);
@@ -718,11 +694,11 @@ export async function handleRedoDraft(ctx: RouteContext): Promise<void> {
       redone: false,
       redoAvailable: false,
     };
-    sendJson(ctx.res, 200, response);
-    return;
+    return response;
   }
   const target = readVersionSchema(ctx, form.id, versionId);
-  if (target === undefined || target.version.parent_id !== current.version.id) {
+  if (target === undefined) return;
+  if (target.version.parent_id !== current.version.id) {
     // 栈顶不是当前草稿的直接子版本：撤销后改过，旧分支作废。
     clearRedo(ctx.db, form.id);
     const response: RedoDraftResponse = {
@@ -733,16 +709,14 @@ export async function handleRedoDraft(ctx: RouteContext): Promise<void> {
       redone: false,
       redoAvailable: false,
     };
-    sendJson(ctx.res, 200, response);
-    return;
+    return response;
   }
 
   const now = new Date().toISOString();
   setDraftVersion(ctx.db, form.id, target.version.id, now);
   const refreshed = findForm(ctx.db, form.teacher_id, form.id);
   if (refreshed === undefined) {
-    sendApiError(ctx.res, "internal", "表单写入后读回失败");
-    return;
+    throw new Error("表单写入后读回失败");
   }
   const response: RedoDraftResponse = {
     ok: true,
@@ -752,5 +726,5 @@ export async function handleRedoDraft(ctx: RouteContext): Promise<void> {
     redone: true,
     redoAvailable: redoDepth(ctx.db, form.id) > 0,
   };
-  sendJson(ctx.res, 200, response);
+  return response;
 }

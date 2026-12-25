@@ -11,6 +11,8 @@ import { useMemo, useRef, useState } from "react";
 
 import {
   resolveBlueprintItemBindings,
+  canonicalQuestionNumbers,
+  makeReviewTasks,
   readableChoiceReason,
   reviewQuizItems,
   type FormKind,
@@ -23,6 +25,9 @@ import {
 
 import { QUESTION_ISSUE } from "../feedback";
 import type { ApiResult } from "../api/http";
+import type { TeacherApi } from "../api/teacher";
+import { usePaperReview } from "./usePaperReview";
+import { PaperReviewBar, ReviewEvidence } from "./PaperReview";
 import {
   figureContentSignatureOf,
   hasUnresolvedPositionGapFromErrors,
@@ -37,6 +42,7 @@ import {
 import { planMessage } from "./plan-guidance";
 import { QuizReview, ReviewIndex, SubjectFacts, revealIssue, revisionInstruction } from "./QuizReview";
 import { GeneratedItemEditor } from "./GeneratedItemEditor";
+import { targetHardeningInstruction } from "./target-hardening";
 import {
   extractDisputes,
   disputeAction,
@@ -65,6 +71,7 @@ export type ItemRegenerateStatus =
   | { readonly status: "error"; readonly message: string };
 
 export interface PreviewPanelProps {
+  readonly onlineReview?: TeacherApi["independentReview"];
   readonly fields: readonly FieldEntry[];
   readonly kind?: FormKind;
   readonly errors: ReadonlyMap<number, FieldErrorEntry>;
@@ -109,6 +116,7 @@ const MODE_LABEL: Record<PreviewMode, string> = {
 const EMPTY_RESOLVED_IDS: ReadonlySet<string> = new Set();
 
 export function PreviewPanel({
+  onlineReview,
   fields,
   kind,
   errors,
@@ -140,6 +148,9 @@ export function PreviewPanel({
     return [...used, ...objectives.filter(point => !used.some(entry => entry.id === point.id))];
   }, [fields, objectives]);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const slotIndices = useMemo(() => fields.map(entry => entry.index), [fields]);
+  const numbers = useMemo(() => canonicalQuestionNumbers(blueprint, fields.map(entry => entry.node), slotIndices),
+    [blueprint,fields,slotIndices]);
   const effectiveDisputes = useMemo(
     () => disputes ?? extractDisputes(fields, errors, EMPTY_RESOLVED_IDS),
     [disputes, fields, errors],
@@ -155,8 +166,9 @@ export function PreviewPanel({
     return summarizeBlueprintDiff(
       blueprint,
       fields.map((entry) => entry.node),
+      slotIndices,
     );
-  }, [status, mode, blueprint, fields]);
+  }, [status, mode, blueprint, fields, slotIndices]);
   const showBackfillBar =
     mode === "edit" &&
     status !== "streaming" &&
@@ -171,9 +183,9 @@ export function PreviewPanel({
       resolveBlueprintItemBindings(
         fields.map((entry) => entry.node),
         blueprint,
-        { hasUnresolvedPositionGap },
+        { hasUnresolvedPositionGap, slotIndices },
       ),
-    [fields, blueprint, hasUnresolvedPositionGap],
+    [fields, blueprint, hasUnresolvedPositionGap, slotIndices],
   );
   const scrollRef = useRef<HTMLDivElement>(null);
   const visibleFigures = useMemo(() => {
@@ -189,14 +201,20 @@ export function PreviewPanel({
     }
     return figures;
   }, [fields, itemBindingById, previewFigures]);
-  const review = useMemo(() => {
+  const reviewContext = useMemo(() => {
     if (mode !== "edit" || status === "streaming" || (kind ?? blueprint?.kind) === "survey") return null;
     const figures = new Set<string>();
     for (const [id, entry] of visibleFigures) {
       if (entry.status === "ready" || entry.status === "loading") figures.add(id);
     }
-    return reviewQuizItems(fields.map(({ node }) => node), { bindings: itemBindingById, figures });
-  }, [mode, status, kind, blueprint, visibleFigures, fields, itemBindingById]);
+    const items = fields.map(({node})=>node);
+    return {items,figures,tasks:makeReviewTasks(items,itemBindingById,figures,numbers)};
+  }, [mode, status, kind, blueprint, visibleFigures, fields, itemBindingById, numbers]);
+  const paper = usePaperReview(reviewContext?.tasks ?? [], onlineReview, "preview");
+  const review = reviewContext && reviewQuizItems(reviewContext.items, {
+    bindings:itemBindingById, figures:reviewContext.figures, independent:paper.online, numbers,
+  });
+  const evidence = new Map(paper.rows.map(row=>[row.itemId,row]));
   const itemMismatchById = useMemo(() => {
     const map = new Map<string, BlueprintItemMismatch>();
     for (const entry of blueprintDiff?.deviation.itemMismatches ?? []) {
@@ -248,8 +266,10 @@ export function PreviewPanel({
         </div>
       </header>
 
+      <div className="max-h-[42%] shrink-0 overflow-y-auto" data-testid="preview-checks">
+      {review && <PaperReviewBar paper={paper} onPick={id=>revealIssue(scrollRef.current,id)} />}
       {review && review.size > 0 && (
-        <ReviewIndex items={fields.map(entry => entry.node)} review={review}
+        <ReviewIndex items={fields.map(entry => entry.node)} review={review} numbers={numbers}
           onPick={id => revealIssue(scrollRef.current, id)} />
       )}
       {blueprintDiff === null ? null : (
@@ -311,6 +331,7 @@ export function PreviewPanel({
         </section>
       )}
 
+      </div>
       {/* aria-live：逐字段追加时屏幕阅读器能跟上，而不是等整张表单生成完。 */}
       <div
         ref={scrollRef}
@@ -343,6 +364,25 @@ export function PreviewPanel({
               const itemMismatch = mode === "edit" ? itemMismatchById.get(entry.node.id) : undefined;
               const itemBinding = itemBindingById.get(entry.node.id);
               const issues = review?.get(entry.node.id);
+              const reviewRow = evidence.get(entry.node.id);
+              const regenerate =
+                mode === "edit" &&
+                status !== "streaming" &&
+                entry.node.type !== "section" &&
+                onRegenerateItem !== undefined
+                  ? (instruction?: string) => {
+                      if (editingId === entry.node.id) setEditingId(null);
+                      onRegenerateItem(entry.node, instruction);
+                    }
+                  : undefined;
+              const hardeningInstruction =
+                regenerate === undefined
+                  ? undefined
+                  : targetHardeningInstruction({
+                      target: reviewRow?.target,
+                      estimated: reviewRow?.level,
+                      issues,
+                    });
               const previewFigure = visibleFigures.get(entry.node.id);
               const materialNotice: PreviewMaterialNotice | null =
                 mode === "edit"
@@ -361,9 +401,11 @@ export function PreviewPanel({
                 <div
                   key={entry.node.id}
                   className={borderClass}
-                  tabIndex={issues ? -1 : undefined}
+                  tabIndex={review ? -1 : undefined}
+                  data-review-item={review ? entry.node.id : undefined}
                   data-needs-review={issues ? entry.node.id : undefined}
                 >
+                  {review && <ReviewEvidence row={evidence.get(entry.node.id)} paper={paper} />}
                   {review && <SubjectFacts item={entry.node} />}
                   <QuizReview issues={issues} itemId={entry.node.id} separateFigureNotice={materialNotice !== null} />
                   {itemMismatch === undefined ? null : (
@@ -493,15 +535,18 @@ export function PreviewPanel({
                           }
                     }
                     onRegenerateItem={
-                      mode === "edit" &&
-                      status !== "streaming" &&
-                      entry.node.type !== "section" &&
-                      onRegenerateItem !== undefined
-                        ? () => {
-                            if (editingId === entry.node.id) setEditingId(null);
-                            onRegenerateItem(entry.node, revisionInstruction(issues));
+                      regenerate === undefined
+                        ? undefined
+                        : () => {
+                            regenerate(revisionInstruction(issues));
                           }
-                        : undefined
+                    }
+                    onHardenItem={
+                      regenerate === undefined || hardeningInstruction === undefined
+                        ? undefined
+                        : () => {
+                            regenerate(hardeningInstruction);
+                          }
                     }
                     regenerateStatus={mode === "edit" ? regeneratingById?.[entry.node.id] : undefined}
                     {...(onFieldChange === undefined ? {} : { onFieldChange })}
@@ -651,6 +696,7 @@ function ItemView({
   editing,
   onToggleEdit,
   onRegenerateItem,
+  onHardenItem,
   regenerateStatus,
   onFieldChange,
   onRewriteExplanation,
@@ -668,6 +714,7 @@ function ItemView({
   readonly editing: boolean;
   readonly onToggleEdit?: (() => void) | undefined;
   readonly onRegenerateItem?: (() => void) | undefined;
+  readonly onHardenItem?: (() => void) | undefined;
   readonly regenerateStatus?: ItemRegenerateStatus | undefined;
   readonly onFieldChange?: (item: FormItem) => void;
   readonly onRewriteExplanation?: (item: FormItem) => Promise<ApiResult<RewriteExplanationResponse>>;
@@ -716,6 +763,20 @@ function ItemView({
             >
               {isRegenerating ? "正在重新出题…" : "重新出这道题"}
             </button>
+          )}
+          {onHardenItem === undefined ? null : (
+            <button
+              type="button"
+              data-testid={`preview-harden-${item.id}`}
+              disabled={isRegenerating}
+              className="w-fit rounded-sm border border-accent px-2 py-1 text-xs text-accent hover:bg-bg disabled:opacity-50"
+              onClick={onHardenItem}
+            >
+              按目标加难
+            </button>
+          )}
+          {onRegenerateItem === undefined ? null : (
+            <span className="self-center text-xs text-muted">可能计费</span>
           )}
           {regenerateStatus?.status === "error" ? (
             <span

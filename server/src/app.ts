@@ -11,6 +11,7 @@
  */
 
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { ROSTER_MAX_ENTRIES } from "@intentform/schema";
 import { handleLogin, handleLogout, handleMe } from "./auth.ts";
 import { handleSuggestPatch } from "./suggest-route.ts";
 import { handleSupplementItem } from "./supplement-route.ts";
@@ -29,6 +30,7 @@ import {
 } from "./figure-route.ts";
 import { handleRewriteExplanation } from "./explain-route.ts";
 import { handleRegenerateItems } from "./regenerate-route.ts";
+import { handleIndependentReview } from "./independent-review-route.ts";
 import { checkCsrf, corsHeadersFor } from "./csrf.ts";
 import type { Db } from "./db/index.ts";
 import { isMutatingMethod, type ServerEnv } from "./env.ts";
@@ -69,7 +71,7 @@ export const ROUTES: readonly RouteDef[] = [
   { method: "POST", pattern: "/api/auth/logout", handler: handleLogout },
   { method: "GET", pattern: "/api/auth/me", handler: handleMe },
 
-  // 省赛 R-05：意图澄清。匿名可用（生成页本来就匿名），不写库、不调模型；
+  // 省赛 R-05：意图澄清。匿名可用，不写库、不调模型；
   // 与生成共用同一条每分钟配额，被人刷时先被 429 挡住。
   {
     method: "POST",
@@ -105,6 +107,10 @@ export const ROUTES: readonly RouteDef[] = [
     pattern: "/api/items/regenerate",
     handler: handleRegenerateItems,
     rateLimit: { name: "regenerate-items", limitPerWindow: (env) => env.rateGeneratePerMin },
+  },
+  {
+    method: "POST", pattern: "/api/items/review", handler: handleIndependentReview,
+    rateLimit: { name: "review-items", limitPerWindow: (env) => env.rateGeneratePerMin },
   },
   // #5：生成后自动免落库学科配图预览（须登录教师、零答案泄漏、受队列与限流保护）。
   {
@@ -210,12 +216,16 @@ export const ROUTES: readonly RouteDef[] = [
   // 用 POST + (提交, 题目) 覆盖写表达"录入一次"，比 PUT 一个虚拟资源更直白。
   { method: "POST", pattern: "/api/forms/:id/submissions/:submissionId/grades", handler: handleGradeSubmission },
 
-  // 匿名写接口：限流按「来源 IP 哈希 × 每分钟」计，超了 429。
+  // 读体前只挡来源洪峰，留出两个满额班同时交卷及各一次续期的空间。
+  // 读体后按已验证的名单成员或同卷匿名来源执行实际提交配额。
   {
     method: "POST",
     pattern: "/api/submissions",
     handler: handleSubmit,
-    rateLimit: { name: "submissions", limitPerWindow: (env) => env.rateSubmitPerMin },
+    rateLimit: {
+      name: "submit-burst",
+      limitPerWindow: (env) => Math.max(4 * ROSTER_MAX_ENTRIES, env.rateSubmitPerMin),
+    },
   },
 
   { method: "GET", pattern: "/f/:slug", handler: handleFillView },
@@ -311,6 +321,7 @@ export function createApiApp(deps: ApiAppDeps): ApiApp {
         url,
         params: route.params,
         db: deps.db,
+        limiter,
         env: deps.env,
         ...(deps.llm === undefined ? {} : { llm: deps.llm }),
       };

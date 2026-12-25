@@ -21,7 +21,8 @@ import type { ReactNode } from "react";
 
 import {
   LIMITS,
-  reviewQuizSchema,
+  fillPublicationProblem,
+  reviewQuizItems, makeReviewTasks, storedReviewBindings,
   type FigureRecipeRecord,
   type FormDetailResponse,
   type FormItem,
@@ -31,6 +32,9 @@ import {
 import { describeFailure, isUnauthorized, isVersionConflict } from "../api/failures";
 import { createHttpClient, type ApiFailure } from "../api/http";
 import { createTeacherApi } from "../api/teacher";
+import { readRuntimeMode } from "../api/runtime";
+import { usePaperReview } from "../panels/usePaperReview";
+import { PaperReviewBar, ReviewEvidence } from "../panels/PaperReview";
 import { findMissingFigureItems, validBatchResults, type BatchResults } from "../figure/batch";
 import { Link } from "../Link";
 import { QuizReview, ReviewIndex, SubjectFacts } from "../panels/QuizReview";
@@ -169,6 +173,17 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
     );
   };
 
+  const [online, setOnline] = useState(false);
+  useEffect(()=>{
+    let active=true;
+    void readRuntimeMode().then(m=>{if(active) setOnline(m==="live" || m==="record");});
+    return ()=>{active=false;};
+  },[]);
+  const readyPlan = load.status==="ready" ? planPatch(load.edit) : null;
+  const currentQuiz = readyPlan?.ok && readyPlan.preview.meta.kind==="quiz" ? readyPlan.preview : null;
+  const bindings = currentQuiz ? storedReviewBindings(currentQuiz) : undefined;
+  const paper = usePaperReview(currentQuiz ? makeReviewTasks(currentQuiz.items,bindings) : [],
+    online ? api.independentReview : undefined,formId);
   if (load.status === "loading") {
     return (
       <Shell>
@@ -186,11 +201,11 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
   }
 
   const { detail, edit } = load;
-  const plan = planPatch(edit);
+  const plan = readyPlan ?? planPatch(edit);
   // 预览用哪份 Schema：`applyPatch()` 成功时用它的输出（已补默认值），
   // 失败时回落到原始 Schema——不能让一次非法输入把整个列表清空。
   const preview = plan.ok ? plan.preview : edit.schema;
-  const review = preview.meta.kind === "quiz" ? reviewQuizSchema(preview) : undefined;
+  const review = currentQuiz && bindings ? reviewQuizItems(currentQuiz.items,{bindings,independent:paper.online}) : undefined;
   const selected = resolveSelection(preview, edit.selectedItemId);
   // 上移/下移的落点在这里算一次，面板只负责按 null 禁用按钮。
   const targets = selected === null ? { up: null, down: null } : moveTargets(preview.items, selected.id);
@@ -219,7 +234,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
     ? "请先修正下方问题，再发布"
     : plan.hasChanges
       ? "先保存当前改动，再发布"
-      : null;
+      : fillPublicationProblem(preview);
 
   const unsaved = !plan.ok || plan.hasChanges;
   const handleReload = (): void => {
@@ -301,7 +316,10 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
     setBusy(true);
     setPublishing(true);
     setNotice(null);
-    void api.publishForm(formId, { versionId: edit.baseVersionId }).then((outcome) => {
+    void api.publishForm(formId, {
+      versionId: edit.baseVersionId,
+      expectedDraftVersionId: edit.baseVersionId,
+    }).then((outcome) => {
       if (!alive.current) return;
       setBusy(false);
       setPublishing(false);
@@ -524,6 +542,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
               加题
             </button>
           </div>
+          {review && <PaperReviewBar paper={paper} onPick={selectAndReveal} />}
           {review && <ReviewIndex items={preview.items} review={review} onPick={selectAndReveal} />}
           <ol className="m-0 flex list-none gap-1 overflow-x-auto p-0 lg:flex-col lg:overflow-visible" data-testid="edit-item-strip">
             {preview.items.map((item) => {
@@ -595,6 +614,7 @@ export function EditorPage({ formId }: { readonly formId: string }): JSX.Element
                 scopeItemId={selected.id}
                 scopeLabel={selectedLabel}
               />}
+              {review && <ReviewEvidence row={paper.rows.find(r=>r.itemId===selected.id)} paper={paper} />}
               {review && <SubjectFacts item={selected} />}
               <QuizReview issues={review?.get(selected.id)} itemId={selected.id} />
               <ItemEditor

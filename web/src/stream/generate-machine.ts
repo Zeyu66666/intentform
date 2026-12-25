@@ -20,7 +20,7 @@
  */
 
 import { assertNever, itemForDisplay, type ErrorCode, type FormItem, type PhaseName } from "@intentform/schema";
-import type { SseDoneEvent, SseErrorCode, SseEvent } from "@intentform/schema";
+import type { SseDoneEvent, SseErrorCode, SseUsageEvent, SseEvent } from "@intentform/schema";
 
 /** 外部 `tick` 的派发间隔（hook 侧用 `setInterval`，测试里手工喂 `now`）。 */
 export const GAP_TICK_MS = 500;
@@ -73,12 +73,9 @@ export interface RepairEntry {
   readonly status: "fixed" | "failed";
 }
 
-export interface UsageEntry {
-  readonly seq: number;
-  readonly promptTokens: number;
-  readonly completionTokens: number;
-  readonly ms: number;
-}
+export type UsageEntry = Omit<SseUsageEvent,"type">;
+
+function usageEntry({type: _type,...entry}:SseUsageEvent):UsageEntry { return entry; }
 
 export type Terminal =
   | { readonly kind: "done"; readonly seq: number; readonly versionId: string; readonly stats: DoneStats }
@@ -227,12 +224,7 @@ function applyEvent(state: GenerateState, event: SseEvent): GenerateState {
         ...state,
         usages: [
           ...state.usages,
-          {
-            seq: event.seq,
-            promptTokens: event.promptTokens,
-            completionTokens: event.completionTokens,
-            ms: event.ms,
-          },
+          usageEntry(event),
         ],
       };
 

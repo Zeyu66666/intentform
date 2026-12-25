@@ -17,6 +17,7 @@ import {
   LIMITS,
   SCHEMA_VERSION,
   validateForm,
+  totalItemScore,
   resolveBlueprintItemBindings,
   type FormBlueprint,
   type ChoiceOption,
@@ -176,27 +177,6 @@ export function deriveFormTitle(
   preferredTitle?: string,
 ): string {
   return sliceCodePoints(studentTitle(fields, requirementText, preferredTitle), DRAFT_TITLE_MAX).trim();
-}
-
-/**
- * 进 `meta.totalScore` 的分值。
- *
- * 省赛 R-01 之前这里对 `short` 返回 0，理由是"简答不判分"。但 `totalScore` 是**全卷满分**，
- * 不是"自动判分部分"——`rules.ts` 的 R6 与 `server/src/grading.ts` 的 `maxScoreOf` 都含简答。
- * 三处口径必须一致，否则前端把 20 分卷子发给服务端、服务端按 25 分判，学生对不上账。
- */
-function scoreOf(item: FormItem): number {
-  switch (item.type) {
-    case "single":
-    case "multi":
-    case "fill":
-    case "number":
-    case "short":
-      return item.score ?? 0;
-    case "scale":
-    case "section":
-      return 0;
-  }
 }
 
 function knowledgePointOf(item: FormItem): string | undefined {
@@ -384,7 +364,7 @@ export function buildPublishDraft(
     ? [...resolveBlueprintItemBindings(fields, blueprint, { hasUnresolvedPositionGap })]
         .flatMap(([itemId, binding]) => binding.matched ? [{ itemId, spec: { ...binding.spec } }] : [])
     : [];
-  const scoreSum = fields.reduce((sum, item) => sum + scoreOf(item), 0);
+  const scoreSum = totalItemScore(fields);
   const title = studentTitle(fields, requirementText, preferredTitle, kind);
 
   const meta: CreateFormRequest["schema"]["meta"] = {

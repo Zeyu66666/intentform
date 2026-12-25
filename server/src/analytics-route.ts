@@ -46,7 +46,7 @@ import {
 } from "./db/classroom.ts";
 import { findForm, findPracticeSource, findVersion } from "./db/forms.ts";
 import type { Db } from "./db/index.ts";
-import { listManualGrades, type SubmissionRow } from "./db/submissions.ts";
+import { listManualGrades, listSubmissionVersions, type SubmissionRow } from "./db/submissions.ts";
 import { submissionsForAnalysis } from "./submission-selection.ts";
 import { requireOwnedForm } from "./forms-route.ts";
 import { parseAnswers } from "./grade-route.ts";
@@ -630,9 +630,11 @@ export async function handleSubmissions(ctx: RouteContext): Promise<void> {
     effectiveRows.length,
     masteryMatrix,
   );
+  const versions = listSubmissionVersions(ctx.db, form.id, form.published_version_id);
   const response: SubmissionsResponse = {
     ok: true,
     summary,
+    ...(versions.length > 1 ? { versions } : {}),
     rows: dtos,
     shortItems: shortItemsOf(resolved.schema),
     itemStats,

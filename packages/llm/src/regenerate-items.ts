@@ -17,6 +17,9 @@ import { mockRegenerateTarget } from "./regenerate-mock.ts";
 export { resolveRegenerateTargets, type RegenerateItemsInput, type ResolvedRegenerateTarget } from "./regenerate-targets.ts";
 export { mockRegenerateTarget } from "./regenerate-mock.ts";
 
+import { buildBudgetPrompt } from "./budget-prompt.ts";
+import { advancedGuidance } from "./advanced-design.ts";
+import { itemVariety, practiceScope } from "./item-variety.ts";
 import type { LlmRuntimeConfig } from "./config.ts";
 import { LlmError } from "./errors.ts";
 import { reconcileGeneratedItemConsistency } from "./generate.ts";
@@ -34,11 +37,11 @@ import {
   streamChatCompletion,
   type ChatMessage,
   type FetchLike,
-  type ProviderConfig,
+  providerConfigOf,
 } from "./provider.ts";
 import { validateLine } from "./validate-line.ts";
 
-export const REGENERATE_ITEMS_PROMPT_VERSION = "regenerate.v4";
+export const REGENERATE_ITEMS_PROMPT_VERSION = "regenerate.v13";
 
 export interface RegenerateItemsDeps {
   readonly config: LlmRuntimeConfig;
@@ -60,6 +63,21 @@ export function buildRegenerateMessages(options: {
   readonly retryFeedback?: string;
 }): readonly ChatMessage[] {
   const { input, targets, promptVersion, retryFeedback } = options;
+  const designVersion = promptVersion === REGENERATE_ITEMS_PROMPT_VERSION ? 22 :
+    promptVersion === "regenerate.v12" ? 21 :
+    promptVersion === "regenerate.v11" ? 20 :
+    promptVersion === "regenerate.v10" ? 19 : promptVersion === "regenerate.v9" ? 18 :
+    promptVersion === "regenerate.v8" ? 17 : 0;
+  const scope=practiceScope(input.blueprint,[input.requirement,input.instruction].join("\n"),input.kind==="quiz" ? designVersion : 0);
+  const free=targets.filter(t=>!scope.includes(t.number));
+  const practice=scope.all || targets.length>free.length;
+  const challenge = designVersion
+    ? advancedGuidance(input.blueprint,free,input.mode==="single"?1:0,designVersion) : "";
+  const variety = designVersion>=21 && input.blueprint && free.length
+    ? itemVariety(input.blueprint,free,input.mode==="single"?1:0,input.requirement,designVersion) : "";
+  const system = designVersion >= 18 && challenge && targets.every(t=>t.type==="short" && t.difficulty==="advanced")
+    ? buildBudgetPrompt(["short"],promptVersion,{advanced:true,experiment:false,challenge,regenerate:true})
+    : buildSystemPrompt(promptVersion, "items") + challenge;
   const siblingTitles = input.existingItems
     .filter((item) => item.type !== "section" && item.id !== input.targetItemId)
     .map((item, idx) => `${String(idx + 1)}. ${item.title.slice(0, 80)}`);
@@ -119,7 +137,8 @@ export function buildRegenerateMessages(options: {
         (only?.score === undefined ? "" : `、分值 score=${String(only.score)}`) +
         (only?.knowledgePoint === undefined ? "" : `、主考点 knowledgePoint="${only.knowledgePoint}"`) +
         "。",
-      "3. 必须命制一道全新的高质量题目（更换情景、数据与设问方式），严禁照抄下面旧题。",
+      practice ? "3. 保留教师指定的解法与设问，改换数据，并独立核验答案与评分点。" :
+        "3. 必须命制一道全新的高质量题目（更换情景、数据与设问方式），严禁照抄下面旧题。",
     );
     if (only?.previousItem !== undefined) {
       userLines.push(`旧题题干（请替换，不要复用）：${only.previousItem.title.slice(0, 200)}`);
@@ -147,7 +166,9 @@ export function buildRegenerateMessages(options: {
   if (siblingTitles.length > 0) {
     userLines.push(
       "",
-      "卷面其余已有题目（防撞题参考，严禁重复以下题干或解题路径）：",
+      practice && free.length ? "仅指定训练题保留解法，其余题目避免重复。卷面已有题目仅作参照。" :
+      practice ? "卷面其余题目仅作参照，保留同构训练要求，不照抄原题。" :
+        "卷面其余已有题目（防撞题参考，严禁重复以下题干或解题路径）：",
       ...siblingTitles.slice(0, 24),
     );
   }
@@ -157,31 +178,9 @@ export function buildRegenerateMessages(options: {
   }
 
   return [
-    { role: "system", content: buildSystemPrompt(promptVersion, "items") },
+    { role: "system", content: system + variety },
     { role: "user", content: userLines.join("\n") },
   ];
-}
-
-function providerConfigOf(
-  config: LlmRuntimeConfig,
-  fetchImpl: FetchLike | undefined,
-): ProviderConfig {
-  if (config.apiKey === null) {
-    throw new LlmError("llm_config", `${config.mode} 模式需要 LLM_API_KEY`, {
-      detail: "apiKey is null",
-    });
-  }
-  return {
-    baseUrl: config.baseUrl,
-    apiKey: config.apiKey,
-    model: config.model,
-    timeoutMs: config.timeoutMs,
-    idleTimeoutMs: config.idleTimeoutMs,
-    maxTokens: config.maxTokens,
-    reasoningEffort: config.reasoningEffort,
-    seed: config.seed,
-    ...(fetchImpl === undefined ? {} : { fetchImpl }),
-  };
 }
 
 type RegeneratedLineRoute =
@@ -271,7 +270,10 @@ export async function regenerateItems(
 ): Promise<RegenerateItemsResult> {
   const logger = deps.logger ?? silentLogger;
   const targets = resolveRegenerateTargets(input);
-  const promptVersion = promptMajor(deps.config.promptVersion) >= 11 ? REGENERATE_ITEMS_PROMPT_VERSION : "regenerate.v3";
+  const major=promptMajor(deps.config.promptVersion);
+  const promptVersion = major>=22 ? REGENERATE_ITEMS_PROMPT_VERSION : major>=21 ? "regenerate.v12" : major>=20 ? "regenerate.v11" :
+    major>=19 ? "regenerate.v10" : major>=18 ? "regenerate.v9" : major>=17 ? "regenerate.v8" :
+    major>=14 ? "regenerate.v7" : major>=13 ? "regenerate.v6" : major>=12 ? "regenerate.v5" : major>=11 ? "regenerate.v4" : "regenerate.v3";
 
   if (deps.config.mode === "mock") {
     const items: RegeneratedItemEntry[] = targets.map((target) => {
@@ -340,7 +342,7 @@ export async function regenerateItems(
     const messages = buildRegenerateMessages({
       input,
       targets: pendingTargets,
-      promptVersion: deps.config.promptVersion,
+      promptVersion,
       ...(retryFeedback === undefined ? {} : { retryFeedback }),
     });
 
@@ -365,7 +367,7 @@ export async function regenerateItems(
       const target = targets[routed.targetIndex];
       if (target === undefined) return;
 
-      const validated = validateLine(routed.raw, { seenIds: occupiedIds, kind: input.kind });
+      const validated = validateLine(routed.raw, { seenIds: occupiedIds, kind: input.kind, compactExplanation: major >= 14, compactTitle: major >= 16 });
       if (!validated.ok) {
         errors.push(`目标 ${target.id} 校验失败（${validated.codes.join("/")}: ${validated.detail}）`);
         return;
@@ -447,7 +449,7 @@ export async function regenerateItems(
         throw error;
       }
       for (const tail of splitter.flush()) {
-        if (tail.trimEnd().endsWith("}") && validateLine(tail, { kind: input.kind }).ok) acceptStreamLine(tail);
+        if (tail.trimEnd().endsWith("}") && validateLine(tail, { kind: input.kind, compactExplanation: major >= 14, compactTitle: major >= 16 }).ok) acceptStreamLine(tail);
       }
       lastError = error;
       errors.push(error instanceof Error ? error.message : String(error));

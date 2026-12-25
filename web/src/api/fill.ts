@@ -21,14 +21,17 @@ export interface FillApi {
 }
 
 export function createFillApi(client: HttpClient): FillApi {
+  const post = (body: SubmitRequest) =>
+    client.request<SubmitResponse>(API_PATHS.submit, { method: "POST", body, csrf: true });
   return {
     load: (slug) => client.request<FillViewResponse>(API_PATHS.fill(slug)),
-    submit: (request) =>
-      client.request<SubmitResponse>(API_PATHS.submit, {
-        method: "POST",
-        body: request,
-        // 服务端对写操作强制校验这个头，缺了就 403。
-        csrf: true,
-      }),
+    async submit(request) {
+      const result = await post(request);
+      if (result.ok || !request.submitToken) return result;
+      const renewed = result.failure.renewedSubmitToken;
+      // 仅在服务端明确未收卷并换发同一尝试的凭据时重投一次。绝不切换试卷版本。
+      if (!renewed || renewed.split(".")[0] !== request.submitToken.split(".")[0]) return result;
+      return post({ ...request, submitToken: renewed });
+    },
   };
 }

@@ -6,27 +6,13 @@
  * 不是 ZIP，无法用同一条路径读取，调用方会给出明确提示而不是吐乱码。
  */
 
+import { decodeDocxEntities } from "@intentform/schema";
 import { readZipEntry } from "./zip.ts";
 
 export class ReferenceTextError extends Error {}
 
 const TEXT_TOKEN =
   /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:br\b[^>]*\/>|<w:cr\b[^>]*\/>|<w:tab\b[^>]*\/>|<\/w:p>/gu;
-
-function decodeXmlEntities(text: string): string {
-  return text.replace(/&(#x[0-9a-f]+|#[0-9]+|amp|lt|gt|quot|apos);/giu, (match, body: string) => {
-    const lower = body.toLowerCase();
-    if (lower === "amp") return "&";
-    if (lower === "lt") return "<";
-    if (lower === "gt") return ">";
-    if (lower === "quot") return '"';
-    if (lower === "apos") return "'";
-    const code = lower.startsWith("#x")
-      ? Number.parseInt(lower.slice(2), 16)
-      : Number.parseInt(lower.slice(1), 10);
-    return Number.isFinite(code) ? String.fromCodePoint(code) : match;
-  });
-}
 
 /** 空白规整：保留段落，去掉行尾空格，连续空行最多留一行。 */
 export function normalizeExtractedText(text: string): string {
@@ -59,7 +45,7 @@ export function extractDocxText(bytes: Buffer): string {
   let match = TEXT_TOKEN.exec(xml);
   while (match !== null) {
     if (match[1] !== undefined) {
-      text += decodeXmlEntities(match[1]);
+      text += decodeDocxEntities(match[1]);
     } else {
       // `<w:br/>`、`<w:cr/>`、段落结束都按换行；制表符原样保留。
       text += match[0].startsWith("<w:tab") ? "\t" : "\n";

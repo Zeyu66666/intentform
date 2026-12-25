@@ -30,9 +30,10 @@ import {
 import type { DeltaSource, StreamInput } from "./sources.ts";
 
 /** 与主生成提示词配对，不让新版本修复覆盖历史修复录像。 */
-export const REPAIR_PROMPT_VERSION = "repair.v3";
+export const REPAIR_PROMPT_VERSION = "repair.v6";
 function repairVersion(version: string): string {
-  return promptMajor(version) >= 11 ? REPAIR_PROMPT_VERSION : promptMajor(version) >= 10 ? "repair.v2" : "repair.v1";
+  const major=promptMajor(version);
+  return major >= 14 ? REPAIR_PROMPT_VERSION : major >= 13 ? "repair.v5" : major >= 12 ? "repair.v4" : major >= 11 ? "repair.v3" : major >= 10 ? "repair.v2" : "repair.v1";
 }
 
 export interface FailedLine {
@@ -45,6 +46,7 @@ export interface FailedLine {
 }
 
 export interface RepairRequest {
+  readonly onUsage?: (usage:import("./provider.ts").TokenUsage)=>void;
   readonly signal?: AbortSignal;
   readonly requirement: string;
   /** 计划 §5：最多 2 轮。 */
@@ -119,10 +121,12 @@ export function repairReplayRequirement(request: RepairRequest): string {
 async function collectSourceLines(
   source: DeltaSource,
   input: StreamInput,
+  onUsage?: RepairRequest["onUsage"],
 ): Promise<readonly string[]> {
   const splitter = new LineSplitter();
   const lines: string[] = [];
   for await (const delta of source.stream(input)) {
+    if (delta.kind==="usage") onUsage?.(delta.usage);
     if (delta.kind !== "content") continue;
     for (const line of splitter.push(delta.delta)) {
       if (line.trim() !== "") lines.push(line);
@@ -158,7 +162,7 @@ export function createProviderRepairHook(
       ...(request.signal === undefined ? {} : { signal: request.signal }),
       promptVersion: repairVersion(config.promptVersion),
       messages,
-    });
+    },request.onUsage);
   };
 }
 

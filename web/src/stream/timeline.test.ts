@@ -13,6 +13,12 @@ function stateFromFixture(): GenerateState {
   }, { ...initialGenerateState, status: "streaming" });
 }
 
+it("分批用量保留缺报与推理明细",()=>{
+  const entry={seq:1,ms:20,promptTokens:10,completionTokens:30,calls:3,reportedCalls:2,reasoningTokens:25,cachedTokens:4};
+  const state=generateReducer({...initialGenerateState,status:"streaming"},{type:"event",event:{type:"usage",...entry}});
+  expect(buildTimeline(state).stages.flatMap(s=>s.usages)).toEqual([entry]);
+});
+
 describe("PHASE_LABELS", () => {
   it("七个阶段加 prelude 都有中文标签（新增阶段会编译报错）", () => {
     expect(PHASE_LABELS.understand).toBe("理解需求");

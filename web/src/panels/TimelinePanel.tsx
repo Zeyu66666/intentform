@@ -223,7 +223,9 @@ function StageBlock({
         <summary className="cursor-pointer">模型用量</summary>
         {stage.usages.map((usage) => (
         <p key={`u${String(usage.seq)}`} className="m-0 mt-1 text-xs text-muted">
-          输入 {usage.promptTokens}、输出 {usage.completionTokens} 个计量单位（Token） · {formatMs(usage.ms)}
+          出题{usage.estimated ? "估算" : (usage.reportedCalls ?? 0) < (usage.calls ?? 0) ? "已知下限" : "用量"} {usage.promptTokens+usage.completionTokens} Token · {formatMs(usage.ms)}
+          {usage.calls !== undefined && " · 已报告 "+(usage.reportedCalls ?? 0)+"/"+usage.calls+" 次"}
+          <br/>输入 {usage.promptTokens}{usage.cachedTokens !== undefined && "（含缓存 "+usage.cachedTokens+"）"}、输出 {usage.completionTokens}{usage.reasoningTokens !== undefined && "（含推理 "+usage.reasoningTokens+"）"}
         </p>
         ))}
       </details>}

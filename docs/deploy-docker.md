@@ -20,7 +20,10 @@
 # 1. 生成 session 密钥（不要写进仓库里的文件）
 export SESSION_SECRET="$(openssl rand -hex 32)"
 
-# 2. 构建并启动
+# 2. 生产空库首次启动，用 Bash 读取自定密码，换成自己的教师邮箱
+export ADMIN_EMAIL='teacher@example.com'
+read -rsp '首位教师密码（至少 8 位）' INITIAL_TEACHER_PASSWORD
+export INITIAL_TEACHER_PASSWORD
 docker compose build
 docker compose up -d
 
@@ -33,9 +36,16 @@ docker compose logs -f app
 默认 `LLM_MODE=replay`：生成走 `fixtures/replays/`，零外部调用、不花钱，适合先确认
 页面、登录、学生短链、打印/Word/配图都能用。
 
-演示账号：`teacher@example.com / intentform-demo`。**生产不要继续用它**——这个账号和
-密码写在 `server/src/seed.ts` 里，是公开的演示数据。要换账号，先在宿主机执行
-`pnpm seed` 之外的方式创建教师，或只在受控内网演示时保留。
+用上述邮箱和密码登录，首次配置请在本机或 HTTPS 下操作。空库缺少凭据时服务拒绝启动。
+生产库不会自动创建演示账号。确认登录后执行 `unset INITIAL_TEACHER_PASSWORD` 和
+`docker compose up -d --force-recreate`，从容器配置移除初始密码。保留 `ADMIN_EMAIL`
+以指定模型设置管理员。库中已有教师时不会增删账号或修改密码、试卷和提交。
+`NODE_ENV=production` 下 `pnpm seed` 直接退出。其他环境也只允许新建演示库，发现已有数据库或恢复日志即退出。
+生产部署请使用独立数据卷。不要把带有公开账号的旧演示库挂载为生产库，重启不会修改已有账号。
+
+Compose 传递三项限流、单次生成请求数、单次输出上限、成本档位、推理强度、超时、
+种子、会话时长及密码哈希内存设置。修改环境后重新创建容器使配置生效。
+单次出题上限不含规划、审题、参数兼容重发及手动另发的任务。每日硬额度请在模型供应商侧配置。
 
 ## live 模式（真实模型）
 
@@ -58,6 +68,9 @@ COMPOSE_DISABLE_ENV_FILE=true docker compose up -d
 （Compose 2.24+ 支持该变量；更老版本请直接删除 `.env`，不要把 Key 放进去。）
 
 ## 数据与备份
+
+前端生产构建默认不生成源码映射。本地调试可执行 `pnpm --filter @intentform/web build --sourcemap`。
+完成调试后执行 `pnpm build:web`，用默认构建重新生成交付目录。
 
 唯一需要持久化的是 `intentform-data` volume 里的 SQLite 库：
 

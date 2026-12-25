@@ -40,6 +40,7 @@ import {
   mapSubmitOutcome,
   missingSummary,
   resolveRosterSelection,
+  submissionCapacity,
   type SubmitState,
 } from "./submit";
 
@@ -79,10 +80,14 @@ export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
   }, [api, slug, attempt]);
 
   const view = load !== null && load.kind === "ready" ? load.view : null;
+  const request = useMemo(() => view === null ? null : buildSubmitRequest(
+    view, answers, view.roster ? rosterCode.trim() : undefined,
+  ), [view, answers, rosterCode]);
+  const capacity = useMemo(() => request && submissionCapacity(request), [request]);
 
   const onSubmit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    if (view === null || !canSubmit(submit)) return;
+    if (view === null || !request || capacity?.over || !canSubmit(submit)) return;
 
     const rosterCheck = resolveRosterSelection(view.roster, rosterCode);
     if (!rosterCheck.ok) {
@@ -94,7 +99,7 @@ export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
     setSubmit(next);
     if (next.kind !== "submitting") return;
 
-    void api.submit(buildSubmitRequest(view, answers, rosterCheck.code)).then((outcome) => {
+    void api.submit(request).then((outcome) => {
       setSubmit(mapSubmitOutcome(outcome, view.form.meta.kind));
     });
   };
@@ -374,9 +379,15 @@ export function StudentPage({ slug }: { readonly slug: string }): JSX.Element {
           </p>
         ) : null}
 
+        {capacity?.message && (
+          <p data-testid="fill-capacity" role={capacity.over ? "alert" : "status"}
+            className={capacity.over ? "m-0 text-sm text-danger" : "m-0 text-sm text-muted"}>
+            {capacity.message}
+          </p>
+        )}
         <button
           type="submit"
-          disabled={!canSubmit(submit)}
+          disabled={capacity?.over || !canSubmit(submit)}
           data-testid="fill-submit"
           className="min-h-[44px] w-full rounded-sm bg-accent px-2 py-1 text-base font-medium text-surface disabled:cursor-not-allowed disabled:opacity-50"
         >

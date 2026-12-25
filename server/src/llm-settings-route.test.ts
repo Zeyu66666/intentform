@@ -43,9 +43,11 @@ describe("GET /api/settings/llm", () => {
     expect(read.json).toMatchObject({
       ok: true,
       mode: "mock",
+      costMode: "standard",
       hasApiKey: false,
       canEdit: true,
     });
+    expect(read.json.generationCallLimit).toBeUndefined();
     expect(read.text).not.toContain('"apiKey"');
   });
 });
@@ -80,6 +82,102 @@ describe("POST /api/settings/llm", () => {
       model: "model-x",
       reasoningEffort: "high",
     });
+  });
+
+  it("保存成本档位与分批出题上限；老调用省略保持，null 取消上限", async () => {
+    server = await startTestServer();
+    seedTeacher(server.db);
+    const cookie = await login(server);
+
+    const saved = await call<LlmSettingsResponse>(server, "POST", "/api/settings/llm", {
+      cookie,
+      body: {
+        mode: "mock",
+        baseUrl: "https://api.example.com/v1",
+        model: "model-x",
+        reasoningEffort: "high",
+        costMode: "quick",
+        generationCallLimit: 12,
+      },
+    });
+    expect(saved.status).toBe(200);
+    expect(saved.json).toMatchObject({
+      costMode: "quick",
+      generationCallLimit: 12,
+      reasoningEffort: "high",
+    });
+    const read = await call<LlmSettingsResponse>(server, "GET", "/api/settings/llm", { cookie });
+    expect(read.json).toMatchObject({ costMode: "quick", generationCallLimit: 12 });
+
+    const legacy = await call<LlmSettingsResponse>(server, "POST", "/api/settings/llm", {
+      cookie,
+      body: { mode: "mock", baseUrl: "https://api.example.com/v1", model: "model-x" },
+    });
+    expect(legacy.status).toBe(200);
+    expect(legacy.json).toMatchObject({
+      costMode: "quick",
+      generationCallLimit: 12,
+      reasoningEffort: "high",
+    });
+
+    const cleared = await call<LlmSettingsResponse>(server, "POST", "/api/settings/llm", {
+      cookie,
+      body: {
+        mode: "mock",
+        baseUrl: "https://api.example.com/v1",
+        model: "model-x",
+        costMode: "full",
+        generationCallLimit: null,
+      },
+    });
+    expect(cleared.status).toBe(200);
+    expect(cleared.json.costMode).toBe("full");
+    expect(cleared.json.generationCallLimit).toBeUndefined();
+    expect(cleared.text).not.toContain('"generationCallLimit"');
+    const after = await call<LlmSettingsResponse>(server, "GET", "/api/settings/llm", { cookie });
+    expect(after.json.costMode).toBe("full");
+    expect(after.json.generationCallLimit).toBeUndefined();
+  });
+
+  it("非法成本档位或请求上限 400，不污染已保存的设置", async () => {
+    server = await startTestServer();
+    seedTeacher(server.db);
+    const cookie = await login(server);
+    const valid = await call<LlmSettingsResponse>(server, "POST", "/api/settings/llm", {
+      cookie,
+      body: {
+        mode: "mock",
+        baseUrl: "https://api.example.com/v1",
+        model: "model-x",
+        costMode: "full",
+        generationCallLimit: 10,
+      },
+    });
+    expect(valid.status).toBe(200);
+
+    const invalidBodies = [
+      { costMode: "cheap" },
+      { costMode: null },
+      { generationCallLimit: 0 },
+      { generationCallLimit: 101 },
+      { generationCallLimit: 1.5 },
+      { generationCallLimit: "5" },
+    ];
+    for (const extra of invalidBodies) {
+      const response = await call(server, "POST", "/api/settings/llm", {
+        cookie,
+        body: {
+          mode: "mock",
+          baseUrl: "https://api.example.com/v1",
+          model: "model-x",
+          ...extra,
+        },
+      });
+      expect(response.status).toBe(400);
+    }
+
+    const read = await call<LlmSettingsResponse>(server, "GET", "/api/settings/llm", { cookie });
+    expect(read.json).toMatchObject({ costMode: "full", generationCallLimit: 10 });
   });
 
   it("非法输入 400，运行配置保持不变", async () => {

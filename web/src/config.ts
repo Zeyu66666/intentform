@@ -1,7 +1,7 @@
 /**
  * @intentform/web — 前端运行时配置解析。
  *
- * I0 只固化与部署强相关的两个决定，避免 I3 再回头改基础设施：
+ * 部署约束
  *   1. 前端零 Key：这里只可能出现 API 相对路径，不允许任何密钥变量；
  *   2. API 基址默认同源，本地开发由 Vite 代理，部署时也不跨域。
  */
@@ -12,11 +12,12 @@ export const PUBLIC_ENV_KEYS = ["VITE_API_BASE"] as const;
 export type PublicEnvKey = (typeof PUBLIC_ENV_KEYS)[number];
 
 export const DEFAULT_API_BASE = "/api";
+export const FILL_PATH_PREFIX = "/f";
 
 export interface WebRuntimeConfig {
   readonly apiBase: string;
   /** 学生填写页路由前缀，发布短链形如 `/f/<slug>`。 */
-  readonly fillPathPrefix: "/f";
+  readonly fillPathPrefix: typeof FILL_PATH_PREFIX;
 }
 
 /**
@@ -36,6 +37,6 @@ export function resolveApiBase(raw: string | undefined): string {
 export function readWebConfig(env: Readonly<Record<string, string | undefined>>): WebRuntimeConfig {
   return {
     apiBase: resolveApiBase(env["VITE_API_BASE"]),
-    fillPathPrefix: "/f",
+    fillPathPrefix: FILL_PATH_PREFIX,
   };
 }

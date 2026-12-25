@@ -33,6 +33,35 @@ afterEach(async () => {
 });
 
 describe("GET / POST /api/forms/:id/roster", () => {
+  it("已交成员不能删除后重建。调整顺序、增删未交成员不影响成绩与 CSV", async () => {
+    const { app, cookie, quiz } = await boot();
+    const base = `/api/forms/${quiz.formId}`;
+    const roster = (entries: string[]) =>
+      call<FormRosterResponse>(app, "POST", base + "/roster", { cookie, body: { entries } });
+    const original = await roster(["成员甲", "成员乙"]);
+    const member = original.json.entries[0];
+    const submit = async () => {
+      const fill = await call<{ submitToken: string }>(app, "GET", "/f/" + quiz.slug);
+      return call(app, "POST", "/api/submissions", { body: {
+        slug: quiz.slug, formVersionId: quiz.versionId, submitToken: fill.json.submitToken,
+        answers: { "q-single": "op1" }, rosterSubmitCode: member?.submitCode,
+      } });
+    };
+    expect((await submit()).status).toBe(201);
+    const csv = () => call(app, "GET", base + "/submissions.csv", { cookie });
+    const before = await csv();
+    for (const entries of [["成员乙"], ["成员丙"], []]) {
+      const rejected = await roster(entries);
+      expect(rejected.status).toBe(400);
+      expect(rejected.text).not.toContain("成员甲");
+      expect((await call(app, "GET", base + "/roster", { cookie })).json).toEqual(original.json);
+    }
+    expect((await roster(["成员丙", "成员甲"])).json.entries[1]).toEqual(member);
+    expect((await submit()).status).toBe(409);
+    expect((await csv()).text).toBe(before.text);
+    const board = await call(app, "GET", base + "/submissions", { cookie });
+    expect(board.json).toMatchObject({ summary: { count: 1, avgScore: 5 }, rosterStatus: { submittedCount: 1 } });
+  });
   it("默认名单为空；支持文本导入去重并保序，再次导入复用已有成员 id", async () => {
     const { app, cookie, quiz } = await boot();
 

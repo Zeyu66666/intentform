@@ -1746,6 +1746,8 @@ it("用三门样卷验证 v11 按题意纠正过宽的模型判分，实际命�
     { ...base, id:"geo",title:"则 AC = ____。（结果化为最简根式）",answer:["2\\sqrt{3}"],fillModes:["radical"] },
     { ...base, id:"phy",title:"位移与路程的单位均为 m，位移必须带正负号。____、____",answer:["-2 m","14 m"],fillModes:["quantity","quantity"] },
     { ...base, id:"avg",title:"求平均数 ____，可写成小数或最简分数", answer:["83.6"],fillModes:["rational"] },
+    { ...base, id:"ratio1",title:"两阶段整个回路产生的总焦耳热之比 $Q_1:Q_2=$ ____ 。",answer:["1:4"],fillModes:["simplestRatio"] },
+    { ...base, id:"ratio2",title:"两者之比为 ____（最简整数比）",answer:["1:4"],fillModes:["simplestRatio"] },
     { ...base, id:"txt",title:"计算长度，结果化为最简根式",answer:["2\\sqrt{3}"],fillModes:["text"] },
   ];
   const delta = items.map(i => JSON.stringify(i)).join("\n");
@@ -1753,7 +1755,7 @@ it("用三门样卷验证 v11 按题意纠正过宽的模型判分，实际命�
   expect(events.filter(e=>e.type==="field").map(e=>e.node)).toMatchObject([
     {fillModes:["quantity","decimal"]}, {fillModes:["signedDecimal"]},
     {fillModes:["fraction"]},{fillModes:["decimal"]},
-    {fillModes:["simplestRadical"]},{fillModes:["signedDecimal","decimal"]},{fillModes:["reducedRational"]},{fillModes:["text"]},
+    {fillModes:["simplestRadical"]},{fillModes:["signedDecimal","decimal"]},{fillModes:["reducedRational"]},{fillModes:["ratio"]},{fillModes:["simplestRatio"]},{fillModes:["text"]},
   ]);
   const source: DeltaSource = {
     label:"replay",

@@ -16,6 +16,7 @@
 
 import type { Clarification, FormBlueprint, SseErrorCode } from "@intentform/schema";
 
+import { CSRF_HEADER, CSRF_HEADER_VALUE } from "../api/http";
 import { createTextStreamDecoder } from "./decode";
 
 export interface GenerateRequest {
@@ -75,7 +76,7 @@ function joinUrl(apiBase: string, endpoint: string): string {
 /**
  * 生产数据源：`POST ${apiBase}/generate` → `text/event-stream`。
  *
- * 只带 `Content-Type` 与 `Accept`：前端零 Key（`AGENTS.md` §5），鉴权走同源
+ * 带同源写保护头。前端零 Key（`AGENTS.md` §5），鉴权走同源
  * session cookie（I4），所以这里刻意不出现任何 `Authorization` 头。
  */
 export function createFetchStreamSource(options: FetchStreamSourceOptions): StreamSource {
@@ -88,6 +89,7 @@ export function createFetchStreamSource(options: FetchStreamSourceOptions): Stre
       headers: {
         "Content-Type": "application/json",
         Accept: "text/event-stream",
+        [CSRF_HEADER]: CSRF_HEADER_VALUE,
       },
       body: JSON.stringify({
         requirement: request.requirement,
@@ -105,7 +107,8 @@ export function createFetchStreamSource(options: FetchStreamSourceOptions): Stre
     if (!response.ok) {
       throw new GenerateStreamError(
         "llm_upstream",
-        `生成服务返回 ${response.status} ${response.statusText}`.trim(),
+        response.status === 401 ? "教师登录已失效，请重新登录后再生成" :
+          `生成服务返回 ${response.status} ${response.statusText}`.trim(),
       );
     }
     if (response.body === null) {

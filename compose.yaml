@@ -6,6 +6,7 @@
 # 密钥不写在这个文件里：`SESSION_SECRET`、`LLM_API_KEY` 由宿主环境注入。
 # 示例：
 #   export SESSION_SECRET="$(openssl rand -hex 32)"
+#   # 生产空库首次启动还需 ADMIN_EMAIL 和 INITIAL_TEACHER_PASSWORD，见 docs/deploy-docker.md
 #   docker compose up -d --build
 #
 # HTTPS 部署放在 Caddy/Nginx 后面时，再设置：
@@ -32,17 +33,29 @@ services:
       # 生产同源部署留空；放在反向代理后时填真实外部地址。
       APP_ORIGIN: ${APP_ORIGIN:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-}
+      ARGON2_MEMORY_KIB: ${ARGON2_MEMORY_KIB:-}
       # 默认 replay：零外部调用、不要 Key，适合先验证部署。
       LLM_MODE: ${LLM_MODE:-replay}
       LLM_REPLAY_SPEED: ${LLM_REPLAY_SPEED:-instant}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com/v1}
       LLM_CHAT_MODEL: ${LLM_CHAT_MODEL:-deepseek-chat}
-      LLM_REASONING_MODEL: ${LLM_REASONING_MODEL:-deepseek-reasoner}
       # live/record 才需要；空值会被服务端当成“没有 Key”，启动期直接报错而不是静默降级。
       LLM_API_KEY: ${LLM_API_KEY:-}
       SEARCH_BASE_URL: ${SEARCH_BASE_URL:-}
       SEARCH_API_KEY: ${SEARCH_API_KEY:-}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      INITIAL_TEACHER_PASSWORD: ${INITIAL_TEACHER_PASSWORD:-}
+      RATE_SUBMIT_PER_MIN: ${RATE_SUBMIT_PER_MIN:-}
+      RATE_GENERATE_PER_MIN: ${RATE_GENERATE_PER_MIN:-}
+      RATE_SUGGEST_PER_MIN: ${RATE_SUGGEST_PER_MIN:-}
+      LLM_GENERATION_CALL_LIMIT: ${LLM_GENERATION_CALL_LIMIT:-}
+      LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-}
+      LLM_COST_MODE: ${LLM_COST_MODE:-}
+      LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-}
+      LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-}
+      LLM_IDLE_TIMEOUT_MS: ${LLM_IDLE_TIMEOUT_MS:-}
+      LLM_SEED: ${LLM_SEED:-}
     volumes:
       # 唯一需要持久化的东西：SQLite 库（含题目配图的 BLOB）。
       - intentform-data:/app/data

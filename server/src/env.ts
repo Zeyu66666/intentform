@@ -32,7 +32,7 @@ export interface ServerEnv {
   readonly cookieSecure: boolean;
   /** argon2 的内存成本（KiB），默认 64 MiB。 */
   readonly argon2MemoryKib: number;
-  /** `POST /api/submissions` 的单窗口配额（每个 IP 哈希每分钟）。 */
+  /** 交卷按试卷和已验证成员计数，未启用名单时按试卷和来源 IP 计数。 */
   readonly rateSubmitPerMin: number;
   /** `POST /api/generate` 的单窗口配额（每个 IP 哈希每分钟）。 */
   readonly rateGeneratePerMin: number;

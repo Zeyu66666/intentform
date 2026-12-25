@@ -13,7 +13,8 @@ import type { ZodError } from "zod";
 
 import { schemaError, type SchemaError } from "./errors.ts";
 import { formSchema } from "./types.ts";
-import type { FormItem, FormSchema, ScorableField, ScoredField } from "./types.ts";
+import { hasScore, isAutoGradedItem, totalItemScore } from "./scoring.ts";
+import type { FormSchema } from "./types.ts";
 
 /** LaTeX 校验函数：返回 `null` 表示可解析，返回字符串表示错误原因。 */
 export type LatexChecker = (text: string) => string | null;
@@ -26,39 +27,6 @@ export interface ValidateOptions {
 export type ValidationResult =
   | { readonly ok: true; readonly data: FormSchema }
   | { readonly ok: false; readonly errors: readonly SchemaError[] };
-
-/**
- * 「可自动判分题型」：选择题 / 填空 / 数值。
- *
- * 注意它与「这道题**带不带**答案、带不带分值」是两件事——《计划 v3.0》附录 A 之后
- * 结构上四项都可选，一道 single 可能既没 score 也没 answer（survey 里的选择题就该这样）。
- * 所以判断 kind 约束时要同时看 `type` 与字段是否存在，不能只看 type。
- */
-function isAutoGradedItem(item: FormItem): item is ScoredField {
-  return (
-    item.type === "single" ||
-    item.type === "multi" ||
-    item.type === "fill" ||
-    item.type === "number"
-  );
-}
-
-/**
- * 「结构上带 score 的题型」：自动判分四种 + **简答**。
- *
- * 省赛 R-01 之后简答也有分值，但它要人工批改，所以：
- * - 核算 `totalScore`、校验 `objectives` 引用、阻止 survey 带分值 → 用这个（`hasScore`）；
- * - 累加自动得分、要求"必须有 answer" → 用 `isAutoGradedItem`。
- * 两个概念混用一次，就会出现「简答必须有 answer」或「简答分值不算总分」这类错。
- */
-function hasScore(item: FormItem): item is ScorableField {
-  return isAutoGradedItem(item) || item.type === "short";
-}
-
-/** 取值：没有分值的题按 0 计（survey 无分值语义；quiz 的简答允许不给分值）。 */
-function scoreOf(item: FormItem): number {
-  return hasScore(item) ? (item.score ?? 0) : 0;
-}
 
 /** 需要做 LaTeX 校验的文本片段（题干、分节描述、选项文本、量表锚点）。 */
 function collectLatexTexts(schema: FormSchema): readonly { path: string; text: string }[] {
@@ -284,9 +252,7 @@ export function validateForm(input: unknown, options: ValidateOptions = {}): Val
   });
 
   // R6：分值合计（quiz 必须有 totalScore 且等于合计；survey 不该声明总分）
-  // 省赛 R-01：合计含简答的分值——学生看到的满分就是全卷满分，不是"自动判分部分"。
-  const scoredItems = schema.items.filter(hasScore);
-  const scoreSum = scoredItems.reduce((total, item) => total + scoreOf(item), 0);
+  const scoreSum = totalItemScore(schema.items);
 
   if (survey) {
     if (schema.meta.totalScore !== undefined) {

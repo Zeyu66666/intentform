@@ -1,0 +1,116 @@
+{
+  "meta": {
+    "version": 1, "kind": "quiz", "totalScore": 40,
+    "title": "高三物理 · 电磁感应单元测验",
+    "objectives": [{"id":"flux","name":"磁通量与感应电动势"},{"id":"lenz","name":"楞次定律"},{"id":"circuit","name":"感应电路"},{"id":"energy","name":"能量与运动"},{"id":"lab","name":"实验与证据"}],
+    "reviewPlan": [
+      {"itemId":"q01","spec":{"number":1,"section":1,"score":4,"type":"single","knowledgePoint":"flux","difficulty":"basic","action":"区分线圈平面与法线的夹角，求单匝磁通量大小"}},
+      {"itemId":"q02","spec":{"number":2,"section":1,"score":4,"type":"single","knowledgePoint":"lenz","difficulty":"basic","action":"从线圈面积的变化判断感应电流方向"}},
+      {"itemId":"q03","spec":{"number":3,"section":1,"score":4,"type":"single","knowledgePoint":"circuit","difficulty":"standard","action":"根据两只线圈的绕向和磁通变化判断合电动势与电流"}},
+      {"itemId":"q04","spec":{"number":4,"section":1,"score":4,"type":"single","knowledgePoint":"circuit","difficulty":"standard","action":"利用端电压和外部电阻反推切割导体棒的内阻"}},
+      {"itemId":"q05","spec":{"number":5,"section":2,"score":4,"type":"fill","knowledgePoint":"flux","difficulty":"comprehensive","action":"由非记录时刻的磁通量求跨段平均感应电动势大小"}},
+      {"itemId":"q06","spec":{"number":6,"section":2,"score":4,"type":"fill","knowledgePoint":"energy","difficulty":"comprehensive","action":"由等长导线推每匝面积，再结合磁场覆盖范围比较热量"}},
+      {"itemId":"q07","spec":{"number":7,"section":3,"score":8,"type":"short","knowledgePoint":"energy","difficulty":"advanced","action":"判断带位置误差的切换装置能否同时保证穿出和限热，求全部可行设置"}},
+      {"itemId":"q08","spec":{"number":8,"section":3,"score":8,"type":"short","knowledgePoint":"lab","difficulty":"advanced","action":"处理一条可能异常的实验记录，辨别阻力规律并给出缺失真值的最紧范围"}}
+    ]
+  },
+  "items": [
+    {"id":"sec_1","type":"section","title":"单项选择","description":"本节共 4 题，共 16 分"},
+    {
+      "id": "q01",
+      "type": "single",
+      "title": "面积为 $0.040\\,\\mathrm{m^2}$ 的单匝平面线圈完全处在 $0.50\\,\\mathrm T$ 的匀强磁场中。线圈平面与磁场方向成 $30^\\circ$ 角。穿过该线圈的磁通量大小为",
+      "required": true,
+      "score": 4,
+      "bloom": "understand",
+      "knowledgePoint": "flux",
+      "explanation": "线圈法线与磁场方向成 $60^\\circ$ 或 $120^\\circ$ 角。磁通量大小为 $BS\\sin30^\\circ=0.010\\,\\mathrm{Wb}$。",
+      "options": [{"id":"a","text":"$0$"},{"id":"b","text":"$0.010\\,\\mathrm{Wb}$"},{"id":"c","text":"$0.010\\sqrt3\\,\\mathrm{Wb}$"},{"id":"d","text":"$0.020\\,\\mathrm{Wb}$"}],
+      "answer": "b"
+    },
+    {
+      "id": "q02",
+      "type": "single",
+      "title": "一个柔软的闭合金属环平放在水平桌面上，整个环处在竖直向下的恒定匀强磁场中。把环从圆形缓慢拉成周长不变的狭长形，所围面积持续减小。从正上方向下看，形变过程中感应电流的方向是",
+      "required": true,
+      "score": 4,
+      "bloom": "understand",
+      "knowledgePoint": "lenz",
+      "explanation": "向下的磁通量在减小，感应电流要产生向下的磁场。由右手螺旋定则，从上方看电流沿顺时针方向。",
+      "options": [{"id":"a","text":"逆时针"},{"id":"b","text":"先顺时针后逆时针"},{"id":"c","text":"没有感应电流"},{"id":"d","text":"顺时针"}],
+      "answer": "d"
+    },
+    {
+      "id": "q03",
+      "type": "single",
+      "title": "甲、乙两只线圈分别有 100 匝和 40 匝。每匝磁通量均沿同一正方向以 $0.020\\,\\mathrm{Wb/s}$ 的速率增加。两线圈串联成闭合回路，接线使两者的感应电动势相互抵消一部分。回路总电阻为 $3.0\\,\\Omega$，忽略自感和互感。电流大小为",
+      "required": true,
+      "score": 4,
+      "bloom": "apply",
+      "knowledgePoint": "circuit",
+      "explanation": "两电动势大小分别为 $2.0$ V 和 $0.80$ V，反向串联后合电动势为 $1.2$ V。电流为 $1.2/3.0=0.40$ A。",
+      "options": [{"id":"a","text":"$0.40\\,\\mathrm A$"},{"id":"b","text":"$0.67\\,\\mathrm A$"},{"id":"c","text":"$0.93\\,\\mathrm A$"},{"id":"d","text":"$1.20\\,\\mathrm A$"}],
+      "answer": "a"
+    },
+    {
+      "id": "q04",
+      "type": "single",
+      "title": "水平平行导轨间距为 0.50 m，左端接 $3.0\\,\\Omega$ 定值电阻。金属棒垂直跨在两轨上，接触良好，在竖直向下的 $0.80\\,\\mathrm T$ 匀强磁场中沿轨道向右匀速运动，速率为 5.0 m/s。理想电压表跨接在定值电阻两端，示数为 1.5 V。其余电阻不计，棒的电阻为",
+      "required": true,
+      "score": 4,
+      "bloom": "apply",
+      "knowledgePoint": "circuit",
+      "explanation": "切割电动势 $E=BLv=2.0$ V，电流 $I=1.5/3.0=0.50$ A。棒的电阻 $r=(E-1.5)/I=1.0\\,\\Omega$。",
+      "options": [{"id":"a","text":"$0.25\\,\\Omega$"},{"id":"b","text":"$0.75\\,\\Omega$"},{"id":"c","text":"$1.0\\,\\Omega$"},{"id":"d","text":"$4.0\\,\\Omega$"}],
+      "answer": "c"
+    },
+    {"id":"sec_2","type":"section","title":"填空","description":"本节共 2 题，共 8 分"},
+    {
+      "id": "q05",
+      "type": "fill",
+      "title": "一个 90 匝的线圈，各匝磁通量相同。以固定法线为正方向，在 $t=0,0.20,0.50,0.80$ s 时，单匝磁通量依次为 $6,-2,-2,10$ mWb，相邻记录间磁通量随时间均匀变化。$0.10$ s 至 $0.70$ s 这段时间内，线圈平均感应电动势的大小为 ____ V。只填数值。",
+      "required": true,
+      "score": 4,
+      "bloom": "analyze",
+      "knowledgePoint": "flux",
+      "explanation": "两端点的单匝磁通量分别为 $2$ mWb 和 $6$ mWb。取有向变化量再取绝对值，得 $90\\times0.004/0.60=0.60$ V。",
+      "answer": ["0.60"],
+      "fillModes": ["decimal"]
+    },
+    {
+      "id": "q06",
+      "type": "fill",
+      "title": "用材质、长度、横截面积都相同的两根绝缘导线分别绕成闭合正方形线圈。甲为单匝，乙为 3 匝且各匝重合，引线长度忽略。甲仅中央正方形区域内有磁场，该区域的边长为甲边长的一半。乙各匝内部全有磁场。两处磁场均垂直于线圈平面，磁感应强度以相同恒定速率增大。忽略自感、互感和温度变化。相同时间内，甲、乙产热之比为 ____。填最简正整数比。",
+      "required": true,
+      "score": 4,
+      "bloom": "analyze",
+      "knowledgePoint": "energy",
+      "explanation": "设甲面积为 $S$，乙每匝面积为 $S/9$。有效面积与匝数的乘积之比为 $(S/4):(3S/9)=3:4$，这也是电动势之比。两线圈总电阻相同，故由 $Q=E^2t/R$ 得 $9:16$。",
+      "answer": ["9:16"],
+      "fillModes": ["simplestRatio"]
+    },
+    {"id":"sec_3","type":"section","title":"简答与论证","description":"本节共 2 题，共 16 分"},
+    {
+      "id": "q07",
+      "type": "short",
+      "title": "两条光滑水平导轨相距 1.0 m，左端经可切换电阻接通。一根质量 0.20 kg 的棒垂直跨接两轨，接触良好。棒与导轨电阻不计，忽略自感。竖直向上的 1.0 T 匀强磁场只在 $0\\le x\\le2.0$ m 内。棒从 $x=0$ 处以 3.0 m/s 向右滑入，之后无外力驱动。\n起初只接入 $2.0\\,\\Omega$ 电阻，棒抵达位置 $s$ 时瞬间换接为 $5.0\\,\\Omega$ 电阻。装置设定位置为 $a$，实际触发位置可为 $[a-d,a+d]$ 内任意值，其中 $d\\ge0$，该区间须在磁区内。所有位置均以米计。\n要求棒在有限时间内从右侧穿出，且 $5.0\\,\\Omega$ 电阻产生的总热量不超过 0.30 J。求能保证达标的全部 $(a,d)$，并判断容许误差 $d$ 是否有最大值。只用高中方法。",
+      "required": true,
+      "score": 8,
+      "bloom": "evaluate",
+      "knowledgePoint": "energy",
+      "explanation": "以下数值用国际单位。电阻为 $R$ 时，前进距离 $l$，通过的电荷量为 $q=BLl/R$。安培力冲量大小为 $BLq$，故速度减少 $B^2L^2l/(mR)=5l/R$。（2分）\n若能穿出，换接时速度为 $3-2.5s$，出口速度为 $1-1.5s$。故须 $s<2/3$。此时全程有正的速率下界，足以保证有限时间穿出。（1分）\n当 $s=2/3$，距出口还剩 $r$ 时速度数值为 $r$，以后只会减小。每走完剩余距离的一半至少用 0.5 s，故不能在有限时间抵达。更晚切换也不能穿出。（1分）\n换接后动能的减少量为 $Q=0.1[(3-2.5s)^2-(1-1.5s)^2]$。限热即 $4s^2-12s+5\\le0$，与穿出条件合并得 $1/2\\le s<2/3$。（2分）\n整个误差区间必须落在上述范围内。因此 $0\\le d<1/12$，且 $1/2+d\\le a<2/3-d$。当 $d=1/12$ 时无解，故容许误差没有最大值。（2分）",
+      "maxLength": 1500
+    },
+    {
+      "id": "q08",
+      "type": "short",
+      "title": "在电磁制动实验中，电机带动传送带以线速度 $v$ 匀速运行。电表测电机和控制器的总输入功率。控制器消耗未知的恒定正功率，电机效率为 100%，除制动阻力外无其他阻力。各轮磁场和装置设置相同。\n已知在 1 至 5 m/s 内，制动阻力大小要么与带速成正比，要么与带速的平方成正比，比例系数为正。带速准确。五次总功率读数中至多有一次因抄录出错而不受误差限制，其余读数与真值之差的绝对值均不超过 1 W。\n带速（m/s）依次为 1、2、3、4、5，总功率（W）依次为 21、25、32、36、44。\n能否确定阻力规律和抄录是否出错？若能定位错项，求该次总功率真值的所有可能值。给出完整理由。",
+      "required": true,
+      "score": 8,
+      "bloom": "evaluate",
+      "knowledgePoint": "lab",
+      "explanation": "用国际单位。由 $P=P_0+Fv$，两种模型为 $P=c+kv^n$，其中 $n=2$ 或 $3$，$c,k>0$。若第 3 次正常，它的两侧各至少有一次正常。（1分）\n取左侧一次与第 3 次比较。计入两次误差，$n=2$ 时 $k\\ge\\min(9/8,5/5)=1$，右侧给出 $k\\le\\max(6/7,14/16)=7/8$，矛盾。（2分）\n同理 $n=3$ 时 $k\\ge\\min(9/26,5/19)=5/19$，却有 $k\\le\\max(6/37,14/98)=6/37$。故第 3 次必错。其余全正常，若 $n=3$，第 1、4 次给出 $k\\ge13/63$，第 4、5 次给出 $k\\le10/61$，仍矛盾。（2分）\n令 $z=v^2$，真值随 $z$ 线性变化。在 $z=9$ 处，连结 $z=4,16$ 的下限，得下界 $24+5\\times11/12=343/12$。连结 $z=1,25$ 的上限，得上界 $22+8\\times23/24=89/3$。（2分）\n这两条直线的截距与斜率均为正，代回其余正常点均符合误差要求。取两直线的任意加权平均仍符合要求，故所有中间值可达。阻力与带速成正比，真值范围为 $[343/12,89/3]$ W。（1分）",
+      "maxLength": 1500
+    }
+  ]
+}

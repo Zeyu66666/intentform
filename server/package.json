@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Hono 服务端：intent / planner / generator / repairer / patcher / submission / analytics（I0 阶段为零依赖骨架）",
+  "description": "node:http 服务端，负责生成、发布、答卷、判分和统计",
   "main": "./src/main.ts",
   "types": "./src/main.ts",
   "scripts": {

@@ -10,75 +10,39 @@
  * 页面永远从 `formId` prop 重新取数。这样刷新、分享链接、后退键三件事都对，
  * 也不需要第二份"当前选中"状态。
  *
- * CSV 走 `<a download>` 而非 fetch：导出是浏览器下载（`Content-Disposition`），
- * 用 fetch 取 blob 再触发下载要多写一遍错误处理，拿不到 200 时用户只会看到"没动静"。
+ * CSV 由记录卡直接下载，沿用服务器的文件名和权限检查。
  *
  * 版面按「表单身份 → 关键数字 → 明细表」排：教师打开看板先确认自己在看哪份卷子，
  * 再看提交数与平均分，最后才逐题、逐提交地读。设置项排在数据之后，避免和数字抢视线。
  */
 
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-
-import {
-  type CollectionStat,
-  type FormSummary,
-  type ItemStat,
-  type RosterStatusSummary,
-  type SubmissionRow,
-  type SubmissionsResponse,
-} from "@intentform/schema";
-
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { FormSummary, SubmissionRow, SubmissionsResponse } from "@intentform/schema";
 import { describeFailure, isUnauthorized } from "../api/failures";
-import type { ApiFailure } from "../api/http";
-import { createHttpClient } from "../api/http";
+import { type ApiFailure, createHttpClient } from "../api/http";
 import { createTeacherApi, type TeacherApi } from "../api/teacher";
+import { DerivedFromCard, MasteryCard } from "./MasteryCard";
+import { RosterCard } from "./RosterCard";
 import {
-  collectionStatusText,
-  fromDatetimeLocalValue,
-  toDatetimeLocalValue,
-} from "../dashboard/classroom";
-import { csvFileName, csvHref } from "../dashboard/csv";
-import { GradeForm } from "../dashboard/GradeForm";
-import { DerivedFromCard, MasteryCard } from "../dashboard/MasteryCard";
-import { RosterCard } from "../dashboard/RosterCard";
-import {
-  EMPTY_SUBMISSIONS_TEXT,
   UNPUBLISHED_TEXT,
-  collectionRateBarWidth,
-  collectionRateText,
-  correctRateText,
-  coverageGapsOf,
-  ratePercentText,
-  rateToBarWidth,
   formOptionLabel,
   isPublished,
-  needsGrading,
   pickInitialForm,
-  rateBarWidth,
-  rowScoreText,
   sharePath,
   sortRowsNewestFirst,
   statsOf,
   statusLabel,
-  type DashboardStats,
-} from "../dashboard/model";
-import { formatDateTime } from "../format";
+} from "./model";
 import { Link } from "../Link";
 import { MathText } from "../render/Latex";
-import { LOGIN_PATH, editorAddItemPath, routeToPath } from "../router";
+import { LOGIN_PATH, routeToPath } from "../router";
 import { navigate } from "../useRoute";
+import { PRIMARY_LINK, SECONDARY_LINK, SECONDARY_BUTTON, DANGER_BUTTON } from "./DashboardParts";
+import { SettingsRow } from "./SettingsRow";
+import { StatsGrid, CollectionCard, ItemStatsCard, CoverageCard } from "./SummaryCards";
+import { RecordsCard } from "./RecordsCard";
 
 const PAGE = "mx-auto w-full max-w-6xl px-2 py-4";
-
-/** 两种按钮共用同一套触控高度；主操作只有一个，避免一屏里全是蓝色块。 */
-const PRIMARY_LINK =
-  "inline-flex min-h-[44px] items-center justify-center rounded-sm bg-accent px-3 text-sm font-medium text-white transition-opacity hover:opacity-90";
-const SECONDARY_LINK =
-  "inline-flex min-h-[44px] items-center justify-center rounded-sm border border-line px-3 text-sm text-ink transition-colors hover:border-accent hover:text-accent";
-const SECONDARY_BUTTON =
-  "min-h-[44px] rounded-sm border border-line px-3 text-sm text-ink transition-colors hover:border-accent hover:text-accent disabled:opacity-50";
-const DANGER_BUTTON =
-  "min-h-[44px] rounded-sm border border-danger px-3 text-sm text-danger transition-colors hover:bg-danger hover:text-white disabled:opacity-50";
 
 type FormsState =
   | { readonly status: "loading" }
@@ -100,7 +64,8 @@ export function DashboardPage({ formId }: { readonly formId: string | null }): J
   const [gradingId, setGradingId] = useState<string | null>(null);
   /** 批完一题就 +1，触发提交记录重新拉取：均分与待批数都只有服务端算得对。 */
   const [reloadToken, setReloadToken] = useState(0);
-  /** 当前提交记录属于哪个表单；同表单刷新时不把表格换成 loading（否则滚动会跳回顶部）。 */
+  const [history, setHistory] = useState<{ formId: string; versionId: string } | null>(null);
+  /** 只有同表单同版本刷新才可复用原表格。 */
   const loadedSubmissionsFormRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -122,6 +87,8 @@ export function DashboardPage({ formId }: { readonly formId: string | null }): J
   const forms = formsState.status === "ready" ? formsState.forms : [];
   const selected = pickInitialForm(forms, formId);
   const selectedId = selected === null ? null : selected.id;
+  const versionId = history?.formId === selectedId ? history.versionId : undefined;
+  const selectionKey = selectedId === null ? null : `${selectedId}:${versionId ?? "current"}`;
 
   useEffect(() => {
     if (selectedId === null) {
@@ -132,11 +99,11 @@ export function DashboardPage({ formId }: { readonly formId: string | null }): J
     let cancelled = false;
     // 只有换表单才显示 loading。批改后的刷新沿用当前表格：否则整张表被卸载，
     // 浏览器会把滚动位置丢回页面顶部——教师刚填的分就在眼前消失。
-    if (loadedSubmissionsFormRef.current !== selectedId) {
-      loadedSubmissionsFormRef.current = selectedId;
+    if (loadedSubmissionsFormRef.current !== selectionKey) {
+      loadedSubmissionsFormRef.current = selectionKey;
       setSubmissionsState({ status: "loading" });
     }
-    void api.submissions(selectedId).then((outcome) => {
+    void api.submissions(selectedId, versionId).then((outcome) => {
       if (cancelled) return;
       setSubmissionsState(current => {
         if (outcome.ok) return { status: "ready", data: outcome.data };
@@ -149,7 +116,7 @@ export function DashboardPage({ formId }: { readonly formId: string | null }): J
     return () => {
       cancelled = true;
     };
-  }, [api, selectedId, reloadToken]);
+  }, [api, selectedId, versionId, selectionKey, reloadToken]);
 
   return (
     <main className={PAGE}>
@@ -185,10 +152,12 @@ export function DashboardPage({ formId }: { readonly formId: string | null }): J
             forms={forms}
             api={api}
             onSelect={(nextFormId) => {
+              setHistory(null);
               setGradingId(null);
               navigate(routeToPath({ name: "dashboard", formId: nextFormId }));
             }}
             onDeleted={(deletedId) => {
+              setHistory(null);
               setFormsState((current) =>
                 current.status === "ready"
                   ? { status: "ready", forms: current.forms.filter((form) => form.id !== deletedId) }
@@ -199,8 +168,31 @@ export function DashboardPage({ formId }: { readonly formId: string | null }): J
             }}
           />
 
+          {loadedSubmissionsFormRef.current === selectionKey && submissionsState.status === "ready" &&
+            submissionsState.data.versions && (
+              <label className="mt-3 flex flex-wrap items-center gap-2 text-sm text-ink">
+                答卷版本
+                <select
+                  className="min-h-[44px] rounded-sm border border-line bg-surface px-2"
+                  data-testid="dash-version"
+                  value={submissionsState.data.summary.versionId}
+                  onChange={event => {
+                    const choice = submissionsState.data.versions?.find(v => v.id === event.target.value);
+                    setGradingId(null);
+                    setHistory(choice && !choice.published ? { formId: selected.id, versionId: choice.id } : null);
+                  }}
+                >
+                  {submissionsState.data.versions.map(v => (
+                    <option key={v.id} value={v.id}>第 {v.n} 版{v.published ? "（当前发布）" : "（历史答卷）"}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+          {versionId && submissionsState.status === "error" && (
+            <button type="button" className={SECONDARY_BUTTON} onClick={() => setHistory(null)}>返回当前发布版</button>
+          )}
           <SubmissionsSection
-            state={loadedSubmissionsFormRef.current === selected.id ? submissionsState : { status: "loading" }}
+            state={loadedSubmissionsFormRef.current === selectionKey ? submissionsState : { status: "loading" }}
             form={selected}
             api={api}
             gradingId={gradingId}
@@ -220,11 +212,11 @@ export function DashboardPage({ formId }: { readonly formId: string | null }): J
           />
 
           <RosterCard
-            key={selected.id}
+            key={`roster-${selected.id}`}
             formId={selected.id}
             api={api}
             rosterStatus={
-              loadedSubmissionsFormRef.current === selected.id && submissionsState.status === "ready"
+              loadedSubmissionsFormRef.current === selectionKey && submissionsState.status === "ready"
                 ? submissionsState.data.rosterStatus : undefined
             }
             onRosterUpdated={() => {
@@ -232,7 +224,7 @@ export function DashboardPage({ formId }: { readonly formId: string | null }): J
             }}
           />
 
-          <SettingsRow key={selected.id} formId={selected.id} kind={selected.kind} api={api} />
+          <SettingsRow key={`settings-${selected.id}`} formId={selected.id} kind={selected.kind} api={api} />
         </>
       )}
     </main>
@@ -417,278 +409,6 @@ function DeleteFormAction({
   );
 }
 
-/**
- * 表单设置（A-18 / A-23 / P47 N-10 & N-12）：
- * - 收集控制（停止收集、自动截止时间、名单重交）对 quiz 与 survey 均显示；
- * - 展示与批改（提交后展示答案解析、AI 辅助评分）仅 quiz 显示。
- */
-function SettingsRow({
-  formId,
-  kind,
-  api,
-}: {
-  readonly formId: string;
-  readonly kind: FormSummary["kind"];
-  readonly api: TeacherApi;
-}): JSX.Element {
-  const [enabled, setEnabled] = useState<boolean | null>(null);
-  const [aiEnabled, setAiEnabled] = useState<boolean | null>(null);
-  const [collectionClosed, setCollectionClosed] = useState<boolean | null>(null);
-  const [closesAt, setClosesAt] = useState<string | null>(null);
-  const [closesAtDraft, setClosesAtDraft] = useState("");
-  const [rosterAllowResubmit, setRosterAllowResubmit] = useState<boolean | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    setEnabled(null);
-    setAiEnabled(null);
-    setCollectionClosed(null);
-    setClosesAt(null);
-    setClosesAtDraft("");
-    setRosterAllowResubmit(null);
-    setMessage(null);
-    void api.getSettings(formId).then((outcome) => {
-      if (cancelled) return;
-      if (outcome.ok) {
-        setEnabled(outcome.data.showAnswersAfterSubmit);
-        setAiEnabled(outcome.data.aiGradingEnabled);
-        setCollectionClosed(outcome.data.collectionClosed ?? false);
-        const resolvedClosesAt = outcome.data.closesAt ?? null;
-        setClosesAt(resolvedClosesAt);
-        setClosesAtDraft(toDatetimeLocalValue(resolvedClosesAt));
-        setRosterAllowResubmit(outcome.data.rosterAllowResubmit ?? false);
-        return;
-      }
-      setMessage(describeFailure(outcome.failure, { notFound: "读不到这份表单的设置" }));
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [api, formId]);
-
-  const settingsReady =
-    enabled !== null &&
-    aiEnabled !== null &&
-    collectionClosed !== null &&
-    rosterAllowResubmit !== null;
-
-  const save = (next: {
-    readonly showAnswersAfterSubmit: boolean;
-    readonly aiGradingEnabled: boolean;
-    readonly collectionClosed: boolean;
-    readonly closesAt: string | null;
-    readonly rosterAllowResubmit: boolean;
-  }): void => {
-    if (busy || !settingsReady) return;
-    const prev = {
-      showAnswersAfterSubmit: enabled,
-      aiGradingEnabled: aiEnabled,
-      collectionClosed,
-      closesAt,
-      rosterAllowResubmit,
-    };
-    setBusy(true);
-    setMessage(null);
-    setEnabled(next.showAnswersAfterSubmit);
-    setAiEnabled(next.aiGradingEnabled);
-    setCollectionClosed(next.collectionClosed);
-    setClosesAt(next.closesAt);
-    setRosterAllowResubmit(next.rosterAllowResubmit);
-    void api.updateSettings(formId, next).then((outcome) => {
-      setBusy(false);
-      if (outcome.ok) {
-        setEnabled(outcome.data.showAnswersAfterSubmit);
-        setAiEnabled(outcome.data.aiGradingEnabled);
-        setCollectionClosed(outcome.data.collectionClosed ?? next.collectionClosed);
-        const resolvedClosesAt = outcome.data.closesAt ?? null;
-        setClosesAt(resolvedClosesAt);
-        setClosesAtDraft(toDatetimeLocalValue(resolvedClosesAt));
-        setRosterAllowResubmit(outcome.data.rosterAllowResubmit ?? next.rosterAllowResubmit);
-        return;
-      }
-      // 失败时把开关拨回去：界面上的状态必须和服务端一致。
-      setEnabled(prev.showAnswersAfterSubmit);
-      setAiEnabled(prev.aiGradingEnabled);
-      setCollectionClosed(prev.collectionClosed);
-      setClosesAt(prev.closesAt);
-      setClosesAtDraft(toDatetimeLocalValue(prev.closesAt));
-      setRosterAllowResubmit(prev.rosterAllowResubmit);
-      setMessage(describeFailure(outcome.failure, { notFound: "这份表单不存在" }));
-    });
-  };
-
-  const currentSnapshot = (): {
-    readonly showAnswersAfterSubmit: boolean;
-    readonly aiGradingEnabled: boolean;
-    readonly collectionClosed: boolean;
-    readonly closesAt: string | null;
-    readonly rosterAllowResubmit: boolean;
-  } => ({
-    showAnswersAfterSubmit: enabled === true,
-    aiGradingEnabled: aiEnabled === true,
-    collectionClosed: collectionClosed === true,
-    closesAt,
-    rosterAllowResubmit: rosterAllowResubmit === true,
-  });
-
-  const handleSaveClosesAt = (): void => {
-    if (busy || !settingsReady) return;
-    if (closesAtDraft.trim() === "") {
-      save({ ...currentSnapshot(), closesAt: null });
-      return;
-    }
-    const iso = fromDatetimeLocalValue(closesAtDraft);
-    if (iso === null) {
-      setMessage("截止时间格式无效");
-      return;
-    }
-    save({ ...currentSnapshot(), closesAt: iso });
-  };
-
-  const handleClearClosesAt = (): void => {
-    if (busy || !settingsReady) return;
-    setClosesAtDraft("");
-    save({ ...currentSnapshot(), closesAt: null });
-  };
-
-  return (
-    <section className="mt-3 rounded-md border border-line bg-surface">
-      <SectionHeader
-        title="提交设置"
-        action={
-          <span className="text-xs text-muted" data-testid="dash-collection-status">
-            {collectionClosed === null
-              ? "读取中…"
-              : collectionStatusText(collectionClosed, closesAt)}
-          </span>
-        }
-      />
-      <div className="grid gap-2 p-3 md:grid-cols-2">
-        <label className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-sm border border-line p-2 transition-colors hover:bg-bg">
-          <input
-            type="checkbox"
-            data-testid="dash-collection-closed"
-            className="size-4 shrink-0 accent-accent"
-            checked={collectionClosed === true}
-            disabled={!settingsReady || busy}
-            onChange={(event) => {
-              save({ ...currentSnapshot(), collectionClosed: event.target.checked });
-            }}
-          />
-          <span className="text-sm text-ink">停止收集</span>
-          <span className="ml-auto text-xs text-muted">
-            {collectionClosed === null ? "（读取中…）" : collectionClosed ? "（已停止）" : "（正常收集）"}
-          </span>
-        </label>
-
-        <label className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-sm border border-line p-2 transition-colors hover:bg-bg">
-          <input
-            type="checkbox"
-            data-testid="dash-roster-resubmit"
-            className="size-4 shrink-0 accent-accent"
-            checked={rosterAllowResubmit === true}
-            disabled={!settingsReady || busy}
-            onChange={(event) => {
-              save({ ...currentSnapshot(), rosterAllowResubmit: event.target.checked });
-            }}
-          />
-          <span className="text-sm text-ink">允许名单成员重复提交（统计取最后一次）</span>
-          <span className="ml-auto text-xs text-muted">
-            {rosterAllowResubmit === null ? "（读取中…）" : rosterAllowResubmit ? "（已开启）" : "（默认关闭）"}
-          </span>
-        </label>
-
-        <div className="flex flex-wrap items-center gap-2 rounded-sm border border-line p-2 md:col-span-2">
-          <label htmlFor="dash-closes-at" className="text-sm text-ink">
-            截止时间
-          </label>
-          <input
-            id="dash-closes-at"
-            type="datetime-local"
-            data-testid="dash-closes-at"
-            className="min-h-[44px] rounded-sm border border-line bg-surface px-2 text-sm text-ink"
-            value={closesAtDraft}
-            disabled={!settingsReady || busy}
-            onChange={(event) => {
-              setClosesAtDraft(event.target.value);
-              setMessage(null);
-            }}
-          />
-          <button
-            type="button"
-            data-testid="dash-closes-at-save"
-            disabled={!settingsReady || busy}
-            className={SECONDARY_BUTTON}
-            onClick={handleSaveClosesAt}
-          >
-            保存截止时间
-          </button>
-          <button
-            type="button"
-            data-testid="dash-closes-at-clear"
-            disabled={!settingsReady || busy || (closesAt === null && closesAtDraft === "")}
-            className={SECONDARY_BUTTON}
-            onClick={handleClearClosesAt}
-          >
-            清空
-          </button>
-        </div>
-      </div>
-
-      {kind === "quiz" ? (
-        <>
-          <div className="border-t border-line">
-            <SectionHeader title="展示与批改" />
-          </div>
-          <div className="grid gap-2 p-3 md:grid-cols-2">
-            <label className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-sm border border-line p-2 transition-colors hover:bg-bg">
-              <input
-                type="checkbox"
-                data-testid="dash-show-answers"
-                className="size-4 shrink-0 accent-accent"
-                checked={enabled === true}
-                disabled={!settingsReady || busy}
-                onChange={(event) => {
-                  save({ ...currentSnapshot(), showAnswersAfterSubmit: event.target.checked });
-                }}
-              />
-              <span className="text-sm text-ink">提交后展示答案解析</span>
-              <span className="ml-auto text-xs text-muted">
-                {enabled === null ? "（读取中…）" : enabled ? "（已开启）" : "（默认关闭）"}
-              </span>
-            </label>
-
-            <label className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-sm border border-line p-2 transition-colors hover:bg-bg">
-              <input
-                type="checkbox"
-                data-testid="dash-ai-grading"
-                className="size-4 shrink-0 accent-accent"
-                checked={aiEnabled === true}
-                disabled={!settingsReady || busy}
-                onChange={(event) => {
-                  save({ ...currentSnapshot(), aiGradingEnabled: event.target.checked });
-                }}
-              />
-              <span className="text-sm text-ink">AI 辅助评分</span>
-              <span className="ml-auto text-xs text-muted">
-                {aiEnabled === null ? "（读取中…）" : aiEnabled ? "（已开启）" : "（默认关闭）"}
-              </span>
-            </label>
-          </div>
-        </>
-      ) : null}
-
-      {message === null ? null : (
-        <p className="m-0 px-3 pb-3 text-sm text-danger" role="alert" data-testid="dash-settings-error">
-          {message}
-        </p>
-      )}
-    </section>
-  );
-}
-
 function FormsError({ failure }: { readonly failure: ApiFailure }): JSX.Element {
   const needsLogin = isUnauthorized(failure);
   return (
@@ -728,22 +448,6 @@ function LoadingCard({ text }: { readonly text: string }): JSX.Element {
       <span aria-hidden="true" className="size-2 animate-pulse rounded-full bg-accent" />
       <p className="m-0 text-sm text-muted">{text}</p>
     </section>
-  );
-}
-
-/** 小标题带一条底边：几张表连排时，边界靠线而不是靠间距猜。 */
-function SectionHeader({
-  title,
-  action,
-}: {
-  readonly title: string;
-  readonly action?: JSX.Element;
-}): JSX.Element {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2">
-      <h2 className="m-0 text-base font-semibold text-ink">{title}</h2>
-      {action ?? null}
-    </div>
   );
 }
 
@@ -836,536 +540,4 @@ function SubmissionsSection({
       )}
     </div>
   );
-}
-
-/**
- * 关键数字卡。四个数字回答四个问题：交了多少、均分多少、卷面多少、还要批多少。
- * 问卷没有均分与卷面，只留回收份数、问题数和版本——不要为了凑四格而造数字。
- */
-function StatsGrid({
-  stats,
-  rows,
-  isSurvey,
-  collectionCount,
-}: {
-  readonly stats: DashboardStats;
-  readonly rows: readonly SubmissionRow[];
-  readonly isSurvey: boolean;
-  readonly collectionCount: number;
-}): JSX.Element {
-  if (isSurvey) {
-    return (
-      <section aria-label="回收概览" className="grid grid-cols-3 gap-2">
-        <StatCard label="提交数" value={String(stats.count)} />
-        <StatCard label="问题数" value={String(collectionCount)} />
-        <StatCard label="当前版本" value={stats.versionLabel} />
-      </section>
-    );
-  }
-
-  const pendingRows = rows.filter(needsGrading).length;
-  return (
-    <section aria-label="提交概览" className="grid grid-cols-2 gap-2 md:grid-cols-4">
-      <StatCard label="提交数" value={String(stats.count)} />
-      <StatCard
-        label={pendingRows > 0 ? "当前平均分" : "平均分"}
-        value={stats.averageText}
-        muted={stats.averageIsUnknown}
-      />
-      <StatCard label="满分" value={stats.maxScoreText} />
-      <StatCard label="待批改" value={String(pendingRows)} />
-    </section>
-  );
-}
-
-function StatCard({
-  label,
-  value,
-  muted = false,
-}: {
-  readonly label: string;
-  readonly value: string;
-  readonly muted?: boolean;
-}): JSX.Element {
-  return (
-    <div className="rounded-md border border-line bg-surface p-3">
-      <p className="m-0 text-xs font-medium text-muted">{label}</p>
-      <p className={`m-0 mt-1 text-xl font-semibold tabular-nums ${muted ? "text-muted" : "text-ink"}`}>
-        {value}
-      </p>
-    </div>
-  );
-}
-
-/** 问卷回收：逐字段填写率 + 选项分布（A-09）。 */
-function CollectionCard({ stats }: { readonly stats: readonly CollectionStat[] }): JSX.Element {
-  return (
-    <section className="rounded-md border border-line bg-surface" data-testid="dash-collection-stats">
-      <SectionHeader title="回收情况" />
-      {stats.length === 0 ? (
-        <p className="m-0 px-3 py-3 text-sm text-muted">这份问卷还没有需要填写的问题</p>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-sm">
-            <caption className="sr-only">问卷回收情况</caption>
-            <thead>
-              <tr className="border-b border-line bg-bg text-left text-xs text-muted">
-                <th scope="col" className="px-3 py-2 font-medium">
-                  问题
-                </th>
-                <th scope="col" className="px-3 py-2 text-right font-medium">
-                  已填写
-                </th>
-                <th scope="col" className="px-3 py-2 font-medium">
-                  填写率
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {stats.map((stat) => (
-                <Fragment key={stat.itemId}>
-                  <tr
-                    className="border-b border-line last:border-0 transition-colors hover:bg-bg"
-                    data-testid="dash-collection-stat"
-                  >
-                    <td className="px-3 py-2 text-ink">
-                      <MathText text={stat.title} />
-                    </td>
-                    <td className="px-3 py-2 text-right tabular-nums text-ink">
-                      {`${String(stat.answered)}/${String(stat.total)}`}
-                    </td>
-                    <td className="px-3 py-2">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`w-12 text-right tabular-nums ${stat.rate === null ? "text-muted" : "text-ink"}`}
-                        >
-                          {collectionRateText(stat)}
-                        </span>
-                        {stat.rate === null ? null : (
-                          <span aria-hidden="true" className="h-2 w-16 overflow-hidden rounded-sm bg-line">
-                            <span
-                              className="block h-full bg-accent"
-                              style={{ width: `${String(collectionRateBarWidth(stat))}%` }}
-                            />
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                  {stat.options === undefined ? null : (
-                    <tr className="border-b border-line last:border-0">
-                      <td colSpan={3} className="px-3 pb-2">
-                        {/* 各选项分布（A-09）：分母与上一行一致；多选的占比之和可能超过 100%。 */}
-                        <ul className="m-0 flex list-none flex-wrap gap-1 p-0 text-xs">
-                          {stat.options.map((option) => (
-                            <li
-                              key={option.optionId}
-                              data-testid="dash-collection-option"
-                              className="flex items-center gap-1 rounded-sm bg-bg px-2 py-1"
-                            >
-                              <span className="text-muted">{option.label}</span>
-                              <span className="tabular-nums text-ink">{String(option.count)}</span>
-                              <span className="text-muted">{`（${ratePercentText(option.rate)}）`}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </td>
-                    </tr>
-                  )}
-                </Fragment>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
-  );
-}
-
-/** 每题正确率（R-04）。第四格必须只有百分比文本，CSS 条不带文本。 */
-function ItemStatsCard({ stats }: { readonly stats: readonly ItemStat[] }): JSX.Element {
-  return (
-    <section className="rounded-md border border-line bg-surface" data-testid="dash-item-stats">
-      <SectionHeader title="每题正确率" />
-      <div className="overflow-x-auto">
-        <table className="w-full border-collapse text-sm">
-          <caption className="sr-only">每题正确率</caption>
-          <thead>
-            <tr className="border-b border-line bg-bg text-left text-xs text-muted">
-              <th scope="col" className="px-3 py-2 font-medium">
-                题目
-              </th>
-              <th scope="col" className="px-3 py-2 text-right font-medium">
-                作答
-              </th>
-              <th scope="col" className="px-3 py-2 text-right font-medium">
-                答对
-              </th>
-              <th scope="col" className="px-3 py-2 font-medium">
-                正确率
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {stats.map((stat) => (
-              <Fragment key={stat.itemId}>
-                <tr
-                  className="border-b border-line last:border-0 transition-colors hover:bg-bg"
-                  data-testid="dash-item-stat"
-                >
-                  <td className="px-3 py-2 text-ink">
-                    <MathText text={stat.title} />
-                    <span className="ml-1 whitespace-nowrap rounded-sm bg-bg px-1 text-xs text-muted">{`${String(stat.score)} 分`}</span>
-                  </td>
-                  <td className="px-3 py-2 text-right tabular-nums text-ink">
-                    {`${String(stat.answered)}/${String(stat.total)}`}
-                  </td>
-                  <td className="px-3 py-2 text-right tabular-nums text-ink">{String(stat.correct)}</td>
-                  <td className="px-3 py-2">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`w-12 text-right tabular-nums ${stat.rate === null ? "text-muted" : "text-ink"}`}
-                      >
-                        {correctRateText(stat)}
-                      </span>
-                      {/* 条只是辅助读数的视觉，数字才是事实：条对屏幕阅读器隐藏。
-                          无数据（`—`）时整根条不画：一条空轨道看起来仍像「0%」。 */}
-                      {stat.rate === null ? null : (
-                        <span aria-hidden="true" className="h-2 w-16 overflow-hidden rounded-sm bg-line">
-                          <span
-                            className="block h-full bg-accent"
-                            style={{ width: `${String(rateBarWidth(stat))}%` }}
-                          />
-                        </span>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-                {stat.options === undefined || stat.options.length === 0 ? null : (
-                  <tr className="border-b border-line last:border-0">
-                    <td colSpan={4} className="px-3 pb-2">
-                      <ul className="m-0 flex list-none flex-wrap gap-1 p-0 text-xs">
-                        {stat.options.map((option) => {
-                          const barColor = option.isCorrect
-                            ? "bg-success"
-                            : option.isTopDistractor
-                              ? "bg-danger"
-                              : "bg-accent";
-                          const chipTone = option.isCorrect
-                            ? "border-success text-success"
-                            : option.isTopDistractor
-                              ? "border-danger text-danger"
-                              : "border-line text-ink";
-                          return (
-                            <li
-                              key={option.optionId}
-                              data-testid={
-                                option.isTopDistractor
-                                  ? `top-distractor-${stat.itemId}-${option.optionId}`
-                                  : `dash-item-option-${stat.itemId}-${option.optionId}`
-                              }
-                              className={`flex items-center gap-1.5 rounded-sm border bg-bg px-2 py-1 ${chipTone}`}
-                            >
-                              <span className="font-medium">
-                                <MathText text={option.label} />
-                              </span>
-                              {option.isCorrect ? (
-                                <span className="rounded-sm border border-success px-1 text-xs text-success">
-                                  正确
-                                </span>
-                              ) : null}
-                              {option.isTopDistractor ? (
-                                <span className="rounded-sm border border-danger px-1 text-xs text-danger">
-                                  最多人误选
-                                </span>
-                              ) : null}
-                              <span className="tabular-nums text-muted">
-                                {`${String(option.count)}（${ratePercentText(option.rate)}）`}
-                              </span>
-                              {option.rate === null ? null : (
-                                <span aria-hidden="true" className="h-1.5 w-12 overflow-hidden rounded-sm bg-line">
-                                  <span
-                                    className={`block h-full ${barColor}`}
-                                    style={{ width: `${String(rateToBarWidth(option.rate))}%` }}
-                                  />
-                                </span>
-                              )}
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </td>
-                  </tr>
-                )}
-              </Fragment>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
-  );
-}
-
-/** 提交/回收记录。批改面板紧跟在被点的那一行下面，不跳到表尾。 */
-function RecordsCard({
-  formId,
-  formPublished,
-  isSurvey,
-  stats,
-  rows,
-  rosterStatus,
-  shortItems,
-  api,
-  gradingId,
-  onToggleGrading,
-  onGraded,
-}: {
-  readonly formId: string;
-  readonly formPublished: boolean;
-  readonly isSurvey: boolean;
-  readonly stats: DashboardStats;
-  readonly rows: readonly SubmissionRow[];
-  readonly rosterStatus?: RosterStatusSummary | undefined;
-  readonly shortItems: SubmissionsResponse["shortItems"];
-  readonly api: TeacherApi;
-  readonly gradingId: string | null;
-  readonly onToggleGrading: (submissionId: string) => void;
-  readonly onGraded: (graded: SubmissionRow) => void;
-}): JSX.Element {
-  const [redactCsv, setRedactCsv] = useState(false);
-  const gradingRow = gradingId === null ? null : (rows.find((row) => row.submissionId === gradingId) ?? null);
-  const hasManualItems = shortItems.length > 0;
-  const showRosterCol =
-    rosterStatus?.enabled === true || rows.some((row) => row.rosterLabel !== undefined);
-  const tableColSpan = (isSurvey ? 1 : hasManualItems ? 3 : 2) + (showRosterCol ? 1 : 0);
-
-  return (
-    <section className="rounded-md border border-line bg-surface">
-      <SectionHeader
-        title={`${isSurvey ? "回收记录" : "提交记录"} · ${stats.versionLabel}`}
-        action={
-          <div className="flex flex-wrap items-center gap-2">
-            {showRosterCol && <label className="flex min-h-[36px] cursor-pointer items-center gap-1.5 text-xs text-muted">
-              <input
-                type="checkbox"
-                data-testid="dash-csv-redact"
-                className="size-4 accent-accent"
-                checked={redactCsv}
-                onChange={(event) => {
-                  setRedactCsv(event.target.checked);
-                }}
-              />
-              <span>用代号替换姓名或学号</span>
-            </label>}
-            <a
-              href={csvHref(formId, redactCsv, stats.versionId)}
-              download={csvFileName(formId, redactCsv)}
-              data-testid="dash-csv"
-              className={SECONDARY_LINK}
-            >
-              导出表格
-            </a>
-          </div>
-        }
-      />
-
-      {stats.isEmpty ? (
-        <div className="px-3 py-6 text-center" data-testid="dash-empty">
-          <p className="m-0 text-base font-medium text-ink">{EMPTY_SUBMISSIONS_TEXT}</p>
-          {isSurvey || formPublished ? null : (
-            <Link
-              href={routeToPath({ name: "edit", formId })}
-              className={`${SECONDARY_LINK} mt-3`}
-            >
-              去发布
-            </Link>
-          )}
-        </div>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-sm" data-testid="dash-rows">
-            <caption className="sr-only">{isSurvey ? "回收记录" : "提交记录"}</caption>
-            <thead>
-              <tr className="border-b border-line bg-bg text-left text-xs text-muted">
-                <th scope="col" className="px-3 py-2 font-medium">
-                  提交时间
-                </th>
-                {showRosterCol ? (
-                  <th scope="col" className="px-3 py-2 font-medium">
-                    成员
-                  </th>
-                ) : null}
-                {isSurvey ? null : (
-                  <>
-                    <th scope="col" className="px-3 py-2 text-right font-medium">
-                      得分
-                    </th>
-                    {hasManualItems ? <th scope="col" className="px-3 py-2 text-right font-medium">
-                      简答
-                    </th> : null}
-                  </>
-                )}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => {
-                const stamp = stampParts(row.createdAt);
-                return (
-                  <Fragment key={row.submissionId}>
-                    <tr
-                      className="border-b border-line last:border-0 transition-colors hover:bg-bg"
-                      data-testid="dash-row"
-                    >
-                      <td className="whitespace-nowrap px-3 py-2">
-                        <span className="block tabular-nums text-ink">{stamp.date}</span>
-                        {stamp.time === "" ? null : (
-                          <span className="block text-xs tabular-nums text-muted">{stamp.time}</span>
-                        )}
-                      </td>
-                      {showRosterCol ? (
-                        <td className="whitespace-nowrap px-3 py-2 text-ink">
-                          <span>{row.rosterLabel ?? "匿名"}</span>
-                          {row.isLatest === false ? (
-                            <span className="ml-1 rounded-sm border border-line px-1 text-xs text-muted">
-                              已重交，本次不计入统计
-                            </span>
-                          ) : null}
-                        </td>
-                      ) : null}
-                      {isSurvey ? null : (
-                        <>
-                          <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-ink">
-                            {rowScoreText(row)}
-                          </td>
-                          {hasManualItems ? (
-                            <td className="whitespace-nowrap px-3 py-2 text-right">
-                              <button
-                                type="button"
-                                data-testid={`${needsGrading(row) ? "dash-grade" : "dash-regrade"}-${row.submissionId}`}
-                                aria-expanded={gradingId === row.submissionId}
-                                className="min-h-[44px] rounded-sm border border-accent px-3 text-sm text-accent transition-colors hover:bg-accent hover:text-white"
-                                onClick={() => {
-                                  onToggleGrading(row.submissionId);
-                                }}
-                              >
-                                {gradingId === row.submissionId ? "收起批改" : needsGrading(row) ? "批改" : "查看或改分"}
-                              </button>
-                            </td>
-                          ) : null}
-                        </>
-                      )}
-                    </tr>
-                    {gradingId === row.submissionId && gradingRow !== null ? (
-                      <tr className="bg-bg">
-                        <td colSpan={tableColSpan} className="p-2">
-                          {/* 批改面板跟着这一行走：教师点哪行，输入框就在哪行下面，
-                              不再跳到整张表末尾。 */}
-                          <GradeForm
-                            formId={formId}
-                            row={gradingRow}
-                            shortItems={shortItems}
-                            api={api}
-                            onGraded={onGraded}
-                            onClose={() => {
-                              onToggleGrading(gradingRow.submissionId);
-                            }}
-                          />
-                        </td>
-                      </tr>
-                    ) : null}
-                  </Fragment>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
-  );
-}
-
-/**
- * 覆盖缺口：一行一个知识点，右侧一个「增加题目」按钮，点开才展开五档面板。
- *
- * 原来把六个层级全摆成按钮：一屏十个知识点就是六十个只差两个字的标签，教师还得
- * 自己数「哪一层是 0」才知道下一步做什么。现在行上只说一句现状（「还缺 背诵、拆解」），
- * 面板里是五档「考什么」——每档是一句人话而不是一个术语；点哪一档就进补题流程，
- * 落到该档里还缺的那一层。
- *
- * 没有缺口时整张卡不出现，避免变成一块只证明"都覆盖了"的摆设。
- */
-function CoverageCard({
-  formId,
-  rows,
-}: {
-  readonly formId: string;
-  readonly rows: SubmissionsResponse["coverageMatrix"]["rows"];
-}): JSX.Element | null {
-  const [openId, setOpenId] = useState<string | null>(null);
-
-  const gaps = coverageGapsOf(rows);
-
-  if (gaps.length === 0) return null;
-
-  return (
-    <section className="rounded-md border border-line bg-surface" data-testid="dash-coverage">
-      <SectionHeader title="还可以考查哪些能力" />
-      <ul className="m-0 flex list-none flex-col divide-y divide-line" data-testid="dash-coverage-gaps">
-        {gaps.map((gap) => {
-          const open = openId === gap.objectiveId;
-          const panelId = `coverage-panel-${gap.objectiveId}`;
-          return (
-            <li key={gap.objectiveId} className="flex flex-col" data-testid={`coverage-gap-${gap.objectiveId}`}>
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2">
-                <span className="text-sm font-medium text-ink">{gap.objectiveName}</span>
-                <span className="text-xs text-muted">{`尚未考查：${gap.missingLabels.join("、")}`}</span>
-                <button
-                  type="button"
-                  data-testid={`coverage-add-${gap.objectiveId}`}
-                  aria-expanded={open}
-                  aria-controls={panelId}
-                  className="ml-auto inline-flex min-h-[36px] items-center rounded-sm border border-line px-2 text-xs text-accent transition-colors hover:border-accent"
-                  onClick={() => {
-                    setOpenId(open ? null : gap.objectiveId);
-                  }}
-                >
-                  增加题目
-                </button>
-              </div>
-              {open ? (
-                <ul
-                  id={panelId}
-                  data-testid={panelId}
-                  className="m-0 flex list-none flex-col border-t border-line bg-bg"
-                >
-                  {gap.tiers.map((tier, index) => (
-                    <li key={tier.id} className="px-3">
-                      <Link
-                        href={editorAddItemPath(formId, gap.objectiveId, tier.bloom)}
-                        data-testid={`coverage-tier-${gap.objectiveId}-${tier.bloom}`}
-                        aria-label={`为${gap.objectiveName}补一道「${tier.title}」题`}
-                        className={`flex min-h-[36px] items-center text-sm text-accent underline-offset-2 hover:underline ${
-                          index === 0 ? "" : "border-t border-line"
-                        }`}
-                      >
-                        {tier.title}
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-            </li>
-          );
-        })}
-      </ul>
-    </section>
-  );
-}
-
-/** `YYYY-MM-DD HH:mm` → 日期与时间两行显示；解析失败时原样留在日期行。 */
-function stampParts(iso: string): { readonly date: string; readonly time: string } {
-  const stamp = formatDateTime(iso);
-  const space = stamp.indexOf(" ");
-  if (space < 0) return { date: stamp, time: "" };
-  return { date: stamp.slice(0, space), time: stamp.slice(space + 1) };
 }

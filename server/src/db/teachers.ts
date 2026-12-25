@@ -2,7 +2,7 @@
  * teachers 表仓库。
  *
  * 只有三件事：按 email 找人（登录）、按 id 找人（每次请求校验会话）、插一个人（seed）。
- * 没有注册接口，所以没有「创建教师」的 HTTP 路径——`insertTeacher` 只给 seed 用。
+ * 没有注册接口。由生产首次启动或独立演示库的 seed 创建教师。
  */
 
 import type { Db } from "./index.ts";

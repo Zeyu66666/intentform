@@ -10,10 +10,11 @@
 
 import type { LlmReasoningEffort } from "@intentform/schema";
 
-import { DEFAULT_IDLE_TIMEOUT_MS } from "./config.ts";
+import { DEFAULT_IDLE_TIMEOUT_MS, type LlmRuntimeConfig } from "./config.ts";
 import { LlmError, redactSecrets, truncate } from "./errors.ts";
-import { asRecord, readArray, readNumber, readString, tryParseJson } from "./json.ts";
+import { asRecord, readArray, readString, tryParseJson } from "./json.ts";
 import { LineSplitter } from "./line-splitter.ts";
+import { parseUpstreamUsage } from "./usage.ts";
 
 export interface ChatMessage {
   readonly role: "system" | "user" | "assistant";
@@ -23,6 +24,10 @@ export interface ChatMessage {
 export interface TokenUsage {
   readonly promptTokens: number;
   readonly completionTokens: number;
+  /** 推理 token 数；已包含在 completionTokens 中，不重复加到总量。 */
+  readonly reasoningTokens?: number;
+  /** 命中缓存的 prompt token 数；已包含在 promptTokens 中，不重复加到总量。 */
+  readonly cachedTokens?: number;
 }
 
 /** 上游事件：`thinking` 与 `field` 的分流就发生在这一层，不是靠猜 payload。 */
@@ -51,9 +56,32 @@ export interface ProviderConfig {
   readonly maxTokens: number;
   /** 推理强度；`default` 或省略时请求体不带 `reasoning_effort`。 */
   readonly reasoningEffort?: LlmReasoningEffort;
+  readonly disableThinking?: boolean;
   /** DeepSeek 支持 `seed`；其它兼容实现可能不认，null 表示不发送。 */
   readonly seed: number | null;
   readonly fetchImpl?: FetchLike;
+}
+
+export function providerConfigOf(
+  config: LlmRuntimeConfig,
+  fetchImpl: FetchLike | undefined,
+): ProviderConfig {
+  if (config.apiKey === null) {
+    throw new LlmError("llm_config", `${config.mode} 模式需要 LLM_API_KEY`, {
+      detail: "apiKey is null",
+    });
+  }
+  return {
+    baseUrl: config.baseUrl,
+    apiKey: config.apiKey,
+    model: config.model,
+    timeoutMs: config.timeoutMs,
+    idleTimeoutMs: config.idleTimeoutMs,
+    maxTokens: config.maxTokens,
+    reasoningEffort: config.reasoningEffort,
+    seed: config.seed,
+    ...(fetchImpl === undefined ? {} : { fetchImpl }),
+  };
 }
 
 export interface StreamChatOptions {
@@ -261,18 +289,25 @@ export async function listUpstreamModels(
   return parseUpstreamModelsPayload(parsed.value);
 }
 
+function disablesThinking(config: Pick<ProviderConfig, "model" | "reasoningEffort" | "disableThinking"> & { readonly baseUrl?: string }): boolean {
+  return config.disableThinking === true && config.reasoningEffort === "low" && config.model === "deepseek-flash" &&
+    /^https:\/\/api\.deepseek\.com(?:\/v1)?\/?$/iu.test(config.baseUrl ?? "");
+}
+
 export function buildChatRequestBody(
-  config: Pick<ProviderConfig, "model" | "maxTokens" | "reasoningEffort" | "seed">,
+  config: Pick<ProviderConfig, "model" | "maxTokens" | "reasoningEffort" | "seed" | "disableThinking"> & { readonly baseUrl?: string },
   messages: readonly ChatMessage[],
 ): Record<string, unknown> {
   const effort = config.reasoningEffort;
+  const disable = disablesThinking(config);
   return {
     model: config.model,
     messages: messages.map((message) => ({ role: message.role, content: message.content })),
     stream: true,
     stream_options: { include_usage: true },
     max_tokens: config.maxTokens,
-    ...(effort !== undefined && effort !== "default" ? { reasoning_effort: effort } : {}),
+    ...(disable ? { thinking: { type: "disabled" } }
+      : effort !== undefined && effort !== "default" ? { reasoning_effort: effort } : {}),
     ...(config.seed === null ? {} : { seed: config.seed }),
   };
 }
@@ -347,25 +382,27 @@ export function parseUpstreamFrame(payload: string): ParsedFrame {
     }
   }
 
-  const usage = asRecord(record["usage"]);
+  const usage = parseUpstreamUsage(record["usage"]);
   if (usage !== undefined) {
-    const promptTokens = readNumber(usage, "prompt_tokens") ?? 0;
-    const completionTokens = readNumber(usage, "completion_tokens") ?? 0;
-    events.push({
-      kind: "usage",
-      usage: {
-        promptTokens: toTokenCount(promptTokens),
-        completionTokens: toTokenCount(completionTokens),
-      },
-    });
+    events.push({ kind: "usage", usage });
   }
 
   return events.length === 0 ? { kind: "empty" } : { kind: "events", events };
 }
 
-function toTokenCount(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return Math.max(0, Math.trunc(value));
+function isLengthTruncation(error: unknown): error is LlmError {
+  return (
+    error instanceof LlmError &&
+    error.code === "llm_invalid_output" &&
+    error.detail?.includes("finish_reason=length") === true
+  );
+}
+
+function parseFrameUsage(payload: string): TokenUsage | undefined {
+  const parsed = tryParseJson(payload.trim());
+  if (!parsed.ok) return undefined;
+  const record = asRecord(parsed.value);
+  return record === undefined ? undefined : parseUpstreamUsage(record["usage"]);
 }
 
 /** 把上游 SSE 行组装成帧：`data:` 可以多行，空行分发，注释行（心跳）忽略。 */
@@ -497,6 +534,7 @@ export async function* streamChatCompletion(
       throwIfAborted();
       // 兼容不支持 `reasoning_effort` 的传统上游：仅在 HTTP 400 明确提及该参数时自动省略并重试一次。
       if (
+        !disablesThinking(config) &&
         config.reasoningEffort !== undefined &&
         config.reasoningEffort !== "default" &&
         isUnsupportedReasoningEffortResponse(response.status, snippet)
@@ -528,22 +566,52 @@ export async function* streamChatCompletion(
     }
 
     const reader = body.getReader();
+    const cancelRead = () => { void reader.cancel().catch(() => undefined); };
+    controller.signal.addEventListener("abort", cancelRead, { once: true });
+    let drainTimer: ReturnType<typeof setTimeout> | undefined;
     const splitter = new LineSplitter({ keepEmptyLines: true });
     const pending: UpstreamEvent[] = [];
-    let sawDone = false;
+    let stopReading = false;
     let pendingFrameError: LlmError | undefined;
+    let truncationError: LlmError | undefined;
     const collector = new SseFrameCollector((payload: string) => {
       if (pendingFrameError !== undefined) return;
+      if (truncationError !== undefined) {
+        if (stopReading) return;
+        const trimmed = payload.trim();
+        if (trimmed === "") return;
+        if (trimmed === "[DONE]") {
+          stopReading = true;
+          return;
+        }
+        const parsed = tryParseJson(trimmed);
+        const record = parsed.ok ? asRecord(parsed.value) : undefined;
+        if (record === undefined || asRecord(record["error"]) !== undefined) {
+          stopReading = true;
+          return;
+        }
+        const usage = parseUpstreamUsage(record["usage"]);
+        if (usage !== undefined) pending.push({ kind: "usage", usage });
+        return;
+      }
       try {
         const frame = parseUpstreamFrame(payload);
         if (frame.kind === "done") {
-          sawDone = true;
+          stopReading = true;
           return;
         }
         if (frame.kind === "events") {
           for (const event of frame.events) pending.push(event);
         }
       } catch (error) {
+        if (isLengthTruncation(error)) {
+          truncationError = error;
+          // 最多再等一秒接收结算帧，避免心跳占满整次出题的超时预算。
+          drainTimer = setTimeout(cancelRead, 1000);
+          const usage = parseFrameUsage(payload);
+          if (usage !== undefined) pending.push({ kind: "usage", usage });
+          return;
+        }
         if (error instanceof LlmError) {
           pendingFrameError = error;
           return;
@@ -554,7 +622,9 @@ export async function* streamChatCompletion(
 
     try {
       for (;;) {
+        if (controller.signal.aborted) throw new Error("stream aborted");
         const step = await reader.read();
+        if (controller.signal.aborted) throw new Error("stream aborted");
         if (step.done) {
           for (const line of splitter.flush()) collector.push(line);
           collector.dispatch();
@@ -565,17 +635,18 @@ export async function* streamChatCompletion(
         for (const event of pending) yield event;
         pending.length = 0;
         if (pendingFrameError !== undefined) throw pendingFrameError;
-        if (step.done) break;
-        if (sawDone) break;
+        if (truncationError !== undefined && (stopReading || step.done)) throw truncationError;
+        if (step.done || stopReading) break;
       }
     } catch (error) {
+      if (truncationError !== undefined && state.timedOut === false && !state.cancelled) {
+        throw truncationError;
+      }
       throw toUpstreamError(error, state, config.timeoutMs, effectiveIdleTimeoutMs, config.apiKey);
     } finally {
-      try {
-        await reader.cancel();
-      } catch {
-        // 上游已经关闭，取消失败不影响结果。
-      }
+      clearTimeout(drainTimer);
+      controller.signal.removeEventListener("abort", cancelRead);
+      cancelRead();
     }
   } finally {
     cleanup();

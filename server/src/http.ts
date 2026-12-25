@@ -14,6 +14,7 @@ import { readRequestBody } from "./generate-route.ts";
 import type { ServerEnv } from "./env.ts";
 import type { LlmLogger, LlmRuntimeConfig } from "@intentform/llm";
 import type { Db } from "./db/index.ts";
+import type { RateLimiter } from "./rate-limit.ts";
 
 export interface RouteContext {
   /** 模型依赖（只有 `/api/plan` 用；未配置模型时缺省，路由自行报 internal）。 */
@@ -36,6 +37,7 @@ export interface RouteContext {
   readonly url: URL;
   readonly params: Readonly<Record<string, string>>;
   readonly db: Db;
+  readonly limiter: RateLimiter;
   readonly env: ServerEnv;
 }
 

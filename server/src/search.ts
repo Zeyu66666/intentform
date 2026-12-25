@@ -13,6 +13,7 @@
  * 4. **结果严格过滤**：缺字段、非 http(s) URL 的条目直接丢弃，宁少勿错。
  */
 
+import { isHttpUrl } from "@intentform/schema";
 import { normalizeRequirement, type LlmLogger } from "@intentform/llm";
 
 /** 单次搜索最多取几条；与设计文档的 `limit: 8` 对齐。 */
@@ -82,15 +83,6 @@ export function buildSearchQuery(requirement: string): string {
 
 function truncateText(value: string, max: number): string {
   return value.length <= max ? value : value.slice(0, max);
-}
-
-function isHttpUrl(value: string): boolean {
-  try {
-    const parsed = new URL(value);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
-  } catch {
-    return false;
-  }
 }
 
 function isDeepSeekSearchEndpoint(baseUrl: string): boolean {

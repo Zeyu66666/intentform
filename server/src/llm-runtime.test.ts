@@ -9,6 +9,7 @@
 
 import { describe, expect, it } from "vitest";
 
+import type { LlmCostMode } from "@intentform/schema";
 import { resolveLlmRuntimeConfig } from "@intentform/llm";
 
 import { DEFAULT_SEARCH_BASE_URL, createLlmRuntime } from "./llm-runtime.ts";
@@ -68,6 +69,7 @@ describe("createLlmRuntime", () => {
     const settings = runtime.publicSettings();
     expect(Object.keys(settings).sort()).toEqual([
       "baseUrl",
+      "costMode",
       "hasApiKey",
       "hasSearchKey",
       "mode",
@@ -76,6 +78,8 @@ describe("createLlmRuntime", () => {
       "searchBaseUrl",
     ]);
     expect(settings.reasoningEffort).toBe("medium");
+    expect(settings.costMode).toBe("standard");
+    expect(settings.generationCallLimit).toBeUndefined();
     expect(JSON.stringify(settings)).not.toContain(TEST_KEY);
   });
 
@@ -254,6 +258,86 @@ describe("createLlmRuntime", () => {
       model: runtime.config.model,
     });
     expect(kept.reasoningEffort).toBe("high");
+  });
+
+  it("启动与更新都保留成本档位和请求上限：省略保持、null 取消上限", () => {
+    const initial = resolveLlmRuntimeConfig(
+      "mock",
+      { LLM_COST_MODE: "quick", LLM_GENERATION_CALL_LIMIT: "8", LLM_REASONING_EFFORT: "high" },
+      {},
+    );
+    const runtime = createLlmRuntime(initial, {});
+    expect(runtime.publicSettings()).toMatchObject({
+      costMode: "quick",
+      generationCallLimit: 8,
+      reasoningEffort: "high",
+    });
+
+    const full = runtime.update({
+      mode: "mock",
+      baseUrl: runtime.config.baseUrl,
+      model: runtime.config.model,
+      costMode: "full",
+      generationCallLimit: 12,
+    });
+    expect(full).toMatchObject({ costMode: "full", generationCallLimit: 12 });
+    expect(runtime.config).toMatchObject({
+      costMode: "full",
+      generationCallLimit: 12,
+      reasoningEffort: "high",
+    });
+
+    const kept = runtime.update({
+      mode: "mock",
+      baseUrl: runtime.config.baseUrl,
+      model: runtime.config.model,
+    });
+    expect(kept).toMatchObject({ costMode: "full", generationCallLimit: 12 });
+    expect(runtime.config.generationCallLimit).toBe(12);
+
+    const cleared = runtime.update({
+      mode: "mock",
+      baseUrl: runtime.config.baseUrl,
+      model: runtime.config.model,
+      generationCallLimit: null,
+    });
+    expect(cleared.costMode).toBe("full");
+    expect(cleared.generationCallLimit).toBeUndefined();
+    expect("generationCallLimit" in cleared).toBe(false);
+    expect(runtime.config.costMode).toBe("full");
+    expect(runtime.config.generationCallLimit).toBeUndefined();
+    expect("generationCallLimit" in runtime.config).toBe(false);
+  });
+
+  it("非法成本档位或请求上限被拒，旧配置与旧输入保持原样", () => {
+    const runtime = liveRuntime();
+    runtime.update({
+      mode: "mock",
+      baseUrl: runtime.config.baseUrl,
+      model: runtime.config.model,
+      costMode: "quick",
+      generationCallLimit: 20,
+    });
+    const before = runtime.publicSettings();
+    expect(() =>
+      runtime.update({
+        mode: "mock",
+        baseUrl: runtime.config.baseUrl,
+        model: runtime.config.model,
+        costMode: "cheap" as LlmCostMode,
+      }),
+    ).toThrow();
+    for (const generationCallLimit of [0, 101, 1.5]) {
+      expect(() =>
+        runtime.update({
+          mode: "mock",
+          baseUrl: runtime.config.baseUrl,
+          model: runtime.config.model,
+          generationCallLimit,
+        }),
+      ).toThrow();
+    }
+    expect(runtime.publicSettings()).toEqual(before);
   });
 
   it("listModels 在生产环境禁止查询非部署配置的模型端点", async () => {

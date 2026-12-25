@@ -13,8 +13,8 @@ import type { FixtureChunk, LoadedFixture, WriteFixtureResult } from "./fixtures
 import { LlmError } from "./errors.ts";
 import { LEGACY_PROMPT_VERSIONS, replayPromptVersions } from "./config.ts";
 import type { LlmRuntimeConfig, ReplaySpeed } from "./config.ts";
-import type { FetchLike, ProviderConfig, TokenUsage } from "./provider.ts";
-import { streamChatCompletion } from "./provider.ts";
+import type { FetchLike, TokenUsage } from "./provider.ts";
+import { providerConfigOf, streamChatCompletion } from "./provider.ts";
 import { buildMessages, hasItemSpecSupport } from "./prompt.ts";
 import type { ChatMessage } from "./provider.ts";
 import { blueprintFingerprint, replayKey } from "./replay-key.ts";
@@ -47,12 +47,15 @@ export interface MetaDelta {
 export type SourceDelta = ContentDelta | UsageDelta | MetaDelta;
 
 export interface StreamInput {
+  readonly maxTokens?: number;
+  readonly disableThinking?: boolean;
+  readonly reasoningEffort?: LlmRuntimeConfig["reasoningEffort"];
   readonly requirement: string;
   readonly signal?: AbortSignal;
   /** 本次生成开始的时间戳（`clock()`），用于算 `tMs`。 */
   readonly startedAt: number;
   /**
-   * 覆写 prompt 版本（省赛 R-06 的蓝图链路用 `plan.v4`）。
+   * 覆写 prompt 版本（省赛 R-06 的蓝图链路用独立的规划版本）。
    * 它进回放键，所以蓝图与生成是**两个独立的键**，互不覆盖。
    */
   readonly promptVersion?: string;
@@ -102,25 +105,6 @@ function sleep(ms: number, signal: AbortSignal | undefined, clock: Clock): Promi
   });
 }
 
-function providerConfigOf(config: LlmRuntimeConfig, fetchImpl: FetchLike | undefined): ProviderConfig {
-  if (config.apiKey === null) {
-    throw new LlmError("llm_config", `${config.mode} 模式需要 LLM_API_KEY`, {
-      detail: "apiKey is null",
-    });
-  }
-  return {
-    baseUrl: config.baseUrl,
-    apiKey: config.apiKey,
-    model: config.model,
-    timeoutMs: config.timeoutMs,
-    idleTimeoutMs: config.idleTimeoutMs,
-    maxTokens: config.maxTokens,
-    reasoningEffort: config.reasoningEffort,
-    seed: config.seed,
-    ...(fetchImpl === undefined ? {} : { fetchImpl }),
-  };
-}
-
 export interface LiveSourceOptions {
   readonly fetchImpl?: FetchLike;
   readonly clock?: Clock;
@@ -145,7 +129,12 @@ export function createLiveSource(
           input.blueprint,
         );
       const streamOptions = input.signal === undefined ? {} : { signal: input.signal };
-      for await (const event of streamChatCompletion(providerConfig, messages, streamOptions)) {
+      for await (const event of streamChatCompletion({
+        ...providerConfig,
+        maxTokens: Math.min(input.maxTokens ?? config.maxTokens, config.maxTokens),
+        reasoningEffort: input.reasoningEffort ?? config.reasoningEffort,
+        ...(input.disableThinking ? { disableThinking: true } : {}),
+      }, messages, streamOptions)) {
         const tMs = Math.max(0, Math.round(clock() - input.startedAt));
         if (event.kind === "content") yield { kind: "content", delta: event.delta, tMs };
         else if (event.kind === "reasoning") {
@@ -249,6 +238,7 @@ async function matchesLegacyPlanBlueprint(
 ): Promise<boolean> {
   if (input.blueprint === undefined) return false;
   const expectedFp = blueprintFingerprint(input.blueprint);
+  // 只允许逐题规格出现前的 v3，不能随当前规划版本向后扩展。
   const planLegacyVersions = LEGACY_PROMPT_VERSIONS["plan.v4"] ?? [];
   for (const planVersion of planLegacyVersions) {
     const planHash = replayKey({

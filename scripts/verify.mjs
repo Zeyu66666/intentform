@@ -1576,12 +1576,13 @@ async function vc17LlmSettings(request, ctx) {
 
   const switched = await request("POST", "/api/settings/llm", {
     cookie: ctx.cookie,
-    json: { mode: "replay", baseUrl: "https://api.example.com/v1", model: "verify-model" },
+    json: { mode: "replay", baseUrl: "https://api.example.com/v1", model: "verify-model", costMode:"quick",generationCallLimit:3 },
   });
   must(switched.status === 200, `VC17 切换 replay 失败（${String(switched.status)}）：${firstLine(switched.text)}`);
   must(switched.json.mode === "replay", `VC17 模式应变为 replay，实际 ${String(switched.json.mode)}`);
 
   const after = await request("GET", "/api/settings/llm", { cookie: ctx.cookie });
+  must(after.json.costMode==="quick" && after.json.generationCallLimit===3,"VC17 出题预算未生效");
   must(after.json.mode === "replay", "VC17 切换后 GET 未反映新模式");
   must(after.json.model === "verify-model", `VC17 模型名未生效：${String(after.json.model)}`);
 
@@ -1598,12 +1599,14 @@ async function vc17LlmSettings(request, ctx) {
   const stillReplay = await request("GET", "/api/settings/llm", { cookie: ctx.cookie });
   must(stillReplay.json.mode === "replay", "VC17 失败更新不应改变正在运行的模式");
 
+  must(stillReplay.json.generationCallLimit===3,"VC17 更新失败后丢失上限");
   // 还原 mock：VC17 是最后一条，但让脚本的最终状态与启动时一致，避免后续加用例时踩坑。
   const restored = await request("POST", "/api/settings/llm", {
     cookie: ctx.cookie,
-    json: { mode: "mock", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
+    json: { costMode:"standard", generationCallLimit:null, mode: "mock", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
   });
   must(restored.status === 200, `VC17 还原 mock 失败（${String(restored.status)}）`);
+  must(restored.json.generationCallLimit===undefined && restored.json.costMode==="standard","VC17 未清除上限");
   must(restored.json.mode === "mock", "VC17 未还原到 mock");
 }
 
@@ -4341,7 +4344,7 @@ async function vc28ItemBlueprintClosedLoop() {
         legacyPlan.json?.blueprint?.items === undefined &&
         typeof legacyPlan.json?.legacyReplayNotice === "string" &&
         legacyPlan.json.legacyReplayNotice.includes("plan.v3") &&
-        legacyPlan.json.legacyReplayNotice.includes("plan.v4"),
+        legacyPlan.json.legacyReplayNotice.includes("plan.v7"),
       `VC28(4a) replay 兼容命中 plan.v3 失败或缺少 legacyReplayNotice：${String(legacyPlan.status)} ${firstLine(legacyPlan.text)}`,
     );
 
@@ -4356,7 +4359,7 @@ async function vc28ItemBlueprintClosedLoop() {
         event.type === "thinking" &&
         String(event.delta).startsWith("回放说明：") &&
         String(event.delta).includes("generate.v7") &&
-        String(event.delta).includes("generate.v11"),
+        String(event.delta).includes("generate.v22"),
     );
     must(notice !== undefined, "VC28(4b) 旧录像命中时应在时间线如实给出回放说明");
     must(
@@ -4378,7 +4381,7 @@ async function vc28ItemBlueprintClosedLoop() {
         event.type === "thinking" &&
         String(event.delta).startsWith("回放说明：") &&
         String(event.delta).includes("generate.v7") &&
-        String(event.delta).includes("generate.v11") &&
+        String(event.delta).includes("generate.v22") &&
         String(event.delta).includes("未绑定蓝图指纹"),
     );
     must(
@@ -4596,6 +4599,20 @@ async function vc32Regenerate(request, { cookie }) {
   must((await ask({ mode: "missing", missingNumbers: [3] })).status === 400, "越界题号应拒绝");
 }
 
+async function vc34IndependentReview(request, {cookie}) {
+  const item = {id:"algebra",type:"fill",title:"抛物线 y=x²+bx+c 经过点 (1,0)，两根距离为 4，则 b+c=____。",answer:["-1"]};
+  const target = {difficulty:"advanced",action:"讨论两根位置"};
+  const json = {kind:"quiz",mode:"local",tasks:[{number:1,item,target}]};
+  const path = "/api/items/review";
+  must((await request("POST",path,{json})).status===401,"未登录用户不应看到审题结果");
+  const out = await request("POST",path,{json,cookie});
+  const row = out.json?.rows?.[0];
+  must(out.status===200 && out.json.calls===0 && row?.target==="advanced" && row.level==="basic" &&
+    row.solution.includes("-1") && row.findings.some(f=>f.kind==="bypass"),"代点捷径和难度偏差未呈现");
+  const invalid = await request("POST",path,{cookie,json:{...json,submissions:[]}});
+  must(invalid.status===400,"审题接口不应接收答卷");
+}
+
 async function vc33Redraw(request, ctx) {
   const { path, versionId } = await createClassExercise(request, ctx);
   const shared = {
@@ -4659,6 +4676,7 @@ const CHECKS = [
   ["VC31 中文教师表头、真实作答、待批分和原格式兼容", inClassroom(vc31TeacherExport)],
   ["VC32 保持题号、分值、考点的单题换题与指定位置补题", inClassroom(vc32Regenerate)],
   ["VC33 配图与重绘均隐藏所求特征、图例和答案标注", inClassroom(vc33Redraw)],
+  ["VC34 教师独立审题发现捷径、核对难度并隔离答卷", inClassroom(vc34IndependentReview)],
 ];
 
 async function main() {

@@ -1,17 +1,8 @@
 /**
  * @intentform/server 入口。
  *
- * I0 交付零第三方依赖的探活端点；I2 在同一个 node:http 上外加 `POST /api/generate`
- * （SSE 流式生成）。用 node:http 而不是 Hono：这条链路的全部难点在「分帧 + 背压 +
- * 断开取消」，框架只会把它藏起来。证明三件事：
- *   1. monorepo 三个包能互相 import（paths / workspace link 生效）；
- *   2. LLM 模式解析在启动期就失败快速（配置错不拖到第一次生成）；
- *   3. `pnpm typecheck` 在没有任何运行时依赖时也能通过。
- *
- * I4 的落库/鉴权/提交/看板都挂在这一层上（见 `app.ts` 的路由表）。原计划写的是
- * 「I4 用 Hono 替换这一层」，实际不换：拒掉框架是本作品的对冲手段之一，
- * 路由表 + 三个横切点（CORS 预检、跨站写保护、错误兜底）手写一共几十行，
- * 换来的是评审能把整条 HTTP 链路一次读完。
+ * 启动时校验环境、初始化数据库并接入 node:http。生成请求由流式处理器负责，
+ * 其他业务路由见 `app.ts`。生产模式下可同源托管前端构建产物。
  */
 
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -31,6 +22,7 @@ import { FIELD_TYPES, SCHEMA_VERSION } from "@intentform/schema";
 import { GENERATE_PATH, createGenerateHandler } from "./generate-route.ts";
 import { createApiApp } from "./app.ts";
 import { openDatabase } from "./db/index.ts";
+import { ensureInitialTeacher } from "./initial-teacher.ts";
 import { readServerEnv, type ServerEnv } from "./env.ts";
 import { clientIp } from "./http.ts";
 import { createLlmRuntime } from "./llm-runtime.ts";
@@ -141,19 +133,26 @@ export function startServer(env: NodeJS.ProcessEnv = process.env): ReturnType<ty
       verbose: env["LLM_LOG_VERBOSE"] === "1",
     });
   };
+  const serverEnv: ServerEnv = readServerEnv(env);
+
+  // I4 持久层：数据库打开即完成幂等迁移，句柄跟着这条连接活。
+  const production = isProductionEnvironment(serverEnv.rawEnv);
+  const db = openDatabase(serverEnv.databasePath);
+  try {
+    if (production) ensureInitialTeacher(db, serverEnv);
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+  // 限流器在 `main.ts` 建、同时交给 API 应用和 `/api/generate`：两条写路径共用
+  // 同一份内存计数，否则「生成限流」和「提交限流」会各自从 0 开始，也就没有全局视图。
+  const limiter = createRateLimiter();
   const generateRoute = createGenerateHandler({
+    paidAccess: { db, env: serverEnv },
     config: llmConfig,
     getConfig: () => llmRuntime.config,
     logger: log,
   });
-
-  // I4 持久层：数据库打开即完成幂等迁移，句柄跟着这条连接活。
-  const serverEnv: ServerEnv = readServerEnv(env);
-  const production = isProductionEnvironment(serverEnv.rawEnv);
-  const db = openDatabase(serverEnv.databasePath);
-  // 限流器在 `main.ts` 建、同时交给 API 应用和 `/api/generate`：两条写路径共用
-  // 同一份内存计数，否则「生成限流」和「提交限流」会各自从 0 开始，也就没有全局视图。
-  const limiter = createRateLimiter();
   const llmDeps = {
     get config() {
       return llmRuntime.config;
@@ -225,7 +224,7 @@ export function startServer(env: NodeJS.ProcessEnv = process.env): ReturnType<ty
     }
 
     if (pathname === GENERATE_PATH) {
-      // 生成是唯一一条会花真金白银的写路径（LLM 调用），限额在进 SSE 之前判：
+      // 生成的限额在进 SSE 之前判：
       // 超限时回一个普通 429 JSON，客户端拿到的不是半截事件流。
       const limited = limiter.hit(
         rateLimitKey("generate", serverEnv.sessionSecret, clientIp(req)),

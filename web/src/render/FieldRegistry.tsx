@@ -20,7 +20,6 @@ import { QuestionImage } from "./QuestionImage";
 import {
   toFillItem,
   toFillRenderPlan,
-  type FillControl,
   type FillPlanOf,
   type FillRenderPlan,
 } from "./fill-plan";
@@ -322,15 +321,6 @@ function renderEditBody(item: FormItem): JSX.Element | null {
  * 学生视角（fill）
  * ------------------------------------------------------------------ */
 
-const CONTROL_HINT: Record<FillControl["kind"], string> = {
-  single: "单选",
-  multi: "多选",
-  text: "填写",
-  number: "数值",
-  scale: "量表",
-  section: "分节",
-};
-
 type FillRegistry = {
   readonly [K in FillRenderPlan["type"]]: (plan: FillPlanOf<K>) => JSX.Element;
 };
@@ -529,9 +519,4 @@ function renderFillBody(plan: FillRenderPlan): JSX.Element {
     default:
       return assertNever(plan);
   }
-}
-
-/** 供面板显示"这是什么控件"的纯函数（不渲染答案）。 */
-export function controlHint(plan: FillRenderPlan): string {
-  return CONTROL_HINT[plan.control.kind];
 }

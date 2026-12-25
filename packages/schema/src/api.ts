@@ -83,8 +83,23 @@ export const LLM_REASONING_EFFORT_LABELS: Readonly<Record<LlmReasoningEffort, st
   high: "高",
 };
 
-/** 搜索端点只接受 http/https；空串表示「不配置搜索」。 */
-function isHttpUrl(value: string): boolean {
+/** 出题成本档位：只影响分批出题首轮请求的推理策略，不自动启动审题。 */
+export const LLM_COST_MODES = ["quick", "standard", "full"] as const;
+
+export type LlmCostMode = (typeof LLM_COST_MODES)[number];
+
+export const LLM_COST_MODE_LABELS: Readonly<Record<LlmCostMode, string>> = {
+  quick: "快速",
+  standard: "标准",
+  full: "完整",
+};
+
+/** 单次生成的出题请求上限（含自动补题和结构修复，不含规划、审题）的合法范围；未设表示不限。 */
+export const LLM_GENERATION_CALL_LIMIT_MIN = 1;
+export const LLM_GENERATION_CALL_LIMIT_MAX = 100;
+
+/** 搜索端点与搜索结果只接受 HTTP(S) 网址。端点留空由设置层处理。 */
+export function isHttpUrl(value: string): boolean {
   try {
     const parsed = new URL(value);
     return parsed.protocol === "http:" || parsed.protocol === "https:";
@@ -103,6 +118,19 @@ export const llmSettingsRequestSchema = z.object({
   model: z.string().trim().min(1, "模型名不能为空").max(120),
   /** 推理强度；省略 = 保持当前值。 */
   reasoningEffort: z.enum(LLM_REASONING_EFFORTS).optional(),
+  /** 出题成本档位；省略 = 保持当前值（首次默认 standard）。 */
+  costMode: z.enum(LLM_COST_MODES).optional(),
+  /**
+   * 单次生成的出题请求上限（含自动补题和结构修复，不含规划、审题）。
+   * 省略 = 保持当前值；null = 取消上限（不限）；设置时必须为 1..100 的整数。
+   */
+  generationCallLimit: z
+    .number()
+    .int("出题请求上限必须是整数")
+    .min(LLM_GENERATION_CALL_LIMIT_MIN, "出题请求上限不能小于 1")
+    .max(LLM_GENERATION_CALL_LIMIT_MAX, "出题请求上限不能超过 100")
+    .nullable()
+    .optional(),
   apiKey: z.string().trim().max(300).optional(),
   /**
    * 联网参考搜索端点（仅 live 模式使用）。空串 = 不配置；省略 = 保持原值。
@@ -126,6 +154,10 @@ export interface LlmSettingsResponse {
   readonly baseUrl: string;
   readonly model: string;
   readonly reasoningEffort: LlmReasoningEffort;
+  /** 出题成本档位；旧服务端可能省略，缺省按 standard 处理。 */
+  readonly costMode?: LlmCostMode;
+  /** 单次生成的出题请求上限（含自动补题和结构修复，不含规划、审题）；省略 = 不限。 */
+  readonly generationCallLimit?: number;
   /** 只回「有没有 Key」，绝不回 Key 本身。 */
   readonly hasApiKey: boolean;
   /** 搜索端点；空串表示未配置联网参考。 */
@@ -175,6 +207,7 @@ export const API_PATHS = {
   rewriteExplanation: "/api/items/rewrite-explanation",
   /** 单独重生成一题或补齐蓝图缺失题目（A2）：只回新题目，不写库。 */
   regenerateItems: "/api/items/regenerate",
+  independentReview: "/api/items/review",
   /** 免落库学科配图预览（#5）：流式生成后自动配图用，仅收题干/选项/意图，绝不收答案。 */
   previewFigure: "/api/figure/preview",
   /** 上传参考试卷（.docx / .pdf）并提取纯文本；只读，不写库。 */
@@ -222,7 +255,8 @@ export const API_PATHS = {
   llmModels: "/api/settings/llm/models",
   /** 表单级轻量名单管理（P47 N-10）。 */
   formRoster: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/roster`,
-  submissions: (formId: string) => `/api/forms/${encodeURIComponent(formId)}/submissions`,
+  submissions: (formId: string, versionId?: string) =>
+    `/api/forms/${encodeURIComponent(formId)}/submissions${versionId ? "?versionId=" + encodeURIComponent(versionId) : ""}`,
   submissionsCsv: (formId: string, options?: {
     readonly redact?: boolean;
     readonly readable?: boolean;
@@ -268,6 +302,8 @@ export interface ApiErrorBody {
   readonly ok: false;
   readonly error: ApiErrorCode;
   readonly message: string;
+  /** 仅原签名有效、同卷且未消费的过期提交，客户端可原样重试一次。 */
+  readonly renewedSubmitToken?: string;
 }
 
 export function isApiErrorBody(value: unknown): value is ApiErrorBody {
@@ -408,11 +444,11 @@ export interface FormDetailResponse {
 
 /**
  * 发布 = 把某个版本 id 写进 `forms.published_version_id`（§3.5 规则 1）。
- * 请求里显式带 `versionId` 而不是"发最新草稿"：教师看到的预览是哪一版，
- * 发的就该是哪一版，中间被别人加了草稿也不影响这次操作。
+ * 默认只能发布当前草稿。主动发布历史快照时另传当前草稿 id，防止旧窗口误发布。
  */
 export const publishRequestSchema = z.object({
   versionId: z.string().min(1).max(64),
+  expectedDraftVersionId: z.string().min(1).max(64).optional(),
 });
 
 export type PublishRequest = z.infer<typeof publishRequestSchema>;
@@ -429,11 +465,10 @@ export interface PublishResponse {
 /**
  * `POST /api/forms/:id/settings` 的请求。
  *
- * 只接受**显式布尔值**，不接受 `undefined`/`null` 表示「不改」——这个接口只有
- * 一个开关，含糊的写入会让「我以为我关了」变成事故。
+ * 至少传一个实际更改项。原来的完整请求仍然有效，省略项沿用服务端当前值。
  */
 export const formSettingsRequestSchema = z.object({
-  showAnswersAfterSubmit: z.boolean(),
+  showAnswersAfterSubmit: z.boolean().optional(),
   /**
    * AI 辅助评分（2026-11-03）。**默认关闭**；只有教师显式打开，且只对简答题，
    * 才允许把该题原文发给模型。省略表示不改这一项，兼容老客户端。
@@ -445,7 +480,7 @@ export const formSettingsRequestSchema = z.object({
   closesAt: isoDateTimeNullableSchema.optional(),
   /** 轻量名单是否允许同一人重复提交（P47 N-10）；省略表示保持当前值。 */
   rosterAllowResubmit: z.boolean().optional(),
-});
+}).refine((value) => Object.values(value).some((v) => v !== undefined), "请指定要修改的设置");
 
 export type FormSettingsRequest = z.infer<typeof formSettingsRequestSchema>;
 
@@ -876,6 +911,12 @@ export interface ItemStat {
 export interface SubmissionsResponse {
   readonly ok: true;
   readonly summary: SubmissionSummary;
+  /** 仅在有旧版答卷时提供，包含当前发布版与有答卷的历史版本。 */
+  readonly versions?: readonly {
+    readonly id: string;
+    readonly n: number;
+    readonly published: boolean;
+  }[];
   readonly rows: readonly SubmissionRow[];
   /** 这个版本里需要人工批改的题目（按 schema 顺序）；空数组表示全自动判分。 */
   readonly shortItems: readonly GradableShortItem[];

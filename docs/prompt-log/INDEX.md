@@ -1,4 +1,176 @@
-# Prompt 链证据总索引（P00–P99）
+# Prompt 链证据总索引
+
+## 12 月 18 日独立开发分支
+
+从 `07351dc` 建立 `codex/intentform-phase2-review`。[本轮可见对话](./P100/raw-20261218-codex.jsonl)按发言编号核对。用户确定方向、约束和预算，程序缺陷由开发复测发现。下表按模块记录，共用同一次对话。历史参赛材料仍对应原版本。
+
+| 链 | 内容 | 发言编号 | 实现提交 |
+|---|---|---|---|
+| [P100](./P100/summary.md) | 只看学生题面后对照答案 | 1 至 13、17 至 18 | `e38b426`、`650cfb9`、`1dbf292`、`59ddd85` |
+| [P101](./P101/summary.md) | 最短解法与题设相容性 | 14 至 16 | `b00b5f9`、`2869ebd`、`986817d` |
+| [P102](./P102/summary.md) | 教师专用审题入口 | 19 至 25 | `3a1d5e7`、`f5e79f4`、`4c1e8c2` |
+| [P103](./P103/summary.md) | 难度分歧和材料缺失 | 22 至 24 | `89f79b9` |
+| [P104](./P104/summary.md) | 出题和单题修订的短解检验 | 25 至 26 | `44fc03a` |
+| [P105](./P105/summary.md) | 四份有上限的在线对照 | 11 至 12、27 至 36 | `4ce2125`、`918d3b4` |
+| [P106](./P106/summary.md) | 基础计算与浏览器验收 | 27 至 30 | `8e0bda0`、`8305640` |
+| [P107](./P107/summary.md) | 残卷题号对齐 | 31 至 35 | `3513383`、`56ca7a0` |
+| [P108](./P108/summary.md) | 从实卷回归判分格式和跨题提示 | 35 至 37 | `6ea767b`、`d84f1bb`、`cde778a`、`5c7289f` |
+| [P109](./P109/summary.md) | 四卷存档、判分与复算 | 原会话与中断后复算 | `8306920`、`d7f44ca`、`a66d055` |
+| [P110](./P110/summary.md) | 生成与审题用量 | [DSH P110](./P110/dsh-20261218.jsonl) | `279af76`、`ffc2fd2`、`6edbfb8`、`6bf778c`、`6a78655` |
+| [P111](./P111/summary.md) | 等价比例 | [DSH P111](./P110/dsh-20261218.jsonl) | `9bdd3e1` |
+| [P112](./P112/summary.md) | 增量审题 | [DSH P112](./P110/dsh-20261218.jsonl) | `38743fc`、`f94ca07`、`6924a12`、`fbc5d22`、`381b1cf` |
+| [P113](./P113/summary.md) | 可配置档位与调用上限 | [DSH P113](./P110/dsh-20261218.jsonl) | `270236c`、`b1a6651`、`0a852e2` |
+| [P114](./P114/summary.md) | 分批策略与实际拦截 | [DSH P114](./P110/dsh-20261218.jsonl) | `6d9dc7c`、`e1e86fe` |
+| [P115](./P115/summary.md) | 缺题定向重试 | [DSH P115](./P110/dsh-20261218.jsonl) | `60366a7` |
+| [P116](./P116/summary.md) | 浏览器端到端验收 | [DSH P116](./P110/dsh-20261218.jsonl) | `5af0134`、`97c2cf4` |
+| [P117](./P117/summary.md) | 重点抽审 | [DSH P117](./P110/dsh-20261218.jsonl) | `78d7c3c`、`14e2151` |
+| [P118](./P118/summary.md) | 截断用量回收 | [DSH P118](./P118/raw-20261218-dsh.md) | `4ea5112` |
+| [P119](./P119/summary.md) | 基础题和长解答分批 | [DSH P119](./P119/raw-20261218-dsh.md) | `5c1ec1d` |
+| [P120](./P120/summary.md) | 按最短解法命题 | [DSH P120](./P120/raw-20261218-dsh.md) | `91c6b78` |
+| [P121](./P121/summary.md) | 数学题捷径复算 | [DSH P121](./P121/raw-20261218-dsh.md) | `fb7bcea`、`88714f9` |
+| [P122](./P122/summary.md) | 两轮审题分配推理 | [DSH P122](./P122/raw-20261218-dsh.md) | `13af750` |
+| [P123](./P123/summary.md) | 识别电阻约分 | [DSH P123](./P123/raw-20261218-dsh.md) | `4cf4322`、`88714f9` |
+| [P124](./P124/summary.md) | 快速档与截断重试 | [DSH P124](./P124/raw-20261218-dsh.md) | `8382cbf` |
+| [P125](./P125/summary.md) | 教师按目标加难 | [DSH P125](./P125/raw-20261218-dsh.md) | `5c419a7`、`e36fb47` |
+| [P126](./P126/summary.md) | 火山四卷测试夹具与判分复核 | [CLI 四会话](./P126/raw-20261218-cli.jsonl) | `ceabca0` |
+| [P127](./P127/summary.md) | 客观题推理强度 | [DSH P127](./P127/raw-20261218-dsh.md) | `6cc5abf`、`25b8697` |
+| [P128](./P128/summary.md) | 跨卷重复提醒 | [DSH P128](./P128/raw-20261218-dsh.md) | `f2a014b`、`019adad`、`25b8697` |
+| [P129](./P129/summary.md) | 压轴题过度提示 | [DSH P129](./P129/raw-20261218-dsh.md) | `19750e9`、`bdcf546`、`965cfa3`、`25b8697` |
+| [P130](./P130/summary.md) | 超长解析保留评分点 | [DSH P130](./P130/raw-20261218-dsh.md) | `19750e9`、`7d04e7e`、`25b8697` |
+| [P131](./P131/summary.md) | 火山四卷分批实测 | [16 次 CLI 回执](./P131/raw-20261218-cli.jsonl) | `7de96f4` |
+| [P132](./P132/summary.md) | 出卷与重试预算 | [离线对照](../evidence/eval/ark-v14-four.md) | `4124627` |
+| [P133](./P133/summary.md) | v15 物理 A 对照 | [可见对话节选](./P133/raw-20261220-visible.md) · [三批 CLI](./P133/raw-20261220-cli.jsonl) | `ad2229c` |
+| [P134](./P134/summary.md) | 简答题干无损清理 | [P133 第 8 题](./P133/raw-20261220-cli.jsonl) | `48ad0fc`、`f200203` |
+| [P135](./P135/summary.md) | 精简提示及同蓝图复验 | [v16 三批 CLI](./P135/raw-20261220-cli.jsonl) | `f200203`、`77db4b7`、`eaf944e`、`cbe0552`、`cd52062` |
+| [P136](./P136/summary.md) | 本地审题提醒与发布判分 | [教师校订数据](../evidence/eval/physics-v16-edited.json) | `2eae556`、`eaf944e`、`75581ca` |
+| [P137](./P137/summary.md) | 停止截断后多余的自动修复 | [离线截断测试](../../eval/generation-budget.test.mjs) | `977b6a8`、`4d01b62` |
+| [P138](./P138/summary.md) | 按题分配压轴构造 | [对话节选](./P138/raw-20261220-visible.md) · [复测标准](../evidence/eval/challenge-v17-criteria.md) | `9e1304d`、`3811695` |
+| [P139](./P139/summary.md) | 从物理题面复算解题捷径 | [物理旧题回归](../../eval/physics-budget.test.mjs) | `d71d500` |
+| [P140](./P140/summary.md) | 规划、独立复核与重点抽审 | [抽审顺序](../../web/src/panels/review-sample.ts) | `170b3f7`、`81230da` |
+| [P141](./P141/summary.md) | 用四次首稿核对质量和推理开销 | [四次 CLI 回执](./P141/raw-20261220-cli.jsonl) · [验算](../../eval/challenge-v17.test.mjs) | `3821b25`、`3811695` |
+| [P142](./P142/summary.md) | 校订专项卷和师生隔离 | [校订题发布测试](../../eval/challenge-publish.test.mjs) | `b5d47bb` |
+| [P143](./P143/summary.md) | 让换题保留具体修订要求 | [教师端回归](../../web/src/panels/PaperReview.test.ts) | `bf69697` |
+| [P144](./P144/summary.md) | 从首稿问题修正出题与换题 | [两科双档回放](../../eval/challenge-v17.test.mjs) | `ad74ea4` |
+| [P145](./P145/summary.md) | 识别被拆成小问的建模步骤 | [经营题反例](../../packages/schema/src/review-challenge.test.ts) · [浏览器摘要](../evidence/browser-20261220.json) | `e8502db`、`69acb43` |
+| [P146](./P146/summary.md) | 官方 API 在线规划、整卷与费用 | [可见对话](./P146/raw-20261220-visible.md) · [请求复核](../../eval/live-v18.mjs) | `f2b1db1`、`b48fbd2` |
+| [P147](./P147/summary.md) | 限定压轴证明范围和实验模型 | [实测蓝图离线重组](../../eval/live-v19.test.mjs) | `68f06d5` |
+| [P148](./P148/summary.md) | 校订试卷和两卷判分 | [发布测试](../../eval/live-publish.test.mjs) · [校订卷](../evidence/eval/live-v18-edited.json) | `2fe2e07` |
+| [P149](./P149/summary.md) | 匀速功率辨模捷径 | [本地检查](../../packages/schema/src/review-challenge.ts) · [浏览器复验](../evidence/browser-v19-20261220.json) | `9c449ad`、`980e9d7` |
+| [P150](./P150/summary.md) | 规划时比较决定性步骤 | [规划提示](../../packages/llm/src/plan.ts) | `7bf22c5` |
+| [P151](./P151/summary.md) | 同卷数值替换与跨考点重题 | [反例与题号](../../packages/schema/src/review-repeats.test.ts) | `0c0411c` |
+| [P152](./P152/summary.md) | 压轴构造和实际换题版本 | [换题请求](../../packages/llm/src/regenerate-items.test.ts) | `d3b55c7` |
+| [P153](./P153/summary.md) | 普通题考法和跨批提示 | [题位考法](../../packages/llm/src/item-variety.ts) | `4e3c310` |
+| [P154](./P154/summary.md) | 同一教师相邻试卷的设问对照 | [隔离与并发](../../server/src/paper-history.test.ts) | `8c086e9` |
+| [P155](./P155/summary.md) | 功率计的误差基准 | [计量反例](../../packages/schema/src/review-assumptions.test.ts) | `4ca47f5` |
+| [P156](./P156/summary.md) | 数学示范卷与边界复算 | [数学示范题](../evidence/eval/variety-math.json) | `5d8259f` |
+| [P157](./P157/summary.md) | 物理示范卷与实验辨模 | [物理示范题](../evidence/eval/variety-physics.json) | `64d0b09` |
+| [P158](./P158/summary.md) | 出站请求、发卷判分与浏览器复验 | [浏览器复验](../evidence/browser-v21-20261220.json) | `e610857`、`57391ec` |
+| [P159](./P159/summary.md) | 三种重复结构及适用边界 | [结构判断](../../packages/schema/src/review-structured.ts) | `dd28a1b` |
+| [P160](./P160/summary.md) | 额外四份旧记录的首测及复测 | [冻结首测](../evidence/eval/variety-transfer-dd28a1b.jsonl) | `8740748`、`caad4ac`、`e978ce6` |
+| [P161](./P161/summary.md) | 四轮普通题与压轴考法轮换 | [四轮验证](../../eval/variety-requests.test.mjs) | `d85b0c1` |
+| [P162](./P162/summary.md) | 教师指定同构训练时保留解法 | [教师要求](../../packages/llm/src/item-variety.test.ts) | `2a46f02` |
+| [P163](./P163/summary.md) | 按实际规划动作分配各题考法 | [题位验证](../../eval/variety-v22.test.mjs) | `c740ff3` |
+| [P164](./P164/summary.md) | 恒力运动和五组记录的压轴边界 | [边界验算](../../eval/variety-boundaries.test.mjs) | `79e00b3` |
+| [P165](./P165/summary.md) | 单道压轴首轮精简提示 | [首轮与重试](../../eval/variety-v22.test.mjs) | `56a26ff` |
+| [P166](./P166/summary.md) | 教师指定范围内的同构训练 | [训练范围](../../eval/variety-practice.test.mjs) | `877da94` |
+| [P167](./P167/summary.md) | 同一教师连续四轮 HTTP 验收 | [HTTP](../../eval/variety-http.test.mjs) · [浏览器](../evidence/browser-v22-20261221.json) | `370c691`、`2fa2965` |
+| [P168](./P168/summary.md) | 题干数值比对保留幂次和下标 | [同卷](../../packages/schema/src/review-repeats.test.ts) · [上卷](../../server/src/paper-history.test.ts) | `dd4d72a` |
+| [P169](./P169/summary.md) | 四组独立物理压轴选练 | [四组选练](../../eval/variety-finals.mjs) · [独立验算](../../eval/variety-finals.test.mjs) | `90850c0` |
+
+12 月 21 日 P163 至 P169 接续同一目标。Codex 按用户要求直接实现、审核和提交。`3915218` 归档[桌面可见对话节选](./P163/raw-20261221-visible.md)和[四轮离线对照](../evidence/eval/variety-20261221.md)。节选保留 28 条发言，替换两处本机路径，无 Claude Code 或 DSH 原始会话导出。旧题回放、四组原创选练和真实规划分开记录。本轮没有新增模型消费。
+
+## 12 月 22 日严重缺陷修复
+
+P170 至 P184 接续 12 月 21 日最终审查。用户要求实际修复，Codex 直接编码、复测和提交。共享[桌面可见对话节选](./P170/raw-20261222-visible.md)，共 26 条，无 Claude Code 或 DSH 原始会话导出。`0860d0d` 归档[修复验收](../evidence/eval/final-fixes-20261222.md)和[专项数据](../evidence/eval/final-fixes-20261222.json)。[浏览器记录](../evidence/browser-fixes-20261222.json)对应 `306246c`。全程离线验证。
+
+| 链 | 内容 | 回归测试 | 实现提交 |
+|---|---|---|---|
+| [P170](./P170/summary.md) | 生产构建与首位教师 | [测试](../../eval/deployment.test.mjs) | `a464b04` |
+| [P171](./P171/summary.md) | 旧看板修改开关时保留收卷状态 | [测试](../../server/src/settings-route.test.ts) | `12e2e46` |
+| [P172](./P172/summary.md) | 保存、撤销、重做和发布的事务保护 | [测试](../../eval/form-concurrency.test.mjs) | `0abc95b` |
+| [P173](./P173/summary.md) | 长时间作答续期和防重复计分 | [测试](../../eval/submit-renewal.test.mjs) | `5145276` |
+| [P174](./P174/summary.md) | 同一网络下名单成员的提交限流 | [测试](../../eval/classroom-network.test.mjs) | `cce0239` |
+| [P175](./P175/summary.md) | 已交成员身份保护 | [测试](../../server/src/roster-route.test.ts) | `02bf450` |
+| [P176](./P176/summary.md) | 历史版本的答卷入口和批改 | [测试](../../server/src/analytics-route.test.ts) | `38dfaa7` |
+| [P177](./P177/summary.md) | 单位、化学式和数学分组判分 | [测试](../../packages/schema/src/grading-boundaries.test.ts) | `54d93b5` |
+| [P178](./P178/summary.md) | 不可作答填空与整卷提交容量 | [测试](../../eval/fill-publication.test.mjs) | `b22e642` |
+| [P179](./P179/summary.md) | 付费规划、搜索和生成的访问校验 | [测试](../../eval/paid-access.test.mjs) | `124d8e2` |
+| [P180](./P180/summary.md) | 单次出题请求上限 | [测试](../../packages/llm/src/usage-generate.test.ts) | `92afd5c` |
+| [P181](./P181/summary.md) | 核对化学式和学生响应检查的回归测试 | [测试](../../eval/challenge-publish.test.mjs) | `559ca33` |
+| [P182](./P182/summary.md) | 演示初始化不再覆盖已有数据 | [测试](../../eval/seed-safety.test.mjs) | `6432280` |
+| [P183](./P183/summary.md) | 补齐 Compose 配置传递 | [测试](../../eval/deployment.test.mjs) | `b400be6` |
+| [P184](./P184/summary.md) | 阻止生产空库预建公开演示账号 | [测试](../../eval/seed-safety.test.mjs) | `306246c` |
+
+<a id="slim-20261222"></a>
+
+## 12 月 22 日项目瘦身第一、二阶段
+
+以 `b9157fd` 为起点。用户选择保留现有功能和原版介绍，第三阶段交互改版暂停。Codex 直接实现和自测。P185 至 P228 按工作模块划分，共用[39 条可见对话](./P185/raw-20261222-visible.md)。第 3 条授权实施，第 35 条要求继续，第 39 条选择原材料不变。未将模块数计作独立用户对话。
+
+[验收报告](../evidence/eval/slim-20261222.md) · [本轮实测数据](../evidence/eval/slim-20261222.json) · [生产版浏览器记录](../evidence/browser-slim-20261222.json)
+
+| 链 | 范围 | 实施或证据提交 |
+|---|---|---|
+| [P185](./P185/summary.md) | 清理已结束的评测缓存 | `a02226e` |
+| [P186](./P186/summary.md) | 生产构建按需输出源码映射 | `a18cb4a` |
+| [P187](./P187/summary.md) | 配图裁剪和刻度格式 | `66162ce` |
+| [P188](./P188/summary.md) | 教师草稿与版本快照读取 | `de87a98` |
+| [P189](./P189/summary.md) | 整卷与换题参数转换 | `211c063` |
+| [P190](./P190/summary.md) | 满分计算与自动判分题型 | `449acac` |
+| [P191](./P191/summary.md) | 搜索网址协议检查 | `062b731` |
+| [P192](./P192/summary.md) | 导入与导出的 DOCX 文本解码 | `2f681e1` |
+| [P193](./P193/summary.md) | 统一模拟配图的成功返回值 | `cbb9697`、`de52979` |
+| [P194](./P194/summary.md) | 分离配图契约、数字读取和分科模板 | `85cbf7a`、`4411957`、`9253bd0`、`9f0a3de`、`379fb6e`、`2b15c5f`、`dd8a8c3`、`5a28ddf`、`6ba2a6e`、`da70cde`、`1511f3e`、`0488cd1`、`e38d675` |
+| [P195](./P195/summary.md) | 组合图匹配与示例分派 | `d61ef36`、`4cf7758`、`7dd94ee`、`07fddd0`、`4e4e2c6`、`1b17070`、`a550012`、`71c788b`、`7ba641f` |
+| [P196](./P196/summary.md) | 配图响应解析和修复流程 | `4dccae9`、`7b4d1b7`、`cbc346b`、`157931e` |
+| [P197](./P197/summary.md) | 单位、验算尾句与选项提取 | `1999e6c`、`ea66aa2`、`546f705`、`d8de267`、`fb6a1af`、`596f761`、`2d9f99f` |
+| [P198](./P198/summary.md) | 数值声明与末尾等式 | `5762c7e`、`acbc5dd`、`2bc99cc` |
+| [P199](./P199/summary.md) | 按题型检查答案自洽 | `acd01cd`、`7b81f61`、`a54aa86` |
+| [P200](./P200/summary.md) | 核对响应、判定理由与统计 | `5546667`、`5bc3281`、`e7e933c`、`77fa3f9` |
+| [P201](./P201/summary.md) | 图形模板和答案保护 | `307cf64`、`9a48c61`、`15f079b`、`87e95d4`、`30f224b` |
+| [P202](./P202/summary.md) | 分科校验与组合图边界 | `272d8f3`、`5a3fd5e`、`354c2b4`、`0990ab1`、`eeffb3b`、`8305787`、`072835e`、`7582dd3`、`e6faf48` |
+| [P203](./P203/summary.md) | 蓝图题型与分值分配 | `c6e2e4a`、`3c44a81`、`8f1e8e2` |
+| [P204](./P204/summary.md) | 蓝图配图建议与教师覆盖 | `5fd382e`、`e6f1efb`、`58e7d44`、`33b602a`、`d7d19d6` |
+| [P205](./P205/summary.md) | 蓝图与成品逐题对照 | `f3f415b`、`1f9d5c6`、`77973e9`、`2ec21ef` |
+| [P206](./P206/summary.md) | 逐题规格完整性与配额 | `079bcda`、`f256e94` |
+| [P207](./P207/summary.md) | 单流和分批收题 | `7add3f5`、`3adc2b0`、`1528c86` |
+| [P208](./P208/summary.md) | 用量累计与回报 | `d4e9842` |
+| [P209](./P209/summary.md) | 限轮修复与请求分配 | `19cd56e`、`df4d67c` |
+| [P210](./P210/summary.md) | 核对与蓝图偏差事件 | `789a98a`、`c3caef3` |
+| [P211](./P211/summary.md) | 建稿快照和晚到配图 | `85d14a2`、`9af0a93`、`28105de`、`69f4a74`、`f5da8eb`、`ef80c3e`、`ffc761a` |
+| [P212](./P212/summary.md) | 解析补写与版本冲突 | `b24171f`、`c2fbb8e`、`3ddcd22`、`869d0ef` |
+| [P213](./P213/summary.md) | 保存草稿的等待和返回值 | `abd8c54`、`24b31d7` |
+| [P214](./P214/summary.md) | 看板设置与单字段保存 | `1ddabf8`、`43f9948`、`a87d1e3`、`c92c6ca` |
+| [P215](./P215/summary.md) | 看板统计与补题入口 | `8fc8deb`、`a8eaf86`、`8135288`、`cbd0aae` |
+| [P216](./P216/summary.md) | 分版成绩与批改记录 | `6c2877e`、`1eaf77f` |
+| [P217](./P217/summary.md) | 生成轮次和共享编辑状态 | `4c310e1`、`e291914`、`19ec306` |
+| [P218](./P218/summary.md) | 手动重写和采纳建议答案 | `b171951`、`7e71e48` |
+| [P219](./P219/summary.md) | 自动配图与单题重绘 | `1abbb79`、`5676af3` |
+| [P220](./P220/summary.md) | 换题、补齐与编辑失效 | `f5c0b32`、`02cd56d`、`4d57219` |
+| [P221](./P221/summary.md) | 预览字段与题位重算 | `40aac62`、`2f7c65e` |
+| [P222](./P222/summary.md) | 参考卷、卷型与澄清状态 | `bc6f5a8`、`63c7b51` |
+| [P223](./P223/summary.md) | 规划、确认和整卷重试 | `f5a702a`、`c181ce5`、`b92f236` |
+| [P224](./P224/summary.md) | 移除无调用方的内部实现 | `f291332`、`79d7d11` |
+| [P225](./P225/summary.md) | 清理未生效配置与过时说明 | `bca6f95`、`c76e84c` |
+| [P226](./P226/summary.md) | 异步等待与草稿上传依赖 | `262c90f`、`3c9eec7`、`5c3bf0b` |
+| [P227](./P227/summary.md) | 生产版浏览器与历史缺陷复测 | `94a1e53` |
+| [P228](./P228/summary.md) | 单独保存本次验收与旧版指标差异 | `2618630`、`c185cf6` |
+
+## 先前各轮的对话与证据范围
+
+12 月 20 日 P150 至 P162 共用一次提高压轴质量和整卷多样性的请求。Codex 直接修改。[桌面可见对话节选](./P150/raw-20261220-visible.md)按原顺序保留 30 条发言，截至完整测试及 HTTP 通过的更新。没有 Claude Code 或 DSH 原始会话导出。`65fa253` 保存节选和[复测报告](../evidence/eval/variety-20261220.md)。[额外四卷判断口径](../evidence/eval/variety-transfer-criteria.md)在首测前提交，后续修改单列。示范卷由 Codex 编写，未重新消费 API 余额。
+
+12 月 20 日 P146 至 P149 共用本次实卷请求和继续指令。桌面端导出截至本地审题漏报复测前的 18 条可见发言。没有 Claude Code 原始会话导出。[官方实卷报告](../evidence/eval/live-20261220.md)区分 v18 在线用量、v19 离线重组和校订交付。账户信息与预留上限仅在本地核对。
+
+12 月 20 日 P138 至 P145 共用一次用户请求。Codex 直接实现，桌面端仅导出截至经营题反例复测的 17 条可见发言，未包含后续归档、工具输出或最终回复。P141 单独保存四次 CLI 测试夹具任务、回答、会话编号与用量，不含内部推理或凭据。没有 Claude Code 原始会话导出。[压轴专项复测](../evidence/eval/challenge-20261220.md)区分 v17 实测首稿、v18 离线回放和另行校订的交付题。
+
+12 月 20 日 P133 至 P137 由 Codex 直接实现并复核。[物理 A 复测](../evidence/eval/physics-budget-20261220.md)区分 CLI 实测、产品离线回放和交付校订。当前轮次仅归档至本机交卷检查的 16 条可见发言。
+
+P110 至 P117 对应用户追加的第二阶段收尾与成本优化要求。每个功能各开一个 DSH 会话，Codex 审核并负责接线、复验与本地提交。见[成本验收](../evidence/eval/cost-20261218.md)。
+
+P118 至 P125 使用八个独立的 DSH 主机会话，任务与最终答复归档在 `283c1c0`。每项复核记录区分了用户要求、DSH 交接和 Codex 修正。见[四卷离线验收及边界](../evidence/eval/v13-20261218.md)。
+
+P127 至 P130 分四个独立 DSH 会话处理 P126 的四类问题。Codex 审核、接入并提交。[v14 四卷离线对照](../evidence/eval/v14-20261218.md)列出可验证的变化与仍需在线测量的指标。
 
 ## 1. 可核查的材料
 

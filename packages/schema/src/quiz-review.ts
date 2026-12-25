@@ -1,4 +1,6 @@
 import { auditRubric } from "./rubric.ts";
+import { makeReviewTasks, type IndependentReviewRow, type ReviewFinding } from "./independent-review.ts";
+import { reviewLocally } from "./review-local.ts";
 import { materialRequiresFigure, stemReferencesFigure, type BlueprintItemBinding } from "./blueprint.ts";
 import { assertNever, LIMITS } from "./constants.ts";
 import { compareExplicitFill } from "./fill-comparison.ts";
@@ -9,11 +11,12 @@ import type { FormItem, FormSchema } from "./types.ts";
 
 /** 审题只向教师提供可核查的证据，不代替独立解题或更改已有发布门禁。 */
 export type QuizIssueKind =
+  | ReviewFinding["kind"]
   | "duplicateStem" | "repeatedFunction" | "duplicateChoice" | "multiCredit"
   | "multiCount" | "blankCount" | "answerExample" | "longFill" | "fillMode"
   | "formatConflict" | "strictNumeric" | "missingFigure" | "missingTable" | "rubricTotal"
   | "calculationConflict" | "accelerationScope" | "signFormat" | "precisionFormat" | "choicePrefix" | "missingData"
-  | "rubricGroup" | "missingRubric" | "guidedChallenge" | "missingExplanation";
+  | "choiceRun" | "physicsCalculus" | "rubricGroup" | "missingRubric" | "guidedChallenge" | "missingExplanation";
 
 export interface QuizIssue {
   readonly kind: QuizIssueKind;
@@ -22,6 +25,8 @@ export interface QuizIssue {
   readonly correction: string;
 }
 export interface QuizReviewOptions {
+  readonly numbers?: ReadonlyMap<string, number> | undefined;
+  readonly independent?: readonly IndependentReviewRow[];
   readonly bindings?: ReadonlyMap<string, BlueprintItemBinding>;
   readonly figures?: ReadonlySet<string>;
 }
@@ -64,11 +69,43 @@ function checkChoices(item: Choice, report: Report): void {
   }
 }
 
-function checkFill(item: Fill, report: Report): void {
+function visibleBlanks(title: string): number {
+  return title.match(/[_＿]{2,}|\\(?:underline|boxed)\{\s*(?:\\(?:quad|qquad|,)\s*)*\}/gu)?.length ?? 0;
+}
+
+/** 仅阻止新发布。已保存的草稿、历史答卷和已有快照仍可读取。 */
+export function fillPublicationProblem(schema: FormSchema): string | null {
+  if (schema.meta.kind !== "quiz") return null;
+  let number = 0;
+  for (const item of schema.items) {
+    if (item.type === "section") continue;
+    number++;
+    if (item.type !== "fill" || !item.answer) continue;
+    const prefix = "第 " + number + " 题";
+    const count = visibleBlanks(item.title);
+    if (count && count !== item.answer.length) {
+      return prefix + "有 " + count + " 个空、" + item.answer.length +
+        " 项答案。请让每空只对应一项答案，不同写法不要拆成多空。";
+    }
+    for (const [index, part] of item.answer.entries()) {
+      const label = prefix + "第 " + (index + 1) + " 空";
+      if (!part.trim()) return label + "缺少答案。";
+      if (part.length > LIMITS.fillInputMax) {
+        return label + "的答案超过学生输入上限 " + LIMITS.fillInputMax + " 字，请缩短答案。";
+      }
+      if (item.answer.length > 1 && /[\r\n]/u.test(part)) {
+        return label + "只能输入一行，请移除换行。";
+      }
+    }
+  }
+  return null;
+}
+
+function checkFill(item: Fill, report: Report, material:string): void {
   if (!item.answer) return;
-  const blanks = item.title.match(/[_＿]{2,}|\\(?:underline|boxed)\{\s*(?:\\(?:quad|qquad|,)\s*)*\}/gu);
-  if (blanks && blanks.length !== item.answer.length) {
-    report("blankCount", "题干可见 " + blanks.length + " 个空，答案有 " + item.answer.length + " 项", "每空用一个 ____，答案逐空按顺序对应");
+  const blanks = visibleBlanks(item.title);
+  if (blanks && blanks !== item.answer.length) {
+    report("blankCount", "题干可见 " + blanks + " 个空，答案有 " + item.answer.length + " 项", "每空用一个 ____，答案逐空按顺序对应");
   }
   const examples = [...item.title.matchAll(/(?:格式(?:示例|如)|示例|例如|比如)[：:「“（(\s]*([^」”）)，。；;]{1,50})/gu)];
   if (examples.some((m) => item.answer?.some((a) => compact(a) !== "" && compact(a) === compact(m[1] ?? "")))) {
@@ -100,6 +137,18 @@ function checkFill(item: Fill, report: Report): void {
   }
   const reported = new Set<string>();
   for (const [i,mode] of (item.fillModes ?? []).entries()) {
+    if (mode==="simplestRatio" || mode==="ratio") {
+      const visible=compact(material+"。"+(instructions[i]??item.title));
+      const strictRatio=/最简(?:正?整数)?(?:的)?比|(?:整数)?比.{0,6}(?:化|约)(?:到|为|成|至)最简/u.test(visible) &&
+        !/(?:不(?:必|要求|需要|用|限)|无需|无须).{0,8}最简/u.test(visible);
+      if (mode==="simplestRatio" && !strictRatio) {
+        report("formatConflict", "第 "+(i+1)+" 空只接受最简比，题面未明确要求，等值的未约简答案会失分",
+          "在对应空格旁注明须填最简整数比，或允许等值整数比");
+      } else if (mode==="ratio" && strictRatio) {
+        report("formatConflict", "第 "+(i+1)+" 空要求最简比，判分也接受未约简的整数比",
+          "核对答案是否已约简，并统一该空的最简比要求和判分方式");
+      }
+    }
     if (advice[i]) continue;
     const conflict = fillModeCorrection(instructions[i] ?? item.title, item.answer[i] ?? "", mode);
     if (conflict && conflict.mode !== "signedDecimal" && !reported.has(conflict.reason)) {
@@ -147,15 +196,28 @@ export function reviewQuizItems(
   const results = new Map<string, readonly QuizIssue[]>();
   const titles = new Map<string, number>();
   const functions = new Map<string, number>();
+  let section: Extract<FormItem,{type:"section"}> | undefined;
   let ordinal = 0;
+  let run: { last: number; position: number; count: number } | undefined;
   for (const item of items) {
-    if (item.type === "section") continue;
+    if (item.type === "section") { section=item; run=undefined; continue; }
     ordinal++;
-    if (item.type === "scale") continue;
+    const number = options.numbers?.get(item.id) ?? ordinal;
+    if (item.type === "scale") { run=undefined; continue; }
     const binding = options.bindings?.get(item.id);
     const spec = binding?.matched ? binding.spec : undefined;
     const issues: QuizIssue[] = [];
     const report: Report = (kind, evidence, correction) => issues.push({ kind, evidence, correction });
+    // 只按教师卷面顺序提醒。自动换位会破坏引用前后选项的文字和已写出的解析。
+    const position = item.type === "single" && item.options.length >= 3 && item.answer
+      ? item.options.findIndex(option => option.id === item.answer) : -1;
+    if (position < 0) run = undefined;
+    else {
+      run = { last: number, position, count: run?.position === position && run.last === number - 1
+        ? run.count + 1 : 1 };
+      if (run.count === 4) report("choiceRun", "第 " + (number - 3) + " 至 " + number + " 题正确选项连续同位",
+        "可在本地调整选项顺序，同时核对解析中的字母和答案。无需重新出题。");
+    }
     const stem = compact(item.title).replace(/^(?:第\d+题[.、：:]?|\d+[.、．](?!\d))/u, "");
     const prior = titles.get(stem);
     const quadratic = parseQuadratic(item.title);
@@ -175,14 +237,15 @@ export function reviewQuizItems(
     } else if (formula && functions.has(formula)) {
       report("repeatedFunction", "与第 " + String(functions.get(formula)) + " 题使用相同二次函数", "若非共用材料，请更换函数并重算所有选项和答案");
     }
-    if (formula && !functions.has(formula)) functions.set(formula, ordinal);
-    if (prior === undefined) titles.set(stem, ordinal);
-    const hasFigure = Boolean(item.image) || options.figures?.has(item.id);
+    if (formula && !functions.has(formula)) functions.set(formula, number);
+    if (prior === undefined) titles.set(stem, number);
+    const hasFigure = Boolean(item.image || section?.image) || options.figures?.has(item.id);
+    const material = section?.description ?? "";
     if (!hasFigure && (stemReferencesFigure(item.title) || materialRequiresFigure(spec?.material))) {
       report("missingFigure", "题干或出题计划要求配图，当前还没有图", "写清所有作图条件，配图前题干也能独立求解");
     }
     if (!hasFigure && /(?:如下表|下表|表中数据|见表|根据表格)/u.test(item.title) &&
-      !/[|｜\t]|\d\s*(?:[,，、;；]\s*|\s+)[+-]?\d/u.test(item.title)) {
+        !/[|｜\t]|\d\s*(?:[,，、;；]\s*|\s+)[+-]?\d/u.test(item.title+"\n"+material)) {
       report("missingTable", "题干引用了表格，未识别到数据行", "把完整表格数据和单位写入题干");
     }
     if (/加速度/u.test(stem) && /速度(?:为|是|从|由|在)|初速度|末速度|v[_₀₁₂0-9]/u.test(stem) &&
@@ -190,7 +253,7 @@ export function reviewQuizItems(
         !/平均加速度|匀(?:加速|减速|变速)|加速度(?:大小)?(?:不变|恒|保持)|恒(?:定)?加速度|直线段|斜率|速度.{0,8}(?:均匀|线性)|能否确定|是否能|无法确定/u.test(stem)) {
       report("accelerationScope", "仅凭两个时刻的速度只能确定平均加速度", "明确求平均加速度，或补充匀变速条件");
     }
-    if (!hasFigure && /(?:下列|以下|如下|根据|阅读|结合)(?:的)?(?:实验记录|材料|数据|统计结果)/u.test(stem) &&
+    if (!hasFigure && !material.trim() && /(?:下列|以下|如下|根据|阅读|结合)(?:的)?(?:实验记录|材料|数据|统计结果)/u.test(stem) &&
         !/[0-9０-９]|[：:][^。]{8,}/u.test(stem) && !("options" in item)) {
       report("missingData", "题干指向材料，未识别到具体数据或正文", "补上可独立阅读的材料与必要条件");
     }
@@ -206,10 +269,20 @@ export function reviewQuizItems(
     switch (item.type) {
       case "single":
       case "multi": checkChoices(item, report); break;
-      case "fill": checkFill(item, report); break;
+      case "fill": checkFill(item, report, material); break;
       case "number": break;
       case "short": {
         if (!explanation || !item.score) break;
+        // 学段信息不总能从题目恢复，只提醒教师核对导轨棒题的解法，不认定答案有错。
+        const context = [item.title, section?.title, material, spec?.action, spec?.rubric].join(" ");
+        const calculusAllowed = /大学物理|高等数学|微分方程|(?:允许|要求|可用|利用|使用|采用)(?:用)?(?:微积分|积分)/u.test(context) &&
+          !/(?:禁止|不允许|不要|不可|不能|不得|不必|不准|无需|不)(?:使用|利用|用|借助|采用)?(?:微积分|积分|微分方程)/u.test(context);
+        if (/导轨/u.test(item.title) && /磁场|电磁感应|安培力/u.test(item.title) &&
+            !calculusAllowed &&
+            /\\int(?![a-zA-Z])|\\(?:d?frac)\s*\{\s*(?:\\mathrm\s*\{?d\}?|d)\s*[vxtqI]\s*\}\s*\{\s*(?:\\mathrm\s*\{?d\}?|d)\s*[tx]\s*\}|解微分方程/u.test(explanation)) {
+          report("physicsCalculus", "导轨题解析用到微积分，请核对是否符合学生已学范围",
+            "若学生尚未学过微积分，可用电荷量与冲量等方法推导，并单独论证临界情形。");
+        }
         const { points, conflicts } = auditRubric(explanation);
         const first = conflicts[0];
         const alternatives = /另解|解法二|方法二|每[个项步问点]|各\s*\d+\s*分/u.test(explanation);
@@ -228,6 +301,20 @@ export function reviewQuizItems(
       default: assertNever(item);
     }
     if (issues.length) results.set(item.id, issues);
+  }
+  const local = reviewLocally(makeReviewTasks(items,options.bindings,options.figures,options.numbers));
+  const online = new Map(options.independent?.map(row=>[row.itemId,row]));
+  for (const row of local) {
+    const match = online.get(row.itemId);
+    const checked = match?.number === row.number && match.target===row.target ? match : undefined;
+    const current = [...(results.get(row.itemId) ?? [])];
+    // 单题复核没有其他题的上下文，保留整卷本地发现的重复解法。以最终判档为准。
+    const findings = checked ? [...row.findings.filter(f=>f.kind!=="difficulty"), ...checked.findings] : row.findings;
+    for (const finding of findings) {
+      if (finding.kind==="difficulty" && checked?.level===null) continue;
+      if (!current.some(issue=>issue.kind===finding.kind && issue.evidence===finding.evidence)) current.push(finding);
+    }
+    if (current.length) results.set(row.itemId,current);
   }
   return results;
 }

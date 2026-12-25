@@ -54,9 +54,14 @@ describe("submit-token", () => {
     const token = issueSubmitToken(SLUG, TEST_SECRET, nowMs, 60);
 
     expect(verifySubmitToken(token, SLUG, TEST_SECRET, nowMs + 60_000).ok).toBe(true);
-    expect(verifySubmitToken(token, SLUG, TEST_SECRET, nowMs + 61_000)).toEqual({
+    const expired = verifySubmitToken(token, SLUG, TEST_SECRET, nowMs + 61_000);
+    expect(expired).toMatchObject({
       ok: false,
       reason: "expired",
+    });
+    if (expired.ok || expired.reason !== "expired") throw new Error("expected expired");
+    expect(verifySubmitToken(expired.renewed, SLUG, TEST_SECRET, nowMs + 62_000)).toMatchObject({
+      ok: true, tokenId: token.split(".")[0],
     });
   });
 

@@ -15,8 +15,9 @@ import {
   summarizeBlueprint,
   type PlanResponse,
 } from "@intentform/schema";
-import { planFormWithMeta } from "@intentform/llm";
+import { planFormWithMeta, requiresUpstreamCredentials } from "@intentform/llm";
 
+import { requireTeacher } from "./auth.ts";
 import { describeZodError, readJsonBody, sendApiError, sendJson, type RouteContext } from "./http.ts";
 import { runWebSearch } from "./search.ts";
 
@@ -31,6 +32,9 @@ export async function handlePlan(ctx: RouteContext): Promise<void> {
   }
   const body = await readJsonBody(ctx, MAX_BODY_BYTES, "请求体过大");
   if (!body.ok) return;
+  // 读体期间可能切换运行模式。搜索和规划必须沿用同一个已授权配置。
+  const config = ctx.llm.config;
+  if (requiresUpstreamCredentials(config.mode) && !requireTeacher(ctx)) return;
 
   const rawRequirement =
     typeof body.value === "object" && body.value !== null
@@ -71,7 +75,7 @@ export async function handlePlan(ctx: RouteContext): Promise<void> {
     const credentials = ctx.llm.search?.() ?? { baseUrl: "", apiKey: "" };
     const search = await runWebSearch(
       {
-        mode: ctx.llm.config.mode,
+        mode: config.mode,
         webSearch: webSearch === true,
         credentials,
         requirement: composed,
@@ -81,7 +85,7 @@ export async function handlePlan(ctx: RouteContext): Promise<void> {
     if (controller.signal.aborted) return;
     searchHeader = search.status === "off" ? "off" : "on";
     const planned = await planFormWithMeta(
-      { config: ctx.llm.config, logger: ctx.llm.logger },
+      { config, logger: ctx.llm.logger },
       {
         requirement: composed,
         signal: controller.signal,

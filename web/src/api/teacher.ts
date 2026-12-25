@@ -10,6 +10,8 @@ import {
   assertNever,
   type AiGradeRequest,
   type AiGradeResponse,
+  type IndependentReviewRequest,
+  type IndependentReviewResponse,
   type AssetUploadResponse,
   type CreateFormRequest,
   type CreateFormResponse,
@@ -136,7 +138,7 @@ export interface TeacherApi {
   readonly updateLlmSettings: (request: LlmSettingsRequest) => Promise<ApiResult<LlmSettingsResponse>>;
   readonly listLlmModels: (request?: LlmModelsRequest) => Promise<ApiResult<LlmModelsResponse>>;
   readonly listForms: () => Promise<ApiResult<ListFormsResponse>>;
-  readonly submissions: (formId: string) => Promise<ApiResult<SubmissionsResponse>>;
+  readonly submissions: (formId: string, versionId?: string) => Promise<ApiResult<SubmissionsResponse>>;
   /**
    * 落库一条草稿（生成页的「保存为草稿」）。
    * 请求体由 `buildPublishDraft()` 产出，这里只负责发出去。
@@ -265,6 +267,9 @@ export interface TeacherApi {
     request: RegenerateItemsInput,
     options?: { readonly signal?: AbortSignal },
   ) => Promise<ApiResult<RegenerateItemsResponse>>;
+  readonly independentReview: (
+    request: IndependentReviewRequest, signal: AbortSignal,
+  ) => Promise<ApiResult<IndependentReviewResponse>>;
   /** 生成页免落库学科配图预览（#5）：严禁传入答案或解析。 */
   readonly previewFigure: (
     request: PreviewFigureRequest,
@@ -304,7 +309,7 @@ export function createTeacherApi(client: HttpClient): TeacherApi {
         csrf: true,
       }),
     listForms: () => client.request<ListFormsResponse>(API_PATHS.forms),
-    submissions: (formId) => client.request<SubmissionsResponse>(API_PATHS.submissions(formId)),
+    submissions: (formId, versionId) => client.request<SubmissionsResponse>(API_PATHS.submissions(formId, versionId)),
     createForm: (request) =>
       client.request<CreateFormResponse>(API_PATHS.forms, {
         method: "POST",
@@ -431,6 +436,9 @@ export function createTeacherApi(client: HttpClient): TeacherApi {
         csrf: true,
       });
     },
+    independentReview: (body, signal) => client.request<IndependentReviewResponse>(API_PATHS.independentReview, {
+      method: "POST", body, csrf: true, signal,
+    }),
     regenerateItems: (request, options) => {
       const body = {
         requirement: request.requirement,

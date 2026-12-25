@@ -33,7 +33,7 @@ const FIXED_UNIT = /(?:单位(?:均|都)?(?:为|是|用|统一|取|[：:])|(?:�
 const CONVERT = /允许.{0,6}(?:换算|不同单位)|可(?:以)?(?:使用|换算成|换用)(?:其他|其它|不同|等值)单位/u;
 const FORBID = /禁止|不得|不(?:能|允许|可)|必须.{0,5}位小数|保留|精确到|有效数字|只填整数|编号|序号|代码|科学[记计]数/u;
 
-const FORMAT_WORD = /单位|换算|分数|小数|正负号|正号|正数.{0,10}[+＋]|带符号|根式|整数比|有效数字|精确到|只填|数值|保留|格式|编号|序号|代码/u;
+const FORMAT_WORD = /单位|换算|分数|小数|正负号|正号|正数.{0,10}[+＋]|带符号|根式|整数比|最简比|有效数字|精确到|只填|数值|保留|格式|编号|序号|代码/u;
 const SHARED_RULE = /(?:各|每|所有|两|三|四|全部|这几)(?:个)?空|均(?:要|须|可|用|填|写|带|需|保留)|一律|统一/u;
 
 /** 只拆明确写明第几空的要求和紧跟空格的括注。其余文字按全题要求处理。 */
@@ -126,5 +126,53 @@ export function suggestFillModes(title: string, answers: readonly string[]): Fil
       if (rule === "reducedRational" && compareExplicitFill(a,a,"reducedRational")) return "reducedRational";
     }
     return fillModeCorrection(instruction,a,mode)?.mode ?? mode;
+  });
+}
+
+const RATIO_REQUESTS: readonly RegExp[] = [
+  /之比/u,
+  /的比(?!例|较|赛|热|重|邻|如|基)/u,
+  /比(?!例|较|赛|热|重|邻|如|基)(?:值)?(?:为|是|等于|记作|写作|[：:_＿（(])/u,
+  /比值/u,
+  /(?:最简|正?整数|几)比/u,
+  /(?:用|以|写成|写为|化为|表示成|表示为一个|填入|填写|填|按)(?:最简)?(?:(?:正)?整数)?(?:的)?比(?!例|较|赛|热|重|邻|如|基)(?:值)?(?:表示|作答|填写|回答|形式|的形式|[：:_＿（(]|$)/u,
+  /(?:写成|写为|表示为?|用|以|按)[^。；;]{0,8}[:∶][^。；;]{0,8}(?:表示|填写|作答|回答|形式|的形式)/u,
+  /(?:形式(?:为|是|如)|形如|格式(?:为|是|如))[^。；;]{0,6}[:∶]/u,
+  /[:∶][^，,。；;！？\n]{0,18}[=＝][_＿]{2,}/u,
+  /比例(?:为|是|应为|应写成|写作|[（(])/u,
+];
+const NEGATED_FORMAT = /(?:不要|不得|不能|不可(?:以)?|不允许|不用|不必|无需|无须|勿|别)(?:再)?(?:使用|用|写成|写为|表示为?|化为|填|填入|填写)?(?:小数|分数|百分数|整数)(?!比)/gu;
+const OTHER_RATIO_FORMAT = /保留.{0,6}位|小数点后|精确到|有效数字|近似值|科学[记计]数|(?:用|写成|写为|表示为?|化为|填|填入|填写)(?:小数|分数|百分数|整数)(?!比)|(?:小数|分数|百分数)(?:形式|作答)|只填整数|只填数值/u;
+const SIMPLEST_OPTIONAL = /(?:不必|不一定|不要求|不需要|不用|不需|无须|无需|不限)(?:再)?(?:将|把)?(?:结果|答案|比)?(?:进行)?(?:化成|化为|化到|写成|写为|写出|填写|填|保留|约成|约到|约去|使用|用|取)?(?:最简|化简|约分|约简)|(?:最简|化简|约分|约简)(?:与否)?(?:均|都)?(?:不限|皆可|均可|都可以)|(?:是否)?(?:最简|化简|约分|约简)(?:(?:与否|均|都|也)(?:均|都|也)?)(?:不限|皆可|均可|都可以|可|可以)|(?:最简|化简)(?:正?整数)?(?:的)?比?(?:或|还是)(?:非最简|最简|化简|不化简|未化简|等值(?:整数)?比?)(?:均|都)?(?:不限|皆可|均可|都可以|可|可以)|可不(?:必)?(?:化简|约分|约简)/gu;
+const SIMPLEST_MARK = /最简|化简|约分|约简/u;
+
+function asksForRatio(text: string): boolean {
+  return RATIO_REQUESTS.some(pattern => pattern.test(text));
+}
+
+function hasOtherRatioFormat(text: string): boolean {
+  return OTHER_RATIO_FORMAT.test(text.replace(NEGATED_FORMAT, ""));
+}
+
+function requiresSimplestRatio(text: string): boolean {
+  if (!SIMPLEST_MARK.test(text)) return false;
+  return SIMPLEST_MARK.test(text.replace(SIMPLEST_OPTIONAL, ""));
+}
+
+/** 仅供新生成题目落盘前使用：在原有逐空纠正上，将未要求最简的明确求比从 simplestRatio 放宽为 ratio。 */
+export function normalizeGeneratedFillModes(
+  title: string,
+  answers: readonly string[],
+  modes: readonly FillMode[],
+): FillMode[] {
+  const instructions = fillInstructionsByBlank(title, answers.length);
+  return modes.map((mode, i) => {
+    const rawInstruction = instructions[i] ?? title;
+    const answer = answers[i] ?? "";
+    const corrected = fillModeCorrection(rawInstruction, answer, mode)?.mode ?? mode;
+    if (corrected !== "simplestRatio" || !compareExplicitFill(answer, answer, "ratio")) return corrected;
+    const instruction = rawInstruction.normalize("NFKC").replace(/\\colon(?:\{\})?/gu, ":").replace(/[\s$]/gu, "");
+    return asksForRatio(instruction) && !requiresSimplestRatio(instruction) && !hasOtherRatioFormat(instruction)
+      ? "ratio" : corrected;
   });
 }

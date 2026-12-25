@@ -177,6 +177,16 @@ export const usageEventSchema = z.object({
   seq: seqSchema,
   promptTokens: z.number().int().nonnegative(),
   completionTokens: z.number().int().nonnegative(),
+  /** 推理 token 数（已包含在 completionTokens 中，不重复相加）。 */
+  reasoningTokens: z.number().int().nonnegative().optional(),
+  /** 命中缓存的 prompt token 数（已包含在 promptTokens 中，不重复相加）。 */
+  cachedTokens: z.number().int().nonnegative().optional(),
+  /** 计入统计的上游请求次数（含并行批次与重试）。 */
+  calls: z.number().int().nonnegative().optional(),
+  /** 其中给出有效 usage 的请求次数；小于 calls 表示存在缺报。 */
+  reportedCalls: z.number().int().nonnegative().optional(),
+  /** true 表示上游 usage 全缺失，token 数为本地估算。 */
+  estimated: z.boolean().optional(),
   ms: relativeMsSchema,
 });
 
@@ -323,7 +333,7 @@ export function toNdjsonLine(event: SseEvent): string {
 
 /**
  * 序列化成一帧 SSE（`event:` + `data:` + 空行）。
- * 服务端用 Hono 的 `streamSSE` 时不需要它；无框架的服务端、或测试里手写响应时会用。
+ * 生成流写入器和测试共用同一套序列化。
  */
 export function toSseFrame(event: SseEvent): string {
   return `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;

@@ -1,24 +1,16 @@
 /**
  * 手写路由：`parseRoute()` 是纯函数，`createBrowserHost()` 是唯一的 DOM 接触面。
  *
- * 为什么不装 react-router：本项目只认四条路径（`/` 生成页、`/f/:slug` 学生页、
- * `/dashboard` 看板、`/forms/:id/edit` 编辑页，外加 `/login`），装一个路由库要引入
- * match/router context/过渡期 API 三套概念，而 `window.location.pathname` +
- * `history.pushState` 四十行就能覆盖。依赖越少，"每行都能讲清为什么"越容易做到。
- *
  * 拆两层是为了可测：`parseRoute()` 不发请求、不碰 window，vitest 直接断言字符串；
  * `createBrowserHost()` 接受一个 `WindowLike` 注入，测试用假 window 断言 push/popstate
  * 的通知行为，不依赖 jsdom。
  *
- * 路径约定（与 `config.ts` 的 `fillPathPrefix`、`API_PATHS.fill` 三处必须一致，
- * `router.test.ts` 与 `config.test.ts` 各自盯着这条不变量）。
  */
 
 import type { BloomLevel } from "@intentform/schema";
+import { FILL_PATH_PREFIX } from "./config";
 
-/** 学生收集页前缀。必须等于 `readWebConfig({}).fillPathPrefix`。 */
-export const FILL_PATH_PREFIX = "/f" as const;
-
+export { FILL_PATH_PREFIX };
 export const DASHBOARD_PATH = "/dashboard" as const;
 export const LOGIN_PATH = "/login" as const;
 export const SETTINGS_PATH = "/settings" as const;

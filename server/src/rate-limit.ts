@@ -49,6 +49,7 @@ const PRUNE_THRESHOLD = 4_096;
 
 export function createRateLimiter(windowMs = 60_000): RateLimiter {
   const windows = new Map<string, Window>();
+  let nextPrune = 0;
 
   function prune(now: number): void {
     for (const [key, window] of windows) {
@@ -59,6 +60,10 @@ export function createRateLimiter(windowMs = 60_000): RateLimiter {
   return {
     hit(key, limitPerWindow, nowMs = Date.now()) {
       if (limitPerWindow <= 0) return { ok: true };
+      if (windows.size > PRUNE_THRESHOLD && nowMs >= nextPrune) {
+        prune(nowMs);
+        nextPrune = nowMs + windowMs;
+      }
       const current = windows.get(key);
       const windowStart = current === undefined ? nowMs : current.windowStart;
       const count = current === undefined ? 0 : current.count;
@@ -66,7 +71,6 @@ export function createRateLimiter(windowMs = 60_000): RateLimiter {
       // 跨窗口：计数归零，窗口从本次请求重新开始。
       if (nowMs - windowStart >= windowMs) {
         windows.set(key, { windowStart: nowMs, count: 1 });
-        if (windows.size > PRUNE_THRESHOLD) prune(nowMs);
         return { ok: true };
       }
       if (count >= limitPerWindow) {
@@ -85,8 +89,7 @@ export function createRateLimiter(windowMs = 60_000): RateLimiter {
 /**
  * 限流 key：`<路由名>:<IP 哈希>`。
  *
- * 两种主体共用同一套口径——提交端是匿名学生（没有身份），生成端是教师但请求体里
- * 也可能不带会话；按 IP 哈希计数是唯一两边都能用、且不需要先鉴权的分桶方式。
+ * 已验证的名单成员可用成员 ID 替代 IP。不能用未验证的提交码或转发头建桶。
  */
 export function rateLimitKey(routeName: string, sessionSecret: string, ip: string): string {
   const digest = createHash("sha256").update(`${sessionSecret}${ip}`).digest("hex");

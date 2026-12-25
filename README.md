@@ -106,7 +106,7 @@ docs              证据、留痕、交付文档
 
 ### 10 分钟复现指南
 
-`pnpm seed` 会重建所指数据库。新开两个终端分别运行后端和前端，在后端终端先指定独立的演示库。
+`pnpm seed` 在生产环境中禁用，其他环境只创建新的演示库，已有数据库或恢复日志会保留。用过的演示库可以直接启动服务。需要全新演示数据时换一个未使用的文件名。在后端终端指定独立的演示库。
 
 ```powershell
 $env:DATABASE_PATH = "./data/intentform-demo.db"
@@ -117,7 +117,7 @@ $env:LLM_MODE = "replay"
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm seed                     # 仅在演示库运行，重建后打印账号与两个学生短链
+pnpm seed                     # 只在首次演示时运行，打印两个学生短链
 pnpm dev:server               # http://127.0.0.1:8787
 
 # 在第二个终端执行
@@ -128,7 +128,7 @@ pnpm dev:web                  # http://127.0.0.1:5173
 
 浏览器打开 **http://127.0.0.1:5173**。服务端不自动读 `.env`；不设 `APP_ORIGIN` 时按请求 Host 推断同源，此时 `127.0.0.1` 与 `localhost` 都能过。若按 `.env.example` 显式加载（`--env-file`），模板把 `APP_ORIGIN` 定为 `http://127.0.0.1:5173`，那时必须用 `127.0.0.1` 打开。
 
-演示账号由 `pnpm seed` 打印，默认：
+独立演示库使用以下公开账号。
 
 ```
 teacher@example.com / intentform-demo
@@ -142,11 +142,16 @@ teacher@example.com / intentform-demo
 
 ```bash
 export SESSION_SECRET="$(openssl rand -hex 32)"
+export ADMIN_EMAIL='teacher@example.com' # 换成自己的邮箱
+read -rsp '首位教师密码（至少 8 位）' INITIAL_TEACHER_PASSWORD
+export INITIAL_TEACHER_PASSWORD
 docker compose up -d --build
 # http://<主机>:8787
 ```
 
-默认 `LLM_MODE=replay`，不需要任何模型 Key。数据落在 `intentform-data` volume；
+生产空库首次启动用上述邮箱和密码登录。已有教师时不再初始化，不改密码。
+确认登录后执行 `unset INITIAL_TEACHER_PASSWORD` 并运行 `docker compose up -d --force-recreate`。
+请勿对生产库运行 `pnpm seed`。默认 `LLM_MODE=replay`，数据落在 `intentform-data` volume；
 live 模式的 `LLM_API_KEY` 从宿主环境注入，不要写进 `compose.yaml` 或 `.env`。
 完整边界（备份、HTTPS、单副本原因）见 [`docs/deploy-docker.md`](docs/deploy-docker.md)。
 
@@ -202,7 +207,7 @@ LLM_MODE=live LLM_API_KEY=sk-... pnpm dev:server
 ## 验证与质量
 
 <!-- metrics:start -->
-> 指标单一事实源：[`docs/evidence/metrics.json`](docs/evidence/metrics.json)（更新于 2026-12-15 · 156 个测试文件 / 2415 条用例 · HTTP 闭环 VC1–VC33，由 `node scripts/metrics.mjs --sync` 同步）。
+> 指标单一事实源：[`docs/evidence/metrics.json`](docs/evidence/metrics.json)（更新于 2026-12-25 · 232 个测试文件 / 2919 条用例 · HTTP 闭环 VC1–VC34，由 `node scripts/metrics.mjs --sync` 同步）。
 <!-- metrics:end -->
 
 > 自动化检查分为代码测试、服务接口和浏览器三部分。浏览器实测见[逐步记录](docs/evidence/browser-20261215.json)。
@@ -212,7 +217,7 @@ pnpm install --frozen-lockfile
 pnpm check                      # = lint + typecheck + test
 node scripts/secret-scan.mjs    # 工作区密钥扫描
 node scripts/secret-scan.mjs --history   # 全历史扫描
-pnpm verify                     # = node scripts/verify.mjs，VC1–VC33
+pnpm verify                     # = node scripts/verify.mjs，VC1–VC34
 pnpm replay:canonical           # 规范化回放一致性校验（同需求两次 replay SHA-256 一致）
 node --experimental-strip-types packages/llm/src/check-fixtures.ts  # 24/24 实录回放夹具自检
 node scripts/metrics.mjs --check         # 校验 metrics.json、两份 README 与作品介绍 DOCX/PDF 文本层指标一致
@@ -225,8 +230,8 @@ node --experimental-strip-types eval/run-figure.mjs --mode mock      # 36 题全
 | 命令 | 覆盖范围 |
 |---|---|
 | `pnpm typecheck` | 四个包全量类型检查 |
-| `pnpm test` | 156 个测试文件 / 2415 条用例（Vitest） |
-| `node scripts/verify.mjs` | HTTP 语义闭环 VC1–VC33；自起临时服务与临时库，不碰 `data/intentform.db` |
+| `pnpm test` | 232 个测试文件 / 2919 条用例（Vitest） |
+| `node scripts/verify.mjs` | HTTP 语义闭环 VC1–VC34；自起临时服务与临时库，不碰 `data/intentform.db` |
 | `node scripts/replay-canonical.mjs --json` | 规范化回放一致性校验：独立起 `LLM_MODE=replay` 临时服务，两次生成同一预置需求并断言去挥发字段后的规范化 SSE 逐字节与 SHA-256 一致 |
 | `node --experimental-strip-types packages/llm/src/check-fixtures.ts` | 24/24 条真实 `api.deepseek.com` 实录夹具协议与时长核验（覆盖 `plan.v3` / `generate.v7` / `verify.v1` / `patch.v2` / `repair.v1` / `figure.v1–v3`） |
 | `node scripts/metrics.mjs --check` | 快速只读校验 `docs/evidence/metrics.json`、`README.md`、`docs/deliverables/README.md`，以及 `作品介绍-意卷IntentForm.{docx,pdf}` 的上下文指标文本、PDF 文件头/体积与时间戳鲜度（`--sync` 实跑采集并写回） |
@@ -274,12 +279,14 @@ node --experimental-strip-types eval/run-figure.mjs --mode mock      # 36 题全
 [verify] VC31 中文教师表头、真实作答、待批分和原格式兼容 … 通过
 [verify] VC32 保持题号、分值、考点的单题换题与指定位置补题 … 通过
 [verify] VC33 配图与重绘均隐藏所求特征、图例和答案标注 … 通过
-[verify] 全部通过（33/33）
+[verify] 全部通过（34/34）
 ```
 
 `pnpm verify` 证明的是 HTTP 语义闭环，不是浏览器里的真实操作；后者归 `browser-closed-loop.mjs`。两条证据链互不替代。
 
 ## HTTP API
+
+在 `live` 和 `record` 下，规划（含联网参考）和生成均要求有效的教师会话、允许的 Origin 和 `x-intentform-csrf: 1`。未授权的请求在访问上游和发送事件流之前被拒绝。评测脚本使用临时库中的独立教师登录。
 
 服务端路由一览（详细契约见 `packages/schema/src/api.ts`）：
 
@@ -307,7 +314,7 @@ node --experimental-strip-types eval/run-figure.mjs --mode mock      # 36 题全
 | `GET` / `PUT` / `DELETE` | `/api/forms/:id/figure/recipes`（`:itemId`） | 跨会话教师图形配方持久化（坏行安全跳过，学生端 `/f/:slug` 绝对隔离） |
 | `GET` | `/api/assets/:id` | 读取题目配图：已发布表单匿名可读，草稿仅 owner（否则 404） |
 | `DELETE` | `/api/forms/:id` | 逻辑删除表单：写 tombstone，版本与历史提交保留；列表、短链、提交统计同时下线 |
-| `POST` | `/api/forms/:id/publish` | 发布指定版本快照 |
+| `POST` | `/api/forms/:id/publish` | `versionId` 默认须为当前草稿。主动发布历史版须另传当前 `expectedDraftVersionId`，不回退草稿 |
 | `GET` / `POST` | `/api/forms/:id/settings` | 表单设置（展示答案解析、AI 辅助评分、手动/定时收卷控制、名单重交策略） |
 | `GET` / `POST` | `/api/forms/:id/roster` | 表单级轻量花名册：查询、粘贴导入、去重与清空（仅本地库，CSV 支持 `?redact=1` 脱敏） |
 | `PATCH` | `/api/forms/:id` | 受限修改：十二种 op（含配图 `setImage`），或 RFC 6902 `jsonPatch`（翻译回受限 op 后落库）；追加草稿版本，旧 `baseVersionId` 返回 409 |
@@ -330,7 +337,7 @@ AI 辅助评分（A-23）是**教师侧**的另一个数据出口：只有教师
 
 ## 配置
 
-全部走环境变量，模板见 `.env.example`。服务端**实际读取**的变量以下表为准；`RATE_SUGGEST_PER_MIN` 与 `LLM_LOG_VERBOSE` 尚未登记进模板，需在启动命令前缀显式传入；标注「模板占位」的变量当前不会被代码读取。
+全部走环境变量，模板见 `.env.example`。`LLM_LOG_VERBOSE` 需要显式传入。
 
 **运行与存储**
 
@@ -339,7 +346,7 @@ AI 辅助评分（A-23）是**教师侧**的另一个数据出口：只有教师
 | `LLM_MODE` | `replay` | `live` / `record` / `replay` / `mock` |
 | `PORT` | `8787` | 服务端口 |
 | `APP_ORIGIN` | 空 | 允许的跨站写来源（CORS + CSRF）；空 = 按请求 Host 推断同源（生产同源部署留空）。`.env.example` 模板里预填 `http://127.0.0.1:5173`，显式加载模板时按该值校验 |
-| `DATABASE_PATH` | `./data/intentform.db` | SQLite 文件；`pnpm seed` 会重建 |
+| `DATABASE_PATH` | `./data/intentform.db` | SQLite 文件。`pnpm seed` 只创建新文件 |
 | `WEB_INDEX_HTML` | 空 | 指向 `web/dist/index.html` 时由后端同源托管前端与 `/assets/*`；留空时 `/f/:slug` 的 HTML 请求仍会探测 `web/dist/index.html`，其余 SPA 路由（`/`、`/dashboard` 等）需要显式配置 |
 
 **模型**
@@ -348,12 +355,13 @@ AI 辅助评分（A-23）是**教师侧**的另一个数据出口：只有教师
 |---|---|---|
 | `LLM_BASE_URL` | `https://api.deepseek.com/v1` | OpenAI 兼容端点 |
 | `LLM_API_KEY` | 空 | 仅服务端；`live` / `record` 缺 Key 启动即报错 |
-| `LLM_CHAT_MODEL` | `deepseek-chat` | 生成模型 |
-| `LLM_REASONING_MODEL` | `deepseek-reasoner` | 模板占位：当前代码不读取；思考文本来自 `LLM_CHAT_MODEL` 上游返回的 `reasoning_content` |
+| `LLM_CHAT_MODEL` | `deepseek-chat` | 生成模型，思考文本来自同一模型返回的 `reasoning_content` |
 | `LLM_TIMEOUT_MS` | `360000` | 单次上游请求的总超时，单位为毫秒 |
 | `LLM_IDLE_TIMEOUT_MS` | `120000` | 等待上游下一段数据的最长时间，单位为毫秒 |
 | `LLM_MAX_TOKENS` | `16384` | 单次输出上限；达到上限会以 `llm_invalid_output` 明确报错，不静默落库 |
 | `LLM_REASONING_EFFORT` | `medium` | 配置模型的推理强度。可用选项以服务商支持范围为准 |
+| `LLM_COST_MODE` | `standard` | 出题成本档位，可设为 `quick`、`standard` 或 `full` |
+| `LLM_GENERATION_CALL_LIMIT` | 不限 | `live`、`record` 下单次生成的出题请求上限为 1–100 次，整卷与分批均含自动补题、重试和结构修复。规划、审题、上游参数兼容重发和手动发起的新任务不计入本次上限 |
 | `LLM_SEED` | 空 | 上游支持固定 seed 时填写 |
 | `SEARCH_BASE_URL` | `https://api.deepseek.com/v1/tools/search` | 搜索服务地址。显式留空时关闭，仅在线生成、教师勾选且配置搜索密钥时请求 |
 | `SEARCH_API_KEY` | 空 | 搜索 Key；只存服务端、响应只回 `hasSearchKey`，不进日志；离线模式零外呼 |
@@ -369,21 +377,12 @@ AI 辅助评分（A-23）是**教师侧**的另一个数据出口：只有教师
 | `COOKIE_SECURE` | `false` | 仅 HTTPS 部署开启；本地 `http://127.0.0.1` 必须关闭 |
 | `ARGON2_MEMORY_KIB` | `65536` | argon2id 内存成本，下限 8192 |
 | `ADMIN_EMAIL` | 空 | 允许修改全局模型配置的教师邮箱。留空时生产环境为只读，开发环境允许已登录教师修改。生产端点由部署配置指定 |
+| `INITIAL_TEACHER_PASSWORD` | 空 | 仅生产空库首次启动需与 `ADMIN_EMAIL` 一起设置，使用后撤下 |
 | `RATE_GENERATE_PER_MIN` | `10` | 生成 / 澄清 / 规划 / 参考试卷解析的每分钟配额（按来源 IP 哈希） |
-| `RATE_SUBMIT_PER_MIN` | `30` | 学生提交每分钟配额 |
-| `RATE_SUGGEST_PER_MIN` | `10` | 一句话改题 / 覆盖矩阵补题 / AI 辅助评分 / 配图上传的每分钟配额（服务端识别，模板未列） |
+| `RATE_SUBMIT_PER_MIN` | `30` | 名单卷按试卷和已验证成员计，匿名卷按试卷和来源 IP 计。另有读体前的来源流量保护 |
+| `RATE_SUGGEST_PER_MIN` | `10` | 一句话改题 / 覆盖矩阵补题 / AI 辅助评分 / 配图上传的每分钟配额 |
 
-**上限与评测**
-
-| 变量 | 默认 | 说明 |
-|---|---|---|
-| `DAILY_TOKEN_BUDGET` | `2000000` | 每日 token 预算（模板占位，当前未被代码读取） |
-| `REQUIREMENT_MAX_CHARS` | `4000` | 需求文本上限（模板占位；实际上限由 `LIMITS.requirementMaxChars` 固定） |
-| `SUBMISSION_MAX_KB` | `64` | 单次提交体积上限（模板占位；实际上限由 `LIMITS.submissionMaxBytes` 固定） |
-| `FIELDS_MAX` | `100` | 单表字段数上限（模板占位；实际上限由 `LIMITS.fieldsMax` 固定） |
-| `EVAL_REPORT_DIR` | `./eval/reports` | 模板占位：当前 `pnpm eval` 按 `--out` 写报告，默认目录是 `eval/runs/`，该变量尚未被代码读取 |
-
-模板占位的完整清单：`LLM_REASONING_MODEL`、`DAILY_TOKEN_BUDGET`、`REQUIREMENT_MAX_CHARS`、`SUBMISSION_MAX_KB`、`FIELDS_MAX`、`EVAL_REPORT_DIR`——这六项当前都不会被服务端读取。上限类变量（需求 4000 字符 / 提交 64 KiB / 字段 100）的真实来源是 `packages/schema` 的 `LIMITS` 常量，改环境变量不生效；要改上限必须改常量并同步模板。每日 token 预算尚未实现强制（`usage_daily` 只有定义、没有调用方，不存在因预算超限返回 429 的代码路径）。
+输入上限由 `packages/schema` 的 `LIMITS` 固定。`pnpm eval` 默认写入 `eval/runs/`，用 `--out` 指定目录。系统未实施每日 token 或金额硬上限，请在模型供应商处另设消费额度。
 
 ## 安全设计
 
@@ -414,6 +413,7 @@ AI 辅助评分（A-23）是**教师侧**的另一个数据出口：只有教师
 - 离线演示和回放用于检查流程。模型质量取决于在线生成结果，12 月的出卷对照和 12 月 1 日的配图评测使用不同版本。
 - 浏览器闭环目前只在 Windows + Chrome 156 上验证过；其他平台未取得实测证据。
 - 学生端支持匿名短链作答和名单收卷。开启名单后，请从教师看板逐人私发提交码。名单卷要求个人提交码和页面下发的一次性令牌。重新配置 `SESSION_SECRET` 后应重新发码，本地要跨重启使用同一批提交码时也须设置稳定的密钥。
+- 已有答卷的名单成员须保留原标识，允许调整顺序。请用学号区分同名成员。过期的有效提交凭据可在原页续期，保留同一个防重编号，重复提交仍会被拦下。
 - 「提交后展示答案解析」开启后，交过一次的学生可以把答案转给别人；这是该功能的固有代价，所以默认关闭、由教师逐表单开启。
 - 打印版默认打当前草稿；表单已发布时可在打印页显式选择已发布版（未发布时该选项禁用）。
 - 暗色模式会同步覆盖 KaTeX 公式与错误降级文本的颜色；复杂公式仍应在目标浏览器中目视复核。

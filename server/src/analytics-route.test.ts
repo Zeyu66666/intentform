@@ -62,6 +62,31 @@ async function submit(app: TestServer, quiz: PublishedQuiz, answers: Record<stri
 }
 
 describe("GET /api/forms/:id/submissions", () => {
+  it("看板列出旧版待批入口，按原快照批完不污染新版", async () => {
+    const { app, cookie } = await boot();
+    const quiz = await createPublishedQuiz(app, cookie, "quiz", scoredShortQuizSchema());
+    const old = await submit(app, quiz, { ...ANSWERS, "q-short": "旧版答卷" });
+    const base = "/api/forms/" + quiz.formId;
+    const change = await call<{ version: { id: string } }>(app, "PATCH", base, {
+      cookie, body: { baseVersionId: quiz.versionId, ops: [{ op: "setScore", itemId: "q-short", score: 1 }] },
+    });
+    const versionId = change.json.version.id;
+    expect((await call(app, "POST", base + "/publish", { cookie, body: { versionId } })).status).toBe(200);
+    const board = (query = "") => call<SubmissionsResponse>(app, "GET", base + "/submissions" + query, { cookie });
+    const current = (await board()).json;
+    expect(current.versions).toEqual([
+      { id: versionId, n: 2, published: true }, { id: quiz.versionId, n: 1, published: false },
+    ]);
+    expect(current.summary).toMatchObject({ count: 0, pendingCount: 0 });
+    const query = "?versionId=" + quiz.versionId;
+    expect((await board(query)).json.summary.pendingCount).toBe(1);
+    const grade = await call(app, "POST", base + "/submissions/" + old.submissionId + "/grades", {
+      cookie, body: { itemId: "q-short", score: 4 },
+    });
+    expect(grade.status).toBe(200);
+    expect((await board(query)).json.summary).toMatchObject({ count: 1, pendingCount: 0, avgScore: 24 });
+    expect((await board()).json.summary).toEqual(current.summary);
+  });
   it("缺省看当前发布版：条数、平均分、满分都对", async () => {
     const { app, cookie, quiz } = await boot();
     await submit(app, quiz, ANSWERS); // 20 分
@@ -715,14 +740,16 @@ describe("GET /api/forms/:id/submissions · 掌握率矩阵与前后测对比（
       return base + "/submissions";
     };
     const derivedBefore = await save();
-    const v2 = appendVersion(app.db, {
-      id: "v2_republish", formId: quiz.formId, schemaJson: JSON.stringify(quizSchema()),
-      source: "patch", parentId: quiz.versionId, promptVersion: "test", createdAt: new Date().toISOString(),
+    const edited = await call<{ version: { id: string } }>(app, "PATCH", `/api/forms/${quiz.formId}`, {
+      cookie, body: { baseVersionId: quiz.versionId, ops: [{ op: "setStem", itemId: "q-single", title: "第 2 版" }] },
     });
-    await call(app, "POST", `/api/forms/${quiz.formId}/publish`, {
-      cookie, body: { versionId: v2.id },
+    expect(edited.status).toBe(200);
+    const versionId = edited.json.version.id;
+    const published = await call(app, "POST", `/api/forms/${quiz.formId}/publish`, {
+      cookie, body: { versionId },
     });
-    await submit(app, { ...quiz, versionId: v2.id }, ANSWERS);
+    expect(published.status).toBe(200);
+    await submit(app, { ...quiz, versionId }, ANSWERS);
     const derivedAfter = await save(quiz.versionId);
     for (const url of [derivedBefore, derivedAfter]) {
       const dash = await call<SubmissionsResponse>(app, "GET", url, { cookie });
