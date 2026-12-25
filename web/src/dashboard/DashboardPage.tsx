@@ -212,7 +212,7 @@ export function DashboardPage({ formId }: { readonly formId: string | null }): J
           />
 
           <RosterCard
-            key={selected.id}
+            key={`roster-${selected.id}`}
             formId={selected.id}
             api={api}
             rosterStatus={
@@ -224,7 +224,7 @@ export function DashboardPage({ formId }: { readonly formId: string | null }): J
             }}
           />
 
-          <SettingsRow key={selected.id} formId={selected.id} kind={selected.kind} api={api} />
+          <SettingsRow key={`settings-${selected.id}`} formId={selected.id} kind={selected.kind} api={api} />
         </>
       )}
     </main>
