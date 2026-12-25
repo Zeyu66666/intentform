@@ -166,20 +166,37 @@ function resolvePnpmRunner() {
   );
 }
 
-function depsInstalled() {
+function runtimeDepsInstalled() {
   return (
-    existsSync(join(ROOT, "node_modules", "better-sqlite3", "package.json")) &&
-    existsSync(join(ROOT, "web", "node_modules", "vite", "package.json"))
+    existsSync(join(ROOT, "server", "node_modules", "better-sqlite3", "package.json")) &&
+    existsSync(join(ROOT, "server", "node_modules", "@node-rs", "argon2", "package.json")) &&
+    existsSync(join(ROOT, "packages", "schema", "node_modules", "zod", "package.json")) &&
+    existsSync(join(ROOT, "packages", "schema", "node_modules", "katex", "package.json"))
   );
 }
 
-function ensureDependencies() {
-  if (depsInstalled()) return;
-  process.stdout.write("[1/3] 首次启动，正在安装项目依赖（仅需一次，请稍候）...\n");
+function buildDepsInstalled() {
+  return existsSync(join(ROOT, "web", "node_modules", "vite", "package.json"));
+}
+
+function ensureDependencies(needBuild) {
+  const ready = needBuild ? runtimeDepsInstalled() && buildDepsInstalled() : runtimeDepsInstalled();
+  if (ready) return;
+
+  const installArgs = needBuild
+    ? ["install", "--frozen-lockfile"]
+    : ["install", "--prod", "--frozen-lockfile"];
+  process.stdout.write(
+    needBuild
+      ? "[1/3] 首次启动，正在安装项目依赖并准备构建前端（仅需一次，请稍候）...\n"
+      : "[1/3] 首次启动，正在安装运行所需轻量依赖（仅需一次，请稍候）...\n",
+  );
   const runner = resolvePnpmRunner();
-  const res = runSyncCommand(runner.command, [...runner.prefix, "install", "--frozen-lockfile"]);
+  const res = runSyncCommand(runner.command, [...runner.prefix, ...installArgs]);
   if (!res.ok) {
-    throw new Error("依赖安装失败，请检查网络连接后重试（也可手动运行 pnpm install --frozen-lockfile）。");
+    throw new Error(
+      `依赖安装失败，请检查网络连接后重试（也可手动运行 pnpm ${installArgs.join(" ")}）。`,
+    );
   }
 }
 
@@ -201,8 +218,9 @@ function newestMtimeMs(targetPath) {
 function needsFrontendBuild(forceRebuild) {
   if (forceRebuild || !existsSync(WEB_INDEX_HTML)) return true;
   const distMtime = statSync(WEB_INDEX_HTML).mtimeMs;
+  // 留 2 秒容差，避免 ZIP 解压或 FAT/NTFS 粗粒度时间戳误触发重复构建。
   for (const input of FRONTEND_INPUTS) {
-    if (newestMtimeMs(input) > distMtime) return true;
+    if (newestMtimeMs(input) > distMtime + 2000) return true;
   }
   return false;
 }
@@ -407,8 +425,9 @@ async function main() {
   const dbPath = resolve(ROOT, dbInput);
 
   process.stdout.write("\n正在启动 意卷 IntentForm ...\n");
-  ensureDependencies();
-  ensureFrontendBuilt(options.rebuild);
+  const needBuild = needsFrontendBuild(options.rebuild);
+  ensureDependencies(needBuild);
+  ensureFrontendBuilt(needBuild);
   const freshlySeeded = ensureDemoDatabase(dbPath);
   const sessionSecret = resolveSessionSecret();
   const port = await resolveLaunchPort(explicitPort);

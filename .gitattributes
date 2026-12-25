@@ -14,3 +14,24 @@
 .githooks/* text eol=lf
 *.sh text eol=lf
 *.bat text eol=crlf
+
+# Release 源码包仅保留产品运行所需文件（不影响 git clone 与仓库浏览）
+docs export-ignore
+eval export-ignore
+.github export-ignore
+.githooks export-ignore
+.gitleaks.toml export-ignore
+.oxlintrc.json export-ignore
+.gitignore export-ignore
+.gitattributes export-ignore
+AGENTS.md export-ignore
+CLAUDE.md export-ignore
+vitest.config.ts export-ignore
+*.test.ts export-ignore
+*.test.tsx export-ignore
+*.test.mjs export-ignore
+packages/*/src/testing export-ignore
+server/src/testing export-ignore
+packages/llm/src/check-fixtures.ts export-ignore
+scripts/* export-ignore
+scripts/start.mjs -export-ignore
