@@ -207,7 +207,7 @@ LLM_MODE=live LLM_API_KEY=sk-... pnpm dev:server
 ## 验证与质量
 
 <!-- metrics:start -->
-> 指标单一事实源：[`docs/evidence/metrics.json`](docs/evidence/metrics.json)（更新于 2026-12-15 · 156 个测试文件 / 2415 条用例 · HTTP 闭环 VC1–VC33，由 `node scripts/metrics.mjs --sync` 同步）。
+> 指标单一事实源：[`docs/evidence/metrics.json`](docs/evidence/metrics.json)（更新于 2026-12-25 · 232 个测试文件 / 2919 条用例 · HTTP 闭环 VC1–VC34，由 `node scripts/metrics.mjs --sync` 同步）。
 <!-- metrics:end -->
 
 > 自动化检查分为代码测试、服务接口和浏览器三部分。浏览器实测见[逐步记录](docs/evidence/browser-20261215.json)。
@@ -217,7 +217,7 @@ pnpm install --frozen-lockfile
 pnpm check                      # = lint + typecheck + test
 node scripts/secret-scan.mjs    # 工作区密钥扫描
 node scripts/secret-scan.mjs --history   # 全历史扫描
-pnpm verify                     # = node scripts/verify.mjs，VC1–VC33
+pnpm verify                     # = node scripts/verify.mjs，VC1–VC34
 pnpm replay:canonical           # 规范化回放一致性校验（同需求两次 replay SHA-256 一致）
 node --experimental-strip-types packages/llm/src/check-fixtures.ts  # 24/24 实录回放夹具自检
 node scripts/metrics.mjs --check         # 校验 metrics.json、两份 README 与作品介绍 DOCX/PDF 文本层指标一致
@@ -230,8 +230,8 @@ node --experimental-strip-types eval/run-figure.mjs --mode mock      # 36 题全
 | 命令 | 覆盖范围 |
 |---|---|
 | `pnpm typecheck` | 四个包全量类型检查 |
-| `pnpm test` | 156 个测试文件 / 2415 条用例（Vitest） |
-| `node scripts/verify.mjs` | HTTP 语义闭环 VC1–VC33；自起临时服务与临时库，不碰 `data/intentform.db` |
+| `pnpm test` | 232 个测试文件 / 2919 条用例（Vitest） |
+| `node scripts/verify.mjs` | HTTP 语义闭环 VC1–VC34；自起临时服务与临时库，不碰 `data/intentform.db` |
 | `node scripts/replay-canonical.mjs --json` | 规范化回放一致性校验：独立起 `LLM_MODE=replay` 临时服务，两次生成同一预置需求并断言去挥发字段后的规范化 SSE 逐字节与 SHA-256 一致 |
 | `node --experimental-strip-types packages/llm/src/check-fixtures.ts` | 24/24 条真实 `api.deepseek.com` 实录夹具协议与时长核验（覆盖 `plan.v3` / `generate.v7` / `verify.v1` / `patch.v2` / `repair.v1` / `figure.v1–v3`） |
 | `node scripts/metrics.mjs --check` | 快速只读校验 `docs/evidence/metrics.json`、`README.md`、`docs/deliverables/README.md`，以及 `作品介绍-意卷IntentForm.{docx,pdf}` 的上下文指标文本、PDF 文件头/体积与时间戳鲜度（`--sync` 实跑采集并写回） |
@@ -279,7 +279,7 @@ node --experimental-strip-types eval/run-figure.mjs --mode mock      # 36 题全
 [verify] VC31 中文教师表头、真实作答、待批分和原格式兼容 … 通过
 [verify] VC32 保持题号、分值、考点的单题换题与指定位置补题 … 通过
 [verify] VC33 配图与重绘均隐藏所求特征、图例和答案标注 … 通过
-[verify] 全部通过（33/33）
+[verify] 全部通过（34/34）
 ```
 
 `pnpm verify` 证明的是 HTTP 语义闭环，不是浏览器里的真实操作；后者归 `browser-closed-loop.mjs`。两条证据链互不替代。
