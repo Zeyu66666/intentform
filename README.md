@@ -102,9 +102,30 @@ docs              证据、留痕、交付文档
 ### 前置要求
 
 - Node 24 LTS（`.nvmrc` 固定为 `24`）
-- pnpm 11.24.0（`npm install --global pnpm@11.24.0`）
+- pnpm 11.24.0（可选：使用一键启动时若未全局安装，将自动尝试 `corepack` / `npx` 兜底；手动开发运行建议 `npm install --global pnpm@11.24.0`）
 
-### 10 分钟复现指南
+### 一键启动（推荐，零密钥）
+
+无需配置 `.env` 或 API Key，自动完成依赖安装、前端构建、首次演示数据初始化与单端口启动，就绪后自动打开浏览器：
+
+- **Windows**：直接双击仓库根目录的 [`start.bat`](start.bat)
+- **macOS / Linux**：终端运行 `./start.sh`
+- **任意系统命令行**：
+
+```bash
+pnpm start
+# 或直接运行：node scripts/start.mjs
+```
+
+启动后自动打开 **http://127.0.0.1:8787**（默认端口被占用时自动顺延），默认开启 `LLM_MODE=replay`（离线回放模式），使用以下演示账号即可登录体验（登录后可在顶栏「模型设置」切换联网模型）：
+
+```
+teacher@example.com / intentform-demo
+```
+
+常用参数：`--port 8788`（指定端口）、`--mode live`（切换模式）、`--rebuild`（强制重编前端）、`--no-open`（不自动打开浏览器）、`--help`（查看完整说明）。已有本地演示库 `data/intentform-demo.db` 会自动保留，不会覆盖。
+
+### 手动分终端开发启动（热更新）
 
 `pnpm seed` 在生产环境中禁用，其他环境只创建新的演示库，已有数据库或恢复日志会保留。用过的演示库可以直接启动服务。需要全新演示数据时换一个未使用的文件名。在后端终端指定独立的演示库。
 
